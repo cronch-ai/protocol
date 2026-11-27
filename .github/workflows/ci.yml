@@ -65,12 +65,19 @@ jobs:
       - run: cargo build --release --target wasm32-unknown-unknown --all-features
 
   js:
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, homelab]
     defaults:
       run:
         working-directory: js
     steps:
       - uses: actions/checkout@v7.0.1
+      - name: Rustup
+        # The runner doesn't come with it.
+        run: |
+          if ! command -v rustup >/dev/null; then
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          fi
       - run: |
           (cd ../rust && rustup toolchain install)
           cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./package.json").wasmBindgenVersion')"
