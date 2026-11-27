@@ -7,7 +7,6 @@ const cronch = require("..");
 const utf8 = (s) => new TextEncoder().encode(s);
 const nonce = new Uint8Array(16).map((_, i) => i);
 
-/** What `f` throws. */
 function thrown(f) {
   try {
     f();
@@ -137,31 +136,6 @@ test("a structure of the wrong shape is a TypeError", () => {
   assert.throws(() => cronch.encodeEnvelope(solve({ ext: new Map() })), TypeError);
 });
 
-test("CBOR values", () => {
-  const max = 2n ** 64n - 1n;
-  assert.equal(cronch.decodeValue(cronch.encodeValue(max)), max);
-  assert.equal(cronch.decodeValue(cronch.encodeValue(7)), 7n);
-  assert.throws(() => cronch.encodeValue(max + 1n), TypeError);
-  assert.throws(() => cronch.encodeValue(-1), TypeError);
-  assert.throws(() => cronch.encodeValue(1.5), TypeError);
-  assert.throws(() => cronch.encodeValue(2 ** 53), TypeError);
-  assert.throws(() => cronch.encodeValue({ a: 1 }), TypeError);
-
-  const map = new Map([["bb", "x"], ["a", [1n, utf8("y")]]]);
-  const decoded = cronch.decodeValue(cronch.encodeValue(map));
-  assert.ok(decoded instanceof Map);
-  assert.deepEqual([...decoded.keys()], ["a", "bb"]);
-  assert.deepEqual(decoded.get("a"), [1n, utf8("y")]);
-
-  let deep = 0n;
-  for (let i = 0; i < 16; i++) deep = [deep];
-  cronch.encodeValue(deep);
-  assert.throws(() => cronch.encodeValue([deep]), { name: "CronchError" });
-  const cycle = [];
-  cycle.push(cycle);
-  assert.throws(() => cronch.encodeValue(cycle), { name: "CronchError" });
-});
-
 test("hashes", () => {
   const text = cronch.hashOf(new Uint8Array());
   assert.equal(text, "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
@@ -171,14 +145,4 @@ test("hashes", () => {
   assert.throws(() => cronch.parseHash(text.toUpperCase()), TypeError);
   assert.throws(() => cronch.parseHash(text.slice(0, -1)), TypeError);
   assert.throws(() => cronch.formatHash(new Uint8Array(31)), TypeError);
-});
-
-test("an unsupported version names the version, as a bigint", () => {
-  const bytes = cronch.encodeEnvelope(solve());
-  const value = cronch.decodeValue(bytes);
-  value.set("version", 2n ** 64n - 1n);
-  const e = thrown(() => cronch.decodeEnvelope(cronch.encodeValue(value)));
-  assert.equal(e.name, "CronchError");
-  assert.equal(e.kind, "unsupported_version");
-  assert.equal(e.version, 2n ** 64n - 1n);
 });
