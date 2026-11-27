@@ -61,6 +61,7 @@ conformance vectors and by fuzzing.
 ```sh
 cd rust
 cargo test                                      # unit tests, test vectors, CDDL validation
+python3 ../vectors/check.py                     # vectors against an independent implementation
 cargo build --target wasm32-unknown-unknown     # WebAssembly build
 PATH="$(../scripts/install-verus.sh):$PATH" cargo verus verify   # proofs (Linux x86-64)
 ```

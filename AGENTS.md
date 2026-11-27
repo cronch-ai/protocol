@@ -24,12 +24,14 @@ it from the spec alone?
 The spec is normative, and the code conforms to it, never the other way round.
 
 - **A change to the protocol starts in the spec.** Change `spec/core.md` and `spec/core.cddl`
-  first, then the vectors, then the code.
+  first, then the vectors, then the code. A rule quoted in `core.md` must match `core.cddl`;
+  `scripts/check-spec-cddl.py` checks this.
 - **Every rule has a vector.** A MUST in the spec that bytes can show (something accepted,
   rejected, or hashed) has a vector in `vectors/`. The vectors are language-neutral and are the
   conformance suite, for this crate and any other implementation.
-- **The vectors are the source of truth.** `examples/gen_vectors.rs` writes them, and
-  `tests/vectors.rs` checks the crate against the files. Regenerate them only when the spec
+- **The vectors are the source of truth.** `examples/gen_vectors.rs` writes them, and both
+  `tests/vectors.rs` (the crate) and `vectors/check.py` (an independent implementation of the
+  spec, sharing no code with the crate) check them. A spec change updates `check.py` too. Regenerate them only when the spec
   changes, and review the diff: a hash that changes is a breaking change.
 - **Minimal core.** A feature goes in the core only if a node that ignores it could not
   interoperate correctly. Otherwise it is an extension, in its own spec (`spec/<name>-v<N>.md`).
