@@ -161,7 +161,7 @@ fn signed() {
             Err(e) => {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 let kind = match e {
-                    Error::BadSignature => "signature",
+                    signed::Discard::BadSignature => "signature",
                     _ => "invalid",
                 };
                 assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);

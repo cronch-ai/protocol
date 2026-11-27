@@ -19,12 +19,10 @@ pub const EXPIRED: &str = "deadline/v1:expired";
 /// A call's deadline, measured by each node from sending or receiving the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Deadline {
-    /// Milliseconds. Never zero.
     pub timeout_ms: NonZeroU64,
 }
 
 impl Deadline {
-    /// A deadline of `timeout_ms` milliseconds, unless that is zero.
     pub fn from_millis(timeout_ms: u64) -> Option<Deadline> {
         NonZeroU64::new(timeout_ms).map(|timeout_ms| Deadline { timeout_ms })
     }

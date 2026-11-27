@@ -24,7 +24,7 @@ pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
 pub const PUBLIC_KEY_LEN: usize = 32;
 pub const SIGNATURE_LEN: usize = 64;
 
-/// An Ed25519 public key, encoded as RFC 8032, Section 5.1.5 specifies. Not necessarily valid.
+/// An Ed25519 public key, encoded as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> specifies. Not necessarily valid.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PublicKey(pub [u8; PUBLIC_KEY_LEN]);
 
@@ -87,7 +87,7 @@ fn nibble(c: u8) -> Result<u8, ParsePublicKeyError> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signed {
     pub key: PublicKey,
-    /// R, then S, as RFC 8032, Section 5.1.6 encodes them.
+    /// R, then S, as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6> encodes them.
     pub signature: [u8; SIGNATURE_LEN],
 }
 
@@ -127,6 +127,26 @@ impl Signed {
     }
 }
 
+/// Why a receiver discards a message because of its `signed/v1` data.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Discard {
+    /// The data is not `signed/v1` data.
+    Invalid(Error),
+    /// The signature does not verify.
+    BadSignature,
+}
+
+impl fmt::Display for Discard {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Discard::Invalid(e) => fmt::Display::fmt(e, f),
+            Discard::BadSignature => f.write_str("a signature that doesn't verify"),
+        }
+    }
+}
+
+impl core::error::Error for Discard {}
+
 /// The bytes a signature covers.
 pub fn signed_bytes(envelope: &Envelope) -> Vec<u8> {
     let mut unsigned = envelope.clone();
@@ -154,13 +174,12 @@ pub use crypto::{public_key, sign, verify};
 
 #[cfg(feature = "ed25519")]
 mod crypto {
-    use super::{signed_bytes, PublicKey, Signed, NAMESPACE};
-    use crate::error::Error;
+    use super::{signed_bytes, Discard, PublicKey, Signed, NAMESPACE};
     use crate::message::Envelope;
     use alloc::string::ToString;
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
-    /// The public key of an Ed25519 private key (RFC 8032, Section 5.1.5).
+    /// The public key of an Ed25519 private key, as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> derives it.
     pub fn public_key(secret_key: &[u8; 32]) -> PublicKey {
         PublicKey(
             SigningKey::from_bytes(secret_key)
@@ -170,8 +189,14 @@ mod crypto {
     }
 
     /// Signs `envelope` with `secret_key`, replacing any signature, and returns the public key.
-    /// List `signed/v1` in `critical` first if it is to be critical.
-    pub fn sign(envelope: &mut Envelope, secret_key: &[u8; 32]) -> PublicKey {
+    /// The signature is critical if `critical`. The signed bytes include `critical`, so this
+    /// sets it before signing.
+    pub fn sign(envelope: &mut Envelope, secret_key: &[u8; 32], critical: bool) -> PublicKey {
+        if critical {
+            envelope.critical.insert(NAMESPACE.to_string());
+        } else {
+            envelope.critical.remove(NAMESPACE);
+        }
         let signing_key = SigningKey::from_bytes(secret_key);
         let key = PublicKey(signing_key.verifying_key().to_bytes());
         let signature = signing_key.sign(&signed_bytes(envelope)).to_bytes();
@@ -180,23 +205,22 @@ mod crypto {
         key
     }
 
-    /// The key that signed `envelope`, or `None` if it is unsigned. An error means the receiver
-    /// discards the message.
-    pub fn verify(envelope: &Envelope) -> Result<Option<PublicKey>, Error> {
-        let Some(signed) = Signed::of(envelope)? else {
+    /// The key that signed `envelope`, or `None` if it is unsigned.
+    pub fn verify(envelope: &Envelope) -> Result<Option<PublicKey>, Discard> {
+        let Some(signed) = Signed::of(envelope).map_err(Discard::Invalid)? else {
             return Ok(None);
         };
         let (r, _) = signed.signature.split_at(32);
         // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
         if !is_canonical(&signed.key.0) || !is_canonical(r) {
-            return Err(Error::BadSignature);
+            return Err(Discard::BadSignature);
         }
-        let key = VerifyingKey::from_bytes(&signed.key.0).map_err(|_| Error::BadSignature)?;
+        let key = VerifyingKey::from_bytes(&signed.key.0).map_err(|_| Discard::BadSignature)?;
         key.verify_strict(
             &signed_bytes(envelope),
             &Signature::from_bytes(&signed.signature),
         )
-        .map_err(|_| Error::BadSignature)?;
+        .map_err(|_| Discard::BadSignature)?;
         Ok(Some(signed.key))
     }
 
