@@ -184,6 +184,9 @@ def check_construction(m):
         raise Invalid("holes is not an array")
     for hole in m["holes"]:
         check_goal(hole)
+    hashes = [multihash(encode(header(hole))) for hole in m["holes"]]
+    if any(not a < b for a, b in zip(hashes, hashes[1:])):
+        raise Invalid("holes not in strictly ascending order of content hash")
     check_hash_set(m["deps"])
 
 

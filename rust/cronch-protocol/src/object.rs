@@ -5,7 +5,7 @@ use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::wire::{self, Fields};
-use alloc::collections::BTreeSet;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -28,10 +28,57 @@ pub struct Construction {
     pub goal: Hash,
     /// The proposed term, in the goal's language's encoding.
     pub term: Vec<u8>,
-    /// The obligations left open, in the order the term refers to them. Empty means complete.
-    pub holes: Vec<Goal>,
+    /// The obligations left open, which the term refers to by content hash. Empty means
+    /// complete.
+    pub holes: Holes,
     /// The constructions this one uses.
     pub deps: BTreeSet<Hash>,
+}
+
+/// A construction's holes: goals, each identified by its content hash. Kept in ascending order of
+/// content hash, so that a construction has one encoding however its holes were collected.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Holes(BTreeMap<Hash, Goal>);
+
+impl Holes {
+    pub fn new() -> Holes {
+        Holes::default()
+    }
+
+    /// Adds a hole, and returns the content hash by which a term refers to it. Adding a goal
+    /// that is already a hole changes nothing.
+    pub fn insert(&mut self, goal: Goal) -> Hash {
+        let hash = goal.content_hash();
+        self.0.insert(hash, goal);
+        hash
+    }
+
+    pub fn get(&self, hash: &Hash) -> Option<&Goal> {
+        self.0.get(hash)
+    }
+
+    /// The holes, in ascending order of content hash.
+    pub fn iter(&self) -> impl Iterator<Item = (&Hash, &Goal)> {
+        self.0.iter()
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+
+impl FromIterator<Goal> for Holes {
+    fn from_iter<I: IntoIterator<Item = Goal>>(goals: I) -> Holes {
+        let mut holes = Holes::new();
+        for goal in goals {
+            holes.insert(goal);
+        }
+        holes
+    }
 }
 
 /// Anything a goal can refer to without asking for it to be constructed.
@@ -119,7 +166,7 @@ impl Construction {
                 Value::Array(
                     self.holes
                         .iter()
-                        .map(|hole| wire::hash(&hole.content_hash()))
+                        .map(|(hash, _)| wire::hash(hash))
                         .collect(),
                 ),
             ),
@@ -143,7 +190,7 @@ impl Construction {
             ("term", wire::bytes(&self.term)),
             (
                 "holes",
-                Value::Array(self.holes.iter().map(Goal::to_value).collect()),
+                Value::Array(self.holes.iter().map(|(_, g)| g.to_value()).collect()),
             ),
             ("deps", wire::hash_set(&self.deps)),
         ])
@@ -157,10 +204,7 @@ impl Construction {
         let construction = Construction {
             goal: wire::to_hash(f.required("goal")?)?,
             term: wire::to_bytes(f.required("term")?)?,
-            holes: wire::to_array(f.required("holes")?)?
-                .into_iter()
-                .map(Goal::from_value)
-                .collect::<Result<_, _>>()?,
+            holes: holes(f.required("holes")?)?,
             deps: wire::to_hash_set(f.required("deps")?)?,
         };
         f.finish()?;
@@ -255,6 +299,25 @@ impl Object {
             _ => return Ok(None),
         }))
     }
+}
+
+/// Holes, which must be in strictly ascending order of content hash, so with no repeats.
+fn holes(value: Value) -> Result<Holes, Error> {
+    let mut holes = BTreeMap::new();
+    for item in wire::to_array(value)? {
+        let goal = Goal::from_value(item)?;
+        let hash = goal.content_hash();
+        if holes
+            .last_key_value()
+            .is_some_and(|(last, _)| *last >= hash)
+        {
+            return Err(Error::Invalid(
+                "holes not in strictly ascending order of content hash",
+            ));
+        }
+        holes.insert(hash, goal);
+    }
+    Ok(Holes(holes))
 }
 
 pub(crate) fn decode_value(bytes: &[u8]) -> Result<Value, Error> {

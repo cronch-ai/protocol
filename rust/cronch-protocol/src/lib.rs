@@ -18,4 +18,4 @@ mod wire;
 pub use error::Error;
 pub use hash::Hash;
 pub use message::{accept, Call, Envelope, Failure, Mismatch, Outcome, Payload, Reason, Response};
-pub use object::{Construction, Definition, Goal, Object};
+pub use object::{Construction, Definition, Goal, Holes, Object};
