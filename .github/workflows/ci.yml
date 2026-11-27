@@ -1,0 +1,41 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v4
+      - name: Toolchain
+        run: |
+          rustup toolchain install stable --profile minimal --component rustfmt,clippy
+          rustup target add wasm32-unknown-unknown
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+      - name: Builds for WebAssembly
+        run: cargo build --release --target wasm32-unknown-unknown
+      - name: The vectors are what the generator writes
+        run: |
+          cargo run --example gen_vectors
+          git diff --exit-code -- ../vectors
+
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Verus
+        run: scripts/install-verus.sh "$RUNNER_TEMP/verus" >> "$GITHUB_PATH"
+      - name: Verify
+        working-directory: rust
+        run: cargo verus verify
