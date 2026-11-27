@@ -1,5 +1,5 @@
-//! The `signed/v1` extension (spec/signed-v1.md): an Ed25519 signature over the envelope by its
-//! sender's key. Signing and verification need the `ed25519` feature.
+//! The `signed/v1` extension: an Ed25519 signature over the envelope by its sender's key.
+//! Signing and verification need the `ed25519` feature.
 
 use crate::cbor;
 use crate::cbor::Value;
@@ -13,13 +13,12 @@ use alloc::vec::Vec;
 use core::fmt;
 use core::str::FromStr;
 
-/// The extension's namespace, its key in an envelope's `ext`.
 pub const NAMESPACE: &str = "signed/v1";
 
 /// The failure reason for a call that is not signed by a key the responder accepts.
 pub const REQUIRED: &str = "signed/v1:required";
 
-/// The domain-separation prefix of the signed bytes (spec/signed-v1.md, Section 3).
+/// The domain-separation prefix of the signed bytes.
 pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
 
 pub const PUBLIC_KEY_LEN: usize = 32;
@@ -93,7 +92,6 @@ pub struct Signed {
 }
 
 impl Signed {
-    /// The extension data: the bytes under `signed/v1` in `ext`.
     pub fn encode(&self) -> Vec<u8> {
         cbor::encode(&wire::map(vec![
             ("key", wire::bytes(&self.key.0)),
@@ -101,7 +99,6 @@ impl Signed {
         ]))
     }
 
-    /// Reads extension data, refusing anything spec/signed-v1.md, Section 2 does not allow.
     pub fn decode(bytes: &[u8]) -> Result<Signed, Error> {
         let mut f = match decode_value(bytes)? {
             Value::Map(entries) => Fields::untyped(entries),
@@ -130,7 +127,7 @@ impl Signed {
     }
 }
 
-/// The bytes a signature covers (spec/signed-v1.md, Section 3).
+/// The bytes a signature covers.
 pub fn signed_bytes(envelope: &Envelope) -> Vec<u8> {
     let mut unsigned = envelope.clone();
     unsigned.ext.remove(NAMESPACE);
@@ -183,14 +180,14 @@ mod crypto {
         key
     }
 
-    /// The key `envelope` is signed by, `None` if it is unsigned, or an error if it is to be
-    /// discarded (spec/signed-v1.md, Section 5).
+    /// The key that signed `envelope`, or `None` if it is unsigned. An error means the receiver
+    /// discards the message.
     pub fn verify(envelope: &Envelope) -> Result<Option<PublicKey>, Error> {
         let Some(signed) = Signed::of(envelope)? else {
             return Ok(None);
         };
         let (r, _) = signed.signature.split_at(32);
-        // `verify_strict` checks the rest of Section 5, but may decode a y-coordinate >= p.
+        // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
         if !is_canonical(&signed.key.0) || !is_canonical(r) {
             return Err(Error::BadSignature);
         }

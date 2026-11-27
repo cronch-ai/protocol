@@ -753,7 +753,7 @@ fn deadline_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": "invalid" }));
     }
     json!({
-        "description": "The deadline/v1 extension (spec/deadline-v1.md, Section 2). Every vector is a valid envelope under the core. For a valid vector, the data under `deadline/v1` in `ext` decodes, re-encodes to the same bytes, and states the timeout `timeout_ms`. For an invalid vector, the data is not valid deadline/v1 data, and a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
+        "description": "The deadline/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `deadline/v1` in `ext` decodes, re-encodes to the same bytes, and states the timeout `timeout_ms`. For an invalid vector, the data is not valid deadline/v1 data, and a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
         "vectors": out,
     })
 }
@@ -986,7 +986,7 @@ fn signed_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
     }
     json!({
-        "description": "The signed/v1 extension (spec/signed-v1.md). Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed (Section 3); the signature verifies under `key` (Section 5); signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify.",
+        "description": "The signed/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; the signature verifies under `key`; signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify.",
         "vectors": out,
     })
 }
