@@ -52,6 +52,18 @@ jobs:
       - name: The CDDL quoted in core.md matches core.cddl
         run: python3 scripts/check-spec-cddl.py
 
+  lockfile:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh extension install github/gh-actions-lock --pin v0.5.1
+      - name: The lockfile matches the workflows, and every pin verifies upstream
+        run: gh actions-lock --verify --fail-on-warning
+
   verify:
     runs-on: ubuntu-latest
     steps:
