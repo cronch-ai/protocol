@@ -376,15 +376,15 @@ every namespace in `critical`:
 
 The following extensions are specified separately:
 
-| Namespace      | Purpose                                                        |
-| -------------- | -------------------------------------------------------------- |
-| `signed/v1`    | Authentication of the sender.                                  |
-| `reuse/v1`     | Lookup of constructions for equivalent goals.                  |
-| `deadline/v1`  | Relative, advisory deadlines.                                  |
-| `budget/v1`    | Limits on cost, in one or more units.                          |
-| `jobs/v1`      | Observation, collection and cancellation of work in progress.  |
-| `execution/v1` | Performance of effects by executors chosen by the principal.   |
-| `inclusion/v1` | Proofs that an object is included in another.                  |
+| Namespace                         | Purpose                                                       |
+| --------------------------------- | ------------------------------------------------------------- |
+| [`signed/v1`](signed-v1.md)       | Authentication of the sender.                                 |
+| `reuse/v1`                        | Lookup of constructions for equivalent goals.                 |
+| [`deadline/v1`](deadline-v1.md)   | Relative deadlines, advisory unless critical.                 |
+| `budget/v1`                       | Limits on cost, in one or more units.                         |
+| `jobs/v1`                         | Observation, collection and cancellation of work in progress. |
+| `execution/v1`                    | Performance of effects by executors chosen by the principal.  |
+| [`inclusion/v1`](inclusion-v1.md) | Proofs that an object is included in another.                 |
 
 ### 5.3. Failure
 
