@@ -100,18 +100,18 @@ impl Header {
         let header = match kind.as_str() {
             "goal" => Header::Goal {
                 spec_lang: spec_lang(f.required("spec_lang")?)?,
-                spec: wire::to_hash(f.required("spec")?)?,
+                spec: wire::to_hash(&f.required("spec")?)?,
                 context: wire::to_hash_set(f.required("context")?)?,
             },
             "construction" => Header::Construction {
-                goal: wire::to_hash(f.required("goal")?)?,
-                term: wire::to_hash(f.required("term")?)?,
+                goal: wire::to_hash(&f.required("goal")?)?,
+                term: wire::to_hash(&f.required("term")?)?,
                 holes: wire::to_hash_set(f.required("holes")?)?,
                 deps: wire::to_hash_set(f.required("deps")?)?,
             },
             "definition" => Header::Definition {
                 spec_lang: spec_lang(f.required("spec_lang")?)?,
-                body: wire::to_hash(f.required("body")?)?,
+                body: wire::to_hash(&f.required("body")?)?,
                 context: wire::to_hash_set(f.required("context")?)?,
             },
             _ => return Err(Error::Invalid("not a header")),

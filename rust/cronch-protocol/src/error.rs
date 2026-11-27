@@ -1,4 +1,7 @@
 use core::fmt;
+use vstd::prelude::*;
+
+verus! {
 
 /// Why bytes are not a message or object of the protocol, or not one to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -12,6 +15,8 @@ pub enum Error {
     /// An item of the profile that is not the message or object expected here.
     Invalid(&'static str),
 }
+
+} // verus!
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

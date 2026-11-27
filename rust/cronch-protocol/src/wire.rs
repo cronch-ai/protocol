@@ -1,16 +1,45 @@
 //! Moving typed messages to and from CBOR values: building maps in canonical key order, and
 //! reading a map's fields so that a missing, mistyped or unknown key is an error.
+//!
+//! The readers are verified: on any value they return without panicking.
 
+// Verified code is written in the subset Verus reasons about, which these lints would rewrite
+// out of.
+#![allow(
+    clippy::assign_op_pattern,
+    clippy::manual_range_contains,
+    clippy::while_let_loop
+)]
+
+use crate::cbor::spec::SValue;
 use crate::cbor::Value;
+#[cfg(verus_only)]
+use crate::cbor::{lemmas::*, spec::*, value::*};
 use crate::error::Error;
 use crate::hash::Hash;
+#[cfg(verus_only)]
+use crate::hash::{digest_cmp, multihash};
+#[cfg(verus_only)]
+use crate::lemmas::*;
+use crate::trusted::string_from_utf8;
 use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec::Vec;
 use core::cmp::Ordering;
+#[cfg(verus_only)]
+use vstd::laws_cmp::obeys_cmp;
+use vstd::prelude::*;
+#[cfg(verus_only)]
+use vstd::std_specs::{cmp::OrdSpec, iter::IteratorSpec};
+#[cfg(verus_only)]
+use vstd::string::StringSliceAdditionalSpecFns;
+#[cfg(verus_only)]
+use vstd::utf8::{
+    decode_utf8, decode_utf8_encode_utf8, encode_utf8, encode_utf8_decode_utf8,
+    encode_utf8_valid_utf8,
+};
 
-/// The order of map keys and of `critical`: by encoding, which for text is shorter first, then
-/// bytewise (spec/core.md, Section 2.2).
+/// The order of map keys and of `critical`: shorter first, then bytewise.
 pub(crate) fn key_order(a: &[u8], b: &[u8]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
@@ -29,64 +58,571 @@ pub(crate) fn owned_map(mut entries: Vec<(Vec<u8>, Value)>) -> Value {
     Value::Map(entries)
 }
 
-pub(crate) fn text(s: &str) -> Value {
-    Value::Text(s.as_bytes().to_vec())
+verus! {
+
+broadcast use {
+    crate::hash::lemma_hash_obeys_cmp,
+    crate::hash::lemma_hash_view_injective,
+    crate::hash::lemma_hash_len,
+};
+
+/// The bytes of a string.
+pub open spec fn utf8(s: &str) -> Seq<u8> {
+    s.spec_bytes()
 }
 
-pub(crate) fn bytes(b: &[u8]) -> Value {
-    Value::Bytes(b.to_vec())
+// ---------------------------------------------------------------------------------------
+// The values of typed fields
+
+pub open spec fn text_sv(s: Seq<char>) -> SValue {
+    SValue::Text(encode_utf8(s))
 }
 
-pub(crate) fn hash(h: &Hash) -> Value {
-    Value::Bytes(h.to_multihash().to_vec())
+pub open spec fn hash_sv(h: Hash) -> SValue {
+    SValue::Bytes(multihash(h@))
 }
 
-pub(crate) fn hash_set(set: &BTreeSet<Hash>) -> Value {
-    Value::Array(set.iter().map(hash).collect())
+pub open spec fn hashes_sv(q: Seq<Hash>) -> SValue {
+    SValue::Array(q.map_values(|h: Hash| hash_sv(h)))
 }
+
+/// A set of hashes: an array of them, ascending.
+pub open spec fn hash_set_sv(s: Set<Hash>) -> SValue {
+    hashes_sv(listing(s))
+}
+
+/// The order of map entries: by key, as the profile orders them.
+pub open spec fn entry_lt() -> spec_fn((Seq<u8>, SValue), (Seq<u8>, SValue)) -> bool {
+    |a: (Seq<u8>, SValue), b: (Seq<u8>, SValue)| crate::cbor::spec::key_lt(a.0, b.0)
+}
+
+pub proof fn lemma_text_sv_injective(a: Seq<char>, b: Seq<char>)
+    ensures
+        text_sv(a) == text_sv(b) ==> a == b,
+{
+    encode_utf8_decode_utf8(a);
+    encode_utf8_decode_utf8(b);
+}
+
+pub proof fn lemma_hash_sv_injective(a: Hash, b: Hash)
+    ensures
+        hash_sv(a) == hash_sv(b) ==> a == b,
+{
+    if hash_sv(a) == hash_sv(b) {
+        assert(a@ =~= multihash(a@).subrange(2, 34));
+        assert(b@ =~= multihash(b@).subrange(2, 34));
+    }
+}
+
+pub proof fn lemma_hash_set_sv_injective(a: Set<Hash>, b: Set<Hash>)
+    ensures
+        hash_set_sv(a) == hash_set_sv(b) ==> a == b,
+{
+    if hash_set_sv(a) == hash_set_sv(b) {
+        lemma_listing_exists(a);
+        lemma_listing_exists(b);
+        let (la, lb) = (listing(a), listing(b));
+        assert(la.map_values(|h: Hash| hash_sv(h)).len() == lb.map_values(|h: Hash| hash_sv(h)).len());
+        assert forall|i: int| 0 <= i < la.len() implies la[i] == lb[i] by {
+            assert(la.map_values(|h: Hash| hash_sv(h))[i] == lb.map_values(|h: Hash| hash_sv(h))[i]);
+            lemma_hash_sv_injective(la[i], lb[i]);
+        }
+        assert(la =~= lb);
+    }
+}
+
+pub proof fn lemma_hashes_wf(q: Seq<Hash>, d: nat)
+    ensures
+        wf_items(q.map_values(|h: Hash| hash_sv(h)), d),
+    decreases q.len(),
+{
+    if q.len() > 0 {
+        assert(q.map_values(|h: Hash| hash_sv(h)).drop_first() =~= q.drop_first().map_values(
+            |h: Hash| hash_sv(h),
+        ));
+        lemma_hashes_wf(q.drop_first(), d);
+        assert(multihash(q[0]@).len() == 34);
+        assert(q.map_values(|h: Hash| hash_sv(h))[0] == hash_sv(q[0]));
+        assert(wf(q.map_values(|h: Hash| hash_sv(h))[0], d));
+        assert(wf_items(q.map_values(|h: Hash| hash_sv(h)).drop_first(), d));
+    }
+}
+
+pub proof fn lemma_hash_set_wf(s: Set<Hash>, d: nat)
+    requires
+        d > 0,
+        s.len() < limit(),
+    ensures
+        wf(hash_set_sv(s), d),
+{
+    lemma_listing_len(s);
+    lemma_hashes_wf(listing(s), (d - 1) as nat);
+}
+
+pub proof fn lemma_entry_lt_strict()
+    ensures
+        strict_order(entry_lt()),
+{
+    assert forall|x: (Seq<u8>, SValue)| !#[trigger] entry_lt()(x, x) by {
+        lemma_seq_lt_irreflexive(enc_key(x.0));
+    }
+    assert forall|x: (Seq<u8>, SValue), y: (Seq<u8>, SValue), z: (Seq<u8>, SValue)| #[trigger]
+        entry_lt()(x, y) && #[trigger] entry_lt()(y, z) implies entry_lt()(x, z) by {
+        lemma_seq_lt_transitive(enc_key(x.0), enc_key(y.0), enc_key(z.0));
+    }
+}
+
+/// A well-formed map's entries are sorted.
+pub proof fn lemma_wf_entries_sorted(es: Seq<(Seq<u8>, SValue)>, d: nat)
+    requires
+        wf_entries(es, d),
+    ensures
+        sorted_by(es, entry_lt()),
+    decreases es.len(),
+{
+    lemma_entry_lt_strict();
+    if es.len() > 0 {
+        lemma_wf_entries_sorted(es.drop_first(), d);
+        let t = es.drop_first();
+        assert forall|i: int| 0 <= i < es.len() - 1 implies #[trigger] entry_lt()(es[i], es[i + 1]) by {
+            if i > 0 {
+                assert(entry_lt()(t[i - 1], t[i]));
+            }
+        }
+        lemma_sorted_by_chain(es, entry_lt());
+    }
+}
+
+/// A sorted map with each of the entries of a sorted `c`, and no more, is `c`.
+pub proof fn lemma_entries_determined(es: Seq<(Seq<u8>, SValue)>, c: Seq<(Seq<u8>, SValue)>)
+    requires
+        sorted_by(es, entry_lt()),
+        sorted_by(c, entry_lt()),
+        es.len() == c.len(),
+        forall|i: int| 0 <= i < c.len() ==> es.contains(#[trigger] c[i]),
+    ensures
+        es == c,
+{
+    broadcast use Seq::to_set_ensures;
+
+    lemma_entry_lt_strict();
+    assert(es.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < es.len() && 0 <= j < es.len() && i != j implies es[i]
+            != es[j] by {
+            if i < j {
+                assert(entry_lt()(es[i], es[j]));
+            } else {
+                assert(entry_lt()(es[j], es[i]));
+            }
+        }
+    }
+    assert(c.no_duplicates()) by {
+        assert forall|i: int, j: int| 0 <= i < c.len() && 0 <= j < c.len() && i != j implies c[i]
+            != c[j] by {
+            if i < j {
+                assert(entry_lt()(c[i], c[j]));
+            } else {
+                assert(entry_lt()(c[j], c[i]));
+            }
+        }
+    }
+    es.unique_seq_to_set();
+    c.unique_seq_to_set();
+    assert(c.to_set().subset_of(es.to_set())) by {
+        assert forall|x| c.to_set().contains(x) implies es.to_set().contains(x) by {
+            let i = choose|i: int| 0 <= i < c.len() && c[i] == x;
+            assert(es.contains(c[i]));
+        }
+    }
+    vstd::set_lib::lemma_subset_equality(c.to_set(), es.to_set());
+    lemma_sorted_unique(es, c, entry_lt());
+}
+
+/// Keys shorter than 24 bytes are ordered by length, then bytewise.
+pub proof fn lemma_short_key_lt(a: Seq<u8>, b: Seq<u8>)
+    requires
+        a.len() < 24,
+        b.len() < 24,
+    ensures
+        crate::cbor::spec::key_lt(a, b) == (a.len() < b.len() || (a.len() == b.len() && seq_lt(a, b))),
+{
+    reveal_with_fuel(be, 1);
+    let ea = enc_key(a);
+    let eb = enc_key(b);
+    assert(ea =~= seq![(96 + a.len()) as u8] + a);
+    assert(eb =~= seq![(96 + b.len()) as u8] + b);
+    assert(ea.drop_first() =~= a);
+    assert(eb.drop_first() =~= b);
+}
+
+// ---------------------------------------------------------------------------------------
+// Comparing bytes
+
+pub fn bytes_eq(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a.len() == b.len(),
+            forall|j: int| 0 <= j < i ==> a@[j] == b@[j],
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return false;
+        }
+        i = i + 1;
+    }
+    assert(a@ =~= b@);
+    true
+}
+
+pub fn str_eq(a: &str, b: &str) -> (r: bool)
+    ensures
+        r == (a@ == b@),
+{
+    proof {
+        encode_utf8_decode_utf8(a@);
+        encode_utf8_decode_utf8(b@);
+    }
+    bytes_eq(a.as_bytes(), b.as_bytes())
+}
+
+/// Whether `a` comes strictly before `b` in `key_order`.
+pub fn key_lt(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return a.len() < b.len();
+    }
+    let mut i: usize = 0;
+    while i < a.len()
+        invariant
+            i <= a.len() == b.len(),
+        decreases a.len() - i,
+    {
+        if a[i] != b[i] {
+            return a[i] < b[i];
+        }
+        i = i + 1;
+    }
+    false
+}
+
+// ---------------------------------------------------------------------------------------
+// Writing fields
+
+pub fn text(s: &str) -> (v: Value)
+    ensures
+        view_value(v) == text_sv(s@),
+{
+    Value::Text(copy(s.as_bytes()))
+}
+
+pub fn bytes(b: &[u8]) -> (v: Value)
+    ensures
+        view_value(v) == SValue::Bytes(b@),
+{
+    Value::Bytes(copy(b))
+}
+
+pub fn copy(b: &[u8]) -> (r: Vec<u8>)
+    ensures
+        r@ == b@,
+{
+    let mut out: Vec<u8> = Vec::new();
+    let mut i: usize = 0;
+    while i < b.len()
+        invariant
+            i <= b.len(),
+            out@ == b@.subrange(0, i as int),
+        decreases b.len() - i,
+    {
+        out.push(b[i]);
+        i = i + 1;
+        assert(out@ =~= b@.subrange(0, i as int));
+    }
+    assert(out@ =~= b@);
+    out
+}
+
+pub fn hash(h: &Hash) -> (v: Value)
+    ensures
+        view_value(v) == hash_sv(*h),
+{
+    let m = h.to_multihash();
+    Value::Bytes(copy(m.as_slice()))
+}
+
+pub fn hash_set(set: &BTreeSet<Hash>) -> (v: Value)
+    ensures
+        view_value(v) == hash_set_sv(set@),
+        v matches Value::Array(items) && items@.len() == set@.len(),
+{
+    broadcast use vstd::std_specs::btree::group_btree_axioms;
+
+    let mut items: Vec<Value> = Vec::new();
+    let mut it = set.iter();
+    let ghost all = IteratorSpec::remaining(&it).unref();
+    let ghost mut done: Seq<Hash> = Seq::empty();
+    proof {
+        lemma_hash_lt_strict();
+        broadcast use vstd::laws_cmp::lemma_ref_obeys_cmp_spec;
+        let rem = IteratorSpec::remaining(&it);
+        assert(vstd::std_specs::btree::key_obeys_cmp_spec::<Hash>());
+        assert(obeys_cmp::<&Hash>());
+        assert(vstd::std_specs::btree::increasing_seq(rem));
+        vstd::std_specs::btree::axiom_increasing_seq_meaning::<&Hash>(rem);
+        assert forall|a: int, b: int| 0 <= a < b < all.len() implies #[trigger] hash_lt()(
+            all[a],
+            all[b],
+        ) by {
+            assert(all.len() == rem.len());
+            assert(OrdSpec::cmp_spec(&rem[a], &rem[b]) is Less);
+            assert(all[a] == *rem[a]);
+            assert(all[b] == *rem[b]);
+        }
+    }
+    loop
+        invariant
+            IteratorSpec::decrease(&it) is Some,
+            IteratorSpec::obeys_prophetic_iter_laws(&it),
+            all == done + IteratorSpec::remaining(&it).unref(),
+            all.to_set() == set@,
+            all.len() == set@.len(),
+            sorted_by(all, hash_lt()),
+            items@.len() == done.len(),
+            forall|j: int| 0 <= j < done.len() ==> view_value(#[trigger] items@[j]) == hash_sv(done[j]),
+        ensures
+            done == all,
+        decreases IteratorSpec::decrease(&it)->0,
+    {
+        let ghost before = IteratorSpec::remaining(&it).unref();
+        match it.next() {
+            Some(h) => {
+                proof {
+                    assert(before[0] == *h);
+                    assert(IteratorSpec::remaining(&it).unref() =~= before.drop_first());
+                    done = done.push(*h);
+                    assert(all =~= done + IteratorSpec::remaining(&it).unref());
+                }
+                items.push(hash(h));
+            },
+            None => {
+                assert(done =~= all);
+                break;
+            },
+        }
+    }
+    proof {
+        lemma_listing(set@, all);
+        lemma_view_items_index(items@);
+        assert(view_items(items@) =~= all.map_values(|h: Hash| hash_sv(h)));
+    }
+    Value::Array(items)
+}
+
+// ---------------------------------------------------------------------------------------
+// Reading fields
 
 /// A map's fields, taken one at a time. `finish` refuses any left over.
-pub(crate) struct Fields {
-    entries: Vec<(Vec<u8>, Value)>,
+// Only proofs read the ghost fields.
+#[allow(dead_code)]
+pub struct Fields {
+    pub entries: Vec<(Vec<u8>, Value)>,
+    pub orig: Ghost<Seq<(Seq<u8>, SValue)>>,
+    pub taken: Ghost<nat>,
+}
+
+/// Whether `es[i]` is the first entry with key `k`.
+pub open spec fn first(es: Seq<(Seq<u8>, SValue)>, k: Seq<u8>, i: int) -> bool {
+    0 <= i < es.len() && es[i].0 == k && forall|j: int| 0 <= j < i ==> es[j].0 != k
 }
 
 impl Fields {
+    pub open spec fn view(&self) -> Seq<(Seq<u8>, SValue)> {
+        view_entries(self.entries@)
+    }
+
+    /// Every entry left is one of the map's, and every one is left or taken.
+    pub open spec fn inv(&self) -> bool {
+        &&& self.view().len() + self.taken@ == self.orig@.len()
+        &&& forall|i: int| 0 <= i < self.view().len() ==> self.orig@.contains(#[trigger] self.view()[i])
+    }
+
     /// The fields of a map whose `"type"` is `kind`.
-    pub(crate) fn of(value: Value, kind: &str) -> Result<Fields, Error> {
+    pub fn of(value: Value, kind: &str) -> (r: Result<Fields, Error>)
+        ensures
+            r matches Ok(f) ==> {
+                &&& f.inv()
+                &&& view_value(value) == SValue::Map(f.orig@)
+                &&& f.taken@ == 1
+                &&& f.orig@.contains((utf8("type"), text_sv(kind@)))
+            },
+            forall|es: Seq<(Seq<u8>, SValue)>, t: int|
+                view_value(value) == SValue::Map(es) && #[trigger] first(es, utf8("type"), t)
+                    && es[t].1 == text_sv(kind@) ==> (r matches Ok(f) && f@ == es.remove(t)),
+    {
         let (actual, fields) = Fields::any(value)?;
-        if actual != kind {
+        if !str_eq(actual.as_str(), kind) {
             return Err(Error::Invalid("not the kind of map expected here"));
         }
         Ok(fields)
     }
 
     /// The `"type"` and other fields of any map, for the caller to dispatch on.
-    pub(crate) fn any(value: Value) -> Result<(String, Fields), Error> {
+    pub fn any(value: Value) -> (r: Result<(String, Fields), Error>)
+        ensures
+            r matches Ok((kind, f)) ==> {
+                &&& f.inv()
+                &&& view_value(value) == SValue::Map(f.orig@)
+                &&& f.taken@ == 1
+                &&& f.orig@.contains((utf8("type"), text_sv(kind@)))
+            },
+            forall|es: Seq<(Seq<u8>, SValue)>, t: int, c: Seq<char>|
+                view_value(value) == SValue::Map(es) && #[trigger] first(es, utf8("type"), t)
+                    && es[t].1 == #[trigger] text_sv(c) ==> (r matches Ok((kind, f)) && kind@ == c
+                    && f@ == es.remove(t)),
+    {
         match value {
             Value::Map(entries) => {
-                let mut fields = Fields { entries };
+                let mut fields = Fields {
+                    entries,
+                    orig: Ghost(view_entries(entries@)),
+                    taken: Ghost(0),
+                };
+                proof {
+                    assert forall|i: int| 0 <= i < fields.view().len() implies fields.orig@.contains(
+                        #[trigger] fields.view()[i],
+                    ) by {}
+                }
                 let kind = to_text(fields.required("type")?)?;
                 Ok((kind, fields))
-            }
+            },
             _ => Err(Error::Invalid("expected a map")),
         }
     }
 
     /// The fields of a map with no `"type"`, such as an extension's data.
-    pub(crate) fn untyped(entries: Vec<(Vec<u8>, Value)>) -> Fields {
-        Fields { entries }
+    pub fn untyped(entries: Vec<(Vec<u8>, Value)>) -> (f: Fields)
+        ensures
+            f.inv(),
+            f.orig@ == view_entries(entries@),
+            f@ == view_entries(entries@),
+            f.taken@ == 0,
+    {
+        let fields = Fields {
+            entries,
+            orig: Ghost(view_entries(entries@)),
+            taken: Ghost(0),
+        };
+        proof {
+            assert forall|i: int| 0 <= i < fields.view().len() implies fields.orig@.contains(
+                #[trigger] fields.view()[i],
+            ) by {}
+        }
+        fields
     }
 
-    pub(crate) fn optional(&mut self, key: &str) -> Option<Value> {
-        let i = self.entries.iter().position(|(k, _)| k == key.as_bytes())?;
-        Some(self.entries.remove(i).1)
+    pub fn optional(&mut self, key: &str) -> (r: Option<Value>)
+        ensures
+            old(self).inv() ==> final(self).inv(),
+            final(self).orig == old(self).orig,
+            match r {
+                Some(v) => {
+                    &&& final(self).taken@ == old(self).taken@ + 1
+                    &&& (old(self).inv() ==> old(self).orig@.contains((utf8(key), view_value(v))))
+                },
+                None => {
+                    &&& final(self)@ == old(self)@
+                    &&& final(self).taken == old(self).taken
+                    &&& forall|j: int| 0 <= j < old(self)@.len() ==> old(self)@[j].0 != utf8(key)
+                },
+            },
+            forall|i: int| #[trigger]
+                first(old(self)@, utf8(key), i) ==> (r matches Some(v) && view_value(v)
+                    == old(self)@[i].1 && final(self)@ == old(self)@.remove(i)),
+    {
+        let ghost before = self@;
+        proof {
+            lemma_view_entries_index(self.entries@);
+        }
+        let k = key.as_bytes();
+        assert(k@ == utf8(key));
+        let mut i: usize = 0;
+        while i < self.entries.len()
+            invariant
+                i <= self.entries.len(),
+                k@ == utf8(key),
+                self@ == before,
+                self.orig == old(self).orig,
+                self.taken == old(self).taken,
+                *self == *old(self),
+                forall|j: int| 0 <= j < i ==> before[j].0 != utf8(key),
+                before.len() == self.entries@.len(),
+                forall|j: int|
+                    0 <= j < self.entries@.len() ==> #[trigger] before[j] == (
+                        self.entries@[j].0@,
+                        view_value(self.entries@[j].1),
+                    ),
+            decreases self.entries.len() - i,
+        {
+            assert(before[i as int] == (self.entries@[i as int].0@, view_value(self.entries@[i as int].1)));
+            if bytes_eq(self.entries[i].0.as_slice(), k) {
+                let ghost e = before[i as int];
+                let ghost es = self.entries@;
+                let (_, v) = self.entries.remove(i);
+                proof {
+                    assert(e == (utf8(key), view_value(v)));
+                    assert forall|j: int| #[trigger] first(before, utf8(key), j) implies j == i by {}
+                    lemma_view_entries_index(self.entries@);
+                    assert(self.entries@ =~= es.remove(i as int));
+                    assert(self@ =~= before.remove(i as int));
+                    self.taken = Ghost((self.taken@ + 1) as nat);
+                    if old(self).inv() {
+                        assert(self.orig@.contains(e));
+                        assert forall|j: int| 0 <= j < self@.len() implies self.orig@.contains(
+                            #[trigger] self@[j],
+                        ) by {
+                            if j < i {
+                                assert(self@[j] == before[j]);
+                            } else {
+                                assert(self@[j] == before[j + 1]);
+                            }
+                        }
+                    }
+                }
+                return Some(v);
+            }
+            i = i + 1;
+        }
+        None
     }
 
-    pub(crate) fn required(&mut self, key: &'static str) -> Result<Value, Error> {
-        self.optional(key).ok_or(Error::Missing(key))
+    pub fn required(&mut self, key: &'static str) -> (r: Result<Value, Error>)
+        ensures
+            old(self).inv() ==> final(self).inv(),
+            final(self).orig == old(self).orig,
+            r matches Ok(v) ==> {
+                &&& final(self).taken@ == old(self).taken@ + 1
+                &&& (old(self).inv() ==> old(self).orig@.contains((utf8(key), view_value(v))))
+            },
+            forall|i: int| #[trigger]
+                first(old(self)@, utf8(key), i) ==> (r matches Ok(v) && view_value(v)
+                    == old(self)@[i].1 && final(self)@ == old(self)@.remove(i)),
+    {
+        match self.optional(key) {
+            Some(v) => Ok(v),
+            None => Err(Error::Missing(key)),
+        }
     }
 
-    pub(crate) fn finish(self) -> Result<(), Error> {
+    pub fn finish(self) -> (r: Result<(), Error>)
+        ensures
+            r is Ok <==> self@.len() == 0,
+    {
         if self.entries.is_empty() {
             Ok(())
         } else {
@@ -95,73 +631,322 @@ impl Fields {
     }
 }
 
-pub(crate) fn to_bytes(value: Value) -> Result<Vec<u8>, Error> {
+pub fn to_bytes(value: Value) -> (r: Result<Vec<u8>, Error>)
+    ensures
+        r matches Ok(b) ==> view_value(value) == SValue::Bytes(b@),
+        view_value(value) is Bytes ==> r is Ok,
+{
     match value {
         Value::Bytes(b) => Ok(b),
         _ => Err(Error::Invalid("expected a byte string")),
     }
 }
 
-pub(crate) fn to_text(value: Value) -> Result<String, Error> {
+pub fn to_text(value: Value) -> (r: Result<String, Error>)
+    ensures
+        r matches Ok(s) ==> view_value(value) == text_sv(s@),
+        forall|c: Seq<char>| view_value(value) == #[trigger] text_sv(c) ==> (r matches Ok(s) && s@
+            == c),
+{
     match value {
-        Value::Text(t) => String::from_utf8(t).map_err(|_| Error::Invalid("text isn't UTF-8")),
+        Value::Text(t) => {
+            proof {
+                assert forall|c: Seq<char>| view_value(value) == #[trigger] text_sv(c) implies vstd::utf8::valid_utf8(
+                    t@,
+                ) && decode_utf8(t@) == c by {
+                    encode_utf8_valid_utf8(c);
+                    encode_utf8_decode_utf8(c);
+                }
+            }
+            match string_from_utf8(t) {
+                Some(s) => {
+                    proof {
+                        decode_utf8_encode_utf8(t@);
+                    }
+                    Ok(s)
+                },
+                None => Err(Error::Invalid("text isn't UTF-8")),
+            }
+        },
         _ => Err(Error::Invalid("expected a text string")),
     }
 }
 
-pub(crate) fn to_array(value: Value) -> Result<Vec<Value>, Error> {
+pub fn to_array(value: Value) -> (r: Result<Vec<Value>, Error>)
+    ensures
+        r matches Ok(items) ==> view_value(value) == SValue::Array(view_items(items@)),
+        view_value(value) is Array ==> r is Ok,
+{
     match value {
         Value::Array(items) => Ok(items),
         _ => Err(Error::Invalid("expected an array")),
     }
 }
 
-pub(crate) fn to_hash(value: Value) -> Result<Hash, Error> {
-    let bytes = to_bytes(value)?;
-    Hash::from_multihash(&bytes).ok_or(Error::Invalid("not a SHA2-256 multihash"))
+pub fn to_hash(value: &Value) -> (r: Result<Hash, Error>)
+    ensures
+        r matches Ok(h) ==> view_value(*value) == hash_sv(h),
+        forall|h: Hash| view_value(*value) == #[trigger] hash_sv(h) ==> r == Ok::<Hash, Error>(h),
+{
+    match value {
+        Value::Bytes(b) => match Hash::from_multihash(b.as_slice()) {
+            Some(h) => {
+                proof {
+                    assert forall|g: Hash| view_value(*value) == #[trigger] hash_sv(g) implies h == g by {
+                        lemma_hash_sv_injective(h, g);
+                    }
+                }
+                Ok(h)
+            },
+            None => Err(Error::Invalid("not a SHA2-256 multihash")),
+        },
+        _ => Err(Error::Invalid("expected a byte string")),
+    }
 }
 
 /// A list of hashes that must be a set: strictly ascending, so with no repeats.
-pub(crate) fn to_hash_set(value: Value) -> Result<BTreeSet<Hash>, Error> {
+pub fn to_hash_set(value: Value) -> (r: Result<BTreeSet<Hash>, Error>)
+    ensures
+        r matches Ok(s) ==> view_value(value) == hash_set_sv(s@),
+        forall|s: Set<Hash>| view_value(value) == #[trigger] hash_set_sv(s) ==> (r matches Ok(x)
+            && x@ == s),
+{
+    let ghost v = view_value(value);
+    let items = to_array(value)?;
     let mut set = BTreeSet::new();
-    for item in to_array(value)? {
-        let h = to_hash(item)?;
-        if set.last().is_some_and(|last| *last >= h) {
-            return Err(Error::Invalid("hashes not in strictly ascending order"));
+    let mut last: Option<Hash> = None;
+    let mut i: usize = 0;
+    let ghost mut hs: Seq<Hash> = Seq::empty();
+    proof {
+        lemma_hash_lt_strict();
+        lemma_view_items_index(items@);
+    }
+    while i < items.len()
+        invariant
+            i <= items.len(),
+            v == view_value(value),
+            v == SValue::Array(view_items(items@)),
+            view_items(items@).len() == items@.len(),
+            forall|j: int| 0 <= j < items@.len() ==> #[trigger] view_items(items@)[j] == view_value(items@[j]),
+            hs.len() == i,
+            set@ == hs.to_set(),
+            sorted_by(hs, hash_lt()),
+            i > 0 ==> last == Some(hs[i - 1]),
+            i == 0 ==> last is None,
+            forall|j: int| 0 <= j < i ==> view_value(#[trigger] items@[j]) == hash_sv(hs[j]),
+            forall|s: Set<Hash>| v == #[trigger] hash_set_sv(s) ==> hs == listing(s).take(i as int),
+        decreases items.len() - i,
+    {
+        proof {
+            assert forall|s: Set<Hash>| v == #[trigger] hash_set_sv(s) implies view_value(items@[i as int])
+                == hash_sv(listing(s)[i as int]) by {
+                assert(listing(s).map_values(|h: Hash| hash_sv(h))[i as int] == view_items(items@)[i as int]);
+            }
         }
+        let h = match to_hash(&items[i]) {
+            Ok(h) => h,
+            Err(e) => {
+                proof {
+                    assert forall|s: Set<Hash>| v != #[trigger] hash_set_sv(s) by {
+                        if v == hash_set_sv(s) {
+                            assert(view_value(items@[i as int]) == hash_sv(listing(s)[i as int]));
+                        }
+                    }
+                }
+                return Err(e);
+            },
+        };
+        if let Some(prev) = last {
+            proof {
+                assert(prev == hs[i - 1]);
+            }
+            match prev.cmp(&h) {
+                Ordering::Less => {},
+                _ => {
+                    proof {
+                        assert forall|s: Set<Hash>| v != #[trigger] hash_set_sv(s) by {
+                            if v == hash_set_sv(s) {
+                                lemma_listing_exists(s);
+                                let l = listing(s);
+                                assert(hs[i - 1] == l.take(i as int)[i - 1]);
+                                lemma_hash_sv_injective(h, l[i as int]);
+                                assert(hash_lt()(l[i - 1], l[i as int]));
+                            }
+                        }
+                    }
+                    return Err(Error::Invalid("hashes not in strictly ascending order"));
+                },
+            }
+        }
+        let ghost old_hs = hs;
+        proof {
+            lemma_hash_lt_strict();
+            let hs2 = hs.push(h);
+            if i > 0 {
+                assert(hash_lt()(hs[i - 1], h));
+            }
+            assert forall|a: int, b: int| 0 <= a < b < hs2.len() implies #[trigger] hash_lt()(
+                hs2[a],
+                hs2[b],
+            ) by {
+                if b < i {
+                    assert(hash_lt()(hs[a], hs[b]));
+                } else if a < i - 1 {
+                    assert(hash_lt()(hs[a], hs[i - 1]));
+                }
+            }
+            assert forall|s: Set<Hash>| v == #[trigger] hash_set_sv(s) implies hs2 == listing(s).take(
+                i + 1,
+            ) by {
+                assert(hs == listing(s).take(i as int));
+                lemma_hash_sv_injective(h, listing(s)[i as int]);
+                assert(h == listing(s)[i as int]);
+                assert(hs2 =~= listing(s).take(i + 1));
+            }
+            hs = hs2;
+            assert(hs.drop_last() =~= old_hs);
+        }
+        let ghost prior = set@;
         set.insert(h);
+        last = Some(h);
+        proof {
+            broadcast use vstd::std_specs::btree::group_btree_axioms;
+
+            assert(set@ == prior.insert(h));
+            hs.drop_last().lemma_push_to_set_commute(h);
+            assert(hs.drop_last().push(h) == hs);
+        }
+        i = i + 1;
+    }
+    proof {
+        lemma_listing(set@, hs);
+        assert(view_items(items@) =~= hs.map_values(|h: Hash| hash_sv(h)));
+        assert forall|s: Set<Hash>| v == #[trigger] hash_set_sv(s) implies set@ == s by {
+            lemma_hash_set_sv_injective(set@, s);
+        }
     }
     Ok(set)
 }
 
+/// The items of an array, last first, for taking in order with `pop`.
+pub fn reversed<T>(mut items: Vec<T>) -> (r: Vec<T>)
+    ensures
+        r@ == items@.reverse(),
+{
+    let ghost all = items@;
+    let mut out: Vec<T> = Vec::new();
+    loop
+        invariant
+            all == items@ + out@.reverse(),
+        ensures
+            items@.len() == 0,
+        decreases items.len(),
+    {
+        match items.pop() {
+            Some(x) => out.push(x),
+            None => break,
+        }
+        assert(all =~= items@ + out@.reverse());
+    }
+    assert(out@.reverse() =~= all);
+    assert(out@ =~= all.reverse());
+    out
+}
+
 /// An extension's namespace: its name and major version, such as `deadline/v1`.
-pub(crate) fn is_namespace(s: &str) -> bool {
-    match s.rsplit_once("/v") {
-        Some((name, version)) => is_name(name, b'-') && is_version(version),
-        None => false,
+pub fn is_namespace(s: &[u8]) -> bool {
+    is_namespace_in(s, s.len())
+}
+
+/// Whether `s[..n]` is a namespace: a name, and a version after the last `/v`.
+fn is_namespace_in(s: &[u8], n: usize) -> bool
+    requires
+        n <= s.len(),
+{
+    if n < 2 {
+        return false;
+    }
+    let mut i: usize = n - 2;
+    loop
+        invariant
+            i + 2 <= n <= s.len(),
+        decreases i,
+    {
+        if s[i] == b'/' && s[i + 1] == b'v' {
+            return is_name(s, 0, i, b'-') && is_version(s, i + 2, n);
+        }
+        if i == 0 {
+            return false;
+        }
+        i = i - 1;
     }
 }
 
 /// An extension's failure reason, such as `deadline/v1:expired`.
-pub(crate) fn is_extension_reason(s: &str) -> bool {
-    match s.split_once(':') {
-        Some((namespace, name)) => is_namespace(namespace) && is_name(name, b'_'),
-        None => false,
+pub fn is_extension_reason(s: &[u8]) -> bool {
+    let mut i: usize = 0;
+    while i < s.len()
+        invariant
+            i <= s.len(),
+        decreases s.len() - i,
+    {
+        if s[i] == b':' {
+            return is_namespace_in(s, i) && is_name(s, i + 1, s.len(), b'_');
+        }
+        i = i + 1;
     }
+    false
 }
 
-/// Lowercase letters and digits, in runs joined by single separators.
-fn is_name(s: &str, separator: u8) -> bool {
-    !s.is_empty()
-        && s.as_bytes().split(|&c| c == separator).all(|run| {
-            !run.is_empty()
-                && run
-                    .iter()
-                    .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
-        })
+/// Lowercase letters and digits in `s[a..b]`, in runs joined by single separators.
+fn is_name(s: &[u8], a: usize, b: usize, separator: u8) -> bool
+    requires
+        a <= b <= s.len(),
+{
+    // Whether the last byte seen was a separator, or there was none.
+    let mut after_separator = true;
+    let mut i = a;
+    while i < b
+        invariant
+            a <= i <= b <= s.len(),
+        decreases b - i,
+    {
+        let c = s[i];
+        if c == separator {
+            if after_separator {
+                return false;
+            }
+            after_separator = true;
+        } else if (b'a' <= c && c <= b'z') || (b'0' <= c && c <= b'9') {
+            after_separator = false;
+        } else {
+            return false;
+        }
+        i = i + 1;
+    }
+    !after_separator
 }
 
-fn is_version(s: &str) -> bool {
-    let b = s.as_bytes();
-    matches!(b.first(), Some(b'1'..=b'9')) && b.iter().all(u8::is_ascii_digit)
+/// A positive decimal number without leading zeros, in `s[a..b]`.
+fn is_version(s: &[u8], a: usize, b: usize) -> bool
+    requires
+        a <= b <= s.len(),
+{
+    if a == b || s[a] < b'1' || s[a] > b'9' {
+        return false;
+    }
+    let mut i = a;
+    while i < b
+        invariant
+            a <= i <= b <= s.len(),
+        decreases b - i,
+    {
+        if s[i] < b'0' || s[i] > b'9' {
+            return false;
+        }
+        i = i + 1;
+    }
+    true
 }
+
+} // verus!

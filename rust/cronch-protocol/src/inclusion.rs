@@ -232,7 +232,7 @@ impl Request {
 
     pub fn decode(bytes: &[u8]) -> Result<Request, Error> {
         let mut f = Fields::of(decode_value(bytes)?, "inclusion_request")?;
-        let root = wire::to_hash(f.required("root")?)?;
+        let root = wire::to_hash(&f.required("root")?)?;
         f.finish()?;
         Ok(Request { root })
     }

@@ -1,15 +1,22 @@
 //! The core's messages (spec/core.md, Sections 5 and 6): envelopes, the two calls, their
 //! responses, and failures.
 
+// Verified code is written in the subset Verus reasons about, which these lints would rewrite
+// out of.
+#![allow(clippy::redundant_as_str, clippy::while_let_loop)]
+
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::object::{decode_value, Goal, Object};
 use crate::wire::{self, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
-use alloc::string::{String, ToString};
+use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
+use vstd::prelude::*;
+
+verus! {
 
 /// The protocol version this crate implements.
 pub const VERSION: u64 = 1;
@@ -135,6 +142,152 @@ pub enum Reason {
     Extension(String),
 }
 
+
+impl Reason {
+    fn parse(s: String) -> Result<Reason, Error> {
+        if wire::str_eq(s.as_str(), "unsolved") {
+            Ok(Reason::Unsolved)
+        } else if wire::str_eq(s.as_str(), "unsupported") {
+            Ok(Reason::Unsupported)
+        } else if wire::str_eq(s.as_str(), "refused") {
+            Ok(Reason::Refused)
+        } else if wire::is_extension_reason(s.as_str().as_bytes()) {
+            Ok(Reason::Extension(s))
+        } else {
+            Err(Error::Invalid("not a failure reason"))
+        }
+    }
+}
+
+impl Envelope {
+    /// Reads a message, refusing anything spec/core.md does not allow.
+    pub fn decode(bytes: &[u8]) -> Result<Envelope, Error> {
+        Envelope::from_value(decode_value(bytes)?)
+    }
+
+    fn from_value(value: Value) -> Result<Envelope, Error> {
+        let mut f = Fields::of(value, "envelope")?;
+        // The version first: a later version may change everything else.
+        match f.required("version")? {
+            Value::Uint(v) => if v != VERSION {
+                return Err(Error::UnsupportedVersion(v));
+            },
+            _ => return Err(Error::Invalid("`version` isn't an integer")),
+        }
+        let nonce = wire::to_bytes(f.required("nonce")?)?;
+        if nonce.len() < NONCE_MIN || nonce.len() > NONCE_MAX {
+            return Err(Error::Invalid("a nonce not 16 to 64 bytes long"));
+        }
+        let payload = Payload::from_value(f.required("payload")?)?;
+        let ext = match f.required("ext")? {
+            Value::Map(entries) => ext(entries)?,
+            _ => return Err(Error::Invalid("`ext` isn't a map")),
+        };
+        let mut items = wire::reversed(wire::to_array(f.required("critical")?)?);
+        let mut critical = BTreeSet::new();
+        let mut last: Option<String> = None;
+        loop
+            decreases items.len(),
+        {
+            let item = match items.pop() {
+                Some(item) => item,
+                None => break,
+            };
+            let ns = namespace(item)?;
+            if !ext.contains_key(&ns) {
+                return Err(Error::Invalid("a critical namespace that `ext` lacks"));
+            }
+            if let Some(prev) = &last {
+                if !wire::key_lt(prev.as_str().as_bytes(), ns.as_str().as_bytes()) {
+                    return Err(Error::Invalid("`critical` not in strictly ascending order"));
+                }
+            }
+            last = Some(ns.clone());
+            critical.insert(ns);
+        }
+        f.finish()?;
+        Ok(Envelope { nonce, payload, ext, critical })
+    }
+}
+
+/// Each extension's data, by namespace.
+fn ext(entries: Vec<(Vec<u8>, Value)>) -> Result<BTreeMap<String, Vec<u8>>, Error> {
+    let mut entries = wire::reversed(entries);
+    let mut ext = BTreeMap::new();
+    loop
+        decreases entries.len(),
+    {
+        let (ns, data) = match entries.pop() {
+            Some(e) => e,
+            None => break,
+        };
+        let ns = namespace(Value::Text(ns))?;
+        let data = wire::to_bytes(data)?;
+        ext.insert(ns, data);
+    }
+    Ok(ext)
+}
+
+impl Payload {
+    fn from_value(value: Value) -> Result<Payload, Error> {
+        let (kind, mut f) = Fields::any(value)?;
+        let payload = if wire::str_eq(kind.as_str(), "solve") {
+            Payload::Call(Call::Solve(Goal::from_value(f.required("goal")?)?))
+        } else if wire::str_eq(kind.as_str(), "fetch") {
+            Payload::Call(Call::Fetch(wire::to_hash(&f.required("hash")?)?))
+        } else if wire::str_eq(kind.as_str(), "response") {
+            let request = wire::to_hash(&f.required("request")?)?;
+            let result = Outcome::from_value(f.required("result")?)?;
+            Payload::Response(Response { request, result })
+        } else {
+            return match Object::from_kind(kind.as_str(), f)? {
+                Some(o) => Ok(Payload::Object(o)),
+                None => Err(Error::Invalid("not a payload")),
+            };
+        };
+        f.finish()?;
+        Ok(payload)
+    }
+}
+
+impl Outcome {
+    fn from_value(value: Value) -> Result<Outcome, Error> {
+        let (kind, mut f) = Fields::any(value)?;
+        let outcome = if wire::str_eq(kind.as_str(), "not_found") {
+            Outcome::NotFound
+        } else if wire::str_eq(kind.as_str(), "failure") {
+            let reason = Reason::parse(wire::to_text(f.required("reason")?)?)?;
+            let detail = match f.optional("detail") {
+                Some(v) => Some(wire::to_bytes(v)?),
+                None => None,
+            };
+            if let Some(d) = &detail {
+                if d.is_empty() {
+                    return Err(Error::Invalid("an empty `detail`"));
+                }
+            }
+            Outcome::Failure(Failure { reason, detail })
+        } else {
+            return match Object::from_kind(kind.as_str(), f)? {
+                Some(o) => Ok(Outcome::Object(o)),
+                None => Err(Error::Invalid("not a result")),
+            };
+        };
+        f.finish()?;
+        Ok(outcome)
+    }
+}
+
+fn namespace(value: Value) -> Result<String, Error> {
+    let s = wire::to_text(value)?;
+    if !wire::is_namespace(s.as_str().as_bytes()) {
+        return Err(Error::Invalid("not an extension namespace"));
+    }
+    Ok(s)
+}
+
+} // verus!
+
 impl Reason {
     pub fn as_str(&self) -> &str {
         match self {
@@ -143,16 +296,6 @@ impl Reason {
             Reason::Refused => "refused",
             Reason::Extension(s) => s,
         }
-    }
-
-    fn parse(s: String) -> Result<Reason, Error> {
-        Ok(match s.as_str() {
-            "unsolved" => Reason::Unsolved,
-            "unsupported" => Reason::Unsupported,
-            "refused" => Reason::Refused,
-            _ if wire::is_extension_reason(&s) => Reason::Extension(s),
-            _ => return Err(Error::Invalid("not a failure reason")),
-        })
     }
 }
 
@@ -169,11 +312,6 @@ impl Envelope {
 
     pub fn encode(&self) -> Vec<u8> {
         cbor::encode(&self.to_value())
-    }
-
-    /// Reads a message, refusing anything spec/core.md does not allow.
-    pub fn decode(bytes: &[u8]) -> Result<Envelope, Error> {
-        Envelope::from_value(decode_value(bytes)?)
     }
 
     /// The hash a response to this envelope names in its `request`.
@@ -213,50 +351,6 @@ impl Envelope {
             ),
         ])
     }
-
-    fn from_value(value: Value) -> Result<Envelope, Error> {
-        let mut f = Fields::of(value, "envelope")?;
-        // The version first: a later version may change everything else.
-        match f.required("version")? {
-            Value::Uint(VERSION) => {}
-            Value::Uint(v) => return Err(Error::UnsupportedVersion(v)),
-            _ => return Err(Error::Invalid("`version` isn't an integer")),
-        }
-        let nonce = wire::to_bytes(f.required("nonce")?)?;
-        if !(NONCE_MIN..=NONCE_MAX).contains(&nonce.len()) {
-            return Err(Error::Invalid("a nonce not 16 to 64 bytes long"));
-        }
-        let payload = Payload::from_value(f.required("payload")?)?;
-        let ext = match f.required("ext")? {
-            Value::Map(entries) => entries
-                .into_iter()
-                .map(|(ns, data)| Ok((namespace(Value::Text(ns))?, wire::to_bytes(data)?)))
-                .collect::<Result<BTreeMap<_, _>, Error>>()?,
-            _ => return Err(Error::Invalid("`ext` isn't a map")),
-        };
-        let mut critical = BTreeSet::new();
-        let mut last: Option<String> = None;
-        for item in wire::to_array(f.required("critical")?)? {
-            let ns = namespace(item)?;
-            if !ext.contains_key(&ns) {
-                return Err(Error::Invalid("a critical namespace that `ext` lacks"));
-            }
-            if let Some(prev) = &last {
-                if wire::key_order(prev.as_bytes(), ns.as_bytes()).is_ge() {
-                    return Err(Error::Invalid("`critical` not in strictly ascending order"));
-                }
-            }
-            last = Some(ns.clone());
-            critical.insert(ns);
-        }
-        f.finish()?;
-        Ok(Envelope {
-            nonce,
-            payload,
-            ext,
-            critical,
-        })
-    }
 }
 
 impl Payload {
@@ -278,25 +372,6 @@ impl Payload {
             ]),
         }
     }
-
-    fn from_value(value: Value) -> Result<Payload, Error> {
-        let (kind, mut f) = Fields::any(value)?;
-        let payload = match kind.as_str() {
-            "solve" => Payload::Call(Call::Solve(Goal::from_value(f.required("goal")?)?)),
-            "fetch" => Payload::Call(Call::Fetch(wire::to_hash(f.required("hash")?)?)),
-            "response" => Payload::Response(Response {
-                request: wire::to_hash(f.required("request")?)?,
-                result: Outcome::from_value(f.required("result")?)?,
-            }),
-            _ => {
-                return Object::from_kind(&kind, f)?
-                    .map(Payload::Object)
-                    .ok_or(Error::Invalid("not a payload"))
-            }
-        };
-        f.finish()?;
-        Ok(payload)
-    }
 }
 
 impl Outcome {
@@ -316,36 +391,6 @@ impl Outcome {
             }
         }
     }
-
-    fn from_value(value: Value) -> Result<Outcome, Error> {
-        let (kind, mut f) = Fields::any(value)?;
-        let outcome = match kind.as_str() {
-            "not_found" => Outcome::NotFound,
-            "failure" => {
-                let reason = Reason::parse(wire::to_text(f.required("reason")?)?)?;
-                let detail = f.optional("detail").map(wire::to_bytes).transpose()?;
-                if detail.as_ref().is_some_and(Vec::is_empty) {
-                    return Err(Error::Invalid("an empty `detail`"));
-                }
-                Outcome::Failure(Failure { reason, detail })
-            }
-            _ => {
-                return Object::from_kind(&kind, f)?
-                    .map(Outcome::Object)
-                    .ok_or(Error::Invalid("not a result"))
-            }
-        };
-        f.finish()?;
-        Ok(outcome)
-    }
-}
-
-fn namespace(value: Value) -> Result<String, Error> {
-    let s = wire::to_text(value)?;
-    if !wire::is_namespace(&s) {
-        return Err(Error::Invalid("not an extension namespace"));
-    }
-    Ok(s.to_string())
 }
 
 /// Why a requester discards a response (spec/core.md, Section 6.3).
