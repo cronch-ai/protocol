@@ -249,7 +249,7 @@ pub proof fn lemma_sorted_by_chain<T>(s: Seq<T>, lt: spec_fn(T, T) -> bool)
 }
 
 // ---------------------------------------------------------------------------------------
-// UTF-8: what `vstd` calls valid, the profile does too
+// UTF-8: the CBOR decoder accepts what `vstd` accepts
 
 proof fn lemma_width_2(b0: u8, b1: u8)
     by (bit_vector)
@@ -323,7 +323,7 @@ proof fn lemma_utf8_from(s: Seq<u8>, i: int)
     }
 }
 
-/// Valid UTF-8, as `vstd` defines it, is valid in the profile.
+/// The CBOR decoder accepts any UTF-8 that `vstd` accepts.
 pub proof fn lemma_valid_utf8(s: Seq<u8>)
     requires
         vstd::utf8::valid_utf8(s),
@@ -334,7 +334,7 @@ pub proof fn lemma_valid_utf8(s: Seq<u8>)
     lemma_utf8_from(s, 0);
 }
 
-/// The encoding of any string is valid in the profile.
+/// The CBOR decoder accepts the UTF-8 encoding of any string.
 pub proof fn lemma_encode_utf8_valid(c: Seq<char>)
     ensures
         valid_utf8(vstd::utf8::encode_utf8(c)),

@@ -243,8 +243,7 @@ pub proof fn lemma_seq_lt_prefix(p: Seq<u8>, a: Seq<u8>, b: Seq<u8>)
     }
 }
 
-/// Of two sequences of the same length, the one less where they first differ is less, whatever
-/// follows.
+/// Appending to two sequences of the same length keeps their order.
 pub proof fn lemma_seq_lt_suffix(a: Seq<u8>, b: Seq<u8>, x: Seq<u8>, y: Seq<u8>)
     requires
         a.len() == b.len(),
