@@ -16,6 +16,13 @@ if (version !== `wasm-bindgen ${wasmBindgenVersion}`) {
   process.exit(1);
 }
 
+const { target_directory: target } = JSON.parse(
+  execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
+    cwd: rust,
+    encoding: "utf8",
+  }),
+);
+
 run("cargo", [
   "build",
   "--release",
@@ -34,5 +41,5 @@ run("wasm-bindgen", [
   path.join(__dirname, "pkg"),
   "--out-name",
   "cronch_protocol",
-  path.join(rust, "target", "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
+  path.join(target, "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
 ]);
