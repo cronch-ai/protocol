@@ -5,7 +5,7 @@ The Rust reference implementation compiled to WebAssembly for Node.js. The bindi
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --version 0.2.130 --locked
+cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./wasm-bindgen-version")')"
 npm run build
 npm test
 ```
