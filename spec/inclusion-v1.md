@@ -35,8 +35,9 @@ for a proof is carried by a `fetch` call, and a proof by a message that carries 
 
 The extension is identified by the namespace `inclusion/v1`. Its data, in the `ext` field of an
 envelope, is a single data item in the encoding profile of [CORE], Section 2, whose structure is
-defined in CDDL [RFC8610] in `inclusion-v1.cddl`. That file is normative, together with the requirements in this
-document that CDDL cannot express. It refers to rules defined in `core.cddl`.
+defined in CDDL [RFC8610] in `inclusion-v1.cddl`. That file is normative, together with the
+requirements in this document that CDDL cannot express. It refers to rules defined in
+`core.cddl`.
 
 ### 1.2. Conventions
 
