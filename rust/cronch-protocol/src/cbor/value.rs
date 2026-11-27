@@ -8,7 +8,7 @@ use vstd::prelude::*;
 verus! {
 
 /// A value of the protocol's CBOR profile. Text strings and map keys are held as their UTF-8
-/// bytes: a decoded value's are always valid UTF-8, and `encode` doesn't check them.
+/// bytes: a decoded value's are always valid UTF-8, and `encode` does not check them.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Value {
     Uint(u64),

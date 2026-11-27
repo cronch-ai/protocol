@@ -31,8 +31,8 @@ The spec is normative, and the code conforms to it, never the other way round.
 - **The vectors are the source of truth.** `examples/gen_vectors.rs` writes them, and
   `tests/vectors.rs` checks the crate against the files. Regenerate them only when the spec
   changes, and review the diff: a hash that changes is a breaking change.
-- **Minimal core.** A feature goes in the core only if a node that ignores it couldn't
-  interoperate correctly. Otherwise it's an extension, in its own spec (`spec/<name>-v<N>.md`).
+- **Minimal core.** A feature goes in the core only if a node that ignores it could not
+  interoperate correctly. Otherwise it is an extension, in its own spec (`spec/<name>-v<N>.md`).
 
 # Terms
 
@@ -48,7 +48,7 @@ builds for WebAssembly, and with `unsafe_code` forbidden.
 - **No panics on any input.** Decoding never indexes out of bounds, unwraps or overflows.
   Untrusted bytes become `Option` or `Result`.
 - **Few dependencies.** Each one is in the trusted base of every implementation that uses this
-  crate. Add one only when it's audited and there's no small way without it.
+  crate. Add one only when it is audited and there is no small way without it.
 - **Plain cargo builds.** Verus is needed only to verify, never to build or use the crate.
 
 # Verified code
@@ -57,12 +57,12 @@ builds for WebAssembly, and with `unsafe_code` forbidden.
 theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in their contracts.
 
 - **`cargo verus verify` passes on every commit.** CI runs it.
-- **No `admit`, `assume` or `external_body` in verified code.** A proof that needs one isn't
-  finished.
+- **No `admit`, `assume` or `external_body` in verified code.** A proof that requires one is
+  incomplete.
 - **`cfg(verus_only)` only guards imports and attributes**, never code, as Verus's documentation
   warns: anything else can make a proof unsound.
 - **Specify first.** A new verified function's spec says what the protocol requires, in the
   spec's terms, before its body exists. A spec weakened to fit the code is a red flag in review.
 - **Prefer proofs to tests, and tests to nothing.** The typed layer (`hash`, `object`,
-  `message`, `wire`) isn't verified yet. It is tested against the vectors and fuzzed in
+  `message`, `wire`) is not verified yet. It is tested against the vectors and fuzzed in
   `tests/api.rs`.

@@ -1,4 +1,4 @@
-//! The core's messages (spec/core.md, sections 5 and 6): envelopes, the two calls, their
+//! The core's messages (spec/core.md, Sections 5 and 6): envelopes, the two calls, their
 //! responses, and failures.
 
 use crate::cbor::{self, Value};
@@ -32,7 +32,7 @@ pub struct Envelope {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Payload {
-    /// An object sent unasked. A receiver may keep it, and doesn't respond.
+    /// An object sent unasked. A receiver may keep it, and does not respond.
     Object(Object),
     Call(Call),
     Response(Response),
@@ -71,12 +71,12 @@ pub struct Failure {
 pub enum Reason {
     /// The node worked on the goal and has no construction to offer.
     Unsolved,
-    /// The node doesn't support the goal's language, or a critical extension.
+    /// The node does not support the goal's language, or a critical extension.
     Unsupported,
     /// The node declines.
     Refused,
     /// An extension's reason, in its namespace, such as `deadline/v1:expired`. A receiver that
-    /// doesn't recognize one treats it as `Unsolved`.
+    /// does not recognize one treats it as `Unsolved`.
     Extension(String),
 }
 
@@ -116,7 +116,7 @@ impl Envelope {
         cbor::encode(&self.to_value())
     }
 
-    /// Reads a message, refusing anything spec/core.md doesn't allow.
+    /// Reads a message, refusing anything spec/core.md does not allow.
     pub fn decode(bytes: &[u8]) -> Result<Envelope, Error> {
         Envelope::from_value(decode_value(bytes)?)
     }
@@ -126,7 +126,7 @@ impl Envelope {
         Hash::of(&self.encode())
     }
 
-    /// A namespace in `critical` that isn't one of `implemented`: if there is one, the
+    /// A namespace in `critical` that is not one of `implemented`: if there is one, the
     /// receiver answers a call with `unsupported`, and discards anything else.
     pub fn unsupported_critical<'a>(&'a self, implemented: &[&str]) -> Option<&'a str> {
         self.critical
@@ -293,22 +293,22 @@ fn namespace(value: Value) -> Result<String, Error> {
     Ok(s.to_string())
 }
 
-/// Why a requester discards a response (spec/core.md, section 6.3).
+/// Why a requester discards a response (spec/core.md, Section 6.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mismatch {
-    /// The envelope sent wasn't a call.
+    /// The envelope sent was not a call.
     NotACall,
     /// The response answers some other request.
     OtherRequest,
-    /// The result isn't one the call allows.
+    /// The result is not one the call allows.
     WrongKind,
     /// A construction for a goal other than the one asked about.
     OtherGoal,
-    /// A fetched object whose content hash isn't the one asked for.
+    /// A fetched object whose content hash is not the one asked for.
     OtherObject,
 }
 
-/// The result of `response`, if it's an answer `request` allows. What's accepted still has to
+/// The result of `response`, if it is an answer `request` allows. What is accepted still has to
 /// be checked before anyone relies on it.
 pub fn accept<'a>(request: &Envelope, response: &'a Response) -> Result<&'a Outcome, Mismatch> {
     let Payload::Call(call) = &request.payload else {

@@ -1,145 +1,228 @@
-# The Cronch federation protocol: core
+# Cronch Federation Protocol: Core
 
-Version 1. Draft.
+**Version:** 1\
+**Status:** Draft
 
-The federation protocol lets any party ask any other to help reach a goal, and get back work it can
-check for itself. A party in the protocol is a **node**: an LLM, a theorem prover, an SMT solver, a
-person, or a whole platform. The protocol doesn't care which.
+## Abstract
 
-This document is the core: the objects, the messages and the two calls every node needs, and how
-each is encoded and named. Everything that needs judgment, trust or business logic (routing,
-reputation, pricing, execution) is left to nodes, or to extensions. The design and its rationale are
-in the Linear document "Cronch federation protocol: from proofs to effectful programs".
+This document specifies the core of the Cronch federation protocol, by which a party may ask
+another party to help satisfy a goal and receive results that it can verify independently. It
+defines a canonical encoding based on CBOR, content-addressed identifiers that form a Merkle
+directed acyclic graph, three object types (goals, constructions and definitions), a message
+envelope with an extension mechanism, and two calls (`solve` and `fetch`).
 
-The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be read as in RFC 2119 and RFC 8174,
-when, and only when, they appear in all capitals.
+## Status of This Document
 
-`core.cddl`, beside this file, gives the shape of every message in CDDL (RFC 8610). It is normative,
-together with the rules here that CDDL can't state.
+This document is a draft and is subject to change. Implementations based on it should expect
+incompatible revisions before version 1 is finalized.
 
-## 1. Principles
+## 1. Introduction
 
-1. **Receivers verify; they never believe.** No message asserts that something is correct. A
-   receiver decides that by checking it, with a checker of its choice for the goal's language.
-2. **Data, never authority to act.** No core message can make a node perform an effect. A
-   construction is always a proposal.
-3. **Content-addressed identity.** An object is named by the hash of its one encoding. Objects
-   never carry their own hashes; receivers compute them.
-4. **Language-agnostic.** A goal's language is a parameter. Lean is the first, not the only one.
-5. **Stateless calls.** Requests and responses are separate messages, matched by the request's
-   hash, so no connection or session has to stay open.
-6. **A small core.** A feature belongs in the core only if a node that ignored it couldn't
-   interoperate correctly. Everything else is an extension.
+### 1.1. Scope
+
+The protocol allows any **node** (for example, a language model, a theorem prover, a constraint
+solver, a person, or a platform that aggregates such parties) to request work toward a goal from
+another node. Results are never accepted on the authority of their sender: each receiver checks
+them with a checker of its own choosing.
+
+This document specifies only the core: the objects, the messages and calls that all nodes are
+required to support, and their encoding and identification. Routing, reputation, pricing,
+settlement, and the execution of effects are outside its scope. They are left to implementations
+or to extensions (Section 5.2).
+
+`core.cddl`, which accompanies this document, defines the structure of every message and header in
+CDDL [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot
+express.
+
+### 1.2. Conventions
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
+"RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as
+described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown
+here.
+
+Sections and paragraphs marked "Note" are informative.
+
+### 1.3. Terminology
+
+Node
+: A party that sends or receives protocol messages.
+
+Sender, Receiver
+: The node that sends a given message, and the node that receives it.
+
+Requester, Responder
+: The node that sends a call, and the node that answers it.
+
+Object
+: A goal, a construction or a definition (Section 4).
+
+Goal
+: An object stating what is to be constructed (Section 4.1).
+
+Construction
+: An object proposing a solution to a goal, possibly with holes (Section 4.2).
+
+Hole
+: An obligation left open by a construction, expressed as a goal.
+
+Definition
+: An object that a goal may refer to without requesting its construction (Section 4.3).
+
+Header
+: The structure whose hash is an object's content hash (Section 3.1).
+
+Content hash
+: The identifier of an object (Section 3.1).
+
+Envelope
+: The structure that carries every message (Section 5.1).
+
+Call, Response
+: A request for work or data, and the answer to it (Section 6).
+
+Extension, Namespace
+: An optional addition to the protocol, and the identifier under which it is carried
+  (Section 5.2).
+
+Checker
+: An implementation of a language's acceptance relation (Section 7).
+
+### 1.4. Design Goals
+
+Note: The following goals informed this design and are not themselves requirements.
+
+1. **Verification by the receiver.** No message asserts correctness. A receiver establishes
+   correctness by checking.
+2. **No authority to act.** No core message causes a node to perform an effect. A construction
+   is only a proposal.
+3. **Content-addressed identity.** An object is identified by the hash of its unique encoding.
+   Objects do not carry their own identifiers.
+4. **Language independence.** The language in which goals are stated is a parameter of the
+   protocol.
+5. **Stateless calls.** Requests and responses are independent messages, correlated by the hash
+   of the request, so no connection or session state is required.
+6. **A minimal core.** A feature belongs in the core only if a node that ignored it could not
+   interoperate correctly. All other features are extensions.
 
 ## 2. Encoding
 
-Every message is one CBOR data item (RFC 8949), in the profile this section defines. The profile is
-a subset of CBOR's core deterministic encoding (RFC 8949, section 4.2.1), so a CBOR library that
-encodes deterministically produces the same bytes for the same value. Every value has exactly one
-encoding in the profile, and that is what makes a hash a name.
+Every message is a single CBOR [RFC8949] data item, encoded in the profile defined in this
+section. The profile is a subset of the core deterministic encoding of [RFC8949], Section 4.2.1.
+A CBOR implementation that encodes deterministically therefore produces the same bytes for any
+value in the profile. Each value has exactly one encoding in the profile.
 
-### 2.1 The data items
+### 2.1. Data Items
 
-A message MUST use only these:
+Only the following data items are permitted:
 
-| Major type | Item                                                              |
+| Major type | Data item                                                         |
 | ---------- | ----------------------------------------------------------------- |
-| 0          | An unsigned integer, 0 to 2^64 - 1.                               |
-| 2          | A byte string.                                                    |
-| 3          | A text string, which MUST be well-formed UTF-8 (RFC 3629).        |
-| 4          | An array.                                                         |
-| 5          | A map, whose keys MUST all be text strings.                       |
+| 0          | Unsigned integer, from 0 to 2^64 - 1.                             |
+| 2          | Byte string.                                                      |
+| 3          | Text string. It MUST be well-formed UTF-8 [RFC3629].              |
+| 4          | Array.                                                            |
+| 5          | Map. Every key MUST be a text string.                             |
 
-Negative integers (major type 1), tags (6), and floating-point numbers and simple values (7),
-`false`, `true` and `null` among them, MUST NOT appear.
+Negative integers (major type 1), tags (major type 6), and floating-point numbers and simple
+values (major type 7), including `false`, `true` and `null`, MUST NOT appear.
 
-### 2.2 The rules
+### 2.2. Encoding Rules
 
-- **Shortest arguments.** An item's argument (its integer value, or its length) MUST be in the
-  shortest form that holds it: in the initial byte if it's below 24, else in 1, 2, 4 or 8 bytes,
-  the fewest that hold it.
-- **Definite lengths.** Indefinite lengths (additional information 31) MUST NOT appear, nor the
-  reserved additional information 28 to 30.
-- **Ordered, unique keys.** A map's keys MUST be in strictly ascending order of their encodings,
-  compared bytewise: a shorter key first, and keys of one length by their bytes. So no key
-  repeats.
-- **Bounded nesting.** Arrays and maps MUST NOT nest more than 16 deep. A scalar has depth 0, and
-  an array or map has one more than its deepest item.
-- **One item.** A message is exactly one item, with no bytes after it.
+1. The argument of each data item (its value or its length) MUST be encoded in the shortest form
+   that can represent it: in the initial byte if it is less than 24, and otherwise in the
+   smallest of 1, 2, 4 or 8 following bytes that can represent it.
+2. Indefinite-length items (additional information 31) MUST NOT appear. The reserved values of
+   additional information, 28 to 30, MUST NOT appear.
+3. The keys of each map MUST appear in strictly ascending order of their encodings, compared
+   bytewise. For text keys, this places a shorter key before a longer one, and orders keys of
+   equal length by their bytes. It follows that no key appears more than once.
+4. Arrays and maps MUST NOT be nested more than 16 levels deep. A data item that is neither an
+   array nor a map has depth 0. An array or map has a depth one greater than the greatest depth
+   of the items it contains.
+5. A message consists of exactly one data item. No bytes may follow it.
 
-A receiver MUST reject a message that breaks any of these rules, rather than repair it. A receiver
-that accepted a second encoding of a value would name one object by two hashes.
+A receiver MUST reject any message that violates these rules. It MUST NOT attempt to repair the
+message.
 
-The reference implementation's decoder is proved, with Verus, to accept exactly these encodings:
-everything it accepts is a well-formed value in its one encoding, and it accepts the encoding of
-every well-formed value (`rust/cronch-protocol/src/cbor/theorems.rs`).
+Note: Accepting a second encoding of a value would give one object two identifiers.
 
-### 2.3 Objects as maps
+### 2.3. Representation of Objects and Messages
 
-Each object and message is a map with text keys, its field names as this document gives them. Every
-map has a `"type"` key, whose value names its kind (`"goal"`, `"construction"`, and so on), so a
-decoder can tell any two kinds apart, and no two kinds' encodings can be equal.
+Every object and message is represented as a map with text keys, using the field names given in
+this document. Every such map contains the key `"type"`, whose value identifies the kind of the
+map (for example, `"goal"` or `"construction"`). The encodings of maps of different kinds are
+therefore always distinct.
 
-A map MUST have every required key, MAY have the optional keys its kind lists, and MUST NOT have any
-other key. A receiver MUST reject a map with a key its kind doesn't list. An object can't carry data
-that one node acts on and another ignores. What's extensible goes in an envelope's `ext` (section
-5.2).
+A map MUST contain every key that its kind requires. It MAY contain the optional keys that its
+kind defines, and MUST NOT contain any other key. A receiver MUST reject a map that contains a key
+its kind does not define.
 
-## 3. Hashes
+Note: Core objects are closed so that no object can carry data that one node acts on and another
+ignores. Extensibility is provided by an envelope's `ext` field (Section 5.2).
 
-### 3.1 Content hashes
+## 3. Content Hashes
 
-An object's **content hash** is the SHA-256 digest (FIPS 180-4) of the encoding of its **header**.
-The header is the object with each large part replaced by that part's hash:
+### 3.1. Definition
 
-- each byte-string field (a goal's `spec`, a construction's `term`, a definition's `body`) by
-  the SHA-256 digest of its bytes;
-- each of a construction's `holes` by that goal's content hash.
+The **content hash** of an object is the SHA-256 digest [FIPS180-4] of the encoding of the
+object's **header**. The header of an object is identical to the object, except that:
 
-Every other field is in the header as it is in the object. `core.cddl` gives each header's shape.
+- each byte-string field (the `spec` of a goal, the `term` of a construction, and the `body` of a
+  definition) is replaced by the SHA-256 digest of its bytes, encoded as a hash (Section 3.2);
+  and
+- each element of a construction's `holes` is replaced by the content hash of that goal.
 
-So objects and their parts form a Merkle DAG. An object's hash commits to all of its fields and,
-through `context`, `deps`, `goal` and `holes`, to every object it refers to. Anyone can show that a
-part is in an object by giving the object's header and the part: whoever checks it hashes the
-header, compares the result with the object's hash, and finds the part's hash in the header. That
-costs the header's size, not the object's, however large its term. Through a chain of headers, the
-same works for a part of an object it refers to, at any depth.
+`core.cddl` defines the structure of each header.
 
-Any change to an object, even renaming a bound variable in a term, changes its content hash. It is
-the one kind of hash in the core: references, integrity checks and `fetch` all use it. Finding goals
-that are equivalent but not identical is the job of the `reuse/v1` extension.
+The content hash of an object thus commits to every field of the object and, through the fields
+`context`, `deps`, `goal` and `holes`, to every object it references. Objects and their parts
+form a Merkle directed acyclic graph.
 
-A part's hash is the digest of its bytes alone. That's safe: two objects with the same header have
-parts with the same digests, so, unless SHA-256 has a collision, the same parts.
+The content hash is the only kind of identifier in the core. It is used for references, for
+integrity checks, and by `fetch`. Any change to an object, including a change that does not alter
+its meaning, changes its content hash.
 
-### 3.2 Encoding a hash
+Note: An object's header and one of its parts suffice to show that the part belongs to the object:
+a verifier hashes the header, compares the result with the object's content hash, and compares the
+hash of the part with the corresponding field of the header. The size of such a proof depends on
+the size of the header, not of the object. A chain of headers extends this to parts of referenced
+objects at any depth.
 
-A hash is a byte string holding a multihash: the algorithm's code, the digest's length, then the
-digest. In this version, the only algorithm is SHA2-256, so a hash is 34 bytes: `0x12`, `0x20` and
-32 bytes of digest. A receiver MUST reject a hash with any other code or length.
+Note: Identifying goals that are equivalent but not identical is the function of the `reuse/v1`
+extension.
 
-A hash's text form, for people, logs and URLs, is `sha256:` followed by the digest in 64 lowercase
-hexadecimal digits.
+### 3.2. Encoding
 
-### 3.3 Hashes are computed, never declared
+A hash is encoded as a byte string containing a multihash [MULTIHASH]: an algorithm code, the
+length of the digest, and the digest. In this version of the protocol, the only permitted
+algorithm is SHA2-256, so a hash is 34 bytes long: `0x12`, `0x20`, and a 32-byte digest. A
+receiver MUST reject a hash with any other algorithm code or length.
 
-No object carries its own hash. Hashes appear only as references: a construction's `goal`, the
-`context` and `deps` lists, `fetch`'s argument and a response's `request`, and in headers. A
-receiver computes the hash of anything it receives, and MUST reject an object whose hash doesn't
-match the hash it asked for or expected.
+The text representation of a hash, for use in logs, user interfaces and URLs, is the string
+`sha256:` followed by the digest as 64 lowercase hexadecimal digits.
 
-### 3.4 The algorithm
+### 3.3. Computation by the Receiver
 
-Hash comparisons only work if every node uses the same function, so each protocol version mandates
-one algorithm. Changing it is a new protocol version. The algorithm code in each hash lets old and
-new references coexist through a migration.
+Objects do not contain their own content hashes. Hashes appear only as references: in a
+construction's `goal`, in the lists `context` and `deps`, as the argument of `fetch`, in a
+response's `request`, and in headers. A receiver computes the hash of each object it receives. It
+MUST reject an object whose content hash differs from the hash it requested or expected.
+
+### 3.4. Algorithm Agility
+
+Each version of the protocol mandates a single hash algorithm, since hashes can be compared only
+if every node computes them with the same function. A change of algorithm requires a new version
+of the protocol. The algorithm code in each hash allows references under different algorithms to
+coexist during a transition.
 
 ## 4. Objects
 
-Goals, constructions and definitions are **objects**. They are pure: an object's content hash
-determines it completely, so any node MAY cache one, and serve it to `fetch`, whoever first sent it.
+Goals, constructions and definitions are **objects**. An object is fully determined by its content
+hash. Any node MAY therefore store an object and supply it in response to `fetch`, regardless of
+which node originally sent it.
 
-### 4.1 Goal
+### 4.1. Goal
 
 ```cddl
 goal = {
@@ -150,19 +233,24 @@ goal = {
 }
 ```
 
-A goal states what must be constructed.
+A goal states what is to be constructed.
 
-- `spec_lang` names the language and version the goal is written in, such as `"lean4@4.35.0"`.
-  Its language definition (section 7) says what counts as a valid construction.
-- `spec` is the specification, in the language's encoding.
-- `context` holds the content hashes of the definitions and constructions the specification
-  depends on. It is a set: it MUST be in strictly ascending bytewise order, so it has no
-  repeats, and two goals with the same dependencies have the same hash.
+`spec_lang`
+: The identifier of the language, and its version, in which the goal is stated (for example,
+  `"lean4@4.35.0"`). The corresponding language definition (Section 7) determines what
+  constitutes a valid construction.
 
-Which checker a node uses to decide a goal is the node's own choice, and is not part of the goal, so
-a problem has the same identity whichever checker checks it.
+`spec`
+: The specification, in the encoding defined by the language.
 
-### 4.2 Construction
+`context`
+: The content hashes of the definitions and constructions on which the specification depends.
+  The hashes MUST appear in strictly ascending bytewise order, and therefore without repetition.
+
+The checker with which a node evaluates constructions for a goal is chosen by that node and is not
+part of the goal. A goal therefore has the same identity regardless of which checker is used.
+
+### 4.2. Construction
 
 ```cddl
 construction = {
@@ -174,27 +262,35 @@ construction = {
 }
 ```
 
-A construction is a proposed solution to a goal, possibly partial.
+A construction is a proposed solution to a goal, which may be partial.
 
-- `goal` is the content hash of the goal it claims to satisfy.
-- `term` is the proposed term, in the goal's language's encoding.
-- `holes` are the obligations it leaves open, in the order its term refers to them. Empty means
-  complete.
-- `deps` holds the content hashes of the constructions it uses. Like `context`, it MUST be in
+`goal`
+: The content hash of the goal that the construction claims to satisfy.
+
+`term`
+: The proposed term, in the encoding defined by the goal's language.
+
+`holes`
+: The obligations that the construction leaves open, each expressed as a goal, in the order in
+  which the term refers to them. A construction whose `holes` is empty is **complete**.
+
+`deps`
+: The content hashes of the constructions that this construction uses. The hashes MUST appear in
   strictly ascending bytewise order.
 
-**Holes are goals.** That is the whole account of partial work, delegation and decomposition: a
-construction with holes is a plan for further `solve` calls. When every hole is filled, the
-language's composition (section 7) assembles the pieces into one term, which can be checked.
+Partial work, delegation and decomposition are all expressed through holes: the holes of a
+partial construction may be the subject of further `solve` calls. Once every hole has a
+construction, the language's composition procedure (Section 7) combines them into a single term,
+which can then be checked.
 
-`holes` and `deps` are declared, not derived. A node with the language's toolchain could derive both
-from the term, but generic nodes (routers, caches, relays) need them without one. A wrong
-declaration is caught when the pieces are composed and checked, so it can waste work but never cause
-a false acceptance.
+A goal may have any number of valid constructions, each with its own content hash.
 
-A goal can have many valid constructions, each with its own content hash.
+Note: `holes` and `deps` could be derived from the term, but only with the language's toolchain.
+They are declared so that nodes without that toolchain, such as routers and caches, can use them.
+An incorrect declaration is detected when the construction is composed and checked. It may cause
+wasted work, but cannot cause an invalid construction to be accepted.
 
-### 4.3 Definition
+### 4.3. Definition
 
 ```cddl
 definition = {
@@ -205,13 +301,14 @@ definition = {
 }
 ```
 
-A definition is anything a goal can refer to without asking for it to be constructed: a type, a
-function, an effect signature. What kind of thing it is follows from its `spec_lang`. It is
-immutable, so a new version is a new definition. `context` is as for a goal.
+A definition is an object that a goal may refer to without requesting its construction, such as a
+type, a function or an effect signature. Its kind is determined by its `spec_lang`. Definitions
+are immutable; a revised definition is a new definition. The fields `spec_lang` and `context` are
+as defined for a goal, and `body` is the definition in the encoding defined by its language.
 
 ## 5. Messages
 
-### 5.1 Envelope
+### 5.1. Envelope
 
 ```cddl
 envelope = {
@@ -227,51 +324,58 @@ payload = goal / construction / definition / call / response
 extensions = { * namespace => bstr }
 ```
 
-Every message is one envelope.
+Every message is an envelope.
 
-- `version` is the protocol version, 1 for this document. A receiver MUST reject an envelope
-  whose version it doesn't implement.
-- `nonce` makes otherwise identical messages distinct, so that two identical requests have
-  different hashes, and their responses can't be confused. It is 16 to 64 bytes. A sender SHOULD
-  use 16 bytes from a cryptographically secure random source.
-- `payload` is what the message carries: a call (section 6), a response, or an object sent
-  unasked. A receiver MAY keep an object sent unasked, to serve to `fetch`, and MUST NOT respond
+`version`
+: The protocol version: 1 for the version specified in this document. A receiver MUST reject an
+  envelope whose version it does not implement.
+
+`nonce`
+: A value of 16 to 64 bytes that distinguishes otherwise identical messages, so that identical
+  requests have distinct hashes and their responses cannot be confused. A sender SHOULD use 16
+  bytes from a cryptographically secure random number generator.
+
+`payload`
+: The content of the message: a call (Section 6), a response, or an unsolicited object. A
+  receiver MAY store an unsolicited object, for example to answer `fetch`, and MUST NOT respond
   to it.
-- `ext` and `critical` carry extensions (section 5.2). Both are present in every envelope, empty
-  when there are none.
 
-Core messages are unsigned. Nothing in the core depends on who sent a message, because correctness
-comes from local checking, and responses are matched by request hash. Authentication is the
-`signed/v1` extension.
+`ext`, `critical`
+: The extensions carried by the message (Section 5.2). Both fields are always present, and are
+  empty if the message carries no extensions.
 
-### 5.2 Extensions
+Core messages are not authenticated. No requirement of the core depends on the identity of a
+sender, since correctness is established by local checking and responses are correlated by
+request hash. Authentication is provided by the `signed/v1` extension.
 
-`ext` maps each extension's **namespace** to its data, as bytes the extension defines. An extension
-SHOULD encode its data in the profile of section 2. A namespace is the extension's name and major
-version, such as `deadline/v1`, as `core.cddl` defines it.
+### 5.2. Extensions
 
-A receiver ignores the extensions it doesn't implement, unless the sender lists them in `critical`.
-`critical` holds namespaces, each of which MUST be a key of `ext`, in strictly ascending order of
-their encodings, as map keys are. A receiver that doesn't implement every namespace in `critical`:
+`ext` maps the **namespace** of each extension carried by the message to that extension's data, as
+bytes whose format the extension defines. An extension SHOULD encode its data in the profile of
+Section 2. A namespace consists of the extension's name and major version, for example
+`deadline/v1`, with the syntax given in `core.cddl`.
 
-- MUST respond to a call with the failure `unsupported`, and MUST NOT act on it otherwise;
-- MUST discard a response or an object sent unasked.
+A receiver ignores any extension it does not implement, unless the extension's namespace appears
+in `critical`. Each namespace in `critical` MUST be a key of `ext`, and the namespaces MUST appear
+in strictly ascending order of their encodings, as map keys do. A receiver that does not implement
+every namespace in `critical`:
 
-So anyone can add capabilities without changing the core, and a sender that needs a capability
-honored can say so.
+- MUST respond to a call with the failure reason `unsupported`, and MUST NOT otherwise act on the
+  call; and
+- MUST discard a response or an unsolicited object.
 
-Extensions defined alongside this document, specified separately:
+The following extensions are specified separately:
 
-| Namespace      | What it adds                                                   |
+| Namespace      | Purpose                                                        |
 | -------------- | -------------------------------------------------------------- |
-| `signed/v1`    | Authentication: a sender's key and signature.                  |
-| `reuse/v1`     | Finding constructions for equivalent goals, by identity hash.  |
+| `signed/v1`    | Authentication of the sender.                                  |
+| `reuse/v1`     | Lookup of constructions for equivalent goals.                  |
 | `deadline/v1`  | Relative, advisory deadlines.                                  |
-| `budget/v1`    | Cost limits, in several units.                                 |
-| `jobs/v1`      | Watching, collecting and cancelling work in progress.          |
-| `execution/v1` | Performing effects, only at executors the principal chose.     |
+| `budget/v1`    | Limits on cost, in one or more units.                          |
+| `jobs/v1`      | Observation, collection and cancellation of work in progress.  |
+| `execution/v1` | Performance of effects by executors chosen by the principal.   |
 
-### 5.3 Failure
+### 5.3. Failure
 
 ```cddl
 failure = {
@@ -281,16 +385,21 @@ failure = {
 }
 ```
 
-The core's reasons:
+The core defines the following reasons:
 
-- `unsolved`: the node worked on the goal and has no construction to offer.
-- `unsupported`: the node doesn't support the goal's `spec_lang`, or a namespace in the request's
+`unsolved`
+: The responder attempted the goal and has no construction to offer.
+
+`unsupported`
+: The responder does not support the goal's `spec_lang`, or a namespace listed in the request's
   `critical`.
-- `refused`: the node declines the request.
 
-An extension's reasons are in its namespace, such as `deadline/v1:expired`. A receiver MUST treat a
-reason it doesn't recognize as `unsolved`. `detail`, if present, is bytes the reason defines; it is
-never empty.
+`refused`
+: The responder declines the request.
+
+An extension's reasons are qualified by its namespace, for example `deadline/v1:expired`. A
+receiver MUST treat a reason it does not recognize as `unsolved`. If present, `detail` contains
+data whose format the reason defines, and MUST NOT be empty.
 
 ## 6. Calls
 
@@ -305,107 +414,146 @@ response = {
 }
 ```
 
-A call is an envelope whose payload is `solve` or `fetch`. Its **request hash** is the SHA-256
-digest of that envelope's encoding. An envelope isn't an object and has no header: its hash only
-matches a response to its request. Its answer, if any, is an envelope whose payload is a `response`,
-whose `request` is the request hash.
+A call is an envelope whose payload is `solve` or `fetch`. The **request hash** of a call is the
+SHA-256 digest of the envelope's encoding. An envelope is not an object and has no header; its
+hash serves only to correlate a response with its request. A response is an envelope whose payload
+is a `response` whose `request` is the request hash of the call it answers.
 
-### 6.1 solve
+### 6.1. solve
 
-`solve` asks a node to work on a goal. Its result is a construction for the goal, complete or
-partial, or a failure.
+`solve` requests work on a goal. Its result is a construction for that goal, complete or partial,
+or a failure.
 
-### 6.2 fetch
+### 6.2. fetch
 
-`fetch` asks for the object with a content hash. Its result is that goal, construction or
-definition, `not_found`, or a failure. A requester MUST compute the content hash of the object it
-receives, and MUST reject it if it isn't the hash it asked for.
+`fetch` requests the object with a given content hash. Its result is that goal, construction or
+definition; `not_found`; or a failure. A requester MUST compute the content hash of any object it
+receives in response, and MUST reject the object if that hash differs from the one requested.
 
-### 6.3 Matching responses
+### 6.3. Correlation of Responses
 
-Calls are messages, not held-open connections. A responder MAY send its response whenever it is
-ready, and a transport MAY retry or reconnect, without losing work or keeping state per call.
+Calls do not require a persistent connection. A responder MAY send its response at any time, and a
+transport MAY retransmit messages or reconnect, without loss of work and without per-call state.
 
-A requester MUST discard a response:
+A requester MUST discard a response if:
 
-- whose `request` isn't the hash of a call it sent;
-- whose result isn't one its call allows (a `solve` gets a construction or a failure; a `fetch`
-  gets an object, `not_found` or a failure);
-- whose result is a construction for a goal other than the one it asked to solve.
+- its `request` is not the request hash of a call the requester sent;
+- its result is not permitted for that call (a `solve` permits a construction or a failure; a
+  `fetch` permits an object, `not_found` or a failure); or
+- its result is a construction whose `goal` is not the content hash of the goal in the `solve`.
 
-Whatever it keeps, it still checks before it relies on it.
+A requester MUST check any construction it accepts before relying on it.
 
-### 6.4 Time
+### 6.4. Time
 
-The core has no notion of time. No correctness property depends on it, and a requester can always
-stop waiting on its own. Deadlines are the `deadline/v1` extension.
+The core has no notion of time. No requirement of the core depends on it, and a requester may
+cease waiting for a response at any time. Deadlines are provided by the `deadline/v1` extension.
 
-## 7. Language definitions
+## 7. Language Definitions
 
-A goal's `spec_lang` names a language definition, which MUST define:
+The `spec_lang` of a goal identifies a language definition. A language definition MUST specify:
 
-1. **Encoding:** how specifications, terms and definitions are written as bytes.
-2. **Acceptance:** what it means for a complete term to satisfy a goal. Checkers implement it,
-   and each node chooses which checker it trusts.
-3. **Composition:** how the constructions for a construction's holes are substituted into its
+1. **Encoding:** the representation of specifications, terms and definitions as bytes.
+2. **Acceptance:** the conditions under which a complete term satisfies a goal. A checker
+   implements this relation; each node chooses which checkers it trusts.
+3. **Composition:** the substitution of the constructions for a construction's holes into its
    term, in the order of `holes`.
 
-It MAY also define a normalization, for `reuse/v1`.
+A language definition MAY also specify a normalization procedure, for use by `reuse/v1`.
 
-How a language is worked in (tactics, elaboration, search) is up to nodes. The core needs only
-enough to assemble terms and check them.
+The means by which nodes produce terms in a language, such as tactics, elaboration or search, are
+outside the scope of this document.
 
-A `spec_lang` is compared as exact bytes. Its language definition chooses it, and SHOULD write it as
-`<language>@<version>`.
+`spec_lang` values are compared bytewise. Each language definition assigns its own identifier,
+which SHOULD have the form `<language>@<version>`.
 
-Results don't cross languages without a bridge. A translation between languages is itself a
-construction: either certified, with its correctness a construction that can be checked, or a
-trusted adapter, which each node decides whether to accept.
+A construction in one language does not satisfy a goal in another. A translation between
+languages may itself be expressed as a construction, which is either certified (its correctness is
+itself a checkable construction) or a trusted adapter, which each node may accept or reject.
 
-## 8. Receiving a message
+## 8. Message Processing
 
-A receiver MUST drop a message that isn't an envelope this document allows: one that breaks the
-profile (section 2), doesn't match `core.cddl`, or breaks a rule here that `core.cddl` can't state
-(an order, a hash's code and length, `critical` naming a namespace that `ext` lacks). It sends no
-response, because it can't trust what it would answer.
+A receiver MUST discard, without responding, any message that does not conform to this document:
+a message that violates the encoding profile (Section 2), that does not match `core.cddl`, or that
+violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
+length of a hash, or a namespace in `critical` that is absent from `ext`.
 
-Otherwise, a receiver applies section 5.2's rule for `critical`, then handles the payload: a call by
-sections 6.1 and 6.2, a response by section 6.3, and an object sent unasked by section 5.1.
+A receiver then applies the rules for `critical` (Section 5.2), and processes the payload: a call
+according to Sections 6.1 and 6.2, a response according to Section 6.3, and an unsolicited object
+according to Section 5.1.
 
-A receiver MAY drop any message larger than it is willing to read, and MAY refuse any call.
+A receiver MAY discard any message that exceeds a size it is willing to process, and MAY refuse
+any call.
 
 ## 9. Versioning
 
-The protocol version is in every envelope. Core changes are rare and breaking, and extensions carry
-everything else. An extension that nearly every node implements can be folded into the core in a
-later version (`signed/v1` and `deadline/v1` are the likely first).
+The protocol version is carried in every envelope. Changes to the core are expected to be
+infrequent and incompatible; other additions are made through extensions. An extension that is
+implemented by nearly all nodes may be incorporated into the core in a later version.
 
-A later version that changes what an object's fields mean gives that object a new `type`, so an
-object's hash keeps one meaning across versions.
+A later version that changes the meaning of an object's fields MUST assign that object a new
+`type`, so that each content hash retains a single meaning across versions.
 
 ## 10. Conformance
 
-An implementation conforms to this version if it follows every MUST here, and reads and writes every
-message in `vectors/` as its file says. The vectors are language-neutral: hex, and what a conforming
-implementation must do with it.
+An implementation conforms to this version of the protocol if it satisfies every requirement of
+this document, and processes every test vector in the accompanying `vectors/` directory as that
+vector's file specifies. The test vectors are independent of any programming language.
 
-## 11. Security considerations
+## 11. Security Considerations
 
-- **Unsigned messages.** Without `signed/v1`, anyone can send anything. That's safe for
-  correctness, since everything is checked locally, but nodes that bill, rate-limit or keep
-  reputation should require signatures.
-- **Spam and exhaustion.** A node can always refuse, and drop large messages. `deadline/v1` and
-  `budget/v1` bound the work a call asks for.
-- **Goal privacy.** A goal can reveal what its requester is working on. Requesters choose which
-  nodes see which goals.
-- **Checker bugs.** A flawed checker accepts false constructions. Keep checkers small, prefer
-  kernels implemented independently, and record which checker accepted each construction, so
-  that its results can be found and checked again.
-- **Parts in a header.** A header shows a part's hash, not the part. Giving someone a header to
-  prove one part is in an object reveals the other parts' hashes, and with them which of a few
-  guessable values a small part is. A part that must stay private should not be guessable.
-- **Hash mismatches.** An object whose hash doesn't match its reference is rejected, and its
-  sender can be treated as faulty.
-- **Decoder bugs.** A decoder that accepted two encodings of a value would give one object two
-  names. The profile is small for that reason, and the reference decoder is proved to accept
-  exactly one encoding of each value.
+**Unauthenticated messages.** Without `signed/v1`, any party can send any message. This does not
+affect correctness, since every result is checked locally, but nodes that bill, rate-limit or
+track reputation should require authentication.
+
+**Resource exhaustion.** A node may refuse any call and discard any large message. `deadline/v1`
+and `budget/v1` bound the work that a call may request.
+
+**Confidentiality of goals.** A goal may reveal what its requester is working on. Requesters
+determine which nodes receive which goals.
+
+**Checker defects.** A defective checker may accept invalid constructions. Checkers should be kept
+small, independently implemented checkers are preferable, and nodes should record which checker
+accepted each construction, so that affected results can be identified and checked again.
+
+**Disclosure through headers.** A header contains the hashes of an object's parts, not the parts
+themselves. A party that discloses a header to prove that one part belongs to an object also
+discloses the hashes of the other parts. If a part can take only a few likely values, its hash
+reveals which. Parts that must remain confidential should not be guessable.
+
+**Hash mismatches.** An object whose content hash does not match its reference is rejected, and
+its sender may be treated as faulty.
+
+**Decoder defects.** A decoder that accepts more than one encoding of a value would assign one
+object more than one identifier. The encoding profile is deliberately small to reduce this risk,
+and the invalid test vectors exercise each of its rules.
+
+## 12. References
+
+### 12.1. Normative References
+
+[FIPS180-4]
+: National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
+  August 2015.
+
+[MULTIHASH]
+: Multiformats, "Multihash", <https://github.com/multiformats/multihash>.
+
+[RFC2119]
+: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119,
+  March 1997.
+
+[RFC3629]
+: Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003.
+
+[RFC8174]
+: Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
+  2017.
+
+[RFC8610]
+: Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
+  June 2019.
+
+[RFC8949]
+: Bormann, C. and P. Hoffman, "Concise Binary Object Representation (CBOR)", STD 94, RFC 8949,
+  December 2020.

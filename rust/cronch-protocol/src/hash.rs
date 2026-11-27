@@ -1,5 +1,4 @@
-//! Content hashes (spec/core.md, section 3): SHA-256 over an object's encoding, carried as a
-//! multihash.
+//! Hashes (spec/core.md, Section 3): SHA-256 digests, encoded as multihashes.
 
 use core::fmt;
 use core::str::FromStr;
@@ -17,7 +16,8 @@ pub const MULTIHASH_LEN: usize = 34;
 pub struct Hash([u8; 32]);
 
 impl Hash {
-    /// The content hash of `bytes`: an object's encoding, or a request envelope's.
+    /// The SHA-256 digest of `bytes`. An object's content hash is the digest of its header
+    /// (`Object::header`); a call's request hash is the digest of its envelope's encoding.
     pub fn of(bytes: &[u8]) -> Hash {
         Hash(Sha256::digest(bytes).into())
     }
