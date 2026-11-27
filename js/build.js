@@ -3,7 +3,7 @@
 const { execFileSync } = require("node:child_process");
 const path = require("node:path");
 
-const { wasmBindgenVersion } = require("./package.json");
+const wasmBindgenVersion = require("./wasm-bindgen-version");
 const rust = path.join(__dirname, "..", "rust");
 const run = (cmd, args, cwd) => execFileSync(cmd, args, { stdio: "inherit", cwd });
 
