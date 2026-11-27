@@ -12,7 +12,6 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
-      # A push that doesn't change the crate's version has nothing to release: its release exists already.
       - name: Check for this version's release
         id: version
         env:
@@ -27,12 +26,10 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
-      # The crate, packaged and built as cargo would publish it.
       - name: Package the crate
         if: steps.version.outputs.exists == 'false'
         working-directory: rust
         run: cargo package -p cronch-protocol --locked
-      # The spec and vectors on their own, for implementations in other languages.
       - name: Archive the spec and vectors
         if: steps.version.outputs.exists == 'false'
         run: |
