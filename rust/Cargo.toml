@@ -1,0 +1,14 @@
+[workspace]
+resolver = "2"
+members = ["cronch-protocol"]
+
+[workspace.package]
+edition = "2021"
+license = "Apache-2.0"
+repository = "https://github.com/cronch-ai/protocol"
+rust-version = "1.85"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+# Verus sets `verus_only` while verifying, to guard imports of ghost items.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(verus_only)"] }
