@@ -92,7 +92,7 @@ pub open spec fn hash_set_sv(s: Set<Hash>) -> SValue {
     hashes_sv(listing(s))
 }
 
-/// The order of map entries: by key, as the profile orders them.
+/// Map entries ordered by their keys, as `key_lt` orders them.
 pub open spec fn entry_lt() -> spec_fn((Seq<u8>, SValue), (Seq<u8>, SValue)) -> bool {
     |a: (Seq<u8>, SValue), b: (Seq<u8>, SValue)| crate::cbor::spec::key_lt(a.0, b.0)
 }
