@@ -1,0 +1,12 @@
+; Cronch Federation Protocol: the deadline/v1 extension.
+;
+; The data carried under the namespace "deadline/v1" in an envelope's `ext`. It is encoded in
+; the profile of core.md, Section 2, as the content of that byte string. Requirements that CDDL
+; cannot express are specified in deadline-v1.md.
+
+deadline = {
+  "timeout_ms": timeout,
+}
+
+; Milliseconds, measured by each node from the instant it sends or receives the call.
+timeout = uint .ge 1
