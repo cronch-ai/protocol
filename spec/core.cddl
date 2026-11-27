@@ -1,8 +1,8 @@
-; The Cronch federation protocol: the core, version 1.
+; Cronch Federation Protocol: Core, version 1.
 ;
-; This is the shape of every core message. spec/core.md is normative where this file can't
-; say enough: the CBOR profile every message is encoded in, the order of `context`, `deps`
-; and `critical`, and what a hash's bytes must start with.
+; The structure of every core message and header. Requirements that CDDL cannot express (the
+; encoding profile, the order of `context`, `deps` and `critical`, and the algorithm code and
+; length of a hash) are specified in core.md.
 
 message = envelope
 
@@ -17,10 +17,10 @@ envelope = {
 
 payload = goal / construction / definition / call / response
 
-; Each extension's data, by namespace.
+; Extension data, keyed by namespace.
 extensions = { * namespace => bstr }
 
-; --- Objects: named by their content hash, and safe to fetch and cache.
+; --- Objects (core.md, Section 4).
 
 goal = {
   "type": "goal",
@@ -44,9 +44,8 @@ definition = {
   "context": [* hash],
 }
 
-; --- Headers: what an object's content hash is the hash of (spec/core.md, section 3.1). Each
-; is its object with each byte-string field replaced by the SHA-256 multihash of its bytes, and
-; each hole by its goal's content hash. Headers aren't messages; anyone computes them.
+; --- Headers (core.md, Section 3.1). A header is not transmitted; it is computed from its
+; object, and its hash is the object's content hash.
 
 goal-header = {
   "type": "goal",
@@ -70,7 +69,7 @@ definition-header = {
   "context": [* hash],
 }
 
-; --- Calls, and their responses.
+; --- Calls and responses (core.md, Section 6).
 
 call = solve / fetch
 
@@ -104,15 +103,15 @@ failure = {
 
 ; --- Values.
 
-; A multihash: the code 0x12 (SHA2-256), the length 0x20, and the 32-byte digest.
+; A multihash: algorithm code 0x12 (SHA2-256), length 0x20, and a 32-byte digest.
 hash = bstr .size 34
 
 spec-lang = tstr .ne ""
 
-; An extension's name and major version, such as "deadline/v1".
+; An extension's name and major version, for example "deadline/v1".
 namespace = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"
 
 reason = core-reason / extension-reason
 core-reason = "unsolved" / "unsupported" / "refused"
-; An extension's reason, in its namespace, such as "deadline/v1:expired".
+; A failure reason defined by an extension, for example "deadline/v1:expired".
 extension-reason = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"

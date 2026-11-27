@@ -112,7 +112,7 @@ pub open spec fn info_width(info: nat) -> nat {
 }
 
 /// The smallest argument that needs the width `info` names: anything smaller has a shorter
-/// form, and so isn't canonical.
+/// form, and so is not canonical.
 pub open spec fn info_min(info: nat) -> nat {
     if info == 24 {
         24
@@ -162,7 +162,7 @@ pub open spec fn cont(b: u8) -> bool {
     0x80 <= b <= 0xBF
 }
 
-/// The length of the well-formed UTF-8 sequence at `i`, or 0 if there isn't one.
+/// The length of the well-formed UTF-8 sequence at `i`, or 0 if there is not one.
 pub open spec fn utf8_len(s: Seq<u8>, i: int) -> nat {
     let n = s.len();
     let b0 = s[i];
@@ -283,7 +283,7 @@ pub open spec fn seq_lt(a: Seq<u8>, b: Seq<u8>) -> bool
     }
 }
 
-/// Map keys are ordered by their encodings (RFC 8949, section 4.2.1).
+/// Map keys are ordered by their encodings (RFC 8949, Section 4.2.1).
 pub open spec fn key_lt(a: Seq<u8>, b: Seq<u8>) -> bool {
     seq_lt(enc_key(a), enc_key(b))
 }

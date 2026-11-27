@@ -1,9 +1,9 @@
-//! The reference implementation of the Cronch federation protocol's core (spec/core.md): its
-//! CBOR profile, content hashes, objects and messages.
+//! Reference implementation of the core of the Cronch federation protocol (spec/core.md): the
+//! encoding profile, content hashes, objects and messages.
 //!
-//! The CBOR layer ([`cbor`]) is verified with Verus: its decoder never panics, accepts only
-//! canonical encodings, and gives back every well-formed value from its encoding. The typed
-//! layer on top maps the spec's objects and messages to and from it.
+//! The CBOR layer ([`cbor`]) is formally verified with Verus. Its decoder is total, accepts only
+//! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
+//! the objects and messages of the specification to and from CBOR values.
 
 #![no_std]
 extern crate alloc;

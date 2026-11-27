@@ -44,7 +44,7 @@ fn hex(bytes: &[u8]) -> String {
 /// The spec's CDDL, with `rule` as the root to validate against.
 fn cddl(rule: &str) -> String {
     let spec = std::fs::read_to_string(root().join("spec/core.cddl")).unwrap();
-    // The `cddl` crate can't validate a map key against a `.regexp` type (it can an array
+    // The `cddl` crate cannot validate a map key against a `.regexp` type (it can an array
     // item), so `ext`'s keys are checked as text here. The decoder checks the namespace rule,
     // and the vectors test it.
     let original = "extensions = { * namespace => bstr }";

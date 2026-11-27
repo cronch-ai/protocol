@@ -133,7 +133,7 @@ fn changing_any_part_changes_the_hash() {
     assert_eq!(hashes.len(), 4);
 }
 
-/// The typed layer isn't verified, so fuzz it: no input may panic, and whatever decodes must
+/// The typed layer is not verified, so fuzz it: no input may panic, and whatever decodes must
 /// re-encode to the same bytes.
 #[test]
 fn no_input_panics() {

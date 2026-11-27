@@ -1,5 +1,5 @@
 {
-  "description": "The CBOR profile (spec/core.md, section 2). A valid vector decodes, and re-encodes to the same bytes. An invalid one is rejected.",
+  "description": "The encoding profile (spec/core.md, Section 2). A valid vector decodes and re-encodes to the same bytes. An invalid vector MUST be rejected.",
   "vectors": [
     {
       "hex": "00",
@@ -113,17 +113,17 @@
     },
     {
       "hex": "a2616101616202",
-      "name": "map, keys of one length in byte order",
+      "name": "map, keys of equal length in bytewise order",
       "valid": true
     },
     {
       "hex": "a261620162616102",
-      "name": "map, a shorter key first",
+      "name": "map, shorter key before longer key",
       "valid": true
     },
     {
       "hex": "8181818181818181818181818181818100",
-      "name": "arrays nested 16 deep, the most allowed",
+      "name": "arrays nested 16 levels deep, the maximum",
       "valid": true
     },
     {
@@ -133,7 +133,7 @@
     },
     {
       "hex": "0000",
-      "name": "a byte after the item",
+      "name": "trailing byte after the item",
       "valid": false
     },
     {
@@ -173,7 +173,7 @@
     },
     {
       "hex": "5800",
-      "name": "a length in a longer form than it needs",
+      "name": "length not in its shortest form",
       "valid": false
     },
     {
@@ -243,12 +243,12 @@
     },
     {
       "hex": "6180",
-      "name": "text, a lone continuation byte",
+      "name": "text, unexpected continuation byte",
       "valid": false
     },
     {
       "hex": "61ff",
-      "name": "text, an invalid byte",
+      "name": "text, invalid byte",
       "valid": false
     },
     {
@@ -268,7 +268,7 @@
     },
     {
       "hex": "63eda080",
-      "name": "text, a surrogate",
+      "name": "text, surrogate code point",
       "valid": false
     },
     {
@@ -278,17 +278,17 @@
     },
     {
       "hex": "61c3",
-      "name": "text, a sequence cut short",
+      "name": "text, truncated sequence",
       "valid": false
     },
     {
       "hex": "a10000",
-      "name": "map key that's an integer",
+      "name": "map key that is an integer",
       "valid": false
     },
     {
       "hex": "a1416100",
-      "name": "map key that's a byte string",
+      "name": "map key that is a byte string",
       "valid": false
     },
     {
@@ -303,12 +303,12 @@
     },
     {
       "hex": "a262616101616202",
-      "name": "map, a longer key before a shorter one",
+      "name": "map, longer key before shorter key",
       "valid": false
     },
     {
       "hex": "818181818181818181818181818181818100",
-      "name": "arrays nested 17 deep",
+      "name": "arrays nested 17 levels deep",
       "valid": false
     }
   ]

@@ -1,5 +1,5 @@
 {
-  "description": "Objects (spec/core.md, sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `header` is its header's encoding, and `hash` the SHA-256 of `header`. An invalid vector is well-formed CBOR that isn't an object, and is rejected.",
+  "description": "Objects (spec/core.md, Sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `header` is the encoding of its header, and `hash` is its content hash, the SHA-256 digest of `header`. An invalid vector is well-formed in the encoding profile but is not a valid object, and MUST be rejected.",
   "vectors": [
     {
       "hash": "sha256:b832f5e83e8e4dc9ee0389b66016be32ba42ad7b5af70512865dc8631aa7ac3b",
@@ -55,7 +55,7 @@
     },
     {
       "hex": "a464737065634454727565647479706564676f616c67636f6e7465787481582213203e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d69737065635f6c616e676c6c65616e3440342e33352e30",
-      "name": "hash with another algorithm's code",
+      "name": "hash with an unregistered algorithm code",
       "valid": false
     },
     {
@@ -80,7 +80,7 @@
     },
     {
       "hex": "a5646e6f746562686964737065634454727565647479706564676f616c67636f6e746578748069737065635f6c616e676c6c65616e3440342e33352e30",
-      "name": "goal with a key it doesn't have",
+      "name": "goal with an undefined key",
       "valid": false
     },
     {
@@ -110,7 +110,7 @@
     },
     {
       "hex": "a564646570738064676f616c582212203e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d647465726d417464747970656c636f6e737472756374696f6e65686f6c657381a464626f64794064747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e676178",
-      "name": "construction whose hole isn't a goal",
+      "name": "construction with a hole that is not a goal",
       "valid": false
     }
   ]

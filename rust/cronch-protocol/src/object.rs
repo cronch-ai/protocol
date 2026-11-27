@@ -1,5 +1,5 @@
-//! The core's objects (spec/core.md, section 4): goals, constructions and definitions. They're
-//! pure, and named by their content hashes.
+//! Objects (spec/core.md, Section 4): goals, constructions and definitions, identified by their
+//! content hashes.
 
 use crate::cbor::{self, Value};
 use crate::error::Error;
@@ -59,7 +59,8 @@ impl Goal {
         Goal::from_value(decode_value(bytes)?)
     }
 
-    /// The header: what the content hash is the hash of (spec/core.md, section 3.1).
+    /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
+    /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
         cbor::encode(&wire::map(vec![
             ("type", wire::text("goal")),
@@ -106,7 +107,8 @@ impl Construction {
         Construction::from_value(decode_value(bytes)?)
     }
 
-    /// The header: what the content hash is the hash of (spec/core.md, section 3.1).
+    /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
+    /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
         cbor::encode(&wire::map(vec![
             ("type", wire::text("construction")),
@@ -175,7 +177,8 @@ impl Definition {
         Definition::from_value(decode_value(bytes)?)
     }
 
-    /// The header: what the content hash is the hash of (spec/core.md, section 3.1).
+    /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
+    /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
         cbor::encode(&wire::map(vec![
             ("type", wire::text("definition")),
@@ -243,7 +246,7 @@ impl Object {
         }
     }
 
-    /// The object of this kind, or `None` if `kind` isn't an object's.
+    /// The object of this kind, or `None` if `kind` is not an object's.
     pub(crate) fn from_kind(kind: &str, fields: Fields) -> Result<Option<Object>, Error> {
         Ok(Some(match kind {
             "goal" => Object::Goal(Goal::from_fields(fields)?),

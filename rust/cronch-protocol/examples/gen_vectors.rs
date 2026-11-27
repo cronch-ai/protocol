@@ -21,7 +21,7 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
-// --- Building values by hand, for vectors the typed layer can't produce.
+// --- Building values by hand, for vectors the typed layer cannot produce.
 
 fn u(n: u64) -> Value {
     Value::Uint(n)
@@ -52,7 +52,7 @@ fn nonce() -> Vec<u8> {
     (0u8..16).collect()
 }
 
-/// Stand-in hashes, for references to objects the vectors don't include.
+/// Stand-in hashes, for references to objects the vectors do not include.
 fn named(name: &str) -> Hash {
     Hash::of(name.as_bytes())
 }
@@ -87,12 +87,15 @@ fn cbor_vectors() -> Json {
         ("empty array", "80"),
         ("nested arrays", "8201820203"),
         ("empty map", "a0"),
-        ("map, keys of one length in byte order", "a2616101616202"),
-        ("map, a shorter key first", "a261620162616102"),
+        (
+            "map, keys of equal length in bytewise order",
+            "a2616101616202",
+        ),
+        ("map, shorter key before longer key", "a261620162616102"),
     ];
     let invalid: Vec<(&str, &str)> = vec![
         ("empty input", ""),
-        ("a byte after the item", "0000"),
+        ("trailing byte after the item", "0000"),
         ("truncated argument", "18"),
         ("truncated byte string", "4201"),
         ("truncated array", "8200"),
@@ -100,7 +103,7 @@ fn cbor_vectors() -> Json {
         ("uint 255 in two bytes", "1900ff"),
         ("uint 65535 in four bytes", "1a0000ffff"),
         ("uint 2^32 - 1 in eight bytes", "1b00000000ffffffff"),
-        ("a length in a longer form than it needs", "5800"),
+        ("length not in its shortest form", "5800"),
         ("negative integer", "20"),
         ("tag", "c000"),
         ("half-precision float", "f93c00"),
@@ -114,19 +117,19 @@ fn cbor_vectors() -> Json {
         ("reserved additional information 28", "1c"),
         ("reserved additional information 29", "1d"),
         ("reserved additional information 30", "1e"),
-        ("text, a lone continuation byte", "6180"),
-        ("text, an invalid byte", "61ff"),
+        ("text, unexpected continuation byte", "6180"),
+        ("text, invalid byte", "61ff"),
         ("text, overlong NUL", "62c080"),
         ("text, overlong two-byte form of U+007F", "62c1bf"),
         ("text, overlong three-byte form", "63e08080"),
-        ("text, a surrogate", "63eda080"),
+        ("text, surrogate code point", "63eda080"),
         ("text, above U+10FFFF", "64f4908080"),
-        ("text, a sequence cut short", "61c3"),
-        ("map key that's an integer", "a10000"),
-        ("map key that's a byte string", "a1416100"),
+        ("text, truncated sequence", "61c3"),
+        ("map key that is an integer", "a10000"),
+        ("map key that is a byte string", "a1416100"),
         ("map keys out of order", "a2616201616102"),
         ("map key repeated", "a2616101616102"),
-        ("map, a longer key before a shorter one", "a262616101616202"),
+        ("map, longer key before shorter key", "a262616101616202"),
     ];
     let mut out: Vec<Json> = Vec::new();
     for (name, h) in valid {
@@ -138,7 +141,7 @@ fn cbor_vectors() -> Json {
     }
     let deepest = format!("{}00", "81".repeat(16));
     out.push(
-        json!({ "name": "arrays nested 16 deep, the most allowed", "hex": deepest, "valid": true }),
+        json!({ "name": "arrays nested 16 levels deep, the maximum", "hex": deepest, "valid": true }),
     );
     for (name, h) in invalid {
         assert!(
@@ -148,9 +151,9 @@ fn cbor_vectors() -> Json {
         out.push(json!({ "name": name, "hex": h, "valid": false }));
     }
     let too_deep = format!("{}00", "81".repeat(17));
-    out.push(json!({ "name": "arrays nested 17 deep", "hex": too_deep, "valid": false }));
+    out.push(json!({ "name": "arrays nested 17 levels deep", "hex": too_deep, "valid": false }));
     json!({
-        "description": "The CBOR profile (spec/core.md, section 2). A valid vector decodes, and re-encodes to the same bytes. An invalid one is rejected.",
+        "description": "The encoding profile (spec/core.md, Section 2). A valid vector decodes and re-encodes to the same bytes. An invalid vector MUST be rejected.",
         "vectors": out,
     })
 }
@@ -271,7 +274,7 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             m(goal_fields(arr(vec![mh(&lo), mh(&lo)]))),
         ),
         (
-            "hash with another algorithm's code",
+            "hash with an unregistered algorithm code",
             m(goal_fields(arr(vec![b(&wrong_code)]))),
         ),
         ("hash a byte short", m(goal_fields(arr(vec![b(short)])))),
@@ -288,7 +291,7 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             m(without(goal_fields(arr(vec![])), "type")),
         ),
         (
-            "goal with a key it doesn't have",
+            "goal with an undefined key",
             m(with(goal_fields(arr(vec![])), "note", t("hi"))),
         ),
         (
@@ -309,7 +312,7 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             construction(arr(vec![mh(&lo)])),
         ),
         (
-            "construction whose hole isn't a goal",
+            "construction with a hole that is not a goal",
             construction(arr(vec![m(vec![
                 ("type", t("definition")),
                 ("spec_lang", t("x")),
@@ -343,7 +346,7 @@ fn object_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false }));
     }
     json!({
-        "description": "Objects (spec/core.md, sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `header` is its header's encoding, and `hash` the SHA-256 of `header`. An invalid vector is well-formed CBOR that isn't an object, and is rejected.",
+        "description": "Objects (spec/core.md, Sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `header` is the encoding of its header, and `hash` is its content hash, the SHA-256 digest of `header`. An invalid vector is well-formed in the encoding profile but is not a valid object, and MUST be rejected.",
         "vectors": out,
     })
 }
@@ -378,7 +381,7 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
             "fetch",
             Envelope::new(nonce(), Payload::Call(Call::Fetch(goal.content_hash()))),
         ),
-        ("fetch, a nonce of 64 bytes, the longest", long_nonce),
+        ("fetch, 64-byte nonce, the maximum", long_nonce),
         (
             "response: a construction",
             Envelope::new(
@@ -413,7 +416,7 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
             ),
         ),
         (
-            "response: an extension's failure, with detail",
+            "response: an extension failure reason, with detail",
             Envelope::new(
                 (16u8..32).collect(),
                 Payload::Response(Response {
@@ -425,9 +428,9 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
                 }),
             ),
         ),
-        ("extensions, two critical, in key order", with_ext),
+        ("extensions, two of them critical", with_ext),
         (
-            "an object sent unasked",
+            "unsolicited object",
             Envelope::new(
                 nonce(),
                 Payload::Object(Object::Definition(Definition {
@@ -502,12 +505,12 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             m(without(envelope_fields(fetch()), "ext")),
         ),
         (
-            "a key envelopes don't have",
+            "envelope with an undefined key",
             "invalid",
             m(with(envelope_fields(fetch()), "sender", t("me"))),
         ),
         (
-            "critical names a namespace ext lacks",
+            "critical namespace absent from ext",
             "invalid",
             m(with(
                 envelope_fields(fetch()),
@@ -569,7 +572,7 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             )),
         ),
         (
-            "ext data that isn't bytes",
+            "extension data that is not a byte string",
             "invalid",
             m(with(
                 envelope_fields(fetch()),
@@ -588,7 +591,7 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             m(envelope_fields(m(envelope_fields(fetch())))),
         ),
         (
-            "fetch with a key fetch doesn't have",
+            "fetch with an undefined key",
             "invalid",
             m(envelope_fields(m(vec![
                 ("type", t("fetch")),
@@ -614,12 +617,12 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             ])))),
         ),
         (
-            "result that's a call",
+            "result that is a call",
             "invalid",
             m(envelope_fields(response(fetch()))),
         ),
         (
-            "not_found with a key it doesn't have",
+            "not_found with an undefined key",
             "invalid",
             m(envelope_fields(response(m(vec![
                 ("type", t("not_found")),
@@ -648,7 +651,7 @@ fn message_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
     }
     json!({
-        "description": "Messages (spec/core.md, sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 of its bytes. An invalid vector is well-formed CBOR that isn't an envelope, and is rejected; `error` is `unsupported_version` where the version alone is wrong, else `invalid`.",
+        "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise.",
         "vectors": out,
     })
 }

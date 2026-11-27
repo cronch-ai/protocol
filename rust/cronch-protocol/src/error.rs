@@ -1,15 +1,15 @@
 use core::fmt;
 
-/// Why bytes aren't a message or object of the protocol.
+/// Why bytes are not a message or object of the protocol.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// Not one item of the CBOR profile, in its one encoding (spec/core.md, section 2).
+    /// Not one item of the CBOR profile, in its one encoding (spec/core.md, Section 2).
     NotCanonical,
-    /// An envelope of a protocol version this implementation doesn't implement.
+    /// An envelope of a protocol version this implementation does not implement.
     UnsupportedVersion(u64),
     /// A map without a key its kind requires.
     Missing(&'static str),
-    /// An item of the profile that isn't the message or object expected here.
+    /// An item of the profile that is not the message or object expected here.
     Invalid(&'static str),
 }
 

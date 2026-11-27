@@ -6,7 +6,7 @@
 //!   encoding, and a content hash names a value, not a way of writing it.
 //! - **Round trip** (`theorem_round_trip`): the decoder accepts the encoding of every
 //!   well-formed value, and gives back that value. So the encoding is injective.
-//! - **Totality** needs no theorem: the decoder is verified code, which can't panic, overflow
+//! - **Totality** needs no theorem: the decoder is verified code, which cannot panic, overflow
 //!   or fail to terminate.
 
 #[cfg(verus_only)]

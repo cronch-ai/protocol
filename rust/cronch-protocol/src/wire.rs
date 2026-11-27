@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 use core::cmp::Ordering;
 
 /// The order of map keys and of `critical`: by encoding, which for text is shorter first, then
-/// bytewise (spec/core.md, section 2.2).
+/// bytewise (spec/core.md, Section 2.2).
 pub(crate) fn key_order(a: &[u8], b: &[u8]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
