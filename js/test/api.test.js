@@ -1,0 +1,184 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const cronch = require("..");
+
+const utf8 = (s) => new TextEncoder().encode(s);
+const nonce = new Uint8Array(16).map((_, i) => i);
+
+/** What `f` throws. */
+function thrown(f) {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  assert.fail("nothing thrown");
+}
+
+const goal = {
+  type: "goal",
+  spec_lang: "lean4@4.35.0",
+  spec: utf8("∀ (a b : Nat), a + b = b + a"),
+  context: [],
+};
+
+function solve(fields = {}) {
+  return {
+    type: "envelope",
+    version: 1,
+    nonce,
+    payload: { type: "solve", goal },
+    ext: {},
+    critical: [],
+    ...fields,
+  };
+}
+
+test("an object round-trips through its structure", () => {
+  const bytes = cronch.encodeObject(goal);
+  assert.ok(bytes instanceof Uint8Array);
+  assert.deepEqual(cronch.decodeObject(bytes), goal);
+  assert.equal(cronch.contentHash(goal), cronch.hashOf(cronch.objectHeader(goal)));
+});
+
+test("sets are sorted and repeats dropped when encoding", () => {
+  const [a, b] = [cronch.hashOf(utf8("a")), cronch.hashOf(utf8("b"))].sort();
+  const decoded = cronch.decodeObject(cronch.encodeObject({ ...goal, context: [b, a, b] }));
+  assert.deepEqual(decoded.context, [a, b]);
+
+  const hole = { ...goal, spec: utf8("1 = 1") };
+  const construction = {
+    type: "construction",
+    goal: cronch.contentHash(goal),
+    term: utf8("by simp"),
+    holes: [hole, goal, hole],
+    deps: [],
+  };
+  const holes = cronch.decodeObject(cronch.encodeObject(construction)).holes;
+  assert.deepEqual(
+    holes.map(cronch.contentHash),
+    [cronch.contentHash(goal), cronch.contentHash(hole)].sort(),
+  );
+});
+
+test("an envelope round-trips through its structure", () => {
+  const envelope = solve({
+    ext: { "deadline/v1": utf8("x"), "a/v1": utf8("y") },
+    critical: ["deadline/v1", "a/v1"],
+  });
+  const bytes = cronch.encodeEnvelope(envelope);
+  const decoded = cronch.decodeEnvelope(bytes);
+  assert.deepEqual(decoded, { ...envelope, critical: ["a/v1", "deadline/v1"] });
+  assert.equal(cronch.requestHash(decoded), cronch.hashOf(bytes));
+
+  const response = {
+    ...solve(),
+    payload: {
+      type: "response",
+      request: cronch.requestHash(envelope),
+      result: { type: "failure", reason: "deadline/v1:expired", detail: utf8("late") },
+    },
+  };
+  assert.deepEqual(cronch.decodeEnvelope(cronch.encodeEnvelope(response)), response);
+  const bare = {
+    ...response,
+    payload: { ...response.payload, result: { type: "failure", reason: "refused" } },
+  };
+  const result = cronch.decodeEnvelope(cronch.encodeEnvelope(bare)).payload.result;
+  assert.deepEqual(result, { type: "failure", reason: "refused" });
+  assert.ok(!("detail" in result));
+});
+
+test("encoding refuses what the protocol does not allow", () => {
+  for (const envelope of [
+    solve({ nonce: new Uint8Array(15) }),
+    solve({ critical: ["deadline/v1"] }),
+    solve({ ext: { "not a namespace": utf8("x") } }),
+    {
+      ...solve(),
+      payload: {
+        type: "response",
+        request: cronch.hashOf(utf8("x")),
+        result: { type: "failure", reason: "no such reason" },
+      },
+    },
+    {
+      ...solve(),
+      payload: {
+        type: "response",
+        request: cronch.hashOf(utf8("x")),
+        result: { type: "failure", reason: "refused", detail: new Uint8Array() },
+      },
+    },
+  ]) {
+    const e = thrown(() => cronch.encodeEnvelope(envelope));
+    assert.equal(e.name, "CronchError");
+    assert.equal(e.kind, "invalid");
+  }
+  assert.throws(() => cronch.encodeObject({ ...goal, spec_lang: "" }), { name: "CronchError" });
+});
+
+test("a structure of the wrong shape is a TypeError", () => {
+  for (const bad of [
+    null,
+    "goal",
+    { ...goal, type: "envelope" },
+    { ...goal, spec: "text" },
+    { ...goal, spec_lang: 4 },
+    { ...goal, spec_lang: "\ud800" },
+    { ...goal, context: ["sha256:00"] },
+    { ...goal, context: "nope" },
+  ]) {
+    assert.throws(() => cronch.encodeObject(bad), TypeError, JSON.stringify(bad));
+  }
+  assert.throws(() => cronch.encodeEnvelope(solve({ version: 2 })), TypeError);
+  assert.throws(() => cronch.encodeEnvelope(solve({ ext: new Map() })), TypeError);
+});
+
+test("CBOR values", () => {
+  const max = 2n ** 64n - 1n;
+  assert.equal(cronch.decodeValue(cronch.encodeValue(max)), max);
+  assert.equal(cronch.decodeValue(cronch.encodeValue(7)), 7n);
+  assert.throws(() => cronch.encodeValue(max + 1n), TypeError);
+  assert.throws(() => cronch.encodeValue(-1), TypeError);
+  assert.throws(() => cronch.encodeValue(1.5), TypeError);
+  assert.throws(() => cronch.encodeValue(2 ** 53), TypeError);
+  assert.throws(() => cronch.encodeValue({ a: 1 }), TypeError);
+
+  const map = new Map([["bb", "x"], ["a", [1n, utf8("y")]]]);
+  const decoded = cronch.decodeValue(cronch.encodeValue(map));
+  assert.ok(decoded instanceof Map);
+  assert.deepEqual([...decoded.keys()], ["a", "bb"]);
+  assert.deepEqual(decoded.get("a"), [1n, utf8("y")]);
+
+  let deep = 0n;
+  for (let i = 0; i < 16; i++) deep = [deep];
+  cronch.encodeValue(deep);
+  assert.throws(() => cronch.encodeValue([deep]), { name: "CronchError" });
+  const cycle = [];
+  cycle.push(cycle);
+  assert.throws(() => cronch.encodeValue(cycle), { name: "CronchError" });
+});
+
+test("hashes", () => {
+  const text = cronch.hashOf(new Uint8Array());
+  assert.equal(text, "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  const digest = cronch.parseHash(text);
+  assert.equal(digest.length, 32);
+  assert.equal(cronch.formatHash(digest), text);
+  assert.throws(() => cronch.parseHash(text.toUpperCase()), TypeError);
+  assert.throws(() => cronch.parseHash(text.slice(0, -1)), TypeError);
+  assert.throws(() => cronch.formatHash(new Uint8Array(31)), TypeError);
+});
+
+test("an unsupported version names the version, as a bigint", () => {
+  const bytes = cronch.encodeEnvelope(solve());
+  const value = cronch.decodeValue(bytes);
+  value.set("version", 2n ** 64n - 1n);
+  const e = thrown(() => cronch.decodeEnvelope(cronch.encodeValue(value)));
+  assert.equal(e.name, "CronchError");
+  assert.equal(e.kind, "unsupported_version");
+  assert.equal(e.version, 2n ** 64n - 1n);
+});
