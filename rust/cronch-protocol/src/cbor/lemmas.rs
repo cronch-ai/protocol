@@ -177,6 +177,89 @@ pub proof fn lemma_read_head_complete(s: Seq<u8>, p: int, m: u8, n: nat)
     }
 }
 
+/// `seq_lt` is a strict total order.
+pub proof fn lemma_seq_lt_irreflexive(a: Seq<u8>)
+    ensures
+        !seq_lt(a, a),
+    decreases a.len(),
+{
+    if a.len() > 0 {
+        lemma_seq_lt_irreflexive(a.drop_first());
+    }
+}
+
+pub proof fn lemma_seq_lt_asymmetric(a: Seq<u8>, b: Seq<u8>)
+    ensures
+        !(seq_lt(a, b) && seq_lt(b, a)),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a[0] == b[0] {
+        lemma_seq_lt_asymmetric(a.drop_first(), b.drop_first());
+    }
+}
+
+pub proof fn lemma_seq_lt_transitive(a: Seq<u8>, b: Seq<u8>, c: Seq<u8>)
+    requires
+        seq_lt(a, b),
+        seq_lt(b, c),
+    ensures
+        seq_lt(a, c),
+    decreases a.len(),
+{
+    if a.len() > 0 && a[0] == b[0] && b[0] == c[0] {
+        lemma_seq_lt_transitive(a.drop_first(), b.drop_first(), c.drop_first());
+    }
+}
+
+pub proof fn lemma_seq_lt_total(a: Seq<u8>, b: Seq<u8>)
+    ensures
+        a == b || seq_lt(a, b) || seq_lt(b, a),
+    decreases a.len(),
+{
+    if a.len() > 0 && b.len() > 0 && a[0] == b[0] {
+        lemma_seq_lt_total(a.drop_first(), b.drop_first());
+        if a.drop_first() == b.drop_first() {
+            assert(a =~= seq![a[0]] + a.drop_first());
+            assert(b =~= seq![b[0]] + b.drop_first());
+        }
+    } else if a.len() == 0 && b.len() == 0 {
+        assert(a =~= b);
+    }
+}
+
+/// A common prefix does not change the order.
+pub proof fn lemma_seq_lt_prefix(p: Seq<u8>, a: Seq<u8>, b: Seq<u8>)
+    ensures
+        seq_lt(p + a, p + b) == seq_lt(a, b),
+    decreases p.len(),
+{
+    if p.len() > 0 {
+        assert((p + a).drop_first() =~= p.drop_first() + a);
+        assert((p + b).drop_first() =~= p.drop_first() + b);
+        lemma_seq_lt_prefix(p.drop_first(), a, b);
+    } else {
+        assert(p + a =~= a);
+        assert(p + b =~= b);
+    }
+}
+
+/// Of two sequences of the same length, the one less where they first differ is less, whatever
+/// follows.
+pub proof fn lemma_seq_lt_suffix(a: Seq<u8>, b: Seq<u8>, x: Seq<u8>, y: Seq<u8>)
+    requires
+        a.len() == b.len(),
+        seq_lt(a, b),
+    ensures
+        seq_lt(a + x, b + y),
+    decreases a.len(),
+{
+    if a[0] == b[0] {
+        assert((a + x).drop_first() =~= a.drop_first() + x);
+        assert((b + y).drop_first() =~= b.drop_first() + y);
+        lemma_seq_lt_suffix(a.drop_first(), b.drop_first(), x, y);
+    }
+}
+
 pub proof fn lemma_enc_items_push(xs: Seq<SValue>, x: SValue)
     ensures
         enc_items(xs.push(x)) == enc_items(xs) + enc(x),

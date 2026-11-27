@@ -7,6 +7,7 @@
 //! the objects and messages of the specification to and from CBOR values.
 
 #![no_std]
+#![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
 extern crate alloc;
 
 pub mod cbor;
@@ -15,11 +16,13 @@ pub mod error;
 pub mod hash;
 pub mod header;
 pub mod inclusion;
+mod lemmas;
 pub mod message;
 pub mod object;
 #[cfg(feature = "serde")]
 mod serialization;
 pub mod signed;
+mod trusted;
 mod wire;
 
 pub use deadline::Deadline;
