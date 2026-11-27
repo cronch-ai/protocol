@@ -13,10 +13,14 @@ use alloc::vec::Vec;
 
 /// What must be constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Goal {
     /// The language and version the goal is written in, such as `lean4@4.35.0`.
     pub spec_lang: String,
     /// The specification, in the language's encoding.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub spec: Vec<u8>,
     /// The definitions and constructions the specification depends on.
     pub context: BTreeSet<Hash>,
@@ -24,10 +28,14 @@ pub struct Goal {
 
 /// A proposed solution to a goal, possibly partial.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Construction {
     /// The content hash of the goal this claims to satisfy.
     pub goal: Hash,
     /// The proposed term, in the goal's language's encoding.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub term: Vec<u8>,
     /// The obligations left open, which the term refers to by content hash. Empty means
     /// complete.
@@ -39,6 +47,8 @@ pub struct Construction {
 /// A construction's holes: goals, each identified by its content hash. Kept in ascending order of
 /// content hash, so that a construction has one encoding however its holes were collected.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(feature = "tsify", tsify(type = "({ type: \"goal\" } & Goal)[]"))]
 pub struct Holes(BTreeMap<Hash, Goal>);
 
 impl Holes {
@@ -84,14 +94,22 @@ impl FromIterator<Goal> for Holes {
 
 /// Anything a goal can refer to without asking for it to be constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Definition {
     pub spec_lang: String,
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub body: Vec<u8>,
     pub context: BTreeSet<Hash>,
 }
 
 /// Any of the three objects: what `fetch` returns, or a message can carry unasked.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(feature = "tsify", tsify(rename = "CronchObject"))]
 pub enum Object {
     Goal(Goal),
     Construction(Construction),
