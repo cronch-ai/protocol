@@ -4,7 +4,7 @@
 //! Regenerate them only when the spec changes, and review the diff.
 
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{Call, Construction, Definition, Envelope, Failure, Goal, Hash};
+use cronch_protocol::{Call, Construction, Definition, Envelope, Failure, Goal, Hash, Holes};
 use cronch_protocol::{Object, Outcome, Payload, Reason, Response};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -184,16 +184,18 @@ fn objects() -> Vec<(&'static str, Object)> {
     let partial = Construction {
         goal: goal.content_hash(),
         term: b"Nat.rec ?base ?step".to_vec(),
-        holes: vec![
+        holes: [
             hole("\u{2200} b, 0 + b = b + 0"),
             hole("\u{2200} n b, n + b = b + n \u{2192} (n+1) + b = b + (n+1)"),
-        ],
+        ]
+        .into_iter()
+        .collect(),
         deps: BTreeSet::new(),
     };
     let complete = Construction {
         goal: goal.content_hash(),
         term: b"Nat.add_comm".to_vec(),
-        holes: vec![],
+        holes: Holes::new(),
         deps: [named("Nat.add_comm")].into_iter().collect(),
     };
     let definition = Definition {
@@ -220,6 +222,16 @@ fn objects() -> Vec<(&'static str, Object)> {
         ),
         ("definition", Object::Definition(definition)),
     ]
+}
+
+/// A goal as a value, built by hand.
+fn goal_value(g: &Goal) -> Value {
+    m(vec![
+        ("type", t("goal")),
+        ("spec_lang", t(&g.spec_lang)),
+        ("spec", b(&g.spec)),
+        ("context", arr(g.context.iter().map(mh).collect())),
+    ])
 }
 
 fn goal_fields(context: Value) -> Vec<(&'static str, Value)> {
@@ -255,6 +267,12 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
     let mut wrong_code = lo.to_multihash();
     wrong_code[0] = 0x13;
     let short = &lo.to_multihash()[..33];
+    let (early, late) = {
+        let mut pair = [hole("p"), hole("q")];
+        pair.sort_by_key(Goal::content_hash);
+        let [a, b] = pair;
+        (a, b)
+    };
     let construction = |holes: Value| {
         m(vec![
             ("type", t("construction")),
@@ -312,6 +330,14 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             construction(arr(vec![mh(&lo)])),
         ),
         (
+            "construction with holes out of order",
+            construction(arr(vec![goal_value(&late), goal_value(&early)])),
+        ),
+        (
+            "construction with a repeated hole",
+            construction(arr(vec![goal_value(&early), goal_value(&early)])),
+        ),
+        (
             "construction with a hole that is not a goal",
             construction(arr(vec![m(vec![
                 ("type", t("definition")),
@@ -358,7 +384,7 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
     let complete = Construction {
         goal: goal.content_hash(),
         term: b"Nat.add_comm".to_vec(),
-        holes: vec![],
+        holes: Holes::new(),
         deps: BTreeSet::new(),
     };
     let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));

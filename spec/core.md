@@ -271,8 +271,10 @@ A construction is a proposed solution to a goal, which may be partial.
 : The proposed term, in the encoding defined by the goal's language.
 
 `holes`
-: The obligations that the construction leaves open, each expressed as a goal, in the order in
-  which the term refers to them. A construction whose `holes` is empty is **complete**.
+: The obligations that the construction leaves open, each expressed as a goal. The term refers
+  to each hole by the hole's content hash. The goals MUST appear in strictly ascending bytewise
+  order of their content hashes, and therefore without repetition. A construction whose `holes`
+  is empty is **complete**.
 
 `deps`
 : The content hashes of the constructions that this construction uses. The hashes MUST appear in
@@ -283,12 +285,20 @@ partial construction may be the subject of further `solve` calls. Once every hol
 construction, the language's composition procedure (Section 7) combines them into a single term,
 which can then be checked.
 
+A hole is identified by its goal alone. Where a term requires the same goal at more than one
+point, it has a single hole, and any construction for that goal fills every such point.
+
+Note: Because holes are identified by content hash rather than by position, their order carries
+no information, and a construction has the same content hash however its holes were listed by
+the node that produced it.
+
 A goal may have any number of valid constructions, each with its own content hash.
 
 Note: `holes` and `deps` could be derived from the term, but only with the language's toolchain.
 They are declared so that nodes without that toolchain, such as routers and caches, can use them.
-An incorrect declaration is detected when the construction is composed and checked. It may cause
-wasted work, but cannot cause an invalid construction to be accepted.
+An incorrect declaration, such as a hole the term does not refer to, or a reference in the term
+to a hole that `holes` does not contain, is detected when the construction is composed and
+checked. It may cause wasted work, but cannot cause an invalid construction to be accepted.
 
 ### 4.3. Definition
 
@@ -456,8 +466,9 @@ The `spec_lang` of a goal identifies a language definition. A language definitio
 1. **Encoding:** the representation of specifications, terms and definitions as bytes.
 2. **Acceptance:** the conditions under which a complete term satisfies a goal. A checker
    implements this relation; each node chooses which checkers it trusts.
-3. **Composition:** the substitution of the constructions for a construction's holes into its
-   term, in the order of `holes`.
+3. **Composition:** the substitution, at each reference in a construction's term to a hole's
+   content hash, of a construction for that hole. Composition MUST fail if the term refers to a
+   hole that `holes` does not contain, or if `holes` contains a goal the term does not refer to.
 
 A language definition MAY also specify a normalization procedure, for use by `reuse/v1`.
 

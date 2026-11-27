@@ -1,5 +1,5 @@
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Mismatch, Object};
+use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Holes, Mismatch, Object};
 use cronch_protocol::{Outcome, Payload, Response};
 use std::collections::BTreeSet;
 
@@ -15,7 +15,7 @@ fn construction_for(g: &Goal) -> Construction {
     Construction {
         goal: g.content_hash(),
         term: b"rfl".to_vec(),
-        holes: vec![],
+        holes: Holes::new(),
         deps: BTreeSet::new(),
     }
 }
@@ -89,7 +89,7 @@ fn headers_prove_parts() {
     let c = Construction {
         goal: goal("a + b = b + a").content_hash(),
         term: big_term.clone(),
-        holes: vec![hole.clone()],
+        holes: [hole.clone()].into_iter().collect(),
         deps: BTreeSet::new(),
     };
     let header = c.header();
@@ -116,6 +116,24 @@ fn headers_prove_parts() {
     );
 }
 
+/// Holes are a set: the order they were collected in, and repeats, do not change the hash.
+#[test]
+fn holes_are_identified_by_content_hash() {
+    let (p, q) = (goal("p"), goal("q"));
+    let make = |holes: Holes| Construction {
+        goal: goal("p -> q").content_hash(),
+        term: b"t".to_vec(),
+        holes,
+        deps: BTreeSet::new(),
+    };
+    let forward = make([p.clone(), q.clone()].into_iter().collect());
+    let backward = make([q.clone(), p.clone(), q.clone()].into_iter().collect());
+    assert_eq!(forward.holes.len(), 2);
+    assert_eq!(forward.encode(), backward.encode());
+    assert_eq!(forward.content_hash(), backward.content_hash());
+    assert_eq!(forward.holes.get(&p.content_hash()), Some(&p));
+}
+
 #[test]
 fn changing_any_part_changes_the_hash() {
     let g = goal("p");
@@ -123,7 +141,7 @@ fn changing_any_part_changes_the_hash() {
     let mut term = base.clone();
     term.term = b"rfl'".to_vec();
     let mut holes = base.clone();
-    holes.holes = vec![goal("q")];
+    holes.holes = [goal("q")].into_iter().collect();
     let mut deps = base.clone();
     deps.deps.insert(Hash::of(b"lemma"));
     let hashes: BTreeSet<Hash> = [&base, &term, &holes, &deps]
