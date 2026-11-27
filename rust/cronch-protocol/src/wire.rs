@@ -72,6 +72,11 @@ impl Fields {
         }
     }
 
+    /// The fields of a map with no `"type"`, such as an extension's data.
+    pub(crate) fn untyped(entries: Vec<(Vec<u8>, Value)>) -> Fields {
+        Fields { entries }
+    }
+
     pub(crate) fn optional(&mut self, key: &str) -> Option<Value> {
         let i = self.entries.iter().position(|(k, _)| k == key.as_bytes())?;
         Some(self.entries.remove(i).1)
