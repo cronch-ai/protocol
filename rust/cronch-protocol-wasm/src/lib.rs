@@ -1,7 +1,6 @@
-//! JavaScript bindings to `cronch-protocol`, packaged in `js/`. Every encoding is decoded again
-//! before it is returned, so the encoders return only bytes the crate accepts.
+//! JavaScript bindings to `cronch-protocol`. The encoders decode their own output, so they only
+//! return bytes the decoders accept.
 
-use cronch_protocol::cbor::{self, Value, MAX_DEPTH};
 use cronch_protocol::{
     Call, Construction, Definition, Envelope, Error, Failure, Goal, Hash, Holes, Object, Outcome,
     Payload, Reason, Response,
@@ -15,36 +14,35 @@ type Result<T> = core::result::Result<T, JsValue>;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &'static str = r#"
-/** A content hash or request hash in its text form: `sha256:` and 64 lowercase hex digits. */
+/** `sha256:` and 64 lowercase hex digits. */
 export type Hash = string;
+
+/** Sorted when decoded; sorted and deduplicated when encoded. */
+export type HashSet = Hash[];
 
 export interface Goal {
   type: "goal";
   spec_lang: string;
   spec: Uint8Array;
-  /** A set: in ascending order when decoded; sorted, without repeats, when encoded. */
-  context: Hash[];
+  context: HashSet;
 }
 
 export interface Construction {
   type: "construction";
   goal: Hash;
   term: Uint8Array;
-  /** A set, in ascending order of content hash when decoded; sorted, without repeats, when encoded. */
+  /** Sorted by content hash when decoded; sorted and deduplicated when encoded. */
   holes: Goal[];
-  /** A set: in ascending order when decoded; sorted, without repeats, when encoded. */
-  deps: Hash[];
+  deps: HashSet;
 }
 
 export interface Definition {
   type: "definition";
   spec_lang: string;
   body: Uint8Array;
-  /** A set: in ascending order when decoded; sorted, without repeats, when encoded. */
-  context: Hash[];
+  context: HashSet;
 }
 
-/** Any of the three objects. */
 export type CronchObject = Goal | Construction | Definition;
 
 export interface Solve {
@@ -84,18 +82,10 @@ export interface Envelope {
   version: 1;
   nonce: Uint8Array;
   payload: Payload;
-  /** Each extension's data, by namespace. */
   ext: Record<string, Uint8Array>;
-  /** A set of keys of `ext`: in canonical order when decoded; sorted, without repeats, when encoded. */
+  /** Sorted when decoded; sorted and deduplicated when encoded. */
   critical: string[];
 }
-
-/**
- * A value of the CBOR profile. An unsigned integer is a `bigint` when decoded; `encodeValue` also
- * takes a non-negative safe-integer `number`. A map is a `Map`, in canonical key order when
- * decoded, and sorted when encoded.
- */
-export type CborValue = bigint | number | Uint8Array | string | CborValue[] | Map<string, CborValue>;
 
 /**
  * Thrown for bytes or a structure the protocol does not allow. A structure of the wrong shape is
@@ -105,19 +95,15 @@ export interface CronchError extends Error {
   name: "CronchError";
   /** `unsupported_version` if the only defect is the protocol version, `invalid` otherwise. */
   kind: "invalid" | "unsupported_version";
-  /** The protocol version, if `kind` is `unsupported_version`. */
   version?: bigint;
 }
 "#;
 
-/// Decodes an object. Throws a `CronchError`.
 #[wasm_bindgen(js_name = decodeObject, unchecked_return_type = "CronchObject")]
 pub fn decode_object(bytes: &[u8]) -> Result<JsValue> {
     Ok(object_to_js(&Object::decode(bytes).map_err(rejection)?))
 }
 
-/// Encodes an object. Throws a `TypeError` for a structure of the wrong shape, and a
-/// `CronchError` for one the protocol does not allow.
 #[wasm_bindgen(js_name = encodeObject)]
 pub fn encode_object(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
@@ -128,7 +114,6 @@ pub fn encode_object(
     Ok(bytes)
 }
 
-/// The encoding of an object's header, whose SHA-256 digest is its content hash.
 #[wasm_bindgen(js_name = objectHeader)]
 pub fn object_header(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
@@ -136,7 +121,6 @@ pub fn object_header(
     Ok(object_from_js(&object)?.header())
 }
 
-/// An object's content hash.
 #[wasm_bindgen(js_name = contentHash, unchecked_return_type = "Hash")]
 pub fn content_hash(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
@@ -144,14 +128,11 @@ pub fn content_hash(
     Ok(object_from_js(&object)?.content_hash().to_string())
 }
 
-/// Decodes an envelope. Throws a `CronchError`.
 #[wasm_bindgen(js_name = decodeEnvelope, unchecked_return_type = "Envelope")]
 pub fn decode_envelope(bytes: &[u8]) -> Result<JsValue> {
     Ok(envelope_to_js(&Envelope::decode(bytes).map_err(rejection)?))
 }
 
-/// Encodes an envelope. Throws a `TypeError` for a structure of the wrong shape, and a
-/// `CronchError` for one the protocol does not allow.
 #[wasm_bindgen(js_name = encodeEnvelope)]
 pub fn encode_envelope(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
@@ -162,7 +143,6 @@ pub fn encode_envelope(
     Ok(bytes)
 }
 
-/// The hash a response to this envelope names in its `request`. Throws as `encodeEnvelope` does.
 #[wasm_bindgen(js_name = requestHash, unchecked_return_type = "Hash")]
 pub fn request_hash(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
@@ -170,38 +150,17 @@ pub fn request_hash(
     Ok(Hash::of(&encode_envelope(envelope)?).to_string())
 }
 
-/// Decodes one item of the CBOR profile. Throws a `CronchError` for anything else.
-#[wasm_bindgen(js_name = decodeValue, unchecked_return_type = "CborValue")]
-pub fn decode_value(bytes: &[u8]) -> Result<JsValue> {
-    let value = cbor::decode(bytes).ok_or_else(|| rejection(Error::NotCanonical))?;
-    value_to_js(&value)
-}
-
-/// Encodes a value of the CBOR profile. Throws a `TypeError` for anything
-/// that is not a `CborValue`, and a `CronchError` for one nested deeper than the profile allows.
-#[wasm_bindgen(js_name = encodeValue)]
-pub fn encode_value(
-    #[wasm_bindgen(unchecked_param_type = "CborValue")] value: JsValue,
-) -> Result<Vec<u8>> {
-    let bytes = cbor::encode(&value_from_js(&value, 0)?);
-    cbor::decode(&bytes).ok_or_else(|| rejection(Error::NotCanonical))?;
-    Ok(bytes)
-}
-
-/// The SHA-256 digest of `bytes`, in its text form.
 #[wasm_bindgen(js_name = hashOf, unchecked_return_type = "Hash")]
 pub fn hash_of(bytes: &[u8]) -> String {
     Hash::of(bytes).to_string()
 }
 
-/// The 32-byte digest of a hash in its text form. Throws a `TypeError`.
 #[wasm_bindgen(js_name = parseHash)]
 pub fn parse_hash(#[wasm_bindgen(unchecked_param_type = "Hash")] text: &str) -> Result<Vec<u8>> {
     let hash: Hash = text.parse().map_err(|e| type_error(&format!("{e}")))?;
     Ok(hash.digest().to_vec())
 }
 
-/// The text form of a 32-byte digest. Throws a `TypeError`.
 #[wasm_bindgen(js_name = formatHash, unchecked_return_type = "Hash")]
 pub fn format_hash(digest: &[u8]) -> Result<String> {
     let digest: [u8; 32] = digest
@@ -345,31 +304,6 @@ fn outcome_to_js(o: &Outcome) -> JsValue {
     }
 }
 
-fn value_to_js(v: &Value) -> Result<JsValue> {
-    Ok(match v {
-        Value::Uint(n) => (*n).into(),
-        Value::Bytes(b) => bytes_to_js(b),
-        Value::Text(t) => utf8(t)?.into(),
-        Value::Array(items) => items
-            .iter()
-            .map(value_to_js)
-            .collect::<Result<Array>>()?
-            .into(),
-        Value::Map(entries) => {
-            let map = Map::new();
-            for (key, value) in entries {
-                map.set(&utf8(key)?.into(), &value_to_js(value)?);
-            }
-            map.into()
-        }
-    })
-}
-
-fn utf8(bytes: &[u8]) -> Result<&str> {
-    core::str::from_utf8(bytes).map_err(|_| rejection(Error::NotCanonical))
-}
-
-/// The order of map keys and of `critical`: shorter keys first, then bytewise.
 fn key_order(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
@@ -389,7 +323,6 @@ fn kind(object: &JsValue) -> Result<String> {
 
 fn text(value: &JsValue, what: &str) -> Result<String> {
     match value.dyn_ref::<JsString>() {
-        // A lone surrogate has no UTF-8 encoding.
         Some(s) if s.is_valid_utf16() => Ok(String::from(s)),
         Some(_) => Err(type_error(&format!("`{what}` isn't valid UTF-16"))),
         None => Err(type_error(&format!("`{what}` must be a string"))),
@@ -527,52 +460,4 @@ fn outcome_from_js(value: &JsValue) -> Result<Outcome> {
             object_of_kind(&kind, value)?.ok_or_else(|| type_error("expected a result"))?,
         ),
     })
-}
-
-fn value_from_js(value: &JsValue, depth: usize) -> Result<Value> {
-    // Also stops a cycle.
-    if depth > MAX_DEPTH {
-        return Err(rejection(Error::NotCanonical));
-    }
-    if value.is_bigint() {
-        return u64::try_from(value.clone())
-            .map(Value::Uint)
-            .map_err(|_| type_error("an integer must be from 0 to 2^64 - 1"));
-    }
-    if let Some(n) = value.as_f64() {
-        return if n.fract() == 0.0 && (0.0..=9_007_199_254_740_991.0).contains(&n) {
-            Ok(Value::Uint(n as u64))
-        } else {
-            Err(type_error(
-                "a number must be a non-negative safe integer; use a bigint for larger ones",
-            ))
-        };
-    }
-    if value.is_string() {
-        return Ok(Value::Text(text(value, "text")?.into_bytes()));
-    }
-    if let Some(b) = value.dyn_ref::<Uint8Array>() {
-        return Ok(Value::Bytes(b.to_vec()));
-    }
-    if Array::is_array(value) {
-        return value
-            .unchecked_ref::<Array>()
-            .iter()
-            .map(|item| value_from_js(&item, depth + 1))
-            .collect::<Result<_>>()
-            .map(Value::Array);
-    }
-    if let Some(map) = value.dyn_ref::<Map>() {
-        let mut entries = Vec::new();
-        for entry in map.entries() {
-            let entry: Array = entry?.unchecked_into();
-            let key = text(&entry.get(0), "a map key")?.into_bytes();
-            entries.push((key, value_from_js(&entry.get(1), depth + 1)?));
-        }
-        entries.sort_by(|(a, _), (b, _)| key_order(a, b));
-        return Ok(Value::Map(entries));
-    }
-    Err(type_error(
-        "a CBOR value is a bigint, number, Uint8Array, string, array or Map",
-    ))
 }
