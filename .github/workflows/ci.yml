@@ -61,8 +61,7 @@ jobs:
         with:
           persist-credentials: false
       - run: gh extension install github/gh-actions-lock --pin v0.5.1
-      - name: The lockfile matches the workflows, and every pin verifies upstream
-        run: gh actions-lock --verify --fail-on-warning
+      - run: gh actions-lock --verify --fail-on-warning
 
   verify:
     runs-on: ubuntu-latest
