@@ -11,8 +11,6 @@ pub enum Error {
     Missing(&'static str),
     /// An item of the profile that is not the message or object expected here.
     Invalid(&'static str),
-    /// A `signed/v1` signature that does not verify (spec/signed-v1.md, Section 5).
-    BadSignature,
 }
 
 impl fmt::Display for Error {
@@ -22,7 +20,6 @@ impl fmt::Display for Error {
             Error::UnsupportedVersion(v) => write!(f, "protocol version {v} isn't supported"),
             Error::Missing(key) => write!(f, "a map without its `{key}`"),
             Error::Invalid(why) => f.write_str(why),
-            Error::BadSignature => f.write_str("a signature that doesn't verify"),
         }
     }
 }

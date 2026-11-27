@@ -11,7 +11,6 @@ rust-version.workspace = true
 vstd = { version = "=0.0.0-2026-11-01-0251", default-features = false, features = ["alloc"] }
 verus_builtin_macros = "=0.0.0-2026-11-01-0251"
 sha2 = { version = "0.11.2", default-features = false }
-# Signing and verification for signed/v1.
 ed25519-dalek = { version = "3.0.0", default-features = false, optional = true }
 
 [features]
@@ -19,7 +18,6 @@ default = ["ed25519"]
 ed25519 = ["dep:ed25519-dalek"]
 
 [dev-dependencies]
-# Signatures with small-order components, for the signed/v1 vectors.
 curve25519-dalek = { version = "5.0.0", default-features = false }
 cddl = "0.10.7"
 serde = { version = "1", features = ["derive"] }
