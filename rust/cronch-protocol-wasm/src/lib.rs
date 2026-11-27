@@ -369,7 +369,7 @@ fn utf8(bytes: &[u8]) -> Result<&str> {
     core::str::from_utf8(bytes).map_err(|_| rejection(Error::NotCanonical))
 }
 
-/// The order of map keys and of `critical` (spec/core.md, Section 2.2).
+/// The order of map keys and of `critical`: shorter keys first, then bytewise.
 fn key_order(a: &[u8], b: &[u8]) -> core::cmp::Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
