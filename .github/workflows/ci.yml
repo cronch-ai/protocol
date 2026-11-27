@@ -32,6 +32,7 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
+      - run: cargo clippy --target wasm32-unknown-unknown --package cronch-protocol-wasm -- -D warnings
       - name: Tests, conformance vectors and CDDL validation
         run: cargo test --all-features
       - name: Builds for WebAssembly
@@ -62,6 +63,19 @@ jobs:
           echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: cargo test --all-features
       - run: cargo build --release --target wasm32-unknown-unknown --all-features
+
+  js:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: js
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - run: |
+          (cd ../rust && rustup toolchain install)
+          cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./package.json").wasmBindgenVersion')"
+      - run: npm run build
+      - run: npm test
 
   conformance:
     runs-on: [self-hosted, homelab]
