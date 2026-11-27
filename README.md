@@ -25,7 +25,8 @@ extensions.
 ## Reference Implementation
 
 The reference implementation is a `no_std` Rust library that also builds for WebAssembly. It
-requires Rust 1.88 or later.
+requires Rust 1.88 or later; development and CI use the toolchain pinned in
+`rust/rust-toolchain.toml`.
 
 ```rust
 use cronch_protocol::{Call, Envelope, Goal, Payload};

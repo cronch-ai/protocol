@@ -1,0 +1,7 @@
+# The toolchain for development and CI. CI also tests the minimum supported Rust version, the
+# `rust-version` in Cargo.toml. Verus runs on its own toolchain, which `cargo verus` selects.
+[toolchain]
+channel = "1.100.0"
+components = ["rustfmt", "clippy"]
+targets = ["wasm32-unknown-unknown"]
+profile = "minimal"

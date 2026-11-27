@@ -16,9 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup target add wasm32-unknown-unknown
+        run: rustup toolchain install
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: Tests, conformance vectors and CDDL validation
@@ -30,6 +28,21 @@ jobs:
           cargo run --example gen_vectors
           git diff --exit-code -- '../vectors/*.json'
 
+  minimum-rust-version:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Toolchain
+        run: |
+          version="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
+      - run: cargo test
+      - run: cargo build --release --target wasm32-unknown-unknown
+
   conformance:
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +51,17 @@ jobs:
         run: python3 vectors/check.py
       - name: The CDDL quoted in core.md matches core.cddl
         run: python3 scripts/check-spec-cddl.py
+
+  lockfile:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - run: gh extension install github/gh-actions-lock --pin v0.5.1
+      - run: gh actions-lock --verify --fail-on-warning
 
   verify:
     runs-on: ubuntu-latest
