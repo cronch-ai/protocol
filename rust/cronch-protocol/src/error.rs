@@ -1,6 +1,6 @@
 use core::fmt;
 
-/// Why bytes are not a message or object of the protocol.
+/// Why bytes are not a message or object of the protocol, or not one to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
     /// Not one item of the CBOR profile, in its one encoding (spec/core.md, Section 2).
@@ -11,6 +11,8 @@ pub enum Error {
     Missing(&'static str),
     /// An item of the profile that is not the message or object expected here.
     Invalid(&'static str),
+    /// A `signed/v1` signature that does not verify (spec/signed-v1.md, Section 5).
+    BadSignature,
 }
 
 impl fmt::Display for Error {
@@ -20,6 +22,7 @@ impl fmt::Display for Error {
             Error::UnsupportedVersion(v) => write!(f, "protocol version {v} isn't supported"),
             Error::Missing(key) => write!(f, "a map without its `{key}`"),
             Error::Invalid(why) => f.write_str(why),
+            Error::BadSignature => f.write_str("a signature that doesn't verify"),
         }
     }
 }
