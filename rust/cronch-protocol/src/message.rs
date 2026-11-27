@@ -160,7 +160,6 @@ impl Reason {
 }
 
 impl Envelope {
-    /// Reads a message, refusing anything spec/core.md does not allow.
     pub fn decode(bytes: &[u8]) -> Result<Envelope, Error> {
         Envelope::from_value(decode_value(bytes)?)
     }
