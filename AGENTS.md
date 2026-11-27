@@ -1,0 +1,68 @@
+# Commit Messages
+
+All commits must be a single line following [Conventional Commits](https://www.conventionalcommits.org/), as concise as possible. Examples:
+
+- `feat: implement Foo`
+- `fix(feature): undo mistake`
+
+Never add a signature, `Co-Authored-By` trailer, or any other co-commit/attribution info (including "Generated with ..." lines) to commits, PRs, or any other output. The individual piloting the agentic harness gets the credit, always.
+
+# Design
+
+`spec/core.md` is the protocol, and `spec/core.cddl` the shape of its messages. Start there. The
+design and its rationale are in the Linear documents "Cronch federation protocol: from proofs to
+effectful programs" and "Cronch platform architecture on the federation protocol"; where they
+differ from the spec, the spec holds.
+
+This repository is the open standard. The Cronch platform (`cronch-ai/platform`) is one
+implementation of it, and gets no special treatment: nothing here may depend on it, name its
+services, or assume its deployment. A test for any change: could an independent team implement
+it from the spec alone?
+
+# The spec decides
+
+The spec is normative, and the code conforms to it, never the other way round.
+
+- **A change to the protocol starts in the spec.** Change `spec/core.md` and `spec/core.cddl`
+  first, then the vectors, then the code.
+- **Every rule has a vector.** A MUST in the spec that bytes can show (something accepted,
+  rejected, or hashed) has a vector in `vectors/`. The vectors are language-neutral and are the
+  conformance suite, for this crate and any other implementation.
+- **The vectors are the source of truth.** `examples/gen_vectors.rs` writes them, and
+  `tests/vectors.rs` checks the crate against the files. Regenerate them only when the spec
+  changes, and review the diff: a hash that changes is a breaking change.
+- **Minimal core.** A feature goes in the core only if a node that ignores it couldn't
+  interoperate correctly. Otherwise it's an extension, in its own spec (`spec/<name>-v<N>.md`).
+
+# Terms
+
+Use the spec's terms: node, goal, construction, definition, hole, envelope, call, response,
+content hash, header, extension, namespace. A change that adds or renames a term updates the
+spec.
+
+# Rust
+
+`rust/cronch-protocol` is the reference implementation: `no_std` with `alloc`, so that it
+builds for WebAssembly, and with `unsafe_code` forbidden.
+
+- **No panics on any input.** Decoding never indexes out of bounds, unwraps or overflows.
+  Untrusted bytes become `Option` or `Result`.
+- **Few dependencies.** Each one is in the trusted base of every implementation that uses this
+  crate. Add one only when it's audited and there's no small way without it.
+- **Plain cargo builds.** Verus is needed only to verify, never to build or use the crate.
+
+# Verified code
+
+`src/cbor/` is verified with Verus (pinned in `rust/verus-version`). Its invariants are the
+theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in their contracts.
+
+- **`cargo verus verify` passes on every commit.** CI runs it.
+- **No `admit`, `assume` or `external_body` in verified code.** A proof that needs one isn't
+  finished.
+- **`cfg(verus_only)` only guards imports and attributes**, never code, as Verus's documentation
+  warns: anything else can make a proof unsound.
+- **Specify first.** A new verified function's spec says what the protocol requires, in the
+  spec's terms, before its body exists. A spec weakened to fit the code is a red flag in review.
+- **Prefer proofs to tests, and tests to nothing.** The typed layer (`hash`, `object`,
+  `message`, `wire`) isn't verified yet. It is tested against the vectors and fuzzed in
+  `tests/api.rs`.
