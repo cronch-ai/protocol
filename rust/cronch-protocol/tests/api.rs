@@ -1,0 +1,184 @@
+use cronch_protocol::cbor::{self, Value};
+use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Mismatch, Object};
+use cronch_protocol::{Outcome, Payload, Response};
+use std::collections::BTreeSet;
+
+fn goal(spec: &str) -> Goal {
+    Goal {
+        spec_lang: "lean4@4.35.0".into(),
+        spec: spec.as_bytes().to_vec(),
+        context: BTreeSet::new(),
+    }
+}
+
+fn construction_for(g: &Goal) -> Construction {
+    Construction {
+        goal: g.content_hash(),
+        term: b"rfl".to_vec(),
+        holes: vec![],
+        deps: BTreeSet::new(),
+    }
+}
+
+fn respond(request: &Envelope, result: Outcome) -> Response {
+    Response {
+        request: request.request_hash(),
+        result,
+    }
+}
+
+#[test]
+fn hash_text_form() {
+    let h = Hash::of(b"abc");
+    let text = h.to_string();
+    assert_eq!(
+        text,
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(text.parse::<Hash>(), Ok(h));
+    assert!(text
+        .to_uppercase()
+        .replace("SHA256", "sha256")
+        .parse::<Hash>()
+        .is_err());
+    assert!("sha256:ab".parse::<Hash>().is_err());
+    assert!("sha1:ab".parse::<Hash>().is_err());
+}
+
+#[test]
+fn accepts_a_construction_for_the_goal_asked() {
+    let g = goal("1 = 1");
+    let request = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(g.clone())));
+    let ok = respond(
+        &request,
+        Outcome::Object(Object::Construction(construction_for(&g))),
+    );
+    assert!(accept(&request, &ok).is_ok());
+
+    let other = respond(
+        &request,
+        Outcome::Object(Object::Construction(construction_for(&goal("2 = 2")))),
+    );
+    assert_eq!(accept(&request, &other), Err(Mismatch::OtherGoal));
+
+    let not_found = respond(&request, Outcome::NotFound);
+    assert_eq!(accept(&request, &not_found), Err(Mismatch::WrongKind));
+
+    let mut stale = ok.clone();
+    stale.request = Hash::of(b"another request");
+    assert_eq!(accept(&request, &stale), Err(Mismatch::OtherRequest));
+}
+
+#[test]
+fn accepts_only_the_object_fetched() {
+    let g = goal("1 = 1");
+    let request = Envelope::new(vec![7; 16], Payload::Call(Call::Fetch(g.content_hash())));
+    let ok = respond(&request, Outcome::Object(Object::Goal(g)));
+    assert!(accept(&request, &ok).is_ok());
+    let wrong = respond(&request, Outcome::Object(Object::Goal(goal("2 = 2"))));
+    assert_eq!(accept(&request, &wrong), Err(Mismatch::OtherObject));
+    assert!(accept(&request, &respond(&request, Outcome::NotFound)).is_ok());
+}
+
+/// A part is shown to be in an object by the object's header alone: the header hashes to the
+/// object's hash, and holds the part's hash.
+#[test]
+fn headers_prove_parts() {
+    let hole = goal("0 + b = b + 0");
+    let big_term = vec![0x55; 1 << 20];
+    let c = Construction {
+        goal: goal("a + b = b + a").content_hash(),
+        term: big_term.clone(),
+        holes: vec![hole.clone()],
+        deps: BTreeSet::new(),
+    };
+    let header = c.header();
+    assert!(header.len() < 300, "a header doesn't grow with the term");
+    assert_eq!(Hash::of(&header), c.content_hash());
+    let Some(Value::Map(fields)) = cbor::decode(&header) else {
+        panic!("a header is a map")
+    };
+    let field = |name: &str| {
+        fields
+            .iter()
+            .find(|(k, _)| k == name.as_bytes())
+            .map(|(_, v)| v)
+    };
+    assert_eq!(
+        field("term"),
+        Some(&Value::Bytes(Hash::of(&big_term).to_multihash().to_vec()))
+    );
+    assert_eq!(
+        field("holes"),
+        Some(&Value::Array(vec![Value::Bytes(
+            hole.content_hash().to_multihash().to_vec()
+        )]))
+    );
+}
+
+#[test]
+fn changing_any_part_changes_the_hash() {
+    let g = goal("p");
+    let base = construction_for(&g);
+    let mut term = base.clone();
+    term.term = b"rfl'".to_vec();
+    let mut holes = base.clone();
+    holes.holes = vec![goal("q")];
+    let mut deps = base.clone();
+    deps.deps.insert(Hash::of(b"lemma"));
+    let hashes: BTreeSet<Hash> = [&base, &term, &holes, &deps]
+        .iter()
+        .map(|c| c.content_hash())
+        .collect();
+    assert_eq!(hashes.len(), 4);
+}
+
+/// The typed layer isn't verified, so fuzz it: no input may panic, and whatever decodes must
+/// re-encode to the same bytes.
+#[test]
+fn no_input_panics() {
+    let text = std::fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../vectors/messages.json"
+    ))
+    .unwrap();
+    let seeds: Vec<Vec<u8>> = text
+        .lines()
+        .filter_map(|l| l.trim().strip_prefix("\"hex\": \""))
+        .map(|h| {
+            let h = h.trim_end_matches(['"', ',']);
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                .collect()
+        })
+        .collect();
+    assert!(!seeds.is_empty());
+    let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+    let mut next = || {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        state
+    };
+    for round in 0..20_000 {
+        let mut bytes = seeds[round % seeds.len()].clone();
+        for _ in 0..=(next() % 4) {
+            if bytes.is_empty() {
+                break;
+            }
+            let i = (next() as usize) % bytes.len();
+            match next() % 3 {
+                0 => bytes[i] = next() as u8,
+                1 => bytes.truncate(i),
+                _ => bytes.insert(i, next() as u8),
+            }
+        }
+        if let Ok(envelope) = Envelope::decode(&bytes) {
+            assert_eq!(envelope.encode(), bytes);
+        }
+        if let Ok(object) = Object::decode(&bytes) {
+            assert_eq!(object.encode(), bytes);
+        }
+    }
+}

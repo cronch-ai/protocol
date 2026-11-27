@@ -1,0 +1,27 @@
+use core::fmt;
+
+/// Why bytes aren't a message or object of the protocol.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Error {
+    /// Not one item of the CBOR profile, in its one encoding (spec/core.md, section 2).
+    NotCanonical,
+    /// An envelope of a protocol version this implementation doesn't implement.
+    UnsupportedVersion(u64),
+    /// A map without a key its kind requires.
+    Missing(&'static str),
+    /// An item of the profile that isn't the message or object expected here.
+    Invalid(&'static str),
+}
+
+impl fmt::Display for Error {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Error::NotCanonical => f.write_str("not one canonical item of the CBOR profile"),
+            Error::UnsupportedVersion(v) => write!(f, "protocol version {v} isn't supported"),
+            Error::Missing(key) => write!(f, "a map without its `{key}`"),
+            Error::Invalid(why) => f.write_str(why),
+        }
+    }
+}
+
+impl core::error::Error for Error {}

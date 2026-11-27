@@ -1,0 +1,118 @@
+; The Cronch federation protocol: the core, version 1.
+;
+; This is the shape of every core message. spec/core.md is normative where this file can't
+; say enough: the CBOR profile every message is encoded in, the order of `context`, `deps`
+; and `critical`, and what a hash's bytes must start with.
+
+message = envelope
+
+envelope = {
+  "type": "envelope",
+  "version": 1,
+  "nonce": bstr .size (16..64),
+  "payload": payload,
+  "ext": extensions,
+  "critical": [* namespace],
+}
+
+payload = goal / construction / definition / call / response
+
+; Each extension's data, by namespace.
+extensions = { * namespace => bstr }
+
+; --- Objects: named by their content hash, and safe to fetch and cache.
+
+goal = {
+  "type": "goal",
+  "spec_lang": spec-lang,
+  "spec": bstr,
+  "context": [* hash],
+}
+
+construction = {
+  "type": "construction",
+  "goal": hash,
+  "term": bstr,
+  "holes": [* goal],
+  "deps": [* hash],
+}
+
+definition = {
+  "type": "definition",
+  "spec_lang": spec-lang,
+  "body": bstr,
+  "context": [* hash],
+}
+
+; --- Headers: what an object's content hash is the hash of (spec/core.md, section 3.1). Each
+; is its object with each byte-string field replaced by the SHA-256 multihash of its bytes, and
+; each hole by its goal's content hash. Headers aren't messages; anyone computes them.
+
+goal-header = {
+  "type": "goal",
+  "spec_lang": spec-lang,
+  "spec": hash,
+  "context": [* hash],
+}
+
+construction-header = {
+  "type": "construction",
+  "goal": hash,
+  "term": hash,
+  "holes": [* hash],
+  "deps": [* hash],
+}
+
+definition-header = {
+  "type": "definition",
+  "spec_lang": spec-lang,
+  "body": hash,
+  "context": [* hash],
+}
+
+; --- Calls, and their responses.
+
+call = solve / fetch
+
+solve = {
+  "type": "solve",
+  "goal": goal,
+}
+
+fetch = {
+  "type": "fetch",
+  "hash": hash,
+}
+
+response = {
+  "type": "response",
+  "request": hash,
+  "result": result,
+}
+
+result = construction / goal / definition / not-found / failure
+
+not-found = {
+  "type": "not_found",
+}
+
+failure = {
+  "type": "failure",
+  "reason": reason,
+  ? "detail": bstr .ne h'',
+}
+
+; --- Values.
+
+; A multihash: the code 0x12 (SHA2-256), the length 0x20, and the 32-byte digest.
+hash = bstr .size 34
+
+spec-lang = tstr .ne ""
+
+; An extension's name and major version, such as "deadline/v1".
+namespace = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"
+
+reason = core-reason / extension-reason
+core-reason = "unsolved" / "unsupported" / "refused"
+; An extension's reason, in its namespace, such as "deadline/v1:expired".
+extension-reason = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
