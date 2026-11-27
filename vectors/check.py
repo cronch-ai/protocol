@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """An independent checker for the conformance vectors.
 
-Implements spec/core.md from the specification alone, using only the Python standard library and
-sharing no code with the reference implementation: a strict decoder for the encoding profile
-(Section 2), validation of objects and messages (Sections 3 to 6), headers and content hashes, and
-the inclusion/v1 extension (spec/inclusion-v1.md). Every vector in this directory is checked against it.
+Implements spec/core.md, spec/deadline-v1.md and spec/signed-v1.md from the specifications alone,
+using only the Python standard library and sharing no code with the reference implementation: a
+strict decoder for the encoding profile (Section 2), validation of objects and messages (Sections 3
+to 6), headers and content hashes; the data of the two extensions; and Ed25519 (RFC 8032), after
+the reference implementation in its Section 6, with the strict verification signed/v1 requires.
+Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
 """
@@ -290,6 +292,186 @@ def header(m):
     return {**m, "term": multihash(m["term"]), "holes": holes}
 
 
+# --- deadline/v1
+
+
+def check_deadline_data(data):
+    """The timeout of valid deadline/v1 data."""
+    m = decode(data)
+    if not isinstance(m, dict) or set(m) != {"timeout_ms"}:
+        raise Invalid("not a map of exactly timeout_ms")
+    timeout = m["timeout_ms"]
+    if not isinstance(timeout, int) or timeout < 1:
+        raise Invalid("timeout_ms is not a positive integer")
+    return timeout
+
+
+# --- Ed25519 (RFC 8032), after the reference implementation of its Section 6
+
+P = 2**255 - 19
+L = 2**252 + 27742317777372353535851937790883648493
+D = -121665 * pow(121666, P - 2, P) % P
+SQRT_M1 = pow(2, (P - 1) // 4, P)
+
+
+def sha512_int(data):
+    return int.from_bytes(hashlib.sha512(data).digest(), "little")
+
+
+def point_add(a, b):
+    x1, y1, z1, t1 = a
+    x2, y2, z2, t2 = b
+    pa, pb = (y1 - x1) * (y2 - x2) % P, (y1 + x1) * (y2 + x2) % P
+    pc, pd = t1 * 2 * D * t2 % P, z1 * 2 * z2 % P
+    e, f, g, h = pb - pa, pd - pc, pd + pc, pb + pa
+    return (e * f % P, g * h % P, f * g % P, e * h % P)
+
+
+def point_mul(n, a):
+    q = (0, 1, 1, 0)
+    while n > 0:
+        if n & 1:
+            q = point_add(q, a)
+        a = point_add(a, a)
+        n >>= 1
+    return q
+
+
+def point_equal(a, b):
+    x1, y1, z1, _ = a
+    x2, y2, z2, _ = b
+    return (x1 * z2 - x2 * z1) % P == 0 and (y1 * z2 - y2 * z1) % P == 0
+
+
+def recover_x(y, sign):
+    if y >= P:
+        return None
+    x2 = (y * y - 1) * pow(D * y * y + 1, P - 2, P)
+    if x2 == 0:
+        return None if sign else 0
+    x = pow(x2, (P + 3) // 8, P)
+    if (x * x - x2) % P != 0:
+        x = x * SQRT_M1 % P
+    if (x * x - x2) % P != 0:
+        return None
+    if (x & 1) != sign:
+        x = P - x
+    return x
+
+
+GY = 4 * pow(5, P - 2, P) % P
+G = (recover_x(GY, 0), GY, 1, recover_x(GY, 0) * GY % P)
+NEUTRAL = (0, 1, 1, 0)
+
+
+def point_compress(a):
+    x, y, z, _ = a
+    zinv = pow(z, P - 2, P)
+    x, y = x * zinv % P, y * zinv % P
+    return int.to_bytes(y | ((x & 1) << 255), 32, "little")
+
+
+def point_decompress(s):
+    """The point an encoding denotes, or None: RFC 8032, Section 5.1.3, which refuses a
+    y-coordinate not less than p and x = 0 with the sign bit set."""
+    y = int.from_bytes(s, "little")
+    sign = y >> 255
+    y &= (1 << 255) - 1
+    x = recover_x(y, sign)
+    if x is None:
+        return None
+    return (x, y, 1, x * y % P)
+
+
+def ed25519_public_key(secret):
+    h = hashlib.sha512(secret).digest()
+    a = int.from_bytes(h[:32], "little")
+    a &= (1 << 254) - 8
+    a |= 1 << 254
+    return point_compress(point_mul(a, G))
+
+
+def ed25519_sign(secret, message):
+    h = hashlib.sha512(secret).digest()
+    a = int.from_bytes(h[:32], "little")
+    a &= (1 << 254) - 8
+    a |= 1 << 254
+    public = point_compress(point_mul(a, G))
+    r = sha512_int(h[32:] + message) % L
+    big_r = point_compress(point_mul(r, G))
+    k = sha512_int(big_r + public + message) % L
+    return big_r + int.to_bytes((r + k * a) % L, 32, "little")
+
+
+def ed25519_verify_strict(public, message, signature):
+    """Verification as spec/signed-v1.md, Section 5 requires."""
+    a = point_decompress(public)
+    r = point_decompress(signature[:32])
+    if a is None or r is None:
+        return False
+    s = int.from_bytes(signature[32:], "little")
+    if s >= L:
+        return False
+    if point_equal(point_mul(8, a), NEUTRAL) or point_equal(point_mul(8, r), NEUTRAL):
+        return False
+    k = sha512_int(signature[:32] + public + message) % L
+    return point_equal(point_mul(s, G), point_add(r, point_mul(k, a)))
+
+
+# --- signed/v1
+
+SIGNED_PREFIX = b"cronch/signed/v1\x00"
+
+
+class BadSignature(Exception):
+    """A signed/v1 signature that does not verify."""
+
+
+def check_signed_data(data):
+    """The key and signature of valid signed/v1 data."""
+    m = decode(data)
+    if not isinstance(m, dict) or set(m) != {"key", "signature"}:
+        raise Invalid("not a map of exactly key and signature")
+    key, signature = m["key"], m["signature"]
+    if not (isinstance(key, bytes) and len(key) == 32):
+        raise Invalid("key is not 32 bytes")
+    if not (isinstance(signature, bytes) and len(signature) == 64):
+        raise Invalid("signature is not 64 bytes")
+    return key, signature
+
+
+def signed_bytes(envelope):
+    """Section 3: the prefix, then the envelope without signed/v1 in ext; critical unchanged."""
+    ext = {k: v for k, v in envelope["ext"].items() if k != "signed/v1"}
+    return SIGNED_PREFIX + encode({**envelope, "ext": ext})
+
+
+def check_signed(envelope):
+    """The signer's key, if the envelope's signature verifies."""
+    key, signature = check_signed_data(envelope["ext"]["signed/v1"])
+    if not ed25519_verify_strict(key, signed_bytes(envelope), signature):
+        raise BadSignature()
+    return key
+
+
+def extension_outcome(namespace, check, b):
+    """None if the envelope `b` and its `namespace` data are accepted, else why not."""
+    try:
+        envelope = decode(b)
+        check_envelope(envelope)
+    except Invalid:
+        return "not a valid envelope"
+    if namespace not in envelope["ext"]:
+        return "no extension data"
+    try:
+        check(envelope)
+    except BadSignature:
+        return "signature"
+    except Invalid:
+        return "invalid"
+    return None
+
+
 # --- inclusion/v1
 
 
@@ -466,6 +648,35 @@ def run(directory):
                 h = encode(header(value))
                 expect(h.hex() == v["header"], name, "header differs")
                 expect(text_form(multihash(h)) == v["hash"], name, "content hash differs")
+            if "request_hash" in v:
+                expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
+    for file, namespace, check in (
+        ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(e["ext"]["deadline/v1"])),
+        ("signed-v1.json", "signed/v1", check_signed),
+    ):
+        for v in json.loads((directory / file).read_text())["vectors"]:
+            total += 1
+            name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
+            result = extension_outcome(namespace, check, b)
+            if not v["valid"]:
+                expect(result == v["error"], name, f"outcome {result}, not {v['error']}")
+                continue
+            expect(result is None, name, f"rejected a valid vector ({result})")
+            if result is not None:
+                continue
+            envelope = decode(b)
+            data = envelope["ext"][namespace]
+            expect(encode(decode(data)) == data, name, "data re-encodes to different bytes")
+            if "timeout_ms" in v:
+                expect(check_deadline_data(data) == v["timeout_ms"], name, "timeout differs")
+            if "signed_bytes" in v:
+                key, signature = check_signed_data(data)
+                message = signed_bytes(envelope)
+                expect(message.hex() == v["signed_bytes"], name, "signed bytes differ")
+                expect("ed25519:" + key.hex() == v["key"], name, "key differs")
+                secret = bytes.fromhex(v["secret_key"])
+                expect(ed25519_public_key(secret) == key, name, "not the secret key's public key")
+                expect(ed25519_sign(secret, message) == signature, name, "signature differs")
             if "request_hash" in v:
                 expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
     return total, failures

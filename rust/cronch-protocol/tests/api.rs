@@ -1,6 +1,6 @@
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Holes, Mismatch, Object};
-use cronch_protocol::{Outcome, Payload, Response};
+use cronch_protocol::{Deadline, Outcome, Payload, Response, Signed};
 use std::collections::BTreeSet;
 
 fn goal(spec: &str) -> Goal {
@@ -155,22 +155,28 @@ fn changing_any_part_changes_the_hash() {
 /// re-encode to the same bytes.
 #[test]
 fn no_input_panics() {
-    let text = std::fs::read_to_string(concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../vectors/messages.json"
-    ))
-    .unwrap();
-    let seeds: Vec<Vec<u8>> = text
-        .lines()
-        .filter_map(|l| l.trim().strip_prefix("\"hex\": \""))
-        .map(|h| {
-            let h = h.trim_end_matches(['"', ',']);
-            (0..h.len())
-                .step_by(2)
-                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
-                .collect()
-        })
+    let mut seeds: Vec<Vec<u8>> = Vec::new();
+    for file in ["messages.json", "deadline-v1.json", "signed-v1.json"] {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/");
+        let text = std::fs::read_to_string(format!("{path}{file}")).unwrap();
+        seeds.extend(
+            text.lines()
+                .filter_map(|l| l.trim().strip_prefix("\"hex\": \""))
+                .map(|h| {
+                    let h = h.trim_end_matches(['"', ',']);
+                    (0..h.len())
+                        .step_by(2)
+                        .map(|i| u8::from_str_radix(&h[i..i + 2], 16).unwrap())
+                        .collect()
+                }),
+        );
+    }
+    let data: Vec<Vec<u8>> = seeds
+        .iter()
+        .filter_map(|s| Envelope::decode(s).ok())
+        .flat_map(|e| e.ext.into_values())
         .collect();
+    seeds.extend(data);
     assert!(!seeds.is_empty());
     let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
     let mut next = || {
@@ -194,9 +200,18 @@ fn no_input_panics() {
         }
         if let Ok(envelope) = Envelope::decode(&bytes) {
             assert_eq!(envelope.encode(), bytes);
+            let _ = Deadline::of(&envelope);
+            #[cfg(feature = "ed25519")]
+            let _ = cronch_protocol::signed::verify(&envelope);
         }
         if let Ok(object) = Object::decode(&bytes) {
             assert_eq!(object.encode(), bytes);
+        }
+        if let Ok(deadline) = Deadline::decode(&bytes) {
+            assert_eq!(deadline.encode(), bytes);
+        }
+        if let Ok(signed) = Signed::decode(&bytes) {
+            assert_eq!(signed.encode(), bytes);
         }
     }
 }

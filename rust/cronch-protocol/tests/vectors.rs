@@ -1,7 +1,7 @@
-//! Checks this crate against the conformance vectors in `vectors/`, and every valid vector
-//! against `spec/core.cddl`.
+//! Checks this crate against the conformance vectors in `vectors/`, every valid vector against
+//! `spec/core.cddl`, and its extension data against the extension's CDDL.
 
-use cronch_protocol::{cbor, Envelope, Error, Object};
+use cronch_protocol::{cbor, deadline, Deadline, Envelope, Error, Object};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -36,6 +36,11 @@ struct Vector {
     hash: Option<String>,
     request_hash: Option<String>,
     error: Option<String>,
+    timeout_ms: Option<u64>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    key: Option<String>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    signed_bytes: Option<String>,
 }
 
 fn root() -> PathBuf {
@@ -72,6 +77,103 @@ fn cddl(rule: &str) -> String {
 
 fn conforms(rule: &str, bytes: &[u8]) -> bool {
     cddl::validate_cbor_from_slice(&cddl(rule), bytes, None).is_ok()
+}
+
+fn extension_conforms(file: &str, rule: &str, bytes: &[u8]) -> bool {
+    let spec = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
+    cddl::validate_cbor_from_slice(&format!("root = {rule}\n{spec}"), bytes, None).is_ok()
+}
+
+#[test]
+fn deadline() {
+    for v in load("deadline-v1.json") {
+        let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
+        let data = &envelope.ext[deadline::NAMESPACE];
+        match Deadline::of(&envelope) {
+            Ok(Some(d)) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                assert_eq!(&d.encode(), data, "re-encoded differently: {}", v.name);
+                assert_eq!(
+                    Some(d.timeout_ms.get()),
+                    v.timeout_ms,
+                    "timeout: {}",
+                    v.name
+                );
+                assert!(
+                    extension_conforms("deadline-v1.cddl", "deadline", data),
+                    "doesn't match the CDDL: {}",
+                    v.name
+                );
+            }
+            Ok(None) => panic!("no deadline: {}", v.name),
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some("invalid"), "error: {}", v.name);
+                if cbor::decode(data).is_some() {
+                    assert!(
+                        !extension_conforms("deadline-v1.cddl", "deadline", data),
+                        "matches the CDDL: {}",
+                        v.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "ed25519")]
+#[test]
+fn signed() {
+    use cronch_protocol::{signed, Signed};
+    for v in load("signed-v1.json") {
+        let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
+        let data = &envelope.ext[signed::NAMESPACE];
+        match signed::verify(&envelope) {
+            Ok(Some(key)) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                let decoded = Signed::decode(data).unwrap();
+                assert_eq!(
+                    &decoded.encode(),
+                    data,
+                    "re-encoded differently: {}",
+                    v.name
+                );
+                assert_eq!(Some(key.to_string()), v.key, "key: {}", v.name);
+                assert_eq!(
+                    Some(hex(&signed::signed_bytes(&envelope))),
+                    v.signed_bytes,
+                    "signed bytes: {}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                assert!(
+                    extension_conforms("signed-v1.cddl", "signed", data),
+                    "doesn't match the CDDL: {}",
+                    v.name
+                );
+            }
+            Ok(None) => panic!("unsigned: {}", v.name),
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                let kind = match e {
+                    Error::BadSignature => "signature",
+                    _ => "invalid",
+                };
+                assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);
+                assert_eq!(
+                    extension_conforms("signed-v1.cddl", "signed", data),
+                    kind == "signature",
+                    "CDDL: {}",
+                    v.name
+                );
+            }
+        }
+    }
 }
 
 #[test]

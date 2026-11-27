@@ -5,10 +5,13 @@
 
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
-use cronch_protocol::Header;
+use cronch_protocol::{deadline, signed, Deadline, Error, Header, PublicKey, Signed};
 use cronch_protocol::{Call, Construction, Definition, Envelope, Failure, Goal, Hash, Holes};
 use cronch_protocol::{Object, Outcome, Payload, Reason, Response};
+use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
+use curve25519_dalek::{EdwardsPoint, Scalar};
 use serde_json::{json, Value as Json};
+use sha2::{Digest, Sha512};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
@@ -684,6 +687,315 @@ fn message_vectors() -> Json {
     })
 }
 
+// --- Extensions. Every vector is a valid envelope under the core.
+
+/// A call carrying `data` under `namespace`.
+fn carrying(namespace: &str, data: Vec<u8>) -> Envelope {
+    let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+    envelope.ext.insert(namespace.to_string(), data);
+    envelope
+}
+
+fn deadline_vectors() -> Json {
+    let ms = |n: u64| Deadline::from_millis(n).unwrap();
+    let valid = vec![
+        ("a deadline of one minute", ms(60_000), false),
+        ("a critical deadline", ms(60_000), true),
+        ("1 ms, the shortest", ms(1), false),
+        ("2^64 - 1 ms, the longest", ms(u64::MAX), false),
+    ];
+    let timeout = |n: u64| cbor::encode(&m(vec![("timeout_ms", u(n))]));
+    let invalid: Vec<(&str, Vec<u8>)> = vec![
+        ("zero", timeout(0)),
+        ("a bare integer, not a map", cbor::encode(&u(60_000))),
+        ("without timeout_ms", cbor::encode(&m(vec![]))),
+        (
+            "timeout_ms as text",
+            cbor::encode(&m(vec![("timeout_ms", t("60000"))])),
+        ),
+        (
+            "an undefined key",
+            cbor::encode(&m(vec![("timeout_ms", u(60_000)), ("start", u(0))])),
+        ),
+        (
+            "seconds, under another key",
+            cbor::encode(&m(vec![("timeout_s", u(60))])),
+        ),
+        // `{"timeout_ms": 60000}`, with the integer in eight bytes rather than four.
+        (
+            "data not in the encoding profile",
+            unhex("a16a74696d656f75745f6d731b000000000000ea60"),
+        ),
+        (
+            "data followed by another byte",
+            [timeout(60_000), vec![0x00]].concat(),
+        ),
+        ("empty data", vec![]),
+    ];
+    let mut out = Vec::new();
+    for (name, deadline, critical) in valid {
+        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+        deadline.attach(&mut envelope, critical);
+        let bytes = envelope.encode();
+        let decoded = Envelope::decode(&bytes).unwrap();
+        assert_eq!(Deadline::of(&decoded), Ok(Some(deadline)), "{name}");
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": true,
+            "timeout_ms": deadline.timeout_ms.get(),
+        }));
+    }
+    for (name, data) in invalid {
+        let bytes = carrying(deadline::NAMESPACE, data).encode();
+        let decoded = Envelope::decode(&bytes).expect(name);
+        assert!(Deadline::of(&decoded).is_err(), "accepted: {name}");
+        out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": "invalid" }));
+    }
+    json!({
+        "description": "The deadline/v1 extension (spec/deadline-v1.md, Section 2). Every vector is a valid envelope under the core. For a valid vector, the data under `deadline/v1` in `ext` decodes, re-encodes to the same bytes, and states the timeout `timeout_ms`. For an invalid vector, the data is not valid deadline/v1 data, and a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
+        "vectors": out,
+    })
+}
+
+/// The private keys of RFC 8032, Section 7.1, tests 1 and 2.
+const SECRET_1: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+const SECRET_2: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+
+fn secret(hex: &str) -> [u8; 32] {
+    unhex(hex).try_into().unwrap()
+}
+
+/// `envelope` with `signed/v1` data of `key` and `signature`.
+fn with_signature(mut envelope: Envelope, key: [u8; 32], signature: [u8; 64]) -> Envelope {
+    let data = Signed {
+        key: PublicKey(key),
+        signature,
+    }
+    .encode();
+    envelope.ext.insert(signed::NAMESPACE.to_string(), data);
+    envelope
+}
+
+/// Signs `envelope` with key `[a]B + a_torsion` and R = `[r]B + r_torsion`.
+fn sign_by_hand(
+    envelope: Envelope,
+    a: Scalar,
+    a_torsion: EdwardsPoint,
+    r: Scalar,
+    r_torsion: EdwardsPoint,
+) -> Envelope {
+    let key = (a * ED25519_BASEPOINT_POINT + a_torsion)
+        .compress()
+        .to_bytes();
+    let big_r = (r * ED25519_BASEPOINT_POINT + r_torsion)
+        .compress()
+        .to_bytes();
+    let digest: [u8; 64] = Sha512::new()
+        .chain_update(big_r)
+        .chain_update(key)
+        .chain_update(signed::signed_bytes(&envelope))
+        .finalize()
+        .into();
+    let k = Scalar::from_bytes_mod_order_wide(&digest);
+    let s = r + k * a;
+    let mut signature = [0u8; 64];
+    signature[..32].copy_from_slice(&big_r);
+    signature[32..].copy_from_slice(s.as_bytes());
+    with_signature(envelope, key, signature)
+}
+
+/// `n + L` as 32 little-endian bytes, for `n` < L.
+fn plus_order(n: &[u8]) -> [u8; 32] {
+    const L: [u8; 32] = [
+        0xed, 0xd3, 0xf5, 0x5c, 0x1a, 0x63, 0x12, 0x58, 0xd6, 0x9c, 0xf7, 0xa2, 0xde, 0xf9, 0xde,
+        0x14, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x10,
+    ];
+    let mut out = [0u8; 32];
+    let mut carry = 0u16;
+    for i in 0..32 {
+        let sum = u16::from(n[i]) + u16::from(L[i]) + carry;
+        out[i] = sum as u8;
+        carry = sum >> 8;
+    }
+    assert_eq!(carry, 0);
+    out
+}
+
+fn signed_vectors() -> Json {
+    let goal = lean_goal();
+    let call = || Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
+
+    let mut plain = call();
+    signed::sign(&mut plain, &secret(SECRET_1));
+
+    let mut critical = call();
+    Deadline::from_millis(60_000)
+        .unwrap()
+        .attach(&mut critical, true);
+    critical.critical.insert(signed::NAMESPACE.to_string());
+    signed::sign(&mut critical, &secret(SECRET_1));
+
+    let mut response = Envelope::new(
+        (16u8..32).collect(),
+        Payload::Response(Response {
+            request: critical.request_hash(),
+            result: Outcome::Object(Object::Construction(Construction {
+                goal: goal.content_hash(),
+                term: b"Nat.add_comm".to_vec(),
+                holes: Holes::new(),
+                deps: BTreeSet::new(),
+            })),
+        }),
+    );
+    signed::sign(&mut response, &secret(SECRET_2));
+
+    let valid = vec![
+        ("a signed call", SECRET_1, plain.clone()),
+        (
+            "a signed call, critical, with a critical deadline",
+            SECRET_1,
+            critical,
+        ),
+        (
+            "a signed response to the critical signed call",
+            SECRET_2,
+            response,
+        ),
+    ];
+
+    let data = Signed::of(&plain).unwrap().unwrap();
+    let key = data.key.0;
+    let signature = data.signature;
+    let malformed: Vec<(&str, Value)> = vec![
+        ("data that is not a map", b(&key)),
+        ("without signature", m(vec![("key", b(&key))])),
+        ("without key", m(vec![("signature", b(&signature))])),
+        (
+            "a key of 31 bytes",
+            m(vec![("key", b(&key[..31])), ("signature", b(&signature))]),
+        ),
+        (
+            "a signature of 63 bytes",
+            m(vec![("key", b(&key)), ("signature", b(&signature[..63]))]),
+        ),
+        (
+            "the key as text",
+            m(vec![
+                ("key", t(&PublicKey(key).to_string())),
+                ("signature", b(&signature)),
+            ]),
+        ),
+        (
+            "an undefined key",
+            m(vec![
+                ("key", b(&key)),
+                ("signature", b(&signature)),
+                ("alg", t("ed25519")),
+            ]),
+        ),
+    ];
+
+    let mut tampered = plain.clone();
+    tampered.nonce[0] ^= 1;
+    let mut made_critical = plain.clone();
+    made_critical.critical.insert(signed::NAMESPACE.to_string());
+    let mut high_s = signature;
+    high_s[32..].copy_from_slice(&plus_order(&signature[32..]));
+    let neutral = {
+        let mut point = [0u8; 32];
+        point[0] = 1;
+        point
+    };
+    let a = Scalar::from_bytes_mod_order(secret(SECRET_1));
+    let r = Scalar::from_bytes_mod_order(secret(SECRET_2));
+    let zero = EdwardsPoint::default();
+    let torsion = EIGHT_TORSION[1];
+    // The cofactorless equation holds here only if 8 divides k.
+    let mixed_key = (0u8..)
+        .map(|i| {
+            let mut envelope = call();
+            envelope.nonce[15] = i;
+            sign_by_hand(envelope, a, torsion, r, zero)
+        })
+        .find(|e| signed::verify(e).is_err())
+        .unwrap();
+    let bad_signatures = vec![
+        ("the envelope changed after signing", tampered),
+        ("signed/v1 made critical after signing", made_critical),
+        (
+            "the signature of another key",
+            with_signature(
+                plain.clone(),
+                signed::public_key(&secret(SECRET_2)).0,
+                signature,
+            ),
+        ),
+        (
+            "S not less than L",
+            with_signature(plain.clone(), key, high_s),
+        ),
+        (
+            "the neutral element as key and R, with S = 0",
+            with_signature(
+                plain.clone(),
+                neutral,
+                [neutral, [0; 32]].concat().try_into().unwrap(),
+            ),
+        ),
+        ("a key with a small-order component", mixed_key),
+        (
+            "R with a small-order component",
+            sign_by_hand(call(), a, zero, r, torsion),
+        ),
+    ];
+
+    let mut out = Vec::new();
+    for (name, secret_hex, envelope) in valid {
+        let bytes = envelope.encode();
+        let decoded = Envelope::decode(&bytes).unwrap();
+        let key = signed::public_key(&secret(secret_hex));
+        assert_eq!(signed::verify(&decoded), Ok(Some(key)), "{name}");
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": true,
+            "secret_key": secret_hex,
+            "key": key.to_string(),
+            "signed_bytes": hex(&signed::signed_bytes(&decoded)),
+            "request_hash": decoded.request_hash().to_string(),
+        }));
+    }
+    let malformed = malformed.into_iter().map(|(name, data)| {
+        let envelope = carrying(signed::NAMESPACE, cbor::encode(&data));
+        (name, "invalid", envelope)
+    });
+    let bad = bad_signatures
+        .into_iter()
+        .map(|(name, envelope)| (name, "signature", envelope));
+    for (name, error, envelope) in malformed.chain(bad) {
+        let bytes = envelope.encode();
+        let decoded = Envelope::decode(&bytes).expect(name);
+        let got = signed::verify(&decoded);
+        let kind = match got {
+            Err(Error::BadSignature) => "signature",
+            Err(_) => "invalid",
+            Ok(_) => panic!("accepted: {name}"),
+        };
+        assert_eq!(kind, error, "{name}");
+        out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
+    }
+    json!({
+        "description": "The signed/v1 extension (spec/signed-v1.md). Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed (Section 3); the signature verifies under `key` (Section 5); signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify.",
+        "vectors": out,
+    })
+}
+
+fn write(dir: &Path, name: &str, value: Json) {
+    let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
+    std::fs::write(dir.join(name), text).unwrap();
+}
+
 // --- inclusion/v1
 
 /// `root` depends on `partial`, which has the hole `hole`, whose context has `definition`.
@@ -1197,16 +1509,13 @@ fn inclusion_vectors() -> Json {
     })
 }
 
-fn write(dir: &Path, name: &str, value: Json) {
-    let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
-    std::fs::write(dir.join(name), text).unwrap();
-}
-
 fn main() {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
     std::fs::create_dir_all(&dir).unwrap();
     write(&dir, "cbor.json", cbor_vectors());
     write(&dir, "objects.json", object_vectors());
     write(&dir, "messages.json", message_vectors());
+    write(&dir, "deadline-v1.json", deadline_vectors());
+    write(&dir, "signed-v1.json", signed_vectors());
     write(&dir, "inclusion-v1.json", inclusion_vectors());
 }
