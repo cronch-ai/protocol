@@ -386,6 +386,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cronch-protocol-wasm"
+version = "0.1.0"
+dependencies = [
+ "cronch-protocol",
+ "js-sys",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "crunchy"
 version = "0.2.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
