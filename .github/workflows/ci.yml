@@ -15,7 +15,7 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Toolchain (pinned in rust-toolchain.toml)
+      - name: Toolchain
         run: rustup toolchain install
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
@@ -28,18 +28,18 @@ jobs:
           cargo run --example gen_vectors
           git diff --exit-code -- '../vectors/*.json'
 
-  msrv:
+  minimum-rust-version:
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Toolchain (the rust-version in Cargo.toml)
+      - name: Toolchain
         run: |
-          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
-          rustup toolchain install "$msrv" --profile minimal --target wasm32-unknown-unknown
-          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+          version="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$version" >> "$GITHUB_ENV"
       - run: cargo test
       - run: cargo build --release --target wasm32-unknown-unknown
 
