@@ -4,7 +4,8 @@
 //!
 //! The CBOR layer ([`cbor`]) is formally verified with Verus. Its decoder is total, accepts only
 //! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
-//! the objects and messages of the specification to and from CBOR values.
+//! the objects and messages of the specification to and from CBOR values. The object and message
+//! decoders are verified never to panic, and objects to round-trip; see [`object`].
 
 #![no_std]
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
