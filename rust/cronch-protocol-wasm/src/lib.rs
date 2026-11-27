@@ -33,24 +33,21 @@ pub fn decode_object(bytes: &[u8]) -> Result<JsValue> {
 pub fn encode_object(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
 ) -> Result<Vec<u8>> {
-    let object = from_js::<Object>(&object)?;
-    let bytes = object.encode();
-    Object::decode(&bytes).map_err(rejection)?;
-    Ok(bytes)
+    Ok(valid_object(&object)?.encode())
 }
 
 #[wasm_bindgen(js_name = objectHeader)]
 pub fn object_header(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
 ) -> Result<Vec<u8>> {
-    Ok(from_js::<Object>(&object)?.header())
+    Ok(valid_object(&object)?.header())
 }
 
 #[wasm_bindgen(js_name = contentHash, unchecked_return_type = "Hash")]
 pub fn content_hash(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
 ) -> Result<String> {
-    Ok(from_js::<Object>(&object)?.content_hash().to_string())
+    Ok(valid_object(&object)?.content_hash().to_string())
 }
 
 #[wasm_bindgen(js_name = decodeEnvelope, unchecked_return_type = "Envelope")]
@@ -62,8 +59,7 @@ pub fn decode_envelope(bytes: &[u8]) -> Result<JsValue> {
 pub fn encode_envelope(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
 ) -> Result<Vec<u8>> {
-    let envelope = from_js::<Envelope>(&envelope)?;
-    let bytes = envelope.encode();
+    let bytes = from_js::<Envelope>(&envelope)?.encode();
     Envelope::decode(&bytes).map_err(rejection)?;
     Ok(bytes)
 }
@@ -92,6 +88,10 @@ pub fn format_hash(digest: &[u8]) -> Result<String> {
         .try_into()
         .map_err(|_| type_error("a SHA-256 digest is 32 bytes"))?;
     Ok(Hash::from_digest(digest).to_string())
+}
+
+fn valid_object(value: &JsValue) -> Result<Object> {
+    Object::decode(&from_js::<Object>(value)?.encode()).map_err(rejection)
 }
 
 fn rejection(e: Error) -> JsValue {
@@ -123,23 +123,31 @@ fn to_js(value: &impl Serialize) -> JsValue {
 }
 
 fn from_js<T: DeserializeOwned>(value: &JsValue) -> Result<T> {
-    if let Some(defect) = invalid_utf16(value) {
+    if let Some(defect) = invalid_utf16(value, 0) {
         return Err(type_error(&defect));
     }
     serde_wasm_bindgen::from_value(value.clone()).map_err(|e| type_error(&e.to_string()))
 }
 
-fn invalid_utf16(value: &JsValue) -> Option<String> {
+/// Deeper than any protocol structure.
+const MAX_DEPTH: usize = 16;
+
+fn invalid_utf16(value: &JsValue, depth: usize) -> Option<String> {
     if let Some(s) = value.dyn_ref::<JsString>() {
         return (!s.is_valid_utf16()).then(|| format!("{s:?} isn't valid UTF-16"));
     }
     if value.is_instance_of::<Uint8Array>() || !value.is_object() {
         return None;
     }
+    if depth == MAX_DEPTH {
+        return Some(format!("nested more than {MAX_DEPTH} deep"));
+    }
     let children: Array = if Array::is_array(value) {
         value.clone().unchecked_into()
     } else {
         js_sys::Object::values(value.unchecked_ref())
     };
-    children.iter().find_map(|child| invalid_utf16(&child))
+    children
+        .iter()
+        .find_map(|child| invalid_utf16(&child, depth + 1))
 }

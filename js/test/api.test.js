@@ -115,7 +115,10 @@ test("encoding refuses what the protocol does not allow", () => {
     assert.equal(e.name, "CronchError");
     assert.equal(e.kind, "invalid");
   }
-  assert.throws(() => cronch.encodeObject({ ...goal, spec_lang: "" }), { name: "CronchError" });
+  const invalid = { ...goal, spec_lang: "" };
+  assert.throws(() => cronch.encodeObject(invalid), { name: "CronchError" });
+  assert.throws(() => cronch.objectHeader(invalid), { name: "CronchError" });
+  assert.throws(() => cronch.contentHash(invalid), { name: "CronchError" });
 });
 
 test("a structure of the wrong shape is a TypeError", () => {
@@ -128,12 +131,25 @@ test("a structure of the wrong shape is a TypeError", () => {
     { ...goal, spec_lang: "\ud800" },
     { ...goal, context: ["sha256:00"] },
     { ...goal, context: "nope" },
+    { ...goal, contxt: [] },
   ]) {
     assert.throws(() => cronch.encodeObject(bad), TypeError, JSON.stringify(bad));
   }
   assert.throws(() => cronch.encodeEnvelope(solve({ nonce: [0, 1, 2] })), TypeError);
   const reply = { type: "reply", request: cronch.hashOf(nonce), result: { type: "not_found" } };
   assert.throws(() => cronch.encodeEnvelope(solve({ payload: reply })), TypeError);
+  const typo = { type: "failure", reason: "refused", detial: utf8("late") };
+  const response = { type: "response", request: cronch.hashOf(nonce), result: typo };
+  assert.throws(() => cronch.encodeEnvelope(solve({ payload: response })), TypeError);
+});
+
+test("a cyclic structure is a TypeError, however often it is passed", () => {
+  const cyclic = { ...goal };
+  cyclic.context = [cyclic];
+  for (let i = 0; i < 1000; i++) {
+    assert.throws(() => cronch.encodeObject(cyclic), TypeError);
+  }
+  assert.equal(cronch.decodeObject(cronch.encodeObject(goal)).spec_lang, goal.spec_lang);
 });
 
 test("hashes", () => {
