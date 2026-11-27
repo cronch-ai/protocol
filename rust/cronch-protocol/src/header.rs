@@ -1,6 +1,5 @@
-//! Headers (spec/core.md, Section 3.1): an object with each byte-string part replaced by its
-//! digest and each hole by its content hash. The SHA-256 digest of a header's encoding is the
-//! object's content hash.
+//! Headers. A header is an object with each byte-string part replaced by its hash and each hole
+//! by its content hash. An object's content hash is the hash of its header's encoding.
 
 use crate::cbor::{self, Value};
 use crate::error::Error;
@@ -38,7 +37,7 @@ pub enum Header {
 }
 
 impl Header {
-    /// The `type` of the header, which is that of its object.
+    /// The header's `type`: `"goal"`, `"construction"` or `"definition"`.
     pub fn kind(&self) -> &'static str {
         match self {
             Header::Goal { .. } => "goal",
@@ -51,12 +50,10 @@ impl Header {
         cbor::encode(&self.to_value())
     }
 
-    /// Reads a header, refusing anything spec/core.md does not allow of one.
     pub fn decode(bytes: &[u8]) -> Result<Header, Error> {
         Header::from_value(decode_value(bytes)?)
     }
 
-    /// The content hash of the header's object.
     pub fn content_hash(&self) -> Hash {
         Hash::of(&self.encode())
     }

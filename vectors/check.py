@@ -290,7 +290,7 @@ def header(m):
     return {**m, "term": multihash(m["term"]), "holes": holes}
 
 
-# --- inclusion/v1 (spec/inclusion-v1.md)
+# --- inclusion/v1
 
 
 class Unproven(Invalid):
@@ -319,7 +319,7 @@ def check_header(m):
         raise Invalid("not a header")
 
 
-# The reference fields of each kind of header, and the kinds of object each admits (Section 3.2).
+# For each header kind, the fields that hold hashes, and the object kinds each field can hold.
 REFERENCES = {
     "goal": {"context": ("definition", "construction")},
     "construction": {"goal": ("goal",), "holes": ("goal",), "deps": ("construction",)},

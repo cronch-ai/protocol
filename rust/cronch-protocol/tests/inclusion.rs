@@ -39,18 +39,18 @@ fn proves_a_nested_hole() {
         Object::Construction(inner.clone()),
         Object::Goal(hole.clone()),
     ];
-    let proof = Proof::along(&chain.iter().collect::<Vec<_>>()).unwrap();
+    let proof = Proof::from_chain(&chain.iter().collect::<Vec<_>>()).unwrap();
     assert_eq!(proof.path.len(), 2);
     let subject = Header::from(&hole);
     assert_eq!(proof.verify(&subject), Ok(outer.content_hash()));
     assert_eq!(Proof::decode(&proof.encode()), Ok(proof.clone()));
     assert_eq!(
         proof.verify_root(&subject, &inner.content_hash()),
-        Err(Rejection::OtherRoot)
+        Err(Rejection::WrongRoot)
     );
     assert_eq!(
         proof.verify(&Header::from(&goal("r"))),
-        Err(Rejection::NotReferenced(1))
+        Err(Rejection::HashNotInField(1))
     );
 }
 
@@ -58,8 +58,8 @@ fn proves_a_nested_hole() {
 fn no_proof_between_unrelated_objects() {
     let a = Object::Goal(goal("a"));
     let b = Object::Goal(goal("b"));
-    assert_eq!(Proof::along(&[&a, &b]), None);
-    assert_eq!(Proof::along(&[&a]), Some(Proof::default()));
+    assert_eq!(Proof::from_chain(&[&a, &b]), None);
+    assert_eq!(Proof::from_chain(&[&a]), Some(Proof::default()));
 }
 
 #[test]
@@ -90,7 +90,7 @@ fn a_response_proves_inclusion_in_the_requested_root() {
         e
     };
     let chain = [Object::Construction(c.clone()), Object::Goal(hole.clone())];
-    let proof = Proof::along(&chain.iter().collect::<Vec<_>>()).unwrap();
+    let proof = Proof::from_chain(&chain.iter().collect::<Vec<_>>()).unwrap();
     assert_eq!(
         inclusion::included(&request, &respond(Some(proof.encode()))),
         Ok(true)
@@ -98,7 +98,7 @@ fn a_response_proves_inclusion_in_the_requested_root() {
     assert_eq!(inclusion::included(&request, &respond(None)), Ok(false));
     assert_eq!(
         inclusion::included(&request, &respond(Some(Proof::default().encode()))),
-        Err(Discard::Unproven(Rejection::OtherRoot))
+        Err(Discard::Unproven(Rejection::WrongRoot))
     );
     let mut other = request.clone();
     other.nonce = vec![3; 16];
@@ -118,7 +118,7 @@ fn never_panics_on_truncated_or_altered_data() {
         Object::Construction(c),
         Object::Goal(hole.clone()),
     ];
-    let bytes = Proof::along(&chain.iter().collect::<Vec<_>>())
+    let bytes = Proof::from_chain(&chain.iter().collect::<Vec<_>>())
         .unwrap()
         .encode();
     let subject = Header::from(&hole);

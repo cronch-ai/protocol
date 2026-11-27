@@ -684,7 +684,7 @@ fn message_vectors() -> Json {
     })
 }
 
-// --- inclusion/v1 (spec/inclusion-v1.md)
+// --- inclusion/v1
 
 /// `root` depends on `partial`, which has the hole `hole`, whose context has `definition`.
 struct Tree {
@@ -743,7 +743,7 @@ fn proof_value(links: Vec<Value>) -> Value {
 }
 
 fn proof(chain: &[&Object]) -> Proof {
-    Proof::along(chain).unwrap()
+    Proof::from_chain(chain).unwrap()
 }
 
 fn proof_vector(name: &str, data: &[u8], subject: &Object, root: &Hash) -> Json {
