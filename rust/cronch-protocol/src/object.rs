@@ -163,6 +163,25 @@ impl View for Construction {
     }
 }
 
+/// An object as a value.
+pub enum SObject {
+    Goal(SGoal),
+    Construction(SConstruction),
+    Definition(SDefinition),
+}
+
+impl View for Object {
+    type V = SObject;
+
+    open spec fn view(&self) -> SObject {
+        match self {
+            Object::Goal(g) => SObject::Goal(g@),
+            Object::Construction(c) => SObject::Construction(c@),
+            Object::Definition(d) => SObject::Definition(d@),
+        }
+    }
+}
+
 impl View for Goal {
     type V = SGoal;
 
@@ -272,6 +291,50 @@ pub open spec fn wf_construction(c: SConstruction) -> bool {
     &&& c.term.len() < limit()
     &&& c.deps.len() < limit()
     &&& wf_holes(c.holes)
+}
+
+pub open spec fn entries_of(o: SObject) -> Seq<(Seq<u8>, SValue)> {
+    match o {
+        SObject::Goal(g) => goal_entries(g),
+        SObject::Construction(c) => construction_entries(c),
+        SObject::Definition(d) => definition_entries(d),
+    }
+}
+
+pub open spec fn header_entries_of(o: SObject) -> Seq<(Seq<u8>, SValue)> {
+    match o {
+        SObject::Goal(g) => goal_header_entries(g),
+        SObject::Construction(c) => construction_header_entries(c),
+        SObject::Definition(d) => definition_header_entries(d),
+    }
+}
+
+pub open spec fn object_sv(o: SObject) -> SValue {
+    SValue::Map(entries_of(o))
+}
+
+pub open spec fn wf_object(o: SObject) -> bool {
+    match o {
+        SObject::Goal(g) => wf_goal(g),
+        SObject::Construction(c) => wf_construction(c),
+        SObject::Definition(d) => wf_definition(d),
+    }
+}
+
+pub open spec fn kind_of(o: SObject) -> Seq<char> {
+    match o {
+        SObject::Goal(_) => "goal"@,
+        SObject::Construction(_) => "construction"@,
+        SObject::Definition(_) => "definition"@,
+    }
+}
+
+/// Where `"type"` is among an object's entries.
+pub open spec fn type_index(o: SObject) -> int {
+    match o {
+        SObject::Construction(_) => 3,
+        _ => 1,
+    }
 }
 
 pub open spec fn goal_sv(g: SGoal) -> SValue {
@@ -702,15 +765,46 @@ impl Construction {
         cbor::encode(&self.to_value())
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Construction, Error> {
-        Construction::from_value(decode_value(bytes)?)
+    pub fn decode(bytes: &[u8]) -> (r: Result<Construction, Error>)
+        ensures
+            r matches Ok(c) ==> wf_construction(c@) && bytes@ == enc(construction_sv(c@)),
+            forall|c: SConstruction|
+                wf_construction(c) && bytes@ == #[trigger] enc(construction_sv(c)) ==> (r matches Ok(x)
+                    && x@ == c),
+    {
+        proof {
+            assert forall|c: SConstruction| wf_construction(c) implies wf(
+                construction_sv(c),
+                MAX_DEPTH as nat,
+            ) by {
+                lemma_construction_wf(c, MAX_DEPTH as nat);
+            }
+        }
+        let value = decode_value(bytes)?;
+        proof {
+            assert forall|c: SConstruction|
+                wf_construction(c) && bytes@ == #[trigger] enc(construction_sv(c)) implies view_value(value)
+                == construction_sv(c) by {
+                theorem_injective(view_value(value), construction_sv(c));
+            }
+        }
+        Construction::from_value(value)
     }
 
     /// The encoding of the header, whose SHA-256 digest is the content hash.
     pub fn header(&self) -> (out: Vec<u8>)
         ensures
             out@ == enc(SValue::Map(construction_header_entries(self@))),
+            wf_construction(self@) ==> wf(
+                SValue::Map(construction_header_entries(self@)),
+                MAX_DEPTH as nat,
+            ),
     {
+        proof {
+            if wf_construction(self@) {
+                lemma_construction_header_wf(self@, MAX_DEPTH as nat);
+            }
+        }
         cbor::encode(&self.header_value())
     }
 
@@ -879,17 +973,140 @@ impl Construction {
         Value::Map(entries)
     }
 
-    pub(crate) fn from_value(value: Value) -> Result<Construction, Error> {
-        Construction::from_fields(Fields::of(value, "construction")?)
+    pub(crate) fn from_value(value: Value) -> (r: Result<Construction, Error>)
+        ensures
+            r matches Ok(x) ==> forall|d: nat| #[trigger]
+                wf(view_value(value), d) ==> wf_construction(x@) && view_value(value)
+                    == construction_sv(x@),
+            forall|c: SConstruction|
+                wf_holes(c.holes) && view_value(value) == #[trigger] construction_sv(c) ==> (r matches Ok(
+                    x,
+                ) && x@ == c),
+    {
+        let ghost v = view_value(value);
+        proof {
+            assert forall|c: SConstruction| v == #[trigger] construction_sv(c) implies first(
+                construction_entries(c),
+                utf8("type"),
+                3,
+            ) by {
+                lemma_construction_rest(c);
+            }
+        }
+        let f = Fields::of(value, "construction")?;
+        proof {
+            assert forall|c: SConstruction| v == #[trigger] construction_sv(c) implies f@
+                == construction_entries(c).remove(3) by {
+                assert(first(construction_entries(c), utf8("type"), 3));
+            }
+        }
+        Construction::from_fields(f)
     }
 
-    fn from_fields(mut f: Fields) -> Result<Construction, Error> {
-        let goal = wire::to_hash(&f.required("goal")?)?;
-        let term = wire::to_bytes(f.required("term")?)?;
-        let holes = holes(f.required("holes")?)?;
-        let deps = wire::to_hash_set(f.required("deps")?)?;
+    fn from_fields(f: Fields) -> (r: Result<Construction, Error>)
+        requires
+            f.inv(),
+            f.taken@ == 1,
+            f.orig@.contains((utf8("type"), text_sv("construction"@))),
+        ensures
+            r matches Ok(x) ==> forall|d: nat| #[trigger]
+                wf(SValue::Map(f.orig@), d) ==> wf_construction(x@) && f.orig@ == construction_entries(
+                    x@,
+                ),
+            forall|c: SConstruction|
+                wf_holes(c.holes) && f@ == (#[trigger] construction_entries(c)).remove(3) ==> (r matches Ok(
+                    x,
+                ) && x@ == c),
+    {
+        let mut f = f;
+        let ghost orig = f.orig@;
+        let ghost rest = f@;
+        let ghost has = exists|c: SConstruction|
+            wf_holes(c.holes) && rest == construction_entries(c).remove(3);
+        let ghost c0 = choose|c: SConstruction|
+            wf_holes(c.holes) && rest == construction_entries(c).remove(3);
+        let ghost e0 = construction_entries(c0);
+        proof {
+            lemma_construction_rest(c0);
+            assert forall|c: SConstruction|
+                wf_holes(c.holes) && rest == (#[trigger] construction_entries(c)).remove(3) implies has by {}
+        }
+        let v = f.required("goal")?;
+        let ghost gv = view_value(v);
+        proof {
+            if has {
+                assert(f@ == seq![e0[0], e0[2], e0[4]]);
+            }
+        }
+        let goal = wire::to_hash(&v)?;
+        let v = f.required("term")?;
+        let ghost tv = view_value(v);
+        proof {
+            if has {
+                assert(f@ == seq![e0[0], e0[4]]);
+            }
+        }
+        let term = wire::to_bytes(v)?;
+        let v = f.required("holes")?;
+        let ghost hv = view_value(v);
+        proof {
+            if has {
+                assert(f@ == seq![e0[0]]);
+            }
+        }
+        let holes = holes(v)?;
+        let v = f.required("deps")?;
+        let ghost dv = view_value(v);
+        proof {
+            if has {
+                assert(f@ == Seq::<(Seq<u8>, SValue)>::empty());
+            }
+        }
+        let deps = wire::to_hash_set(v)?;
         f.finish()?;
-        Ok(Construction { goal, term, holes, deps })
+        let r = Construction { goal, term, holes, deps };
+        proof {
+            assert(orig.len() == 5);
+            assert(orig.contains((utf8("goal"), gv)));
+            assert(orig.contains((utf8("term"), tv)));
+            assert(orig.contains((utf8("holes"), hv)));
+            assert(orig.contains((utf8("deps"), dv)));
+            assert forall|d: nat| #[trigger] wf(SValue::Map(orig), d) implies wf_construction(r@) && orig
+                == construction_entries(r@) by {
+                let e = construction_entries(r@);
+                lemma_wf_entries_index(orig, (d - 1) as nat);
+                let i = choose|i: int| 0 <= i < orig.len() && orig[i] == (utf8("holes"), hv);
+                assert(wf(orig[i].1, (d - 1) as nat));
+                assert(hv == holes_sv(r@.holes));
+                assert(orig.contains(e[0]));
+                assert(orig.contains(e[1]));
+                assert(orig.contains(e[2]));
+                assert(orig.contains(e[3]));
+                assert(orig.contains(e[4]));
+                lemma_wf_entries_sorted(orig, (d - 1) as nat);
+                lemma_construction_keys();
+                lemma_entry_lt_strict();
+                assert(entry_lt()(e[0], e[1]) && entry_lt()(e[1], e[2]) && entry_lt()(e[2], e[3])
+                    && entry_lt()(e[3], e[4]));
+                lemma_sorted_by_chain(e, entry_lt());
+                lemma_entries_determined(orig, e);
+                lemma_wf_entries_5(orig, (d - 1) as nat);
+                lemma_listing_len(r@.deps);
+            }
+            assert forall|c: SConstruction|
+                wf_holes(c.holes) && rest == (#[trigger] construction_entries(c)).remove(3) implies r@
+                == c by {
+                lemma_construction_rest(c);
+                let ec = construction_entries(c);
+                assert(rest[1] == ec[1] && rest[2] == ec[2] && rest[3] == ec[4] && rest[0] == ec[0]);
+                assert(rest[1] == e0[1] && rest[2] == e0[2] && rest[3] == e0[4] && rest[0] == e0[0]);
+                assert(gv == hash_sv(c.goal));
+                assert(hv == holes_sv(c.holes));
+                assert(dv == hash_set_sv(c.deps));
+                assert(tv == SValue::Bytes(c.term));
+            }
+        }
+        Ok(r)
     }
 }
 
@@ -1071,20 +1288,98 @@ impl Definition {
     }
 }
 
+proof fn lemma_type_entry(o: SObject)
+    ensures
+        first(entries_of(o), utf8("type"), type_index(o)),
+        entries_of(o)[type_index(o)].1 == text_sv(kind_of(o)),
+{
+    match o {
+        SObject::Goal(g) => lemma_object_rest(
+            (utf8("spec"), SValue::Bytes(g.spec)),
+            "goal"@,
+            g.context,
+            g.spec_lang,
+        ),
+        SObject::Construction(c) => lemma_construction_rest(c),
+        SObject::Definition(d) => lemma_object_rest(
+            (utf8("body"), SValue::Bytes(d.body)),
+            "definition"@,
+            d.context,
+            d.spec_lang,
+        ),
+    }
+}
+
+proof fn lemma_object_sv_wf(o: SObject)
+    requires
+        wf_object(o),
+    ensures
+        wf(object_sv(o), MAX_DEPTH as nat),
+{
+    match o {
+        SObject::Goal(g) => lemma_object_wf(
+            (utf8("spec"), SValue::Bytes(g.spec)),
+            "goal"@,
+            g.context,
+            g.spec_lang,
+            MAX_DEPTH as nat,
+        ),
+        SObject::Construction(c) => lemma_construction_wf(c, MAX_DEPTH as nat),
+        SObject::Definition(d) => lemma_object_wf(
+            (utf8("body"), SValue::Bytes(d.body)),
+            "definition"@,
+            d.context,
+            d.spec_lang,
+            MAX_DEPTH as nat,
+        ),
+    }
+}
+
 impl Object {
-    pub fn encode(&self) -> Vec<u8> {
+    pub fn encode(&self) -> (out: Vec<u8>)
+        ensures
+            out@ == enc(object_sv(self@)),
+    {
         cbor::encode(&self.to_value())
     }
 
-    pub fn decode(bytes: &[u8]) -> Result<Object, Error> {
-        let (kind, fields) = Fields::any(decode_value(bytes)?)?;
+    pub fn decode(bytes: &[u8]) -> (r: Result<Object, Error>)
+        ensures
+            r matches Ok(o) ==> wf_object(o@) && bytes@ == enc(object_sv(o@)),
+            forall|o: SObject|
+                wf_object(o) && bytes@ == #[trigger] enc(object_sv(o)) ==> (r matches Ok(x) && x@
+                    == o),
+    {
+        proof {
+            assert forall|o: SObject| wf_object(o) implies wf(object_sv(o), MAX_DEPTH as nat) by {
+                lemma_object_sv_wf(o);
+            }
+        }
+        let value = decode_value(bytes)?;
+        let ghost v = view_value(value);
+        proof {
+            assert forall|o: SObject| wf_object(o) && bytes@ == #[trigger] enc(object_sv(o)) implies v
+                == object_sv(o) && first(entries_of(o), utf8("type"), type_index(o))
+                && entries_of(o)[type_index(o)].1 == text_sv(kind_of(o)) by {
+                theorem_injective(v, object_sv(o));
+                lemma_type_entry(o);
+            }
+        }
+        let (kind, fields) = Fields::any(value)?;
+        proof {
+            assert forall|d: nat| #[trigger] wf(v, d) implies wf(SValue::Map(fields.orig@), d) by {}
+        }
         match Object::from_kind(kind.as_str(), fields)? {
             Some(o) => Ok(o),
             None => Err(Error::Invalid("not an object")),
         }
     }
 
-    pub fn header(&self) -> Vec<u8> {
+    pub fn header(&self) -> (out: Vec<u8>)
+        ensures
+            out@ == enc(SValue::Map(header_entries_of(self@))),
+            wf_object(self@) ==> wf(SValue::Map(header_entries_of(self@)), MAX_DEPTH as nat),
+    {
         match self {
             Object::Goal(g) => g.header(),
             Object::Construction(c) => c.header(),
@@ -1092,11 +1387,17 @@ impl Object {
         }
     }
 
-    pub fn content_hash(&self) -> Hash {
+    pub fn content_hash(&self) -> (h: Hash)
+        ensures
+            h@ == spec_sha256(enc(SValue::Map(header_entries_of(self@))))@,
+    {
         Hash::of(self.header().as_slice())
     }
 
-    pub(crate) fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> (v: Value)
+        ensures
+            view_value(v) == object_sv(self@),
+    {
         match self {
             Object::Goal(g) => g.to_value(),
             Object::Construction(c) => c.to_value(),
@@ -1110,16 +1411,64 @@ impl Object {
             fields.inv(),
             fields.taken@ == 1,
             fields.orig@.contains((utf8("type"), text_sv(kind@))),
+        ensures
+            r matches Ok(Some(o)) ==> forall|d: nat| #[trigger]
+                wf(SValue::Map(fields.orig@), d) ==> wf_object(o@) && fields.orig@ == entries_of(o@),
+            forall|o: SObject|
+                wf_object(o) && kind@ == kind_of(o) && fields@ == (#[trigger] entries_of(o)).remove(
+                    type_index(o),
+                ) ==> (r matches Ok(Some(x)) && x@ == o),
     {
-        if wire::str_eq(kind, "goal") {
-            Ok(Some(Object::Goal(Goal::from_fields(fields)?)))
-        } else if wire::str_eq(kind, "construction") {
-            Ok(Some(Object::Construction(Construction::from_fields(fields)?)))
-        } else if wire::str_eq(kind, "definition") {
-            Ok(Some(Object::Definition(Definition::from_fields(fields)?)))
-        } else {
-            Ok(None)
+        proof {
+            lemma_keys();
+            assert("goal"@ != "construction"@ && "goal"@ != "definition"@ && "construction"@
+                != "definition"@) by {
+                assert(utf8("goal").len() != utf8("construction").len());
+                assert(utf8("goal").len() != utf8("definition").len());
+                assert(utf8("construction").len() != utf8("definition").len());
+            }
+            assert forall|d: nat| #[trigger] wf(SValue::Map(fields.orig@), d) implies sorted_by(
+                fields.orig@,
+                entry_lt(),
+            ) by {
+                lemma_wf_entries_sorted(fields.orig@, (d - 1) as nat);
+            }
         }
+        let ghost orig = fields.orig@;
+        if wire::str_eq(kind, "goal") {
+            let g = Goal::from_fields(fields)?;
+            proof {
+                assert forall|d: nat| #[trigger] wf(SValue::Map(orig), d) implies wf_goal(g@) by {
+                    lemma_object_bounds(
+                        (utf8("spec"), SValue::Bytes(g@.spec)),
+                        "goal"@,
+                        g@.context,
+                        g@.spec_lang,
+                        d,
+                    );
+                }
+            }
+            return Ok(Some(Object::Goal(g)));
+        }
+        if wire::str_eq(kind, "construction") {
+            return Ok(Some(Object::Construction(Construction::from_fields(fields)?)));
+        }
+        if wire::str_eq(kind, "definition") {
+            let x = Definition::from_fields(fields)?;
+            proof {
+                assert forall|d: nat| #[trigger] wf(SValue::Map(orig), d) implies wf_definition(x@) by {
+                    lemma_object_bounds(
+                        (utf8("body"), SValue::Bytes(x@.body)),
+                        "definition"@,
+                        x@.context,
+                        x@.spec_lang,
+                        d,
+                    );
+                }
+            }
+            return Ok(Some(Object::Definition(x)));
+        }
+        Ok(None)
     }
 }
 
@@ -1182,6 +1531,145 @@ proof fn lemma_holes_wf(m: Map<Hash, SGoal>, d: nat)
         );
     }
     lemma_wf_items_all(xs, (d - 1) as nat);
+}
+
+proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
+    requires
+        wf_entries(es, d),
+    ensures
+        forall|i: int| 0 <= i < es.len() ==> #[trigger] wf(es[i].1, d),
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        lemma_wf_entries_index(es.drop_first(), d);
+        assert forall|i: int| 0 <= i < es.len() implies #[trigger] wf(es[i].1, d) by {
+            if i > 0 {
+                assert(es[i] == es.drop_first()[i - 1]);
+            }
+        }
+    }
+}
+
+proof fn lemma_wf_entries_5(es: Seq<(Seq<u8>, SValue)>, d: nat)
+    requires
+        es.len() == 5,
+    ensures
+        wf_entries(es, d) == {
+            &&& wf_text(es[0].0) && wf(es[0].1, d)
+            &&& wf_text(es[1].0) && wf(es[1].1, d)
+            &&& wf_text(es[2].0) && wf(es[2].1, d)
+            &&& wf_text(es[3].0) && wf(es[3].1, d)
+            &&& wf_text(es[4].0) && wf(es[4].1, d)
+            &&& key_lt(es[0].0, es[1].0) && key_lt(es[1].0, es[2].0) && key_lt(es[2].0, es[3].0)
+            &&& key_lt(es[3].0, es[4].0)
+        },
+{
+    let e1 = es.drop_first();
+    assert(e1.len() == 4);
+    lemma_wf_entries_4(e1, d);
+    assert(e1[0] == es[1] && e1[1] == es[2] && e1[2] == es[3] && e1[3] == es[4]);
+    assert(wf_entries(es, d) == (wf_text(es[0].0) && wf(es[0].1, d) && key_lt(es[0].0, es[1].0)
+        && wf_entries(e1, d)));
+}
+
+proof fn lemma_construction_keys()
+    ensures
+        key_lt(utf8("deps"), utf8("goal")),
+        key_lt(utf8("goal"), utf8("term")),
+        key_lt(utf8("term"), utf8("type")),
+        key_lt(utf8("type"), utf8("holes")),
+        wf_text(utf8("deps")),
+        wf_text(utf8("goal")),
+        wf_text(utf8("term")),
+        wf_text(utf8("type")),
+        wf_text(utf8("holes")),
+        wf_text(encode_utf8("construction"@)),
+{
+    lemma_keys();
+    lemma_short_key_lt(utf8("deps"), utf8("goal"));
+    lemma_short_key_lt(utf8("goal"), utf8("term"));
+    lemma_short_key_lt(utf8("term"), utf8("type"));
+    assert(utf8("term").drop_first() =~= seq![101u8, 114, 109]);
+    assert(utf8("type").drop_first() =~= seq![121u8, 112, 101]);
+    assert(seq_lt(seq![101u8, 114, 109], seq![121u8, 112, 101]));
+    lemma_short_key_lt(utf8("type"), utf8("holes"));
+    lemma_encode_utf8_valid("deps"@);
+    lemma_encode_utf8_valid("goal"@);
+    lemma_encode_utf8_valid("term"@);
+    lemma_encode_utf8_valid("type"@);
+    lemma_encode_utf8_valid("holes"@);
+    lemma_encode_utf8_valid("construction"@);
+    assert(encode_utf8("construction"@) == utf8("construction"));
+}
+
+proof fn lemma_construction_wf(c: SConstruction, d: nat)
+    requires
+        d >= 4,
+        wf_construction(c),
+    ensures
+        wf(construction_sv(c), d),
+{
+    lemma_construction_keys();
+    lemma_hash_set_wf(c.deps, (d - 1) as nat);
+    lemma_holes_wf(c.holes, (d - 1) as nat);
+    assert(c.goal@.len() == 32);
+    let es = construction_entries(c);
+    lemma_wf_entries_5(es, (d - 1) as nat);
+    assert(wf(es[1].1, (d - 1) as nat));
+    assert(wf_text(es[3].1->Text_0));
+}
+
+proof fn lemma_construction_header_wf(c: SConstruction, d: nat)
+    requires
+        d >= 2,
+        wf_construction(c),
+    ensures
+        wf(SValue::Map(construction_header_entries(c)), d),
+{
+    lemma_construction_keys();
+    lemma_hash_set_wf(c.deps, (d - 1) as nat);
+    lemma_hash_set_wf(c.holes.dom(), (d - 1) as nat);
+    assert(c.goal@.len() == 32);
+    let es = construction_header_entries(c);
+    lemma_wf_entries_5(es, (d - 1) as nat);
+    assert(wf(es[1].1, (d - 1) as nat));
+    assert(wf(es[2].1, (d - 1) as nat));
+    assert(wf_text(es[3].1->Text_0));
+}
+
+/// The rest of a construction's entries, once `"type"` is taken, and the order the reader takes
+/// them in.
+proof fn lemma_construction_rest(c: SConstruction)
+    ensures
+        ({
+            let es = construction_entries(c);
+            let rest = es.remove(3);
+            &&& first(es, utf8("type"), 3)
+            &&& rest == seq![es[0], es[1], es[2], es[4]]
+            &&& first(rest, utf8("goal"), 1)
+            &&& rest.remove(1) == seq![es[0], es[2], es[4]]
+            &&& first(seq![es[0], es[2], es[4]], utf8("term"), 1)
+            &&& seq![es[0], es[2], es[4]].remove(1) == seq![es[0], es[4]]
+            &&& first(seq![es[0], es[4]], utf8("holes"), 1)
+            &&& seq![es[0], es[4]].remove(1) == seq![es[0]]
+            &&& first(seq![es[0]], utf8("deps"), 0)
+            &&& seq![es[0]].remove(0) == Seq::<(Seq<u8>, SValue)>::empty()
+        }),
+{
+    lemma_keys();
+    let es = construction_entries(c);
+    let rest = es.remove(3);
+    assert(rest =~= seq![es[0], es[1], es[2], es[4]]);
+    assert(rest.remove(1) =~= seq![es[0], es[2], es[4]]);
+    assert(seq![es[0], es[2], es[4]].remove(1) =~= seq![es[0], es[4]]);
+    assert(seq![es[0], es[4]].remove(1) =~= seq![es[0]]);
+    assert(seq![es[0]].remove(0) =~= Seq::<(Seq<u8>, SValue)>::empty());
+    assert(utf8("deps") != utf8("type"));
+    assert(utf8("goal") != utf8("type"));
+    assert(utf8("term") != utf8("type"));
+    assert(utf8("deps") != utf8("goal"));
+    assert(utf8("deps") != utf8("term"));
+    assert(utf8("deps") != utf8("holes"));
 }
 
 /// The holes in an array of goals, which must be in strictly ascending order of content hash.
