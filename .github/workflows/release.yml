@@ -1,0 +1,52 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      # A push that doesn't change the crate's version has nothing to release: its release exists already.
+      - name: Check for this version's release
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cargo metadata --manifest-path rust/Cargo.toml --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "cronch-protocol") | .version')
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "v$version is released already."
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      # The crate, packaged and built as cargo would publish it.
+      - name: Package the crate
+        if: steps.version.outputs.exists == 'false'
+        working-directory: rust
+        run: cargo package -p cronch-protocol --locked
+      # The spec and vectors on their own, for implementations in other languages.
+      - name: Archive the spec and vectors
+        if: steps.version.outputs.exists == 'false'
+        run: |
+          name=cronch-protocol-spec-${{ steps.version.outputs.version }}
+          git archive --prefix="$name/" -o "$name.tar.gz" HEAD spec vectors LICENSE-SPEC
+      - name: Create release
+        if: steps.version.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=${{ steps.version.outputs.version }}
+          crate="cronch-protocol-$version.crate"
+          spec="cronch-protocol-spec-$version.tar.gz"
+          cp "rust/target/package/$crate" .
+          sha256sum "$crate" "$spec" > SHA256SUMS
+          gh release create "v$version" "$crate" "$spec" SHA256SUMS \
+            --target "$GITHUB_SHA" --generate-notes
