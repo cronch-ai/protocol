@@ -20,33 +20,62 @@ pub const NONCE_MAX: usize = 64;
 
 /// Every message: one envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename = "envelope"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Envelope {
     /// 16 to 64 bytes, best 16 random ones, so that two identical requests differ.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub nonce: Vec<u8>,
     pub payload: Payload,
     /// Each extension's data, by namespace.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::byte_map"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Record<string, Uint8Array>"))]
     pub ext: BTreeMap<String, Vec<u8>>,
     /// The namespaces a receiver must implement to act on this message. Each is a key of `ext`.
     pub critical: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(
+    feature = "tsify",
+    tsify(type = "CronchObject | Call | ({ type: \"response\" } & Response)")
+)]
 pub enum Payload {
-    /// An object sent unasked. A receiver may keep it, and does not respond.
-    Object(Object),
-    Call(Call),
     Response(Response),
+    #[cfg_attr(feature = "serde", serde(untagged))]
+    Call(Call),
+    /// An object sent unasked. A receiver may keep it, and does not respond.
+    #[cfg_attr(feature = "serde", serde(untagged))]
+    Object(Object),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub enum Call {
     /// Work on a goal: a construction, complete or partial, or a failure.
-    Solve(Goal),
+    Solve(
+        #[cfg_attr(feature = "serde", serde(with = "crate::serialization::goal_field"))]
+        #[cfg_attr(feature = "tsify", tsify(type = "{ goal: { type: \"goal\" } & Goal }"))]
+        Goal,
+    ),
     /// The object with this content hash, `NotFound`, or a failure.
-    Fetch(Hash),
+    Fetch(
+        #[cfg_attr(feature = "serde", serde(with = "crate::serialization::hash_field"))]
+        #[cfg_attr(feature = "tsify", tsify(type = "{ hash: Hash }"))]
+        Hash,
+    ),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Response {
     /// The content hash of the request envelope this answers.
     pub request: Hash,
@@ -54,20 +83,41 @@ pub struct Response {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(
+    feature = "tsify",
+    tsify(type = "{ type: \"not_found\" } | ({ type: \"failure\" } & Failure) | CronchObject")
+)]
 pub enum Outcome {
-    Object(Object),
     NotFound,
     Failure(Failure),
+    #[cfg_attr(feature = "serde", serde(untagged))]
+    Object(Object),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Failure {
     pub reason: Reason,
     /// Bytes the reason defines. Never empty.
+    #[cfg_attr(
+        feature = "serde",
+        serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            with = "crate::serialization::optional_bytes"
+        )
+    )]
+    #[cfg_attr(feature = "tsify", tsify(optional, type = "Uint8Array"))]
     pub detail: Option<Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(feature = "tsify", tsify(type = "string"))]
 pub enum Reason {
     /// The node worked on the goal and has no construction to offer.
     Unsolved,

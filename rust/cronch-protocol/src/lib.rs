@@ -17,6 +17,8 @@ pub mod header;
 pub mod inclusion;
 pub mod message;
 pub mod object;
+#[cfg(feature = "serde")]
+mod serialization;
 pub mod signed;
 mod wire;
 

@@ -13,6 +13,8 @@ pub const MULTIHASH_LEN: usize = 34;
 /// A SHA-256 content hash. Ordered as its multihash bytes are, which is the order `context`
 /// and `deps` must be in.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(feature = "tsify", tsify(type = "string"))]
 pub struct Hash([u8; 32]);
 
 impl Hash {

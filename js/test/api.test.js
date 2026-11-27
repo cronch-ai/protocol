@@ -26,7 +26,6 @@ const goal = {
 function solve(fields = {}) {
   return {
     type: "envelope",
-    version: 1,
     nonce,
     payload: { type: "solve", goal },
     ext: {},
@@ -132,8 +131,9 @@ test("a structure of the wrong shape is a TypeError", () => {
   ]) {
     assert.throws(() => cronch.encodeObject(bad), TypeError, JSON.stringify(bad));
   }
-  assert.throws(() => cronch.encodeEnvelope(solve({ version: 2 })), TypeError);
-  assert.throws(() => cronch.encodeEnvelope(solve({ ext: new Map() })), TypeError);
+  assert.throws(() => cronch.encodeEnvelope(solve({ nonce: [0, 1, 2] })), TypeError);
+  const reply = { type: "reply", request: cronch.hashOf(nonce), result: { type: "not_found" } };
+  assert.throws(() => cronch.encodeEnvelope(solve({ payload: reply })), TypeError);
 });
 
 test("hashes", () => {
