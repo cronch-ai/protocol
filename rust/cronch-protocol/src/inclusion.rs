@@ -1,5 +1,5 @@
-//! The `inclusion/v1` extension (spec/inclusion-v1.md): proofs that a root object's content hash
-//! commits to a subject object, through a path of headers, and requests for them on `fetch`.
+//! The `inclusion/v1` extension: proofs that an object is part of another object, and requests
+//! for such proofs.
 
 use crate::cbor::{self, Value};
 use crate::error::Error;
@@ -13,14 +13,13 @@ use alloc::string::ToString;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// The extension's namespace, its key in an envelope's `ext`.
 pub const NAMESPACE: &str = "inclusion/v1";
 
-/// The failure reason of a responder that holds the object but cannot prove its inclusion in
-/// the requested root (spec/inclusion-v1.md, Section 4.4).
+/// The failure reason for a `fetch` whose object the responder has but cannot prove to be part
+/// of the requested root.
 pub const NO_PROOF: &str = "inclusion/v1:no_proof";
 
-/// A reference field of a header (spec/inclusion-v1.md, Section 3.2).
+/// A header field that holds the content hashes of other objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Field {
     Context,
@@ -39,23 +38,22 @@ impl Field {
         }
     }
 
-    /// The content hashes this field of `header` refers to, or `None` if a header of its kind
-    /// has no such field.
-    fn refs(self, header: &Header) -> Option<Refs<'_>> {
+    /// The hashes this field holds in `header`, or `None` if `header` has no such field.
+    fn hashes(self, header: &Header) -> Option<Hashes<'_>> {
         match (self, header) {
             (Field::Context, Header::Goal { context, .. })
-            | (Field::Context, Header::Definition { context, .. }) => Some(Refs::Set(context)),
-            (Field::Goal, Header::Construction { goal, .. }) => Some(Refs::One(goal)),
-            (Field::Holes, Header::Construction { holes, .. }) => Some(Refs::Set(holes)),
-            (Field::Deps, Header::Construction { deps, .. }) => Some(Refs::Set(deps)),
+            | (Field::Context, Header::Definition { context, .. }) => Some(Hashes::Set(context)),
+            (Field::Goal, Header::Construction { goal, .. }) => Some(Hashes::One(goal)),
+            (Field::Holes, Header::Construction { holes, .. }) => Some(Hashes::Set(holes)),
+            (Field::Deps, Header::Construction { deps, .. }) => Some(Hashes::Set(deps)),
             _ => None,
         }
     }
 
-    /// Whether the field may refer to an object of this kind (spec/inclusion-v1.md, Section 3.2).
-    fn admits(self, header: &Header) -> bool {
+    /// Whether this field can hold the hash of an object of `child`'s kind.
+    fn can_hold(self, child: &Header) -> bool {
         matches!(
-            (self, header),
+            (self, child),
             (
                 Field::Context,
                 Header::Definition { .. } | Header::Construction { .. }
@@ -64,106 +62,99 @@ impl Field {
         )
     }
 
-    /// Every reference field, in the order in which `Proof::along` tries them.
     const ALL: [Field; 4] = [Field::Holes, Field::Goal, Field::Deps, Field::Context];
 }
 
-enum Refs<'a> {
+enum Hashes<'a> {
     One(&'a Hash),
     Set(&'a BTreeSet<Hash>),
 }
 
-impl Refs<'_> {
+impl Hashes<'_> {
     fn contains(&self, hash: &Hash) -> bool {
         match self {
-            Refs::One(h) => *h == hash,
-            Refs::Set(set) => set.contains(hash),
+            Hashes::One(h) => *h == hash,
+            Hashes::Set(set) => set.contains(hash),
         }
     }
 }
 
-/// A header on a path, and the field of it that refers to the next object.
+/// One step of a path: a header, and the field in it that holds the next object's hash.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Link {
     pub header: Header,
     pub field: Field,
 }
 
-/// A proof that a root's content hash commits to a subject: the links of the path from the
-/// root, the subject's own header left out (spec/inclusion-v1.md, Section 3.1).
+/// A proof that a subject is part of a root: the headers from the root down to the subject's
+/// parent. The subject's own header is not included.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Proof {
     pub path: Vec<Link>,
 }
 
-/// A request, carried by a `fetch`, for the fetched object with a proof of its inclusion in
-/// `root` (spec/inclusion-v1.md, Section 4.1).
+/// Asks the responder to a `fetch` to prove that the fetched object is part of `root`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Request {
     pub root: Hash,
 }
 
-/// Why a well-formed proof is invalid for a subject (spec/inclusion-v1.md, Section 3.3). Each
-/// index is that of the failing link.
+/// Why `Proof::verify` rejects a proof. Each index is the position of the failing link.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejection {
-    /// The link's field is not one of its header's.
-    NoSuchField(usize),
-    /// Step 3.1 fails.
-    NotReferenced(usize),
-    /// Step 3.2 fails.
+    FieldNotInHeader(usize),
+    HashNotInField(usize),
     WrongKind(usize),
-    /// Step 4 fails.
-    OtherRoot,
+    WrongRoot,
 }
 
 impl Proof {
-    /// The proof along `chain`, from the root to the subject. `None` if an object does not
-    /// refer to the next.
-    pub fn along(chain: &[&Object]) -> Option<Proof> {
+    /// Builds the proof for `chain`, which runs from the root to the subject. Returns `None` if
+    /// some object in `chain` does not hold the hash of the object after it.
+    pub fn from_chain(chain: &[&Object]) -> Option<Proof> {
         let headers: Vec<Header> = chain.iter().map(|o| Header::from(*o)).collect();
-        let mut path = Vec::new();
-        for pair in headers.windows(2) {
-            let [from, to] = pair else { return None };
-            let next = to.content_hash();
-            let field = Field::ALL
-                .into_iter()
-                .find(|f| f.admits(to) && f.refs(from).is_some_and(|refs| refs.contains(&next)))?;
-            path.push(Link {
-                header: from.clone(),
-                field,
-            });
-        }
+        let path = headers
+            .windows(2)
+            .map(|pair| {
+                let (parent, child) = (&pair[0], &pair[1]);
+                let child_hash = child.content_hash();
+                let field = Field::ALL.into_iter().find(|f| {
+                    f.can_hold(child) && f.hashes(parent).is_some_and(|h| h.contains(&child_hash))
+                })?;
+                Some(Link {
+                    header: parent.clone(),
+                    field,
+                })
+            })
+            .collect::<Option<Vec<_>>>()?;
         Some(Proof { path })
     }
 
-    /// Verifies the proof for `subject` (spec/inclusion-v1.md, Section 3.3), and returns its root.
+    /// Checks the proof against `subject` and returns the content hash of the root.
     pub fn verify(&self, subject: &Header) -> Result<Hash, Rejection> {
-        let mut next = subject;
-        let mut next_hash = subject.content_hash();
+        let mut child = subject;
         for (i, link) in self.path.iter().enumerate().rev() {
-            let refs = link
+            let hashes = link
                 .field
-                .refs(&link.header)
-                .ok_or(Rejection::NoSuchField(i))?;
-            if !refs.contains(&next_hash) {
-                return Err(Rejection::NotReferenced(i));
+                .hashes(&link.header)
+                .ok_or(Rejection::FieldNotInHeader(i))?;
+            if !hashes.contains(&child.content_hash()) {
+                return Err(Rejection::HashNotInField(i));
             }
-            if !link.field.admits(next) {
+            if !link.field.can_hold(child) {
                 return Err(Rejection::WrongKind(i));
             }
-            next = &link.header;
-            next_hash = next.content_hash();
+            child = &link.header;
         }
-        Ok(next_hash)
+        Ok(child.content_hash())
     }
 
-    /// Verifies the proof for `subject` with an expected root.
+    /// Checks the proof against `subject` and the expected `root`.
     pub fn verify_root(&self, subject: &Header, root: &Hash) -> Result<(), Rejection> {
         if self.verify(subject)? == *root {
             Ok(())
         } else {
-            Err(Rejection::OtherRoot)
+            Err(Rejection::WrongRoot)
         }
     }
 
@@ -171,7 +162,6 @@ impl Proof {
         cbor::encode(&self.to_value())
     }
 
-    /// Reads a proof, refusing anything spec/inclusion-v1.md does not allow of one.
     pub fn decode(bytes: &[u8]) -> Result<Proof, Error> {
         Proof::from_value(decode_value(bytes)?)
     }
@@ -216,7 +206,7 @@ fn link(value: Value) -> Result<Link, Error> {
         .remove("field".as_bytes())
         .ok_or(Error::Missing("field"))?;
     if !entries.is_empty() {
-        return Err(Error::Invalid("a key a link doesn't have"));
+        return Err(Error::Invalid("a link has an unknown key"));
     }
     let header = Header::from_value(header)?;
     let field = match wire::to_text(field)?.as_str() {
@@ -224,10 +214,10 @@ fn link(value: Value) -> Result<Link, Error> {
         "deps" => Field::Deps,
         "goal" => Field::Goal,
         "holes" => Field::Holes,
-        _ => return Err(Error::Invalid("not a reference field")),
+        _ => return Err(Error::Invalid("unknown link field")),
     };
-    if field.refs(&header).is_none() {
-        return Err(Error::Invalid("a field the link's header doesn't have"));
+    if field.hashes(&header).is_none() {
+        return Err(Error::Invalid("link field not in its header"));
     }
     Ok(Link { header, field })
 }
@@ -247,7 +237,7 @@ impl Request {
         Ok(Request { root })
     }
 
-    /// A `fetch` for `subject` that carries this request as critical.
+    /// A `fetch` for `subject` carrying this request, marked critical.
     pub fn fetch(&self, nonce: Vec<u8>, subject: Hash) -> Envelope {
         let mut envelope = Envelope::new(nonce, Payload::Call(Call::Fetch(subject)));
         envelope.ext.insert(NAMESPACE.to_string(), self.encode());
@@ -256,7 +246,8 @@ impl Request {
     }
 }
 
-/// The header of a message's subject (spec/inclusion-v1.md, Section 5).
+/// The header of the object a message carries: a solve's goal, a response's object, or a
+/// delivered object. `None` for a fetch or a response without an object.
 pub fn subject(envelope: &Envelope) -> Option<Header> {
     match &envelope.payload {
         Payload::Call(Call::Solve(goal)) => Some(goal.into()),
@@ -269,28 +260,27 @@ pub fn subject(envelope: &Envelope) -> Option<Header> {
     }
 }
 
-/// What a message carries under `inclusion/v1`.
+/// The `inclusion/v1` data of a received message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Carried {
     Nothing,
     Request(Request),
-    /// A proof, valid for the message's subject, and its root.
+    /// A proof that holds for the message's object, and the content hash of its root.
     Proof(Proof, Hash),
 }
 
-/// Why a receiver that implements `inclusion/v1` discards a message (spec/inclusion-v1.md,
-/// Sections 4.3 and 6).
+/// Why a receiver discards a message because of its `inclusion/v1` data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
-    /// The extension's data is not what this message may carry.
+    /// The data is malformed, or on a message that cannot carry it.
     Invalid(Error),
-    /// A proof that is invalid for the message's subject.
+    /// The proof does not hold for the message's object.
     Unproven(Rejection),
-    /// A response that the core requires the requester to discard.
+    /// The response does not answer the request.
     Mismatch(Mismatch),
 }
 
-/// Reads and checks a received message's `inclusion/v1` data (spec/inclusion-v1.md, Section 6).
+/// Reads a received message's `inclusion/v1` data, and verifies any proof in it.
 pub fn check(envelope: &Envelope) -> Result<Carried, Discard> {
     let Some(data) = envelope.ext.get(NAMESPACE) else {
         return Ok(Carried::Nothing);
@@ -301,15 +291,16 @@ pub fn check(envelope: &Envelope) -> Result<Carried, Discard> {
             .map_err(Discard::Invalid);
     }
     let subject = subject(envelope).ok_or(Discard::Invalid(Error::Invalid(
-        "inclusion/v1 data on a message without a subject",
+        "inclusion/v1 data on a message without an object",
     )))?;
     let proof = Proof::decode(data).map_err(Discard::Invalid)?;
     let root = proof.verify(&subject).map_err(Discard::Unproven)?;
     Ok(Carried::Proof(proof, root))
 }
 
-/// Whether `response` proves its object's inclusion in the root that `request` names
-/// (spec/inclusion-v1.md, Section 4.3). An `Err` means the requester discards the response.
+/// Whether `response` proves that its object is part of the root `request` asked about.
+/// `Ok(false)` if either message has no `inclusion/v1` data; `Err` if the requester must
+/// discard the response.
 pub fn included(request: &Envelope, response: &Envelope) -> Result<bool, Discard> {
     let Payload::Response(r) = &response.payload else {
         return Err(Discard::Mismatch(Mismatch::WrongKind));
@@ -320,7 +311,7 @@ pub fn included(request: &Envelope, response: &Envelope) -> Result<bool, Discard
     };
     match check(response)? {
         Carried::Proof(_, root) if root == asked.root => Ok(true),
-        Carried::Proof(..) => Err(Discard::Unproven(Rejection::OtherRoot)),
+        Carried::Proof(..) => Err(Discard::Unproven(Rejection::WrongRoot)),
         Carried::Nothing | Carried::Request(_) => Ok(false),
     }
 }
