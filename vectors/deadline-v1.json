@@ -1,5 +1,5 @@
 {
-  "description": "The deadline/v1 extension (spec/deadline-v1.md, Section 2). Every vector is a valid envelope under the core. For a valid vector, the data under `deadline/v1` in `ext` decodes, re-encodes to the same bytes, and states the timeout `timeout_ms`. For an invalid vector, the data is not valid deadline/v1 data, and a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
+  "description": "The deadline/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `deadline/v1` in `ext` decodes, re-encodes to the same bytes, and states the timeout `timeout_ms`. For an invalid vector, the data is not valid deadline/v1 data, and a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
   "vectors": [
     {
       "hex": "a663657874a16b646561646c696e652f76314fa16a74696d656f75745f6d7319ea60647479706568656e76656c6f7065656e6f6e636550000102030405060708090a0b0c0d0e0f677061796c6f6164a264676f616ca46473706563581ee288802028612062203a204e6174292c2061202b2062203d2062202b2061647479706564676f616c67636f6e746578748069737065635f6c616e676c6c65616e3440342e33352e30647479706565736f6c76656776657273696f6e0168637269746963616c80",

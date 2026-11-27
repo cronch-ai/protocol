@@ -1,5 +1,5 @@
-//! The `deadline/v1` extension (spec/deadline-v1.md): the time within which a requester needs a
-//! response to a call, as a timeout in milliseconds that each node measures with its own clock.
+//! The `deadline/v1` extension: how long a requester will wait for a response to a call, as a
+//! timeout in milliseconds that each node measures with its own clock.
 
 use crate::cbor::{self, Value};
 use crate::error::Error;
@@ -11,7 +11,6 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::num::NonZeroU64;
 
-/// The extension's namespace, its key in an envelope's `ext`.
 pub const NAMESPACE: &str = "deadline/v1";
 
 /// The failure reason for a deadline that elapsed before the responder had a construction.
@@ -30,7 +29,6 @@ impl Deadline {
         NonZeroU64::new(timeout_ms).map(|timeout_ms| Deadline { timeout_ms })
     }
 
-    /// The extension data: the bytes under `deadline/v1` in `ext`.
     pub fn encode(&self) -> Vec<u8> {
         cbor::encode(&wire::map(vec![(
             "timeout_ms",
@@ -38,7 +36,6 @@ impl Deadline {
         )]))
     }
 
-    /// Reads extension data, refusing anything spec/deadline-v1.md does not allow.
     pub fn decode(bytes: &[u8]) -> Result<Deadline, Error> {
         let mut f = match decode_value(bytes)? {
             Value::Map(entries) => Fields::untyped(entries),

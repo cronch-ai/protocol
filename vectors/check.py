@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
 """An independent checker for the conformance vectors.
 
-Implements spec/core.md, spec/deadline-v1.md and spec/signed-v1.md from the specifications alone,
-using only the Python standard library and sharing no code with the reference implementation: a
-strict decoder for the encoding profile (Section 2), validation of objects and messages (Sections 3
-to 6), headers and content hashes; the data of the two extensions; and Ed25519 (RFC 8032), after
-the reference implementation in its Section 6, with the strict verification signed/v1 requires.
+Implements the specifications in spec/ from the text alone, using only the Python standard library
+and sharing no code with the reference implementation: a strict decoder for the encoding profile,
+validation of objects and messages, headers and content hashes, the extension data, and Ed25519
+(RFC 8032) with the strict verification signed/v1 requires.
 Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
@@ -404,7 +403,7 @@ def ed25519_sign(secret, message):
 
 
 def ed25519_verify_strict(public, message, signature):
-    """Verification as spec/signed-v1.md, Section 5 requires."""
+    """Strict verification, as signed/v1 requires: canonical encodings, no small-order points."""
     a = point_decompress(public)
     r = point_decompress(signature[:32])
     if a is None or r is None:
@@ -441,7 +440,7 @@ def check_signed_data(data):
 
 
 def signed_bytes(envelope):
-    """Section 3: the prefix, then the envelope without signed/v1 in ext; critical unchanged."""
+    """The prefix, then the envelope without signed/v1 in ext; critical unchanged."""
     ext = {k: v for k, v in envelope["ext"].items() if k != "signed/v1"}
     return SIGNED_PREFIX + encode({**envelope, "ext": ext})
 
