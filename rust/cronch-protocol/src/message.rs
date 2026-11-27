@@ -21,7 +21,10 @@ pub const NONCE_MAX: usize = 64;
 /// Every message: one envelope.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(tag = "type", rename = "envelope"))]
+#[cfg_attr(
+    feature = "serde",
+    serde(tag = "type", rename = "envelope", deny_unknown_fields)
+)]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Envelope {
     /// 16 to 64 bytes, best 16 random ones, so that two identical requests differ.
@@ -75,6 +78,7 @@ pub enum Call {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Response {
     /// The content hash of the request envelope this answers.
@@ -99,6 +103,7 @@ pub enum Outcome {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Failure {
     pub reason: Reason,

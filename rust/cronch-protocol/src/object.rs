@@ -14,6 +14,7 @@ use alloc::vec::Vec;
 /// What must be constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Goal {
     /// The language and version the goal is written in, such as `lean4@4.35.0`.
@@ -29,6 +30,7 @@ pub struct Goal {
 /// A proposed solution to a goal, possibly partial.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Construction {
     /// The content hash of the goal this claims to satisfy.
@@ -95,6 +97,7 @@ impl FromIterator<Goal> for Holes {
 /// Anything a goal can refer to without asking for it to be constructed.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Definition {
     pub spec_lang: String,

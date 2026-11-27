@@ -145,6 +145,7 @@ pub mod goal_field {
     }
 
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct In {
         goal: Tagged<Goal>,
     }
@@ -171,6 +172,7 @@ pub mod hash_field {
     }
 
     #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct In {
         hash: Hash,
     }
