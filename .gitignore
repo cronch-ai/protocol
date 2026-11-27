@@ -1,3 +1,5 @@
 target/
 .verus/
 .claude/
+js/pkg/
+node_modules/

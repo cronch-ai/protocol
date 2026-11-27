@@ -1,0 +1,26 @@
+{
+  "name": "cronch-protocol",
+  "version": "0.1.0",
+  "description": "The Cronch federation protocol's core for JavaScript: the reference implementation, built for WebAssembly",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cronch-ai/protocol.git",
+    "directory": "js"
+  },
+  "private": true,
+  "type": "commonjs",
+  "main": "pkg/cronch_protocol.js",
+  "types": "pkg/cronch_protocol.d.ts",
+  "files": [
+    "pkg/"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "wasmBindgenVersion": "0.2.130",
+  "scripts": {
+    "build": "node build.js",
+    "test": "node --test test/*.test.js"
+  }
+}
