@@ -3,8 +3,8 @@
 
 Implements spec/core.md from the specification alone, using only the Python standard library and
 sharing no code with the reference implementation: a strict decoder for the encoding profile
-(Section 2), validation of objects and messages (Sections 3 to 6), headers and content hashes.
-Every vector in this directory is checked against it.
+(Section 2), validation of objects and messages (Sections 3 to 6), headers and content hashes, and
+the inclusion/v1 extension (spec/inclusion-v1.md). Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
 """
@@ -290,6 +290,138 @@ def header(m):
     return {**m, "term": multihash(m["term"]), "holes": holes}
 
 
+# --- inclusion/v1 (spec/inclusion-v1.md)
+
+
+class Unproven(Invalid):
+    """A well-formed proof that is invalid for its subject."""
+
+
+def check_header(m):
+    kind = m.get("type") if isinstance(m, dict) else None
+    if kind == "goal":
+        fields(m, "goal", ("spec_lang", "spec", "context"))
+        check_spec_lang(m["spec_lang"])
+        check_hash(m["spec"])
+        check_hash_set(m["context"])
+    elif kind == "construction":
+        fields(m, "construction", ("goal", "term", "holes", "deps"))
+        for key in ("goal", "term"):
+            check_hash(m[key])
+        check_hash_set(m["holes"])
+        check_hash_set(m["deps"])
+    elif kind == "definition":
+        fields(m, "definition", ("spec_lang", "body", "context"))
+        check_spec_lang(m["spec_lang"])
+        check_hash(m["body"])
+        check_hash_set(m["context"])
+    else:
+        raise Invalid("not a header")
+
+
+# The reference fields of each kind of header, and the kinds of object each admits (Section 3.2).
+REFERENCES = {
+    "goal": {"context": ("definition", "construction")},
+    "construction": {"goal": ("goal",), "holes": ("goal",), "deps": ("construction",)},
+    "definition": {"context": ("definition", "construction")},
+}
+
+
+def check_proof(m):
+    fields(m, "inclusion_proof", ("path",))
+    if not isinstance(m["path"], list):
+        raise Invalid("path is not an array")
+    for link in m["path"]:
+        if not isinstance(link, dict) or set(link) != {"header", "field"}:
+            raise Invalid("not a link")
+        check_header(link["header"])
+        if link["field"] not in REFERENCES[link["header"]["type"]]:
+            raise Invalid("not a reference field of the header")
+
+
+def check_request(m):
+    fields(m, "inclusion_request", ("root",))
+    check_hash(m["root"])
+
+
+def proof_root(proof, subject):
+    """The root of a well-formed proof for a subject (Section 3.3), or Unproven."""
+    headers = [link["header"] for link in proof["path"]] + [header(subject)]
+    digests = [multihash(encode(h)) for h in headers]
+    for i, link in enumerate(proof["path"]):
+        value = link["header"][link["field"]]
+        if not (value == digests[i + 1] if link["field"] == "goal" else digests[i + 1] in value):
+            raise Unproven(f"link {i} does not refer to the next object")
+        if headers[i + 1]["type"] not in REFERENCES[link["header"]["type"]][link["field"]]:
+            raise Unproven(f"link {i} refers to a kind its field does not admit")
+    return digests[0]
+
+
+def message_subject(m):
+    payload = m["payload"]
+    if payload["type"] == "solve":
+        return payload["goal"]
+    if payload["type"] == "response":
+        result = payload["result"]
+        return result if result["type"] in OBJECTS else None
+    return payload if payload["type"] in OBJECTS else None
+
+
+def check_inclusion(v):
+    """None if the vector is accepted, else the kind of rejection."""
+    try:
+        data = decode(bytes.fromhex(v["hex"]))
+        if v["kind"] == "request":
+            check_request(data)
+            if text_form(data["root"]) != v["root"]:
+                return "root differs"
+            return None
+        if v["kind"] == "proof":
+            check_proof(data)
+            subject = decode(bytes.fromhex(v["subject"]))
+            check_object(subject)
+        else:
+            check_envelope(data)
+            if "inclusion/v1" not in data["ext"]:
+                return None
+            ext = decode(data["ext"]["inclusion/v1"])
+            if data["payload"]["type"] == "fetch":
+                check_request(ext)
+                return None
+            subject = message_subject(data)
+            if subject is None:
+                raise Invalid("inclusion/v1 data on a message without a subject")
+            data = ext
+            check_proof(data)
+        root = proof_root(data, subject)
+        if "root" in v and text_form(root) != v["root"]:
+            raise Unproven("another root")
+    except Unproven:
+        return "unproven"
+    except Invalid:
+        return "invalid"
+    return None
+
+
+def run_inclusion(directory):
+    failures, vectors = [], json.loads((directory / "inclusion-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, result = f"inclusion-v1.json: {v['name']}", check_inclusion(v)
+        if not v["valid"]:
+            if result != v["error"]:
+                failures.append(f"{name}: rejected as {result}, not {v['error']}")
+            continue
+        if result is not None:
+            failures.append(f"{name}: rejected a valid vector ({result})")
+            continue
+        b = bytes.fromhex(v["hex"])
+        if encode(decode(b)) != b:
+            failures.append(f"{name}: re-encodes to different bytes")
+        if v["kind"] == "message" and text_form(multihash(b)) != v["request_hash"]:
+            failures.append(f"{name}: request hash differs")
+    return len(vectors), failures
+
+
 # --- The vectors
 
 
@@ -342,6 +474,8 @@ def run(directory):
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
+    extension_total, extension_failures = run_inclusion(directory)
+    total, failures = total + extension_total, failures + extension_failures
     for failure in failures:
         print(f"FAIL {failure}")
     print(f"{total - len(failures)} of {total} vectors conform")

@@ -4,6 +4,7 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
+use crate::header::Header;
 use crate::wire::{self, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -109,12 +110,7 @@ impl Goal {
     /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
     /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
-        cbor::encode(&wire::map(vec![
-            ("type", wire::text("goal")),
-            ("spec_lang", wire::text(&self.spec_lang)),
-            ("spec", wire::hash(&Hash::of(&self.spec))),
-            ("context", wire::hash_set(&self.context)),
-        ]))
+        Header::from(self).encode()
     }
 
     pub fn content_hash(&self) -> Hash {
@@ -157,21 +153,7 @@ impl Construction {
     /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
     /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
-        cbor::encode(&wire::map(vec![
-            ("type", wire::text("construction")),
-            ("goal", wire::hash(&self.goal)),
-            ("term", wire::hash(&Hash::of(&self.term))),
-            (
-                "holes",
-                Value::Array(
-                    self.holes
-                        .iter()
-                        .map(|(hash, _)| wire::hash(hash))
-                        .collect(),
-                ),
-            ),
-            ("deps", wire::hash_set(&self.deps)),
-        ]))
+        Header::from(self).encode()
     }
 
     pub fn content_hash(&self) -> Hash {
@@ -224,12 +206,7 @@ impl Definition {
     /// The encoding of the header, whose SHA-256 digest is the content hash (spec/core.md,
     /// Section 3.1).
     pub fn header(&self) -> Vec<u8> {
-        cbor::encode(&wire::map(vec![
-            ("type", wire::text("definition")),
-            ("spec_lang", wire::text(&self.spec_lang)),
-            ("body", wire::hash(&Hash::of(&self.body))),
-            ("context", wire::hash_set(&self.context)),
-        ]))
+        Header::from(self).encode()
     }
 
     pub fn content_hash(&self) -> Hash {
@@ -324,7 +301,7 @@ pub(crate) fn decode_value(bytes: &[u8]) -> Result<Value, Error> {
     cbor::decode(bytes).ok_or(Error::NotCanonical)
 }
 
-fn spec_lang(value: Value) -> Result<String, Error> {
+pub(crate) fn spec_lang(value: Value) -> Result<String, Error> {
     let s = wire::to_text(value)?;
     if s.is_empty() {
         return Err(Error::Invalid("an empty `spec_lang`"));
