@@ -1,7 +1,8 @@
 //! Moving typed messages to and from CBOR values: building maps in canonical key order, and
 //! reading a map's fields so that a missing, mistyped or unknown key is an error.
 //!
-//! The readers are verified: on any value they return without panicking.
+//! The readers are verified: they never panic, and each accepts exactly the values its contract
+//! describes.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.

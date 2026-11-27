@@ -1,4 +1,4 @@
-//! Hashes (spec/core.md, Section 3): SHA-256 digests, encoded as multihashes.
+//! Hashes: SHA-256 digests, encoded as multihashes.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.

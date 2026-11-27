@@ -65,6 +65,8 @@ theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in thei
   warns: anything else can make a proof unsound.
 - **Specify first.** A new verified function's spec says what the protocol requires, in the
   spec's terms, before its body exists. A spec weakened to fit the code is a red flag in review.
-- **Prefer proofs to tests, and tests to nothing.** The typed layer (`hash`, `object`,
-  `message`, `wire`) is not verified yet. It is tested against the vectors and fuzzed in
-  `tests/api.rs`.
+- **Trusted code lives in `src/trusted.rs`**, each function with the smallest specification the
+  proofs need.
+- **Prefer proofs to tests, and tests to nothing.** The object and message decoders are verified
+  never to panic, and objects to round-trip. Message encoding, `header` and `inclusion` are not
+  verified yet. All of it is tested against the vectors and fuzzed in `tests/api.rs`.

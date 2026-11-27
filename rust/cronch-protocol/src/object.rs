@@ -1,7 +1,18 @@
-//! Objects (spec/core.md, Section 4): goals, constructions and definitions, identified by their
-//! content hashes.
+//! Objects: goals, constructions and definitions, identified by their content hashes.
 //!
-//! Decoding and encoding are verified.
+//! Verified for `Goal`, `Construction`, `Definition` and `Object`, with each object compared by
+//! its view (`SGoal` and so on):
+//!
+//! - `decode` never panics. If it returns an object, the bytes are that object's encoding and the
+//!   object is well formed.
+//! - `decode` returns every well-formed object from its encoding. With the above,
+//!   `decode(encode(o))` is `o` for every well-formed `o`, and `encode(decode(b))` is `b` for every
+//!   `b` that `decode` accepts.
+//! - `header` is the encoding of a well-formed CBOR value whenever the object is well formed, and
+//!   `content_hash` is the SHA-256 digest of `header`.
+//!
+//! An object is well formed if its `spec_lang` is not empty, each hole is a well-formed goal
+//! under its own content hash, and no length reaches 2^64.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
