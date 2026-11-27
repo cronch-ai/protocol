@@ -15,10 +15,8 @@ jobs:
         working-directory: rust
     steps:
       - uses: actions/checkout@v7.0.1
-      - name: Toolchain
-        run: |
-          rustup toolchain install stable --profile minimal --component rustfmt,clippy
-          rustup target add wasm32-unknown-unknown
+      - name: Toolchain (pinned in rust-toolchain.toml)
+        run: rustup toolchain install
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - name: Tests, conformance vectors and CDDL validation
@@ -29,6 +27,21 @@ jobs:
         run: |
           cargo run --example gen_vectors
           git diff --exit-code -- '../vectors/*.json'
+
+  msrv:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: rust
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - name: Toolchain (the rust-version in Cargo.toml)
+        run: |
+          msrv="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
+          rustup toolchain install "$msrv" --profile minimal --target wasm32-unknown-unknown
+          echo "RUSTUP_TOOLCHAIN=$msrv" >> "$GITHUB_ENV"
+      - run: cargo test
+      - run: cargo build --release --target wasm32-unknown-unknown
 
   conformance:
     runs-on: ubuntu-latest
