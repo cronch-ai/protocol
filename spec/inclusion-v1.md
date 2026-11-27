@@ -338,13 +338,13 @@ its holes are transferred with it.
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
 
 [RFC2119]
-: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119,
-  March 1997.
+: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
+  1997, <https://www.rfc-editor.org/info/rfc2119>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
-  2017.
+  2017, <https://www.rfc-editor.org/info/rfc8174>.
 
 [RFC8610]
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
-  June 2019.
+  June 2019, <https://www.rfc-editor.org/info/rfc8610>.
