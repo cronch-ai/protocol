@@ -10,8 +10,10 @@ signed = {
   "signature": signature,
 }
 
-; An Ed25519 public key, encoded as in RFC 8032, Section 5.1.5.
+; An Ed25519 public key, encoded as in RFC 8032, Section 5.1.5:
+; https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5
 public-key = bstr .size 32
 
-; An Ed25519 signature, encoded as in RFC 8032, Section 5.1.6.
+; An Ed25519 signature, encoded as in RFC 8032, Section 5.1.6:
+; https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6
 signature = bstr .size 64

@@ -374,18 +374,6 @@ every namespace in `critical`:
   call; and
 - MUST discard a response or an unsolicited object.
 
-The following extensions are specified separately:
-
-| Namespace                         | Purpose                                                       |
-| --------------------------------- | ------------------------------------------------------------- |
-| [`signed/v1`](signed-v1.md)       | Authentication of the sender.                                 |
-| `reuse/v1`                        | Lookup of constructions for equivalent goals.                 |
-| [`deadline/v1`](deadline-v1.md)   | Relative deadlines, advisory unless critical.                 |
-| `budget/v1`                       | Limits on cost, in one or more units.                         |
-| `jobs/v1`                         | Observation, collection and cancellation of work in progress. |
-| `execution/v1`                    | Performance of effects by executors chosen by the principal.  |
-| [`inclusion/v1`](inclusion-v1.md) | Proofs that an object is included in another.                 |
-
 ### 5.3. Failure
 
 ```cddl
@@ -546,26 +534,27 @@ and the invalid test vectors exercise each of its rules.
 
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
-  August 2015.
+  August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
 
 [MULTIHASH]
 : Multiformats, "Multihash", <https://github.com/multiformats/multihash>.
 
 [RFC2119]
-: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119,
-  March 1997.
+: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
+  1997, <https://www.rfc-editor.org/info/rfc2119>.
 
 [RFC3629]
-: Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003.
+: Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003,
+  <https://www.rfc-editor.org/info/rfc3629>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
-  2017.
+  2017, <https://www.rfc-editor.org/info/rfc8174>.
 
 [RFC8610]
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
-  June 2019.
+  June 2019, <https://www.rfc-editor.org/info/rfc8610>.
 
 [RFC8949]
 : Bormann, C. and P. Hoffman, "Concise Binary Object Representation (CBOR)", STD 94, RFC 8949,
-  December 2020.
+  December 2020, <https://www.rfc-editor.org/info/rfc8949>.

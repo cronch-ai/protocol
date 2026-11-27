@@ -264,23 +264,24 @@ observes the message, and allows the messages of one signer to be linked.
 
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
-  August 2015.
+  August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
 
 [RFC20]
-: Cerf, V., "ASCII format for network interchange", STD 80, RFC 20, October 1969.
+: Cerf, V., "ASCII format for network interchange", STD 80, RFC 20, October 1969,
+  <https://www.rfc-editor.org/info/rfc20>.
 
 [RFC2119]
-: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119,
-  March 1997.
+: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
+  1997, <https://www.rfc-editor.org/info/rfc2119>.
 
 [RFC8032]
 : Josefsson, S. and I. Liusvaara, "Edwards-Curve Digital Signature Algorithm (EdDSA)", RFC 8032,
-  January 2017.
+  January 2017, <https://www.rfc-editor.org/info/rfc8032>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
-  2017.
+  2017, <https://www.rfc-editor.org/info/rfc8174>.
 
 [RFC8610]
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
-  June 2019.
+  June 2019, <https://www.rfc-editor.org/info/rfc8610>.
