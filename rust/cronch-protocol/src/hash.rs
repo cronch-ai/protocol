@@ -83,9 +83,10 @@ impl FromStr for Hash {
         if hex.len() != 64 {
             return Err(ParseHashError);
         }
+        let (pairs, _) = hex.as_chunks::<2>();
         let mut digest = [0u8; 32];
-        for (byte, pair) in digest.iter_mut().zip(hex.chunks_exact(2)) {
-            *byte = (nibble(pair[0])? << 4) | nibble(pair[1])?;
+        for (byte, [hi, lo]) in digest.iter_mut().zip(pairs) {
+            *byte = (nibble(*hi)? << 4) | nibble(*lo)?;
         }
         Ok(Hash(digest))
     }
