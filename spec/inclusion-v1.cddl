@@ -1,0 +1,40 @@
+; Cronch Federation Protocol: Inclusion Proofs (inclusion/v1), version 1.
+;
+; The structure of the extension data that inclusion-v1.md defines, carried in an envelope's
+; `ext` under the namespace "inclusion/v1". The rules `hash`, `goal-header`,
+; `construction-header` and `definition-header` are those of core.cddl. Requirements that CDDL
+; cannot express (the encoding profile, the order of the hash lists in each header, the
+; algorithm code and length of a hash, and the verification of a proof) are specified in
+; inclusion-v1.md.
+
+inclusion-data = inclusion-request / inclusion-proof
+
+; Carried by a `fetch` call (inclusion-v1.md, Section 4).
+inclusion-request = {
+  "type": "inclusion_request",
+  "root": hash,
+}
+
+; Carried by a message that has a subject (inclusion-v1.md, Sections 3 and 5).
+inclusion-proof = {
+  "type": "inclusion_proof",
+  "path": [* inclusion-link],
+}
+
+; A header, and the field of that header that refers to the next object on the path.
+inclusion-link = goal-link / construction-link / definition-link
+
+goal-link = {
+  "field": "context",
+  "header": goal-header,
+}
+
+construction-link = {
+  "field": "goal" / "holes" / "deps",
+  "header": construction-header,
+}
+
+definition-link = {
+  "field": "context",
+  "header": definition-header,
+}

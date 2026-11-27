@@ -384,6 +384,7 @@ The following extensions are specified separately:
 | `budget/v1`    | Limits on cost, in one or more units.                          |
 | `jobs/v1`      | Observation, collection and cancellation of work in progress.  |
 | `execution/v1` | Performance of effects by executors chosen by the principal.   |
+| `inclusion/v1` | Proofs that an object is included in another.                  |
 
 ### 5.3. Failure
 

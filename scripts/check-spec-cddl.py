@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Checks that every CDDL rule quoted in spec/core.md matches its definition in spec/core.cddl.
+"""Checks that every CDDL rule quoted in spec/<name>.md matches its definition in spec/<name>.cddl,
+for spec/core.md and for each extension's specification that has a CDDL file.
 
 Rules are compared after removing comments, whitespace, and trailing commas before a closing
 bracket, so that a rule may be quoted on one line or several. Exits nonzero on any difference,
-or if a quoted rule is not defined in core.cddl.
+or if a quoted rule is not defined in the specification's CDDL file.
 """
 
 import pathlib
@@ -25,23 +26,33 @@ def rules(text):
     return found
 
 
-def main():
-    spec_dir = pathlib.Path(__file__).resolve().parent.parent / "spec"
-    defined = rules((spec_dir / "core.cddl").read_text())
-    prose = (spec_dir / "core.md").read_text()
+def check(spec_dir, name):
+    """The problems with, and the number of, the rules that spec/<name>.md quotes."""
+    defined = rules((spec_dir / f"{name}.cddl").read_text())
+    prose = (spec_dir / f"{name}.md").read_text()
     blocks = re.findall(r"^```cddl\n(.*?)^```", prose, re.MULTILINE | re.DOTALL)
     problems, quoted = [], 0
     for block in blocks:
-        for name, body in rules(block).items():
+        for rule, body in rules(block).items():
             quoted += 1
-            if name not in defined:
-                problems.append(f"core.md quotes `{name}`, which core.cddl does not define")
-            elif defined[name] != body:
-                problems.append(f"core.md quotes `{name}` differently from core.cddl")
-    for problem in problems:
-        print(f"FAIL {problem}")
-    print(f"{quoted - len(problems)} of {quoted} quoted rules match core.cddl")
-    sys.exit(1 if problems or not quoted else 0)
+            if rule not in defined:
+                problems.append(f"{name}.md quotes `{rule}`, which {name}.cddl does not define")
+            elif defined[rule] != body:
+                problems.append(f"{name}.md quotes `{rule}` differently from {name}.cddl")
+    return problems, quoted
+
+
+def main():
+    spec_dir = pathlib.Path(__file__).resolve().parent.parent / "spec"
+    names = sorted(p.stem for p in spec_dir.glob("*.cddl") if p.with_suffix(".md").exists())
+    failed = "core" not in names
+    for name in names:
+        problems, quoted = check(spec_dir, name)
+        for problem in problems:
+            print(f"FAIL {problem}")
+        print(f"{quoted - len(problems)} of {quoted} rules quoted in {name}.md match {name}.cddl")
+        failed = failed or bool(problems) or not quoted
+    sys.exit(1 if failed else 0)
 
 
 if __name__ == "__main__":
