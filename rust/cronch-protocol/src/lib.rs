@@ -11,11 +11,14 @@ extern crate alloc;
 pub mod cbor;
 pub mod error;
 pub mod hash;
+pub mod header;
+pub mod inclusion;
 pub mod message;
 pub mod object;
 mod wire;
 
 pub use error::Error;
 pub use hash::Hash;
+pub use header::Header;
 pub use message::{accept, Call, Envelope, Failure, Mismatch, Outcome, Payload, Reason, Response};
 pub use object::{Construction, Definition, Goal, Holes, Object};

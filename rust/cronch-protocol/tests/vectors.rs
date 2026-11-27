@@ -11,6 +11,23 @@ struct File {
 }
 
 #[derive(Deserialize)]
+struct InclusionFile {
+    vectors: Vec<InclusionVector>,
+}
+
+#[derive(Deserialize)]
+struct InclusionVector {
+    name: String,
+    kind: String,
+    hex: String,
+    valid: bool,
+    subject: Option<String>,
+    root: Option<String>,
+    request_hash: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
 struct Vector {
     name: String,
     hex: String,
@@ -143,6 +160,84 @@ fn messages() {
                     _ => "invalid",
                 };
                 assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);
+            }
+        }
+    }
+}
+
+fn conforms_to_inclusion(rule: &str, bytes: &[u8]) -> bool {
+    let extension = std::fs::read_to_string(root().join("spec/inclusion-v1.cddl")).unwrap();
+    let spec = format!("{}\n{extension}", cddl(rule));
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+}
+
+#[test]
+fn inclusion() {
+    use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Request, NAMESPACE};
+    use cronch_protocol::{Hash, Header};
+
+    let text = std::fs::read_to_string(root().join("vectors/inclusion-v1.json")).unwrap();
+    let vectors = serde_json::from_str::<InclusionFile>(&text)
+        .unwrap()
+        .vectors;
+    for v in vectors {
+        let bytes = unhex(&v.hex);
+        let expected: Option<Hash> = v.root.as_deref().map(|r| r.parse().unwrap());
+        let got: Result<(), &str> = match v.kind.as_str() {
+            "proof" => Proof::decode(&bytes).map_err(|_| "invalid").and_then(|p| {
+                assert_eq!(p.encode(), bytes, "re-encoded differently: {}", v.name);
+                let subject = Object::decode(&unhex(v.subject.as_ref().unwrap())).unwrap();
+                p.verify_root(&Header::from(&subject), &expected.unwrap())
+                    .map_err(|_| "unproven")
+            }),
+            "request" => Request::decode(&bytes).map_err(|_| "invalid").map(|r| {
+                assert_eq!(r.encode(), bytes, "re-encoded differently: {}", v.name);
+                assert_eq!(Some(r.root), expected, "root: {}", v.name);
+            }),
+            "message" => {
+                let envelope = Envelope::decode(&bytes).unwrap();
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                match inclusion::check(&envelope) {
+                    Ok(Carried::Proof(_, r)) if expected.is_some_and(|e| e != r) => Err("unproven"),
+                    Ok(_) => Ok(()),
+                    Err(Discard::Unproven(_)) => Err("unproven"),
+                    Err(_) => Err("invalid"),
+                }
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                let (rule, data) = match v.kind.as_str() {
+                    "message" => {
+                        assert!(conforms("message", &bytes), "CDDL: {}", v.name);
+                        let envelope = Envelope::decode(&bytes).unwrap();
+                        match envelope.ext.get(NAMESPACE) {
+                            Some(data) => ("inclusion-data", data.clone()),
+                            None => continue,
+                        }
+                    }
+                    "proof" => {
+                        assert!(!conforms_to_inclusion("inclusion-request", &bytes));
+                        ("inclusion-proof", bytes)
+                    }
+                    _ => ("inclusion-request", bytes),
+                };
+                assert!(
+                    conforms_to_inclusion(rule, &data),
+                    "doesn't match the CDDL: {}",
+                    v.name
+                );
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
             }
         }
     }

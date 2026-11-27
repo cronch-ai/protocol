@@ -18,6 +18,7 @@ extensions.
 | ----------------------- | ----------------------------------------------------------------- |
 | `spec/core.md`          | The core specification (normative).                               |
 | `spec/core.cddl`        | The structure of messages and headers in CDDL (normative).        |
+| `spec/inclusion-v1.*`   | The `inclusion/v1` extension: proofs of inclusion (normative).    |
 | `vectors/`              | Conformance test vectors.                                         |
 | `rust/cronch-protocol/` | The reference implementation, in Rust.                           |
 
@@ -78,4 +79,4 @@ including the code and the test vectors, is licensed under the [Apache License 2
 
 This is a draft of version 1 of the core. Specifications for the standard extensions
 (`signed/v1`, `reuse/v1`, `deadline/v1`, `budget/v1`, `jobs/v1` and `execution/v1`) are in
-preparation.
+preparation. The `inclusion/v1` extension is specified in `spec/inclusion-v1.md`.
