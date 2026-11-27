@@ -14,7 +14,7 @@ jobs:
       run:
         working-directory: rust
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: Toolchain
         run: |
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
@@ -33,7 +33,7 @@ jobs:
   conformance:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: The vectors conform to an independent implementation
         run: python3 vectors/check.py
       - name: The CDDL quoted in core.md matches core.cddl
@@ -42,7 +42,7 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@v7.0.1
       - name: Install Verus
         run: scripts/install-verus.sh "$RUNNER_TEMP/verus" >> "$GITHUB_PATH"
       - name: Verify
