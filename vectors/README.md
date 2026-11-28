@@ -35,6 +35,10 @@ under the core, and tests only the extension. An implementation of the extension
   or the extension's CDDL, `signature` if the signature does not verify, and `audience` if the
   data names an audience that is not a key of the receiver.
 
+An implementation of `budget/v1` MUST also process each vector in `budget-v1.json` as its
+`description` specifies. Each of those vectors has a `kind`: `call` for a call that carries
+budget data, and `failure` for a response whose failure has one of the extension's reasons.
+
 An implementation of `inclusion/v1` MUST also process each vector in `inclusion-v1.json` as its
 `description` specifies. Each of those vectors has a `kind`: `proof` or `request` for extension
 data, and `message` for an envelope that carries it. An invalid vector's `error` is `unproven` if

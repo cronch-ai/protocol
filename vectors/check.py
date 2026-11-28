@@ -312,6 +312,105 @@ def check_deadline_data(data):
     return timeout
 
 
+# --- budget/v1
+
+BUDGET_REASONS = {"budget/v1:exhausted", "budget/v1:unknown_units"}
+
+
+def is_unit(s):
+    return isinstance(s, str) and (
+        re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", s) is not None or is_extension_name(s)
+    )
+
+
+def check_limits(m):
+    if not isinstance(m, dict) or not m:
+        raise Invalid("limits is not a non-empty map")
+    for unit, amount in m.items():
+        if not is_unit(unit):
+            raise Invalid("not a unit")
+        if not isinstance(amount, int):
+            raise Invalid("an amount that is not an integer")
+    return m
+
+
+def check_budget_data(data):
+    """The limits of valid budget/v1 data."""
+    m = decode(data)
+    if not isinstance(m, dict) or set(m) != {"limits"}:
+        raise Invalid("not a map of exactly limits")
+    return check_limits(m["limits"])
+
+
+def check_budget_failure(envelope):
+    """Checks the detail of a failure with a budget/v1 reason, which the response must carry."""
+    result = envelope["payload"]["result"]
+    if "detail" not in result:
+        raise Invalid("a budget/v1 failure without a detail")
+    m = decode(result["detail"])
+    if not isinstance(m, dict):
+        raise Invalid("detail is not a map")
+    if result["reason"] == "budget/v1:exhausted":
+        if not {"unit"} <= set(m) <= {"unit", "spent"} or not is_unit(m["unit"]):
+            raise Invalid("not an exhausted detail")
+        if "spent" in m:
+            check_limits(m["spent"])
+    else:
+        units = m.get("units")
+        if set(m) != {"units"} or not isinstance(units, list) or not units:
+            raise Invalid("not an unknown-units detail")
+        if not all(is_unit(u) for u in units):
+            raise Invalid("not a unit")
+        encoded = [encode(u) for u in units]
+        if any(not a < b for a, b in zip(encoded, encoded[1:])):
+            raise Invalid("units not in strictly ascending order")
+
+
+def check_budget(v):
+    """None if the budget/v1 vector is accepted, else why not."""
+    try:
+        envelope = decode(bytes.fromhex(v["hex"]))
+        check_envelope(envelope)
+    except Invalid:
+        return "not a valid envelope"
+    try:
+        if v["kind"] == "call":
+            if check_budget_data(envelope["ext"]["budget/v1"]) != v.get("limits"):
+                return "limits differ"
+        else:
+            payload = envelope["payload"]
+            if payload["type"] != "response" or payload["result"]["reason"] not in BUDGET_REASONS:
+                return "not a budget/v1 failure"
+            check_budget_failure(envelope)
+    except Invalid:
+        return "invalid"
+    return None
+
+
+def run_budget(directory):
+    failures, vectors = [], json.loads((directory / "budget-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, result = f"budget-v1.json: {v['name']}", check_budget(v)
+        if not v["valid"]:
+            if result != v["error"]:
+                failures.append(f"{name}: outcome {result}, not {v['error']}")
+            continue
+        if result is not None:
+            failures.append(f"{name}: rejected a valid vector ({result})")
+            continue
+        envelope = decode(bytes.fromhex(v["hex"]))
+        data = (
+            envelope["ext"]["budget/v1"]
+            if v["kind"] == "call"
+            else envelope["payload"]["result"]["detail"]
+        )
+        if encode(decode(data)) != data:
+            failures.append(f"{name}: data re-encodes to different bytes")
+        if v["kind"] == "failure" and envelope["payload"]["result"]["reason"] != v["reason"]:
+            failures.append(f"{name}: reason differs")
+    return len(vectors), failures
+
+
 # --- Ed25519 (RFC 8032), after the reference implementation of its Section 6
 
 P = 2**255 - 19
@@ -708,8 +807,9 @@ def run(directory):
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
-    extension_total, extension_failures = run_inclusion(directory)
-    total, failures = total + extension_total, failures + extension_failures
+    for run_extension in (run_budget, run_inclusion):
+        extension_total, extension_failures = run_extension(directory)
+        total, failures = total + extension_total, failures + extension_failures
     for failure in failures:
         print(f"FAIL {failure}")
     print(f"{total - len(failures)} of {total} vectors conform")

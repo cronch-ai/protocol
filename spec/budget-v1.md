@@ -1,0 +1,241 @@
+# Cronch Federation Protocol: Budgets (`budget/v1`)
+
+**Version:** 1\
+**Status:** Draft
+
+## Abstract
+
+This document specifies `budget/v1`, an extension to the core of the Cronch federation protocol
+by which a requester states the most it is willing to have consumed in answering a call: a limit
+in each of one or more units, such as calls, model tokens or money. A budget is advisory: it
+informs the responder's work, but does not bind it.
+
+## Status of This Document
+
+This document is a draft and is subject to change. Implementations based on it should expect
+incompatible revisions before version 1 of the core is finalized.
+
+## 1. Introduction
+
+### 1.1. Scope
+
+A call may cause its responder to consume resources: to run a model, to send calls of its own, or
+to incur a charge. The core places no bound on them ([CORE], Section 11), and `deadline/v1` bounds
+only time. This extension allows a requester to inform a responder of the amount of each resource
+beyond which it does not want work done on its behalf, so that the responder may plan its work,
+cease work that would exceed the budget, and pass a share of the budget to the calls it delegates.
+
+The pricing of work, and the settlement of charges between nodes, are outside the scope of this
+document.
+
+`budget-v1.cddl`, which accompanies this document, defines the structure of the extension's data
+and of the details of its failure reasons in CDDL [RFC8610]. It is normative, together with the
+requirements in this document that CDDL cannot express.
+
+### 1.2. Conventions
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
+"RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as
+described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown
+here.
+
+Sections and paragraphs marked "Note" are informative.
+
+### 1.3. Terminology
+
+This document uses the terms defined in [CORE], Section 1.3, and the following:
+
+Unit
+: A resource that a budget limits, and the quantum in which it is counted (Section 3).
+
+Limit
+: The greatest amount of a unit that a requester is willing to have consumed in answering a call.
+
+Budget
+: The limits that a call's `budget/v1` data states.
+
+Consumption
+: The amount of a unit that the responder, and the nodes to which it delegates, consume in
+  answering a call (Section 3).
+
+## 2. Extension Data
+
+```cddl
+budget = {
+  "limits": limits,
+}
+
+limits = { + unit => amount }
+amount = uint
+unit = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*(/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*)?"
+```
+
+The data of the extension is the byte string under the key `budget/v1` in an envelope's `ext`
+([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE], Section 2,
+and MUST match the rule `budget` of `budget-v1.cddl`.
+
+`limits`
+: A map from each unit that the budget limits to its limit, as a count of the unit's quantum. It
+  MUST contain at least one unit. Since it is a map in the profile, it contains each unit at most
+  once. A limit MAY be zero.
+
+The maps are closed, as are the maps of the core ([CORE], Section 2.3): the data MUST NOT contain
+any key other than `limits`.
+
+A receiver that implements this extension MUST discard, without responding, a message whose
+`budget/v1` data violates the encoding profile or does not match `budget-v1.cddl`. It MUST NOT
+attempt to repair the data, nor treat the message as if it carried no budget.
+
+Note: An amount is an unsigned integer, since the encoding profile has no fractional or negative
+numbers. A unit whose resource is divisible, such as money, fixes a quantum small enough for the
+amounts it counts.
+
+## 3. Units
+
+A unit is named either by a name that this document defines, or by an extension name ([CORE],
+Section 6.5) of another extension, which defines the unit, its quantum, and the manner in which it
+is consumed. A sender MUST NOT use a unit of the first form that this document does not define.
+
+This document defines the following units:
+
+`calls`
+: The number of calls sent in order to answer the call: those that the responder sends, and those
+  that are sent in turn in order to answer them.
+
+`tokens`
+: The number of language-model tokens processed in order to answer the call, as input or as
+  output, each counted by the tokenizer of the model that processes it.
+
+`micro-usd`
+: The amount charged for answering the call, in millionths of a United States dollar.
+
+The consumption of a unit includes what is consumed by every node to which the responder delegates
+part of the call, as far as the responder knows it. A responder that cannot count a unit exactly
+SHOULD count it in a way that does not underestimate it.
+
+## 4. Applicability
+
+This extension applies only to calls, including the calls that extensions define ([CORE],
+Section 6.5). A sender MUST NOT include `budget/v1` in an envelope whose payload is a response or
+an unsolicited object. A receiver that implements this extension MUST ignore `budget/v1` in such
+an envelope, after checking its data as Section 2 requires.
+
+## 5. Processing by the Responder
+
+A responder that implements this extension:
+
+- SHOULD NOT begin work on the call if it does not expect to produce a useful result within the
+  budget;
+- SHOULD NOT allow the consumption of any unit to exceed its limit;
+- SHOULD cease work on the call when continuing would exceed a limit; and
+- SHOULD then respond promptly with the best result it has: a construction, complete or partial,
+  if it has one, and otherwise a failure with the reason `budget/v1:exhausted` (Section 7).
+
+A responder that does not count every unit in a budget SHOULD NOT act on the call, and SHOULD
+respond with a failure with the reason `budget/v1:unknown_units` (Section 7), so that the
+requester learns at once that its limit in that unit would be disregarded.
+
+A responder MAY refuse a call, with the reason `refused`, whose budget it judges too small.
+
+A budget is advisory whether or not `budget/v1` is listed in the call's `critical`. Listing it has
+only the meaning that [CORE], Section 5.2, gives it: a responder that does not implement this
+extension responds with the reason `unsupported`, and does not otherwise act on the call.
+
+Note: The budget is advisory because a requester cannot control, or verify, the resources that an
+arbitrary node consumes. A requester that lists `budget/v1` in `critical` learns at once that a
+responder will disregard the budget.
+
+### 5.1. Delegation
+
+A responder that sends calls of its own in order to answer a call with a budget SHOULD include
+`budget/v1` in each such call. The limits of the calls that it delegates, together with its own
+consumption, SHOULD NOT exceed the limits of the call it answers. In particular, each call that it
+sends counts one towards its own `calls`, so the `calls` limit of a delegated call is at most the
+remaining `calls`, less one.
+
+A responder SHOULD NOT add to a delegated call a limit in a unit that the call it answers does not
+limit.
+
+## 6. Processing by the Requester
+
+A requester MUST NOT rely on a responder's observance of a budget, which it cannot verify. It MAY
+treat the `spent` of an `exhausted` detail (Section 7) as a report by the responder, and MUST NOT
+treat it as a charge that this extension establishes.
+
+## 7. Failure Reasons
+
+This extension defines two failure reasons ([CORE], Section 5.3). A failure with either reason
+MUST carry a `detail`, which MUST be a single data item encoded in the profile of [CORE],
+Section 2, and MUST match the rule that the reason names.
+
+`budget/v1:exhausted`
+: The responder ceased work because continuing would exceed a limit, and has no construction to
+  offer. Its `detail` matches the rule `exhausted`.
+
+`budget/v1:unknown_units`
+: The responder does not count one or more of the budget's units, and has not acted on the call.
+  Its `detail` matches the rule `unknown-units`.
+
+```cddl
+exhausted = {
+  "unit": unit,
+  ? "spent": limits,
+}
+
+unknown-units = {
+  "units": [+ unit],
+}
+```
+
+`unit`
+: A unit whose limit continuing would have exceeded. It SHOULD be a unit of the call's budget.
+
+`spent`
+: Optional. The responder's account of its consumption of the units of the call's budget.
+
+`units`
+: The units of the call's budget that the responder does not count. They MUST appear in strictly
+  ascending order of their encodings, as map keys do, and therefore without repetition.
+
+A receiver that implements this extension MUST discard, without responding, a response whose
+failure has either reason and whose `detail` is absent, violates the encoding profile, or does not
+match the rule the reason names.
+
+A receiver that does not implement this extension treats either reason as `unsolved` ([CORE],
+Section 5.3).
+
+## 8. Security Considerations
+
+**Unverifiable observance.** A requester cannot determine what a responder consumed, nor whether
+it ceased work at a limit. This is why a budget is advisory (Section 5), and why `spent` is a
+report rather than a measurement.
+
+**Resource exhaustion.** A budget bounds what a requester asks to be consumed, not what a
+responder is willing to consume. A responder may refuse any call, including one whose budget
+exceeds what it is willing to serve. `deadline/v1` bounds time, independently of any budget.
+
+**Alteration.** Unless the call is signed (`signed/v1`), any party that observes a call may alter
+or remove its budget, for example to raise a limit in `micro-usd`. A responder that charges in
+proportion to a budget SHOULD require that the call be signed.
+
+**Disclosure.** A budget may reveal information about the requester's own budget, for example
+that of the call it is itself answering, and about the price it is willing to pay.
+
+## 9. References
+
+### 9.1. Normative References
+
+[CORE]
+: "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
+
+[RFC2119]
+: Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
+  1997, <https://www.rfc-editor.org/info/rfc2119>.
+
+[RFC8174]
+: Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
+  2017, <https://www.rfc-editor.org/info/rfc8174>.
+
+[RFC8610]
+: Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
+  June 2019, <https://www.rfc-editor.org/info/rfc8610>.

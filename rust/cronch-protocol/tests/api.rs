@@ -269,3 +269,28 @@ fn accepts_extension_results_only_from_the_call_s_extensions() {
     solve.ext.insert("b/v1".into(), vec![0xa0]);
     assert!(accept(&solve, &respond(&solve, handle)).is_ok());
 }
+
+#[test]
+fn budgets() {
+    use cronch_protocol::budget::{self, Detail};
+    use cronch_protocol::Budget;
+    use std::collections::BTreeMap;
+    let limits = |e: &[(&str, u64)]| e.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    assert!(Budget::new(BTreeMap::new()).is_none());
+    assert!(Budget::new(limits(&[("Calls", 1)])).is_none());
+    let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)])).unwrap();
+    assert_eq!(Budget::decode(&b.encode()), Ok(b.clone()));
+    assert_eq!(b.limit(budget::CALLS), Some(3));
+    let unknown = b.unknown_units(&[budget::CALLS, budget::TOKENS]);
+    assert_eq!(unknown.into_iter().collect::<Vec<_>>(), ["x/v1:credits"]);
+
+    let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    b.attach(&mut call, true);
+    assert_eq!(Budget::of(&call), Ok(Some(b)));
+    assert!(call.critical.contains(budget::NAMESPACE));
+
+    let failure = Detail::UnknownUnits(["tokens".to_string(), "calls".to_string()].into());
+    let outcome = Outcome::Failure(failure.failure());
+    assert_eq!(Detail::of(&outcome), Ok(Some(failure)));
+    assert_eq!(Detail::of(&Outcome::NotFound), Ok(None));
+}

@@ -1,0 +1,30 @@
+; Cronch Federation Protocol: the budget/v1 extension.
+;
+; The data carried under the namespace "budget/v1" in an envelope's `ext`, and the details of the
+; extension's failure reasons. Each is encoded in the profile of core.md, Section 2. Requirements
+; that CDDL cannot express are specified in budget-v1.md.
+
+budget = {
+  "limits": limits,
+}
+
+; At least one limit, at most one for each unit.
+limits = { + unit => amount }
+
+; A count of the unit's quantum, which the unit's definition fixes.
+amount = uint
+
+; A unit that budget-v1.md defines, such as "calls", or one that another extension defines,
+; qualified by that extension's namespace, such as "pricing/v1:credits".
+unit = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*(/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*)?"
+
+; The detail of a failure with the reason "budget/v1:exhausted".
+exhausted = {
+  "unit": unit,
+  ? "spent": limits,
+}
+
+; The detail of a failure with the reason "budget/v1:unknown_units".
+unknown-units = {
+  "units": [+ unit],
+}
