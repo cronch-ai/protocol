@@ -42,6 +42,22 @@ Use the spec's terms: node, goal, construction, definition, hole, envelope, call
 content hash, header, extension, namespace. A change that adds or renames a term updates the
 spec.
 
+# Comments
+
+Code is obvious and declarative: its names, types and structure say what it does, so it needs no
+comments. A comment is written only when it is absolutely necessary, because the code cannot say
+it itself.
+
+- **The comments that earn a place** state a reason the reader could not guess, a fact from outside
+  the code with a durable link (for example `https://www.rfc-editor.org/rfc/rfc8032#section-5.1.7`),
+  or a limit of a tool. Each is one plain sentence, written once in the codebase.
+- **Rules live in the API.** Where a type or a constructor can hold a rule, it holds it, so that
+  correct use needs no instructions. `signed::sign` sets `critical` itself, for example.
+- **References are durable.** A comment points at stable URLs and names, never at the section
+  numbers of `spec/`, which change as the spec does.
+- **Discovery is by search.** A README or module doc says what its subject is, and leaves its
+  parts to `ls`, `find` and `ag`.
+
 # Rust
 
 `rust/cronch-protocol` is the reference implementation: `no_std` with `alloc`, so that it
