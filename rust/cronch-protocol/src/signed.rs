@@ -83,20 +83,21 @@ fn nibble(c: u8) -> Result<u8, ParsePublicKeyError> {
     }
 }
 
-/// The extension data: the signer's key and its signature of the signed bytes.
+/// The extension data: the signer's key, the intended receiver's if any, and the signature of
+/// the signed bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signed {
     pub key: PublicKey,
+    pub audience: Option<PublicKey>,
     /// R, then S, as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6> encodes them.
     pub signature: [u8; SIGNATURE_LEN],
 }
 
 impl Signed {
     pub fn encode(&self) -> Vec<u8> {
-        cbor::encode(&wire::map(vec![
-            ("key", wire::bytes(&self.key.0)),
-            ("signature", wire::bytes(&self.signature)),
-        ]))
+        let mut entries = unsigned_entries(&self.key, self.audience.as_ref());
+        entries.push(("signature", wire::bytes(&self.signature)));
+        cbor::encode(&wire::map(entries))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Signed, Error> {
@@ -104,15 +105,15 @@ impl Signed {
             Value::Map(entries) => Fields::untyped(entries),
             _ => return Err(Error::Invalid("signed/v1 data isn't a map")),
         };
-        let key = wire::to_bytes(f.required("key")?)?
-            .try_into()
-            .map_err(|_| Error::Invalid("a public key not 32 bytes long"))?;
+        let key = public_key_of(f.required("key")?)?;
+        let audience = f.optional("audience").map(public_key_of).transpose()?;
         let signature = wire::to_bytes(f.required("signature")?)?
             .try_into()
             .map_err(|_| Error::Invalid("a signature not 64 bytes long"))?;
         f.finish()?;
         Ok(Signed {
-            key: PublicKey(key),
+            key,
+            audience,
             signature,
         })
     }
@@ -127,6 +128,21 @@ impl Signed {
     }
 }
 
+fn public_key_of(value: Value) -> Result<PublicKey, Error> {
+    wire::to_bytes(value)?
+        .try_into()
+        .map(PublicKey)
+        .map_err(|_| Error::Invalid("a public key not 32 bytes long"))
+}
+
+fn unsigned_entries(key: &PublicKey, audience: Option<&PublicKey>) -> Vec<(&'static str, Value)> {
+    let mut entries = vec![("key", wire::bytes(&key.0))];
+    if let Some(audience) = audience {
+        entries.push(("audience", wire::bytes(&audience.0)));
+    }
+    entries
+}
+
 /// Why a receiver discards a message because of its `signed/v1` data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
@@ -134,6 +150,8 @@ pub enum Discard {
     Invalid(Error),
     /// The signature does not verify.
     BadSignature,
+    /// The message names an audience that is not a key of the receiver.
+    WrongAudience,
 }
 
 impl fmt::Display for Discard {
@@ -141,16 +159,19 @@ impl fmt::Display for Discard {
         match self {
             Discard::Invalid(e) => fmt::Display::fmt(e, f),
             Discard::BadSignature => f.write_str("a signature that doesn't verify"),
+            Discard::WrongAudience => f.write_str("a message for another receiver"),
         }
     }
 }
 
 impl core::error::Error for Discard {}
 
-/// The bytes a signature covers.
-pub fn signed_bytes(envelope: &Envelope) -> Vec<u8> {
+/// The bytes that a signature of `envelope` by `key`, for `audience`, covers. Any `signed/v1`
+/// data that `envelope` carries is replaced.
+pub fn signed_bytes(envelope: &Envelope, key: &PublicKey, audience: Option<&PublicKey>) -> Vec<u8> {
     let mut unsigned = envelope.clone();
-    unsigned.ext.remove(NAMESPACE);
+    let data = cbor::encode(&wire::map(unsigned_entries(key, audience)));
+    unsigned.ext.insert(NAMESPACE.to_string(), data);
     let mut out = PREFIX.to_vec();
     out.extend_from_slice(&unsigned.encode());
     out
@@ -188,10 +209,15 @@ mod crypto {
         )
     }
 
-    /// Signs `envelope` with `secret_key`, replacing any signature, and returns the public key.
-    /// The signature is critical if `critical`. The signed bytes include `critical`, so this
-    /// sets it before signing.
-    pub fn sign(envelope: &mut Envelope, secret_key: &[u8; 32], critical: bool) -> PublicKey {
+    /// Signs `envelope` with `secret_key`, for `audience` if given, replacing any signature, and
+    /// returns the public key. The signature is critical if `critical`. The signed bytes include
+    /// `critical`, so this sets it before signing.
+    pub fn sign(
+        envelope: &mut Envelope,
+        secret_key: &[u8; 32],
+        audience: Option<PublicKey>,
+        critical: bool,
+    ) -> PublicKey {
         if critical {
             envelope.critical.insert(NAMESPACE.to_string());
         } else {
@@ -199,14 +225,24 @@ mod crypto {
         }
         let signing_key = SigningKey::from_bytes(secret_key);
         let key = PublicKey(signing_key.verifying_key().to_bytes());
-        let signature = signing_key.sign(&signed_bytes(envelope)).to_bytes();
-        let data = Signed { key, signature }.encode();
+        let message = signed_bytes(envelope, &key, audience.as_ref());
+        let signature = signing_key.sign(&message).to_bytes();
+        let data = Signed {
+            key,
+            audience,
+            signature,
+        }
+        .encode();
         envelope.ext.insert(NAMESPACE.to_string(), data);
         key
     }
 
-    /// The key that signed `envelope`, or `None` if it is unsigned.
-    pub fn verify(envelope: &Envelope) -> Result<Option<PublicKey>, Discard> {
+    /// The key that signed `envelope`, or `None` if it is unsigned. `receiver` holds the
+    /// receiver's own keys, against which any audience is checked.
+    pub fn verify(
+        envelope: &Envelope,
+        receiver: &[PublicKey],
+    ) -> Result<Option<PublicKey>, Discard> {
         let Some(signed) = Signed::of(envelope).map_err(Discard::Invalid)? else {
             return Ok(None);
         };
@@ -217,10 +253,16 @@ mod crypto {
         }
         let key = VerifyingKey::from_bytes(&signed.key.0).map_err(|_| Discard::BadSignature)?;
         key.verify_strict(
-            &signed_bytes(envelope),
+            &signed_bytes(envelope, &signed.key, signed.audience.as_ref()),
             &Signature::from_bytes(&signed.signature),
         )
         .map_err(|_| Discard::BadSignature)?;
+        if signed
+            .audience
+            .is_some_and(|audience| !receiver.contains(&audience))
+        {
+            return Err(Discard::WrongAudience);
+        }
         Ok(Some(signed.key))
     }
 

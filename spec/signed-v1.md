@@ -9,7 +9,8 @@ This document specifies `signed/v1`, an extension to the core of the Cronch fede
 by which the sender of a message signs it with an Ed25519 key. The signature covers every byte of
 the envelope other than the signature itself, under a domain-separation prefix. A receiver that
 verifies it learns that the message was sent, unaltered, by a holder of the private key
-corresponding to the public key the message carries.
+corresponding to the public key the message carries. A signer may also name the key of the
+receiver it intends, so that the message cannot be replayed to any other.
 
 ## Status of This Document
 
@@ -53,6 +54,9 @@ Public key, Private key
 : An Ed25519 key pair [RFC8032]. The public key is carried in the message; the private key is
   held by the signer.
 
+Audience
+: The public key of the receiver for which a signed message is intended (Section 2).
+
 Signed bytes
 : The bytes over which the signature is computed (Section 3).
 
@@ -61,6 +65,7 @@ Signed bytes
 ```cddl
 signed = {
   "key": public-key,
+  ? "audience": public-key,
   "signature": signature,
 }
 
@@ -75,13 +80,17 @@ and MUST match the rule `signed` of `signed-v1.cddl`.
 `key`
 : The signer's Ed25519 public key, in the 32-byte encoding of [RFC8032], Section 5.1.5.
 
+`audience`
+: Optional. The public key of the intended receiver, in the same encoding as `key`. A message
+  without `audience` is intended for any receiver.
+
 `signature`
 : The Ed25519 signature [RFC8032], Section 5.1.6, of the signed bytes (Section 3) under `key`: the
   32-byte encoding of the point R, followed by the 32-byte little-endian encoding of the integer
   S.
 
 The map is closed, as are the maps of the core ([CORE], Section 2.3): it MUST NOT contain any key
-other than `key` and `signature`.
+other than `key`, `audience` and `signature`.
 
 The public key is the identifier of the signer. Its text representation, for use in logs, user
 interfaces and configuration, is the string `ed25519:` followed by the 32 bytes of the key as 64
@@ -93,8 +102,10 @@ first obtaining the key.
 
 ## 3. Signed Bytes
 
-Let E be the envelope to be signed, as it will be sent, except that its `ext` does not contain the
-key `signed/v1`. E may contain any other extension, and its `critical` may list `signed/v1`.
+Let D be the extension data (Section 2) without `signature`: a map of `key` and, if the signer
+names an audience, `audience`. Let E be the envelope to be signed, as it will be sent, except that
+the value of `signed/v1` in its `ext` is the encoding of D in the profile of [CORE], Section 2. E
+may contain any other extension, and its `critical` may list `signed/v1`.
 
 The **signed bytes** of E are the concatenation of:
 
@@ -103,14 +114,10 @@ The **signed bytes** of E are the concatenation of:
    `63 72 6f 6e 63 68 2f 73 69 67 6e 65 64 2f 76 31 00`); and
 2. the encoding of E in the profile of [CORE], Section 2.
 
-The encoding of E is computed as the encoding of any envelope is, with the keys of `ext` in
-ascending order of their encodings, and with `critical` exactly as it appears in the message sent.
-
 Equivalently, given a signed envelope as received, a receiver obtains E by removing the entry
-`signed/v1` from its `ext`, and changing nothing else; in particular, `critical` is not changed.
-If `signed/v1` is listed in `critical`, E therefore names in `critical` a namespace absent from its
-`ext`. E is in that case not a valid envelope, but it is nonetheless encoded in the profile, and
-its encoding is well defined.
+`signature` from the map that `signed/v1` carries, and changing nothing else; in particular,
+`critical` is not changed. E is a valid envelope, and the signature covers `key`, any `audience`,
+and every other byte of the message.
 
 Note: The prefix ensures that a signature made for this extension cannot be valid as a signature
 for any other purpose, and conversely, provided that other uses of the key do not sign messages
@@ -127,14 +134,14 @@ request hash, that carries a valid signature by the signer's key over the same s
 
 To sign an envelope, a signer:
 
-1. constructs the envelope E, with every field and extension it is to carry other than
-   `signed/v1`, and with `critical` listing `signed/v1` if the signer requires that a receiver
-   verify the signature (Section 6);
+1. constructs the envelope E (Section 3), with every field and extension it is to carry, with
+   its public key and any audience as the data D of `signed/v1`, and with `critical` listing
+   `signed/v1` if the signer requires that a receiver verify the signature (Section 6);
 2. computes the signed bytes of E (Section 3);
 3. computes the Ed25519 signature of the signed bytes with its private key, as specified in
    [RFC8032], Section 5.1.6; and
-4. adds to `ext` the key `signed/v1`, with the extension data (Section 2) carrying its public key
-   and the signature.
+4. adds the signature to D, under the key `signature`, so that `signed/v1` carries the extension
+   data of Section 2.
 
 Any change to the envelope after step 2 invalidates the signature.
 
@@ -155,7 +162,8 @@ It MUST discard, without responding, the message if any of the following holds:
 5. A or R is of small order, that is, [8]A or [8]R is the neutral element; or
 6. the equation [S]B = R + [k]A does not hold, where B is the base point and k is the SHA-512
    digest [FIPS180-4] of the concatenation of the encoding of R, `key` and the signed bytes,
-   interpreted as a little-endian integer.
+   interpreted as a little-endian integer; or
+7. the data carries `audience`, and `audience` is not a public key of the receiver.
 
 The decoding of [RFC8032], Section 5.1.3, fails for an encoding whose y-coordinate is not less
 than p, and for an encoding of x = 0 whose sign bit is set. A receiver MUST therefore reject a
@@ -170,6 +178,9 @@ A receiver MUST NOT treat a message whose signature does not verify as if it wer
 If verification succeeds, the receiver may attribute the message to the holder of the private key
 corresponding to `key`.
 
+A receiver that verifies messages with more than one key of its own checks condition 7 against
+each of them.
+
 Note: Conditions 2 to 6 are those of the "strict" verification implemented by several Ed25519
 libraries. Condition 5 excludes public keys for which a single signature is valid for many
 messages, and, with conditions 2 to 4 and the cofactorless equation, ensures that a third party
@@ -183,7 +194,9 @@ to such a call with the reason `unsupported`, and discards any other such messag
 Section 5.2).
 
 A signer SHOULD list `signed/v1` in `critical` when the message has an effect, such as a charge
-or a commitment, that the signer intends to be attributable to its key.
+or a commitment, that the signer intends to be attributable to its key. A signer that names an
+audience SHOULD list `signed/v1` in `critical`, since a receiver that does not implement this
+extension does not check the audience.
 
 ## 7. Requiring Signatures
 
@@ -208,7 +221,8 @@ including the requester's key and signature.
 
 A response is signed, if at all, with the responder's own key, by the procedure of Section 4. It
 carries no signature by the requester, and its signature is independent of the signature of the
-call.
+call. A responder that signs a response to a signed call SHOULD name the call's `key` as the
+response's `audience`.
 
 A requester MAY require that a response be signed, or signed by a particular key, such as the key
 of the node to which it sent the call. A requester that does so MUST discard a response that does
@@ -233,11 +247,14 @@ they accept by means outside the scope of this document.
 **Correctness is unaffected.** A signature does not make a construction correct. A receiver
 checks every construction it relies on, whether or not it is signed ([CORE], Section 6.3).
 
-**Replay.** A signature does not identify the intended receiver of a message, nor the time at
-which it was sent. Any party that observes a signed message may send it again, to the same node or
-to another. A responder that bills or rate-limits by key SHOULD treat calls with the same request
-hash as a single call. Because the nonce of each call is chosen anew ([CORE], Section 5.1),
-distinct calls have distinct request hashes.
+**Replay.** A signature does not identify the time at which a message was sent, and identifies
+its intended receiver only if the message names an audience. Any party that observes a signed
+message may send it again: to the same node, and, unless it names an audience, to any other. A
+responder that bills or rate-limits by key SHOULD treat calls with the same request hash as a
+single call. Because the nonce of each call is chosen anew ([CORE], Section 5.1), distinct calls
+have distinct request hashes. This version of the extension carries no timestamp, so a responder
+that deduplicates by request hash must remember the hashes it has seen for as long as it accepts
+the key.
 
 **Removal of signatures.** Any party that observes a signed message can remove its `signed/v1`
 data, together with any listing of `signed/v1` in `critical`, and obtain a valid unsigned message.

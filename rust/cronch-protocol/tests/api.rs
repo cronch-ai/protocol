@@ -202,7 +202,7 @@ fn no_input_panics() {
             assert_eq!(envelope.encode(), bytes);
             let _ = Deadline::of(&envelope);
             #[cfg(feature = "ed25519")]
-            let _ = cronch_protocol::signed::verify(&envelope);
+            let _ = cronch_protocol::signed::verify(&envelope, &[]);
         }
         if let Ok(object) = Object::decode(&bytes) {
             assert_eq!(object.encode(), bytes);

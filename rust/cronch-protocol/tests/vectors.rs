@@ -41,6 +41,8 @@ struct Vector {
     key: Option<String>,
     #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
     signed_bytes: Option<String>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    receiver: Option<String>,
 }
 
 fn root() -> PathBuf {
@@ -124,11 +126,12 @@ fn deadline() {
 #[cfg(feature = "ed25519")]
 #[test]
 fn signed() {
-    use cronch_protocol::{signed, Signed};
+    use cronch_protocol::{signed, PublicKey, Signed};
     for v in load("signed-v1.json") {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
         let data = &envelope.ext[signed::NAMESPACE];
-        match signed::verify(&envelope) {
+        let receiver: Vec<PublicKey> = v.receiver.iter().map(|k| k.parse().unwrap()).collect();
+        match signed::verify(&envelope, &receiver) {
             Ok(Some(key)) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
                 let decoded = Signed::decode(data).unwrap();
@@ -140,7 +143,11 @@ fn signed() {
                 );
                 assert_eq!(Some(key.to_string()), v.key, "key: {}", v.name);
                 assert_eq!(
-                    Some(hex(&signed::signed_bytes(&envelope))),
+                    Some(hex(&signed::signed_bytes(
+                        &envelope,
+                        &decoded.key,
+                        decoded.audience.as_ref()
+                    ))),
                     v.signed_bytes,
                     "signed bytes: {}",
                     v.name
@@ -162,12 +169,13 @@ fn signed() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 let kind = match e {
                     signed::Discard::BadSignature => "signature",
-                    _ => "invalid",
+                    signed::Discard::WrongAudience => "audience",
+                    signed::Discard::Invalid(_) => "invalid",
                 };
                 assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);
                 assert_eq!(
                     extension_conforms("signed-v1.cddl", "signed", data),
-                    kind == "signature",
+                    kind != "invalid",
                     "CDDL: {}",
                     v.name
                 );
