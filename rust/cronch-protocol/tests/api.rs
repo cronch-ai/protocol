@@ -276,20 +276,28 @@ fn budgets() {
     use cronch_protocol::Budget;
     use std::collections::BTreeMap;
     let limits = |e: &[(&str, u64)]| e.iter().map(|(k, v)| (k.to_string(), *v)).collect();
-    assert!(Budget::new(BTreeMap::new()).is_none());
-    assert!(Budget::new(limits(&[("Calls", 1)])).is_none());
-    let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)])).unwrap();
+    let units = |e: &[&str]| e.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    assert!(Budget::new(BTreeMap::new(), units(&[])).is_none());
+    assert!(Budget::new(limits(&[("calls", 1)]), units(&[])).is_none());
+    assert!(Budget::new(limits(&[(budget::CALLS, 1)]), units(&["x/v1:credits"])).is_none());
+    let critical = units(&["x/v1:credits"]);
+    let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)]), critical).unwrap();
     assert_eq!(Budget::decode(&b.encode()), Ok(b.clone()));
     assert_eq!(b.limits().get(budget::CALLS), Some(&3));
-    let unknown = b.unknown_units(&[budget::CALLS, budget::TOKENS]);
-    assert_eq!(unknown.into_iter().collect::<Vec<_>>(), ["x/v1:credits"]);
+    assert_eq!(b.unknown_units(&[budget::CALLS, "x/v1:credits"]), None);
+    assert_eq!(
+        b.unknown_units(&[budget::CALLS]),
+        Some(Detail::UnknownUnits(units(&["x/v1:credits"])))
+    );
 
     let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
-    b.attach(&mut call, true);
-    assert_eq!(Budget::of(&call), Ok(Some(b)));
+    b.attach(&mut call, false);
     assert!(call.critical.contains(budget::NAMESPACE));
+    assert_eq!(Budget::of(&call), Ok(Some(b)));
+    call.critical.remove(budget::NAMESPACE);
+    assert!(Budget::of(&call).is_err());
 
-    let failure = Detail::UnknownUnits(["tokens".to_string(), "calls".to_string()].into());
+    let failure = Detail::UnknownUnits(units(&["x/v1:tokens", budget::CALLS]));
     let outcome = Outcome::Failure(failure.failure());
     assert_eq!(Detail::of(&outcome), Ok(Some(failure)));
     assert_eq!(Detail::of(&Outcome::NotFound), Ok(None));

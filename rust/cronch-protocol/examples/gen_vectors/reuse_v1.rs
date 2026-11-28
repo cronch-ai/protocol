@@ -29,8 +29,12 @@ pub fn vectors() -> Json {
     let identity = lean_goal().content_hash();
     let lookup = Lookup { identity }.envelope(nonce());
     let mut with_budget = Lookup { identity }.envelope(nonce());
-    let calls = [("calls".to_string(), 0)].into_iter().collect();
-    Budget::new(calls).unwrap().attach(&mut with_budget, false);
+    let calls = [(cronch_protocol::budget::CALLS.to_string(), 0)]
+        .into_iter()
+        .collect();
+    Budget::new(calls, BTreeSet::new())
+        .unwrap()
+        .attach(&mut with_budget, false);
     let constructions: BTreeSet<_> = [
         Construction {
             goal: renamed_goal().content_hash(),

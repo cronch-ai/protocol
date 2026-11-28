@@ -7,8 +7,8 @@
 
 This document specifies `budget/v1`, an extension to the core of the Cronch federation protocol
 by which a requester states the most it is willing to have consumed in answering a call: a limit
-in each of one or more units, such as calls, model tokens or money. A budget is advisory: it
-informs the responder's work, but does not bind it.
+in each of one or more units, such as calls, or the model tokens or money that other extensions
+define. A budget is advisory: it informs the responder's work, but does not bind it.
 
 ## Status of This Document
 
@@ -25,8 +25,9 @@ only time. This extension allows a requester to inform a responder of the amount
 beyond which it does not want work done on its behalf, so that the responder may plan its work,
 cease work that would exceed the budget, and pass a share of the budget to the calls it delegates.
 
-The pricing of work, and the settlement of charges between nodes, are outside the scope of this
-document.
+The pricing of work, the settlement of charges between nodes, and the enforcement of a limit are
+outside the scope of this document. Another extension may define them, together with the units
+they count, and its units may appear in a budget.
 
 `budget-v1.cddl`, which accompanies this document, defines the structure of the extension's data
 and of the details of its failure reasons in CDDL [RFC8610]. It is normative, together with the
@@ -46,13 +47,17 @@ Sections and paragraphs marked "Note" are informative.
 This document uses the terms defined in [CORE], Section 1.3, and the following:
 
 Unit
-: A resource that a budget limits, and the quantum in which it is counted (Section 3).
+: A resource that a budget limits, and the quantum in which it is counted, named by an extension
+  name (Section 3).
 
 Limit
 : The greatest amount of a unit that a requester is willing to have consumed in answering a call.
 
 Budget
 : The limits that a call's `budget/v1` data states.
+
+Critical unit
+: A unit that a responder must count in order to act on the call (Section 5).
 
 Consumption
 : The amount of a unit that the responder, and the nodes to which it delegates, consume in
@@ -62,29 +67,41 @@ Consumption
 
 ```cddl
 budget = {
-  "limits": limits,
+  "limits": amounts,
+  ? "critical": [+ unit],
 }
 
-limits = { + unit => amount }
+amounts = { + unit => amount }
 amount = uint
-unit = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*(/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*)?"
+unit = extension-name
 ```
 
 The data of the extension is the byte string under the key `budget/v1` in an envelope's `ext`
 ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE], Section 2,
-and MUST match the rule `budget` of `budget-v1.cddl`.
+and MUST match the rule `budget` of `budget-v1.cddl`, whose rule `extension-name` is that of
+[CORE].
 
 `limits`
 : A map from each unit that the budget limits to its limit, as a count of the unit's quantum. It
   MUST contain at least one unit. Since it is a map in the profile, it contains each unit at most
   once. A limit MAY be zero.
 
+`critical`
+: Optional. The critical units: those of `limits` that the responder MUST count in order to act
+  on the call (Section 5). Each MUST be a key of `limits`, and they MUST appear in strictly
+  ascending order of their encodings, as map keys do, and therefore without repetition. If
+  `critical` is present, the envelope's `critical` MUST list `budget/v1`.
+
 The maps are closed, as are the maps of the core ([CORE], Section 2.3): the data MUST NOT contain
-any key other than `limits`.
+any key other than `limits` and `critical`.
 
 A receiver that implements this extension MUST discard, without responding, a message whose
 `budget/v1` data violates the encoding profile or does not match `budget-v1.cddl`. It MUST NOT
-attempt to repair the data, nor treat the message as if it carried no budget.
+attempt to repair the data, nor treat the message as if it carried no budget. The same holds of
+a message whose budget has critical units and whose `critical` does not list `budget/v1`.
+
+Note: A budget with critical units requires `budget/v1` to be critical because a responder that
+does not implement this extension would otherwise ignore the budget, critical units included.
 
 Note: An amount is an unsigned integer, since the encoding profile has no fractional or negative
 numbers. A unit whose resource is divisible, such as money, fixes a quantum small enough for the
@@ -92,26 +109,21 @@ amounts it counts.
 
 ## 3. Units
 
-A unit is named either by a name that this document defines, or by an extension name ([CORE],
-Section 6.5) of another extension, which defines the unit, its quantum, and the manner in which it
-is consumed. A sender MUST NOT use a unit of the first form that this document does not define.
+A unit is named by an extension name ([CORE], Section 6.5) in the namespace of the extension
+that defines it, together with its quantum and the manner in which it is consumed.
 
-This document defines the following units:
+This document defines one unit:
 
-`calls`
+`budget/v1:calls`
 : The number of calls sent in order to answer the call: those that the responder sends, and those
   that are sent in turn in order to answer them.
-
-`tokens`
-: The number of language-model tokens processed in order to answer the call, as input or as
-  output, each counted by the tokenizer of the model that processes it.
-
-`micro-usd`
-: The amount charged for answering the call, in millionths of a United States dollar.
 
 The consumption of a unit includes what is consumed by every node to which the responder delegates
 part of the call, as far as the responder knows it. A responder that cannot count a unit exactly
 SHOULD count it in a way that does not underestimate it.
+
+Note: Units for other resources, such as model tokens or money, are left to the extensions that
+define them, which can fix the quantum and the manner of counting that each resource requires.
 
 ## 4. Applicability
 
@@ -131,15 +143,20 @@ A responder that implements this extension:
 - SHOULD then respond promptly with the best result it has: a construction, complete or partial,
   if it has one, and otherwise a failure with the reason `budget/v1:exhausted` (Section 7).
 
-A responder that does not count every unit in a budget SHOULD NOT act on the call, and SHOULD
-respond with a failure with the reason `budget/v1:unknown_units` (Section 7), so that the
-requester learns at once that its limit in that unit would be disregarded.
+A responder counts a unit if it implements the extension that defines the unit and can count its
+consumption in answering the call. A responder that does not count a critical unit MUST NOT act
+on the call, and MUST respond with a failure with the reason `budget/v1:unknown_units`
+(Section 7), so that the requester learns at once that its limit in that unit would be
+disregarded. A responder MAY disregard a limit in a unit that it does not count and that is not
+critical.
 
 A responder MAY refuse a call, with the reason `refused`, whose budget it judges too small.
 
-A budget is advisory whether or not `budget/v1` is listed in the call's `critical`. Listing it has
-only the meaning that [CORE], Section 5.2, gives it: a responder that does not implement this
-extension responds with the reason `unsupported`, and does not otherwise act on the call.
+A budget is advisory whether or not `budget/v1` is listed in the call's `critical`, and whether or
+not it has critical units. Listing `budget/v1` has only the meaning that [CORE], Section 5.2,
+gives it: a responder that does not implement this extension responds with the reason
+`unsupported`, and does not otherwise act on the call. A critical unit is one that the responder
+counts, not one whose limit it observes.
 
 Note: The budget is advisory because a requester cannot control, or verify, the resources that an
 arbitrary node consumes. A requester that lists `budget/v1` in `critical` learns at once that a
@@ -150,11 +167,12 @@ responder will disregard the budget.
 A responder that sends calls of its own in order to answer a call with a budget SHOULD include
 `budget/v1` in each such call. The limits of the calls that it delegates, together with its own
 consumption, SHOULD NOT exceed the limits of the call it answers. In particular, each call that it
-sends counts one towards its own `calls`, so the `calls` limit of a delegated call is at most the
-remaining `calls`, less one.
+sends counts one towards its own `budget/v1:calls`, so the `budget/v1:calls` limit of a delegated
+call is at most the remaining `budget/v1:calls`, less one.
 
-A responder SHOULD NOT add to a delegated call a limit in a unit that the call it answers does not
-limit.
+A unit that is critical in the call it answers SHOULD be critical in each delegated call that
+limits it. A responder MAY add to a delegated call a limit in a unit that the call it answers does
+not limit, for example to bound what it consumes on its own account.
 
 ## 6. Processing by the Requester
 
@@ -173,13 +191,14 @@ Section 2, and MUST match the rule that the reason names.
   offer. Its `detail` matches the rule `exhausted`.
 
 `budget/v1:unknown_units`
-: The responder does not count one or more of the budget's units, and has not acted on the call.
+: The responder does not count one or more of the budget's critical units, and has not acted on
+  the call.
   Its `detail` matches the rule `unknown-units`.
 
 ```cddl
 exhausted = {
   "unit": unit,
-  ? "spent": limits,
+  ? "spent": amounts,
 }
 
 unknown-units = {
@@ -194,8 +213,8 @@ unknown-units = {
 : Optional. The responder's account of its consumption of the units of the call's budget.
 
 `units`
-: The units of the call's budget that the responder does not count. They MUST appear in strictly
-  ascending order of their encodings, as map keys do, and therefore without repetition.
+: The critical units of the call's budget that the responder does not count. They MUST appear in
+  strictly ascending order of their encodings, as map keys do, and therefore without repetition.
 
 A receiver that implements this extension MUST discard, without responding, a response whose
 failure has either reason and whose `detail` is absent, violates the encoding profile, or does not
@@ -215,7 +234,7 @@ responder is willing to consume. A responder may refuse any call, including one 
 exceeds what it is willing to serve. `deadline/v1` bounds time, independently of any budget.
 
 **Alteration.** Unless the call is signed (`signed/v1`), any party that observes a call may alter
-or remove its budget, for example to raise a limit in `micro-usd`. A responder that charges in
+or remove its budget, for example to raise a limit in a unit of money. A responder that charges in
 proportion to a budget SHOULD require that the call be signed.
 
 **Disclosure.** A budget may reveal information about the requester's own budget, for example

@@ -365,17 +365,19 @@ struct BudgetVector {
     hex: String,
     valid: bool,
     limits: Option<std::collections::BTreeMap<String, u64>>,
+    critical: Option<std::collections::BTreeSet<String>>,
     reason: Option<String>,
     error: Option<String>,
 }
 
 // The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
 fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
-    let spec = std::fs::read_to_string(root().join("spec/budget-v1.cddl")).unwrap();
-    let original = "limits = { + unit => amount }";
-    assert!(spec.contains(original));
-    let spec = spec.replace(original, "limits = { + tstr => amount }");
-    cddl::validate_cbor_from_slice(&format!("root = {rule}\n{spec}"), bytes, None).is_ok()
+    let extension = std::fs::read_to_string(root().join("spec/budget-v1.cddl")).unwrap();
+    let original = "amounts = { + unit => amount }";
+    assert!(extension.contains(original));
+    let extension = extension.replace(original, "amounts = { + tstr => amount }");
+    let spec = format!("{}\n{extension}", cddl(rule));
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
 
 #[test]
@@ -393,6 +395,12 @@ fn budget() {
                     let b = b.unwrap();
                     assert_eq!(b.encode(), data, "re-encoded differently: {}", v.name);
                     assert_eq!(Some(b.limits()), v.limits.as_ref(), "limits: {}", v.name);
+                    assert_eq!(
+                        Some(b.critical()),
+                        v.critical.as_ref(),
+                        "critical: {}",
+                        v.name
+                    );
                 });
                 (got, "budget", Some(data))
             }
@@ -432,12 +440,18 @@ fn budget() {
             Err(e) => {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some("invalid"), "error: {}", v.name);
-                // Units as map keys, and the order of `units`, are beyond the CDDL here.
+                // Units as map keys, the order of lists of units, and rules that relate fields
+                // are beyond the CDDL here.
                 let beyond_cddl = [
+                    "a bare unit",
+                    "a hyphenated bare unit",
                     "a unit with a capital",
                     "a unit that is a namespace",
                     "a qualified unit with no name",
-                    "a unit with an underscore",
+                    "a critical unit without a limit",
+                    "critical units out of order",
+                    "a critical unit repeated",
+                    "critical units in a budget that isn't critical",
                     "unknown units, out of order",
                     "unknown units, with a repeat",
                 ];

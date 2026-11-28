@@ -1,24 +1,23 @@
 ; Cronch Federation Protocol: the budget/v1 extension.
 ;
 ; The data carried under "budget/v1" in an envelope's `ext`, and the details of the extension's
-; failure reasons, each encoded in the encoding profile of core.md. Requirements that CDDL cannot
-; express are specified in budget-v1.md.
+; failure reasons, each encoded in the encoding profile of core.md. The rule `extension-name` is
+; that of core.cddl. Requirements that CDDL cannot express are specified in budget-v1.md.
 
 budget = {
-  "limits": limits,
+  "limits": amounts,
+  ? "critical": [+ unit],
 }
 
-limits = { + unit => amount }
+amounts = { + unit => amount }
 
 amount = uint
 
-; A unit budget-v1.md defines, such as "calls", or one another extension defines, such as
-; "pricing/v1:credits".
-unit = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*(/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*)?"
+unit = extension-name
 
 exhausted = {
   "unit": unit,
-  ? "spent": limits,
+  ? "spent": amounts,
 }
 
 unknown-units = {
