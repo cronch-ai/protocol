@@ -20,6 +20,7 @@ pub mod inclusion;
 mod lemmas;
 pub mod message;
 pub mod object;
+pub mod reuse;
 #[cfg(feature = "serde")]
 mod serialization;
 pub mod signed;

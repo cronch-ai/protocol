@@ -363,6 +363,30 @@ impl Extension {
         &self.fields
     }
 
+    /// A call or result of this crate's own extensions, whose `kind` is an extension name and
+    /// whose keys are distinct and not `type`.
+    pub(crate) fn known(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
+        let mut fields: Vec<(Vec<u8>, Value)> = fields
+            .into_iter()
+            .map(|(k, v)| (k.as_bytes().to_vec(), v))
+            .collect();
+        fields.sort_by(|(a, _), (b, _)| wire::key_order(a, b));
+        Extension {
+            kind: kind.into(),
+            fields,
+        }
+    }
+
+    /// The fields but `type`, for the extension's module to take one at a time.
+    pub(crate) fn reader(&self) -> Fields {
+        Fields::untyped(
+            self.fields
+                .iter()
+                .map(|(k, v)| (k.clone(), wire::clone_value(v)))
+                .collect(),
+        )
+    }
+
     pub(crate) fn to_value(&self) -> Value {
         let mut entries: Vec<(Vec<u8>, Value)> = self
             .fields
