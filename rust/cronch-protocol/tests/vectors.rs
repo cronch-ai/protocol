@@ -451,3 +451,129 @@ fn budget() {
         }
     }
 }
+
+#[derive(Deserialize)]
+struct ReuseFile {
+    vectors: Vec<ReuseVector>,
+}
+
+#[derive(Deserialize)]
+struct ReuseVector {
+    name: String,
+    kind: String,
+    hex: String,
+    valid: bool,
+    request: Option<String>,
+    request_hash: Option<String>,
+    identity: Option<String>,
+    constructions: Option<Vec<String>>,
+    error: Option<String>,
+}
+
+/// The value under `key` in the map `value`, if any.
+fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
+    let cbor::Value::Map(entries) = value else {
+        return None;
+    };
+    entries
+        .iter()
+        .find(|(k, _)| k == key.as_bytes())
+        .and_then(|(_, v)| cbor::decode(&cbor::encode(v)))
+}
+
+/// The encoding of an envelope's extension call, or of its response's extension result.
+fn extension_part(envelope: &[u8]) -> Vec<u8> {
+    let payload = field(&cbor::decode(envelope).unwrap(), "payload").unwrap();
+    match field(&payload, "result") {
+        Some(result) => cbor::encode(&result),
+        None => cbor::encode(&payload),
+    }
+}
+
+/// Whether `bytes` match `rule` of an extension's CDDL that refers to rules of core.cddl.
+fn conforms_with_core(file: &str, rule: &str, bytes: &[u8]) -> bool {
+    let extension = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
+    let spec = format!("{}\n{extension}", cddl(rule));
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+}
+
+#[test]
+fn reuse() {
+    use cronch_protocol::reuse::{self, Lookup, Matches};
+    use cronch_protocol::Payload;
+
+    let text = std::fs::read_to_string(root().join("vectors/reuse-v1.json")).unwrap();
+    for v in serde_json::from_str::<ReuseFile>(&text).unwrap().vectors {
+        let bytes = unhex(&v.hex);
+        let envelope = Envelope::decode(&bytes).unwrap();
+        assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
+        let got = match v.kind.as_str() {
+            "message" => reuse::check(&envelope).map_err(|_| "invalid"),
+            "exchange" => {
+                let request = Envelope::decode(&unhex(v.request.as_ref().unwrap())).unwrap();
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                reuse::accept(&request, r)
+                    .map(|_| ())
+                    .map_err(|_| "mismatch")
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        let part = extension_part(&bytes);
+        let matches = conforms_with_core("reuse-v1.cddl", "lookup / matches", &part);
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                if v.kind != "message" {
+                    continue;
+                }
+                assert_eq!(
+                    envelope.encode(),
+                    bytes,
+                    "re-encoded differently: {}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                assert!(matches, "doesn't match the CDDL: {}", v.name);
+                match &envelope.payload {
+                    Payload::Call(c) => assert_eq!(
+                        Some(Lookup::of(c).unwrap().unwrap().identity.to_string()),
+                        v.identity,
+                        "identity: {}",
+                        v.name
+                    ),
+                    Payload::Response(r) => {
+                        let list = Matches::of(&r.result).unwrap().unwrap().constructions;
+                        let list: Vec<String> = list.iter().map(|h| h.to_string()).collect();
+                        assert_eq!(Some(list), v.constructions, "constructions: {}", v.name);
+                    }
+                    Payload::Object(_) => panic!("an object: {}", v.name),
+                }
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
+                if v.kind == "message" {
+                    // The CDDL cannot express the order of `constructions`, or a hash's code.
+                    let beyond_cddl = [
+                        "matches out of order",
+                        "matches with a repeat",
+                        "lookup whose identity has another algorithm code",
+                    ];
+                    assert_eq!(
+                        matches,
+                        beyond_cddl.contains(&v.name.as_str()),
+                        "CDDL: {}",
+                        v.name
+                    );
+                }
+            }
+        }
+    }
+}

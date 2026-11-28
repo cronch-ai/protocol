@@ -408,6 +408,88 @@ def run_budget(directory):
     return len(vectors), failures
 
 
+# --- reuse/v1
+
+
+def reuse_part(envelope):
+    """The envelope's call or result whose type reuse/v1 qualifies, if any."""
+    payload = envelope["payload"]
+    part = payload["result"] if payload["type"] == "response" else payload
+    kind = part.get("type")
+    return part if isinstance(kind, str) and kind.startswith("reuse/v1:") else None
+
+
+def check_reuse_message(envelope):
+    part = reuse_part(envelope)
+    if part is None:
+        return
+    if part["type"] == "reuse/v1:lookup":
+        fields(part, "reuse/v1:lookup", ("identity",))
+        check_hash(part["identity"])
+    elif part["type"] == "reuse/v1:matches":
+        fields(part, "reuse/v1:matches", ("constructions",))
+        check_hash_set(part["constructions"])
+    else:
+        raise Invalid("a reuse/v1 call or result that reuse-v1.md does not define")
+
+
+def reuse_accepts(request, response):
+    """Whether a requester that sent `request` accepts the response `response`."""
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
+        return False
+    is_lookup = request["payload"].get("type") == "reuse/v1:lookup"
+    kind = payload["result"]["type"]
+    if kind == "failure":
+        return True
+    if kind == "reuse/v1:matches":
+        return is_lookup
+    if is_lookup:
+        return False  # An extension call permits no other core result (core.md, Section 6.5).
+    return kind in OBJECTS or kind == "not_found"
+
+
+def run_reuse(directory):
+    failures, vectors = [], json.loads((directory / "reuse-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, b = f"reuse-v1.json: {v['name']}", bytes.fromhex(v["hex"])
+        try:
+            envelope = decode(b)
+            check_envelope(envelope)
+        except Invalid:
+            failures.append(f"{name}: not a valid envelope")
+            continue
+        result = None
+        try:
+            check_reuse_message(envelope)
+            if v["kind"] == "exchange":
+                request = decode(bytes.fromhex(v["request"]))
+                check_envelope(request)
+                if not reuse_accepts(request, envelope):
+                    result = "mismatch"
+        except Invalid:
+            result = "invalid"
+        if not v["valid"]:
+            if result != v["error"]:
+                failures.append(f"{name}: outcome {result}, not {v['error']}")
+            continue
+        if result is not None:
+            failures.append(f"{name}: rejected a valid vector ({result})")
+            continue
+        if v["kind"] != "message":
+            continue
+        if encode(envelope) != b:
+            failures.append(f"{name}: re-encodes to different bytes")
+        if text_form(multihash(b)) != v["request_hash"]:
+            failures.append(f"{name}: request hash differs")
+        part = reuse_part(envelope)
+        if "identity" in v and text_form(part["identity"]) != v["identity"]:
+            failures.append(f"{name}: identity differs")
+        if "constructions" in v and [text_form(h) for h in part["constructions"]] != v["constructions"]:
+            failures.append(f"{name}: constructions differ")
+    return len(vectors), failures
+
+
 # --- Ed25519 (RFC 8032), after the reference implementation of its Section 6
 
 P = 2**255 - 19
@@ -804,7 +886,7 @@ def run(directory):
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
-    for run_extension in (run_budget, run_inclusion):
+    for run_extension in (run_budget, run_inclusion, run_reuse):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures
     for failure in failures:
