@@ -468,6 +468,12 @@ struct MessageVector {
     identity: Option<String>,
     constructions: Option<Vec<String>>,
     error: Option<String>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    receiver: Option<String>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    receipt_signed_bytes: Option<String>,
+    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    earlier: Option<Vec<String>>,
 }
 
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
@@ -644,6 +650,109 @@ fn jobs() {
                     let beyond_cddl = ["an unknown job, with a detail"];
                     let expected = beyond_cddl.contains(&v.name.as_str());
                     assert_eq!(matches.unwrap_or(true), expected, "CDDL: {}", v.name);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "ed25519")]
+#[test]
+fn execution() {
+    use cronch_protocol::execution::{self, Discard, Receipt};
+    use cronch_protocol::{signed, Hash, Payload, PublicKey};
+
+    let text = std::fs::read_to_string(root().join("vectors/execution-v1.json")).unwrap();
+    for v in serde_json::from_str::<MessageFile>(&text).unwrap().vectors {
+        let bytes = unhex(&v.hex);
+        let envelope = Envelope::decode(&bytes).unwrap();
+        assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
+        let got = match v.kind.as_str() {
+            "message" => execution::check(&envelope).map_err(|_| "invalid"),
+            "exchange" => {
+                let request = Envelope::decode(&unhex(v.request.as_ref().unwrap())).unwrap();
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                let earlier: Vec<Hash> = v
+                    .earlier
+                    .iter()
+                    .flatten()
+                    .map(|h| h.parse().unwrap())
+                    .collect();
+                execution::accept(&request, r, &earlier)
+                    .map(|_| ())
+                    .map_err(|e| match e {
+                        Discard::OtherRequest => "request",
+                        Discard::BadSignature => "signature",
+                        _ => "mismatch",
+                    })
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        let ours = matches!(
+            &envelope.payload,
+            Payload::Call(cronch_protocol::Call::Extension(_))
+        ) || matches!(&envelope.payload, Payload::Response(r) if matches!(r.result, cronch_protocol::Outcome::Extension(_)));
+        let part = extension_part(&bytes);
+        let matches = ours && conforms_with_core("execution-v1.cddl", "perform / receipt", &part);
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                if v.kind != "message" {
+                    continue;
+                }
+                assert_eq!(
+                    envelope.encode(),
+                    bytes,
+                    "re-encoded differently: {}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                assert_eq!(matches, ours, "doesn't match the CDDL: {}", v.name);
+                if let Some(receiver) = &v.receiver {
+                    let receiver: PublicKey = receiver.parse().unwrap();
+                    assert!(
+                        signed::verify(&envelope, &[receiver]).unwrap().is_some(),
+                        "{}",
+                        v.name
+                    );
+                }
+                if let Payload::Response(r) = &envelope.payload {
+                    if let Some(receipt) = Receipt::of(&r.result).unwrap() {
+                        assert!(execution::verify_receipt(&receipt), "signature: {}", v.name);
+                        assert_eq!(
+                            Some(hex(&receipt.signed_bytes())),
+                            v.receipt_signed_bytes,
+                            "signed bytes: {}",
+                            v.name
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
+                if v.kind == "message" {
+                    // What the CDDL here does not express: that a perform's envelope lists
+                    // signed/v1 in `critical`. And the `cddl` crate does not apply `.ne` to a
+                    // byte string.
+                    let beyond_cddl = [
+                        "a perform whose signature is not critical",
+                        "an unsigned perform",
+                        "a receipt with an empty attestation",
+                    ];
+                    assert_eq!(
+                        matches,
+                        beyond_cddl.contains(&v.name.as_str()),
+                        "CDDL: {}",
+                        v.name
+                    );
                 }
             }
         }

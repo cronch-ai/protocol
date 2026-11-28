@@ -778,6 +778,134 @@ def extension_outcome(namespace, check, b):
     return None
 
 
+# --- execution/v1
+
+RECEIPT_PREFIX = b"cronch/execution/v1/receipt\x00"
+
+
+def execution_part(envelope):
+    payload = envelope["payload"]
+    part = payload["result"] if payload["type"] == "response" else payload
+    kind = part.get("type")
+    return part if isinstance(kind, str) and kind.startswith("execution/v1:") else None
+
+
+def check_execution_message(envelope, receiver):
+    part = execution_part(envelope)
+    if part is None:
+        return
+    kind = part["type"]
+    if kind == "execution/v1:perform":
+        fields(
+            part,
+            kind,
+            ("effect_signature", "operation", "args", "capability", "idempotency_key"),
+        )
+        check_hash(part["effect_signature"])
+        if not isinstance(part["operation"], str) or part["operation"] == "":
+            raise Invalid("operation is not non-empty text")
+        for key in ("args", "capability", "idempotency_key"):
+            check_bytes(part[key])
+        if not 16 <= len(part["idempotency_key"]) <= 64:
+            raise Invalid("idempotency key not 16 to 64 bytes long")
+        if "signed/v1" not in envelope["critical"]:
+            raise Invalid("a perform without signed/v1 in critical")
+        if receiver is not None:
+            check_signed(envelope, receiver)
+    elif kind == "execution/v1:receipt":
+        fields(
+            part,
+            kind,
+            ("request", "response", "executor", "performed_at_ms", "signature"),
+            ("attestation",),
+        )
+        check_hash(part["request"])
+        check_bytes(part["response"])
+        if not isinstance(part["performed_at_ms"], int):
+            raise Invalid("performed_at_ms is not an integer")
+        for key, size in (("executor", 32), ("signature", 64)):
+            if not (isinstance(part[key], bytes) and len(part[key]) == size):
+                raise Invalid(f"{key} is not {size} bytes")
+        if "attestation" in part:
+            check_bytes(part["attestation"])
+            if part["attestation"] == b"":
+                raise Invalid("an empty attestation")
+    else:
+        raise Invalid("an execution/v1 call or result that execution-v1.md does not define")
+
+
+def receipt_signed_bytes(receipt):
+    return RECEIPT_PREFIX + encode({k: v for k, v in receipt.items() if k != "signature"})
+
+
+def execution_outcome(request, response, earlier):
+    """None if a requester that sent `request`, and earlier performs with the same idempotency
+    key whose request hashes are `earlier`, accepts `response`; else why not."""
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
+        return "mismatch"
+    is_perform = request["payload"].get("type") == "execution/v1:perform"
+    result = payload["result"]
+    if result["type"] == "failure":
+        return None
+    if result["type"] != "execution/v1:receipt" or not is_perform:
+        return "mismatch"
+    if result["request"] not in [payload["request"], *earlier]:
+        return "request"
+    if not ed25519_verify_strict(result["executor"], receipt_signed_bytes(result), result["signature"]):
+        return "signature"
+    return None
+
+
+def run_execution(directory):
+    failures, vectors = [], json.loads((directory / "execution-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, b = f"execution-v1.json: {v['name']}", bytes.fromhex(v["hex"])
+        try:
+            envelope = decode(b)
+            check_envelope(envelope)
+        except Invalid:
+            failures.append(f"{name}: not a valid envelope")
+            continue
+        receiver = [bytes.fromhex(v["receiver"].removeprefix("ed25519:"))] if "receiver" in v else None
+        result = None
+        try:
+            check_execution_message(envelope, receiver)
+            if v["kind"] == "exchange":
+                request = decode(bytes.fromhex(v["request"]))
+                check_envelope(request)
+                earlier = [b"\x12\x20" + bytes.fromhex(h.removeprefix("sha256:")) for h in v["earlier"]]
+                result = execution_outcome(request, envelope, earlier)
+        except (Invalid, BadSignature, WrongAudience):
+            result = "invalid"
+        if not v["valid"]:
+            if result != v["error"]:
+                failures.append(f"{name}: outcome {result}, not {v['error']}")
+            continue
+        if result is not None:
+            failures.append(f"{name}: rejected a valid vector ({result})")
+            continue
+        if v["kind"] != "message":
+            continue
+        if encode(envelope) != b:
+            failures.append(f"{name}: re-encodes to different bytes")
+        if text_form(multihash(b)) != v["request_hash"]:
+            failures.append(f"{name}: request hash differs")
+        part = execution_part(envelope)
+        if "receipt_signed_bytes" in v:
+            message = receipt_signed_bytes(part)
+            if message.hex() != v["receipt_signed_bytes"]:
+                failures.append(f"{name}: receipt signed bytes differ")
+            if not ed25519_verify_strict(part["executor"], message, part["signature"]):
+                failures.append(f"{name}: receipt signature does not verify")
+            secret = bytes.fromhex(v["secret_key"])
+            if ed25519_public_key(secret) != part["executor"]:
+                failures.append(f"{name}: not the secret key's public key")
+            if ed25519_sign(secret, message) != part["signature"]:
+                failures.append(f"{name}: receipt signature differs")
+    return len(vectors), failures
+
+
 # --- inclusion/v1
 
 
@@ -997,7 +1125,7 @@ def run(directory):
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
-    for run_extension in (run_budget, run_inclusion, run_jobs, run_reuse):
+    for run_extension in (run_budget, run_execution, run_inclusion, run_jobs, run_reuse):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures
     for failure in failures:
