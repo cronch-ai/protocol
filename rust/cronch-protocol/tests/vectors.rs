@@ -739,9 +739,8 @@ fn execution() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
                 if v.kind == "message" {
-                    // What the CDDL here does not express: that a perform's envelope lists
-                    // signed/v1 in `critical`. And the `cddl` crate does not apply `.ne` to a
-                    // byte string.
+                    // A perform's `critical` is beyond the CDDL, and the `cddl` crate does not
+                    // apply `.ne` to a byte string.
                     let beyond_cddl = [
                         "a perform whose signature is not critical",
                         "an unsigned perform",

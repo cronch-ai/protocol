@@ -1,7 +1,3 @@
-//! The `execution/v1` extension: a signed call that asks an executor to perform one operation of
-//! an effect signature under a capability, answered with a receipt signed by the executor's own
-//! key. Signing and verifying receipts need the `ed25519` feature.
-
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
@@ -16,20 +12,15 @@ pub const NAMESPACE: &str = "execution/v1";
 pub const PERFORM: &str = "execution/v1:perform";
 pub const RECEIPT: &str = "execution/v1:receipt";
 
-/// The capability does not authorize the operation.
 pub const DENIED: &str = "execution/v1:denied";
-/// The executor does not implement the operation, or its effect signature.
 pub const UNSUPPORTED: &str = "execution/v1:unsupported";
-/// The idempotency key is that of an earlier perform with different fields.
 pub const CONFLICT: &str = "execution/v1:conflict";
 
-/// The domain-separation prefix of a receipt's signed bytes.
 pub const RECEIPT_PREFIX: &[u8; 28] = b"cronch/execution/v1/receipt\0";
 
 pub const IDEMPOTENCY_KEY_MIN: usize = 16;
 pub const IDEMPOTENCY_KEY_MAX: usize = 64;
 
-/// A call to perform one operation. Its envelope must be signed, with `signed/v1` critical.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Perform {
     effect_signature: Hash,
@@ -40,7 +31,6 @@ pub struct Perform {
 }
 
 impl Perform {
-    /// A perform, or `None` if `operation` is empty or `idempotency_key` is not 16 to 64 bytes.
     pub fn new(
         effect_signature: Hash,
         operation: String,
@@ -58,7 +48,6 @@ impl Perform {
         })
     }
 
-    /// The content hash of the effect signature that declares the operation.
     pub fn effect_signature(&self) -> &Hash {
         &self.effect_signature
     }
@@ -75,7 +64,8 @@ impl Perform {
         &self.idempotency_key
     }
 
-    pub fn to_call(&self) -> Call {
+    #[cfg(feature = "ed25519")]
+    fn to_call(&self) -> Call {
         Call::Extension(Extension::known(
             PERFORM,
             vec![
@@ -88,7 +78,6 @@ impl Perform {
         ))
     }
 
-    /// The perform `call` is, if it is one. An error means the receiver discards the message.
     pub fn of(call: &Call) -> Result<Option<Perform>, Error> {
         let Call::Extension(e) = call else {
             return Ok(None);
@@ -115,7 +104,7 @@ impl Perform {
     }
 }
 
-/// An executor's signed statement that it performed the operation of a perform.
+/// An executor's signed statement that it performed the operation requested by a `perform` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Receipt {
     request: Hash,
@@ -127,8 +116,6 @@ pub struct Receipt {
 }
 
 impl Receipt {
-    /// A receipt with these fields, or `None` if `attestation` is empty. The signature is not
-    /// checked; see `verify_receipt`.
     pub fn new(
         request: Hash,
         response: Vec<u8>,
@@ -150,18 +137,15 @@ impl Receipt {
         })
     }
 
-    /// The request hash of the perform that caused the operation.
     pub fn request(&self) -> &Hash {
         &self.request
     }
-    /// The operation's response, in its effect signature's encoding.
     pub fn response(&self) -> &[u8] {
         &self.response
     }
     pub fn executor(&self) -> &PublicKey {
         &self.executor
     }
-    /// Unix milliseconds, by the executor's clock. Nothing in the protocol depends on it.
     pub fn performed_at_ms(&self) -> u64 {
         self.performed_at_ms
     }
@@ -185,7 +169,6 @@ impl Receipt {
         fields
     }
 
-    /// The bytes the executor signs: the prefix, then the receipt without its signature.
     pub fn signed_bytes(&self) -> Vec<u8> {
         let mut fields = self.unsigned_fields();
         fields.push(("type", wire::text(RECEIPT)));
@@ -200,8 +183,6 @@ impl Receipt {
         Outcome::Extension(Extension::known(RECEIPT, fields))
     }
 
-    /// The receipt `outcome` is, if it is one, without verifying its signature. An error means
-    /// the receiver discards the message.
     pub fn of(outcome: &Outcome) -> Result<Option<Receipt>, Error> {
         let Outcome::Extension(e) = outcome else {
             return Ok(None);
@@ -243,8 +224,6 @@ impl Receipt {
     }
 }
 
-/// Checks every part of `envelope` that this extension defines. On an error, a receiver that
-/// implements it discards the message.
 pub fn check(envelope: &Envelope) -> Result<(), Error> {
     match &envelope.payload {
         Payload::Call(call) => {
@@ -270,8 +249,6 @@ mod crypto {
     use crate::signed::{self, PublicKey};
     use alloc::vec::Vec;
 
-    /// The receipt, signed with `secret_key`, for the perform with request hash `request`, or
-    /// `None` if `attestation` is empty.
     pub fn sign_receipt(
         secret_key: &[u8; 32],
         request: Hash,
@@ -292,7 +269,19 @@ mod crypto {
         Some(receipt)
     }
 
-    /// Whether the receipt's signature verifies under its `executor`.
+    impl Perform {
+        pub fn envelope(
+            &self,
+            nonce: Vec<u8>,
+            requester_key: &[u8; 32],
+            executor: PublicKey,
+        ) -> Envelope {
+            let mut envelope = Envelope::new(nonce, Payload::Call(self.to_call()));
+            signed::sign(&mut envelope, requester_key, Some(executor), true);
+            envelope
+        }
+    }
+
     pub fn verify_receipt(receipt: &Receipt) -> bool {
         signed::verify_bytes(
             &receipt.executor,
@@ -301,26 +290,18 @@ mod crypto {
         )
     }
 
-    /// Why a requester discards a response to a perform.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
     pub enum Discard {
-        /// The response is one the core requires the requester to discard.
         Mismatch(Mismatch),
-        /// The response's result is not one that this extension defines.
         Invalid(Error),
-        /// The receipt names a perform other than this one or an earlier one with its key.
         OtherRequest,
-        /// The receipt's signature does not verify.
         BadSignature,
     }
 
-    /// The receipt that `response` carries, if it answers the perform `request` with one, or
-    /// `None` if it answers with a failure. `earlier` holds the request hashes of earlier
-    /// performs sent with the same idempotency key, whose receipt an executor may return.
     pub fn accept(
         request: &Envelope,
         response: &Response,
-        earlier: &[Hash],
+        earlier_with_same_key: &[Hash],
     ) -> Result<Option<Receipt>, Discard> {
         let Payload::Call(call) = &request.payload else {
             return Err(Discard::Mismatch(Mismatch::NotACall));
@@ -335,7 +316,9 @@ mod crypto {
         let receipt = Receipt::of(outcome)
             .map_err(Discard::Invalid)?
             .ok_or(Discard::Mismatch(Mismatch::WrongKind))?;
-        if receipt.request != request.request_hash() && !earlier.contains(&receipt.request) {
+        if receipt.request != request.request_hash()
+            && !earlier_with_same_key.contains(&receipt.request)
+        {
             return Err(Discard::OtherRequest);
         }
         if !verify_receipt(&receipt) {
