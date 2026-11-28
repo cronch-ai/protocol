@@ -87,7 +87,7 @@ jobs:
       - name: Rustup
         run: |
           if ! command -v rustup >/dev/null; then
-            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
+            curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain stable --no-modify-path
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
       - name: Minimum Rust version
@@ -101,8 +101,6 @@ jobs:
       - name: Install Verus
         # ~/.cache persists between jobs.
         working-directory: .
-        run: |
-          rustup default stable
-          scripts/install-verus.sh "$HOME/.cache/cronch-protocol/verus" >> "$GITHUB_PATH"
+        run: scripts/install-verus.sh "$HOME/.cache/cronch-protocol/verus" >> "$GITHUB_PATH"
       - name: Verify
         run: cargo verus verify
