@@ -397,10 +397,12 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
             "deadline/v1".to_string(),
             cbor::encode(&m(vec![("timeout_ms", u(60_000))])),
         ),
-        ("signed/v1".to_string(), vec![0xde, 0xad]),
-        ("budget/v1".to_string(), vec![0x01]),
+        // Namespaces that no specification defines, so that their data is opaque to every
+        // implementation.
+        ("example-a/v1".to_string(), vec![0xde, 0xad]),
+        ("example-b/v1".to_string(), vec![0x01]),
     ]);
-    with_ext.critical = BTreeSet::from(["deadline/v1".to_string(), "budget/v1".to_string()]);
+    with_ext.critical = BTreeSet::from(["deadline/v1".to_string(), "example-b/v1".to_string()]);
     let long_nonce = Envelope::new(
         vec![0xab; 64],
         Payload::Call(Call::Fetch(goal.content_hash())),
