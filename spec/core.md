@@ -9,7 +9,8 @@ This document specifies the core of the Cronch federation protocol, by which a p
 another party to help satisfy a goal and receive results that it can verify independently. It
 defines a canonical encoding based on CBOR, content-addressed identifiers that form a Merkle
 directed acyclic graph, three object types (goals, constructions and definitions), a message
-envelope with an extension mechanism, and two calls (`solve` and `fetch`).
+envelope with an extension mechanism, and two calls (`solve` and `fetch`). Extensions may add
+calls and results of their own.
 
 ## Status of This Document
 
@@ -159,7 +160,8 @@ kind defines, and MUST NOT contain any other key. A receiver MUST reject a map t
 its kind does not define.
 
 Note: Core objects are closed so that no object can carry data that one node acts on and another
-ignores. Extensibility is provided by an envelope's `ext` field (Section 5.2).
+ignores. Extensibility is provided by an envelope's `ext` field (Section 5.2), and by the calls
+and results that extensions define (Section 6.5).
 
 ## 3. Content Hashes
 
@@ -374,6 +376,8 @@ every namespace in `critical`:
   call; and
 - MUST discard a response or an unsolicited object.
 
+An extension may also define calls and results of its own (Section 6.5).
+
 ### 5.3. Failure
 
 ```cddl
@@ -403,6 +407,8 @@ data whose format the reason defines, and MUST NOT be empty.
 ## 6. Calls
 
 ```cddl
+call = solve / fetch / extension-call
+
 solve = { "type": "solve", "goal": goal }
 fetch = { "type": "fetch", "hash": hash }
 
@@ -413,7 +419,8 @@ response = {
 }
 ```
 
-A call is an envelope whose payload is `solve` or `fetch`. The **request hash** of a call is the
+A call is an envelope whose payload is `solve`, `fetch`, or a call defined by an extension
+(Section 6.5). The **request hash** of a call is the
 SHA-256 digest of the envelope's encoding. An envelope is not an object and has no header; its
 hash serves only to correlate a response with its request. A response is an envelope whose payload
 is a `response` whose `request` is the request hash of the call it answers.
@@ -438,7 +445,8 @@ A requester MUST discard a response if:
 
 - its `request` is not the request hash of a call the requester sent;
 - its result is not permitted for that call (a `solve` permits a construction or a failure; a
-  `fetch` permits an object, `not_found` or a failure); or
+  `fetch` permits an object, `not_found` or a failure; and any call permits the extension results
+  of Section 6.5); or
 - its result is a construction whose `goal` is not the content hash of the goal in the `solve`.
 
 A requester MUST check any construction it accepts before relying on it.
@@ -447,6 +455,35 @@ A requester MUST check any construction it accepts before relying on it.
 
 The core has no notion of time. No requirement of the core depends on it, and a requester may
 cease waiting for a response at any time. Deadlines are provided by the `deadline/v1` extension.
+
+### 6.5. Extension Calls and Results
+
+```cddl
+extension-call = { "type": extension-name, * tstr => any }
+extension-result = { "type": extension-name, * tstr => any }
+```
+
+An extension MAY define calls, and results, of its own. The `type` of each is an **extension
+name**: the namespace of the extension that defines it, a colon, and a name, with the syntax given
+in `core.cddl` (for example, `reuse/v1:lookup`). The extension defines the other keys of each such
+map. These maps are closed, as are the maps of the core (Section 2.3).
+
+A receiver that does not implement an extension checks only that each of its calls and results is
+a map in the profile of Section 2 whose `type` is an extension name. A receiver that implements
+the extension MUST discard, without responding, a message whose call or result of that extension
+does not match the extension's definition of it.
+
+A receiver that does not implement the extension whose namespace qualifies the `type` of a call
+MUST respond to the call with the failure reason `unsupported`, and MUST NOT otherwise act on it,
+as if that namespace were listed in `critical` (Section 5.2). An extension call is not required to
+list its namespace in `critical`, nor to carry data under it in `ext`.
+
+A call permits, in addition to the results of Section 6.3, an extension result whose namespace
+either qualifies the call's `type` or is a key of the call's `ext`, if that extension defines the
+result as one of that call. An extension call permits a failure, and no other core result.
+
+Note: An extension call is a call in every other respect. It has a request hash, it is answered by
+a `response`, and it may carry extensions in `ext`.
 
 ## 7. Language Definitions
 
@@ -478,9 +515,9 @@ a message that violates the encoding profile (Section 2), that does not match `c
 violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
 length of a hash, or a namespace in `critical` that is absent from `ext`.
 
-A receiver then applies the rules for `critical` (Section 5.2), and processes the payload: a call
-according to Sections 6.1 and 6.2, a response according to Section 6.3, and an unsolicited object
-according to Section 5.1.
+A receiver then applies the rules for `critical` (Section 5.2) and for extension calls
+(Section 6.5), and processes the payload: a call according to Sections 6.1, 6.2 and 6.5, a
+response according to Section 6.3, and an unsolicited object according to Section 5.1.
 
 A receiver MAY discard any message that exceeds a size it is willing to process, and MAY refuse
 any call.

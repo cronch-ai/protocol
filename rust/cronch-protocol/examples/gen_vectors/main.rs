@@ -8,7 +8,7 @@ mod inclusion_v1;
 mod signed_v1;
 
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{Call, Construction, Definition, Envelope, Failure, Goal, Hash};
+use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
 use cronch_protocol::{Holes, Object, Outcome, Payload, Reason, Response};
 use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -403,6 +403,32 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
         ("example-b/v1".to_string(), vec![0x01]),
     ]);
     with_ext.critical = BTreeSet::from(["deadline/v1".to_string(), "example-b/v1".to_string()]);
+    // An extension call and result of a namespace that no specification defines, so that their
+    // fields are opaque to every implementation.
+    let example = |kind: &str, fields: Vec<(&str, Value)>| {
+        Extension::new(
+            kind,
+            fields
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v))
+                .collect(),
+        )
+        .unwrap()
+    };
+    let extension_call = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Extension(example(
+            "example-a/v1:look_up",
+            vec![
+                ("key", mh(&named("x"))),
+                (
+                    "options",
+                    m(vec![("depth", u(2)), ("tags", arr(vec![t("a")]))]),
+                ),
+            ],
+        ))),
+    );
+    let extension_request = extension_call.request_hash();
     let long_nonce = Envelope::new(
         vec![0xab; 64],
         Payload::Call(Call::Fetch(goal.content_hash())),
@@ -461,6 +487,27 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
             ),
         ),
         ("extensions, two of them critical", with_ext),
+        ("an extension call", extension_call),
+        (
+            "an extension call with no fields",
+            Envelope::new(
+                nonce(),
+                Payload::Call(Call::Extension(example("example-a/v1:ping", vec![]))),
+            ),
+        ),
+        (
+            "response: an extension result",
+            Envelope::new(
+                (16u8..32).collect(),
+                Payload::Response(Response {
+                    request: extension_request,
+                    result: Outcome::Extension(example(
+                        "example-a/v1:found",
+                        vec![("hashes", arr(vec![mh(&named("y"))]))],
+                    )),
+                }),
+            ),
+        ),
         (
             "unsolicited object",
             Envelope::new(
@@ -616,6 +663,34 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             "payload of an unknown type",
             "invalid",
             m(envelope_fields(m(vec![("type", t("ping"))]))),
+        ),
+        (
+            "extension call whose type has no name",
+            "invalid",
+            m(envelope_fields(m(vec![("type", t("example-a/v1:"))]))),
+        ),
+        (
+            "extension call whose type has no version",
+            "invalid",
+            m(envelope_fields(m(vec![("type", t("example-a:ping"))]))),
+        ),
+        (
+            "extension call whose type has a capital",
+            "invalid",
+            m(envelope_fields(m(vec![("type", t("example-a/v1:Ping"))]))),
+        ),
+        (
+            "extension call whose type is a namespace",
+            "invalid",
+            m(envelope_fields(m(vec![("type", t("example-a/v1"))]))),
+        ),
+        (
+            "extension result whose type has a hyphen in its name",
+            "invalid",
+            m(envelope_fields(response(m(vec![(
+                "type",
+                t("example-a/v1:not-found"),
+            )])))),
         ),
         (
             "payload: an envelope",

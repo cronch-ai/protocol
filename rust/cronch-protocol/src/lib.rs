@@ -30,6 +30,8 @@ pub use deadline::Deadline;
 pub use error::Error;
 pub use hash::Hash;
 pub use header::Header;
-pub use message::{accept, Call, Envelope, Failure, Mismatch, Outcome, Payload, Reason, Response};
+pub use message::{
+    accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
+};
 pub use object::{Construction, Definition, Goal, Holes, Object};
 pub use signed::{PublicKey, Signed};

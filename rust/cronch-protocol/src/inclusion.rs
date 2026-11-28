@@ -251,10 +251,10 @@ impl Request {
 pub fn subject(envelope: &Envelope) -> Option<Header> {
     match &envelope.payload {
         Payload::Call(Call::Solve(goal)) => Some(goal.into()),
-        Payload::Call(Call::Fetch(_)) => None,
+        Payload::Call(Call::Fetch(_) | Call::Extension(_)) => None,
         Payload::Response(r) => match &r.result {
             Outcome::Object(o) => Some(o.into()),
-            Outcome::NotFound | Outcome::Failure(_) => None,
+            Outcome::NotFound | Outcome::Failure(_) | Outcome::Extension(_) => None,
         },
         Payload::Object(o) => Some(o.into()),
     }

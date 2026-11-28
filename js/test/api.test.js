@@ -89,6 +89,39 @@ test("an envelope round-trips through its structure", () => {
   assert.ok(!("detail" in result));
 });
 
+test("an extension's call and result round-trip, their fields opaque", () => {
+  const call = solve({
+    payload: {
+      type: "a/v1:look_up",
+      key: utf8("k"),
+      options: { depth: 2n, tags: ["x"], limit: 2n ** 64n - 1n },
+    },
+  });
+  assert.deepEqual(cronch.decodeEnvelope(cronch.encodeEnvelope(call)), call);
+  const small = { ...call, payload: { type: "a/v1:ping", n: 7 } };
+  assert.equal(cronch.decodeEnvelope(cronch.encodeEnvelope(small)).payload.n, 7n);
+
+  const response = solve({
+    payload: {
+      type: "response",
+      request: cronch.requestHash(call),
+      result: { type: "a/v1:found", hashes: [cronch.hashOf(utf8("x"))] },
+    },
+  });
+  assert.deepEqual(cronch.decodeEnvelope(cronch.encodeEnvelope(response)), response);
+
+  for (const payload of [
+    { type: "a/v1:Ping" },
+    { type: "a/v1" },
+    { type: "a/v1:ping", n: -1 },
+    { type: "a/v1:ping", n: 0.5 },
+    { type: "a/v1:ping", n: true },
+    { type: "a/v1:ping", n: null },
+  ]) {
+    assert.throws(() => cronch.encodeEnvelope(solve({ payload })), TypeError, payload.type);
+  }
+});
+
 test("encoding refuses what the protocol does not allow", () => {
   for (const envelope of [
     solve({ nonce: new Uint8Array(15) }),
