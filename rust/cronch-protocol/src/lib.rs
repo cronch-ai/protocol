@@ -17,6 +17,7 @@ pub mod error;
 pub mod hash;
 pub mod header;
 pub mod inclusion;
+pub mod jobs;
 mod lemmas;
 pub mod message;
 pub mod object;

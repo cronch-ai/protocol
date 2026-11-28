@@ -276,7 +276,7 @@ impl Payload {
 }
 
 impl Outcome {
-    fn from_value(value: Value) -> Result<Outcome, Error> {
+    pub(crate) fn from_value(value: Value) -> Result<Outcome, Error> {
         let (kind, mut f) = Fields::any(value)?;
         let outcome = if wire::str_eq(kind.as_str(), "not_found") {
             Outcome::NotFound
@@ -483,7 +483,7 @@ impl Payload {
 }
 
 impl Outcome {
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         match self {
             Outcome::Object(o) => o.to_value(),
             Outcome::NotFound => wire::map(vec![("type", wire::text("not_found"))]),
