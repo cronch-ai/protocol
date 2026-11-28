@@ -40,7 +40,6 @@ pub struct Hash([u8; 32]);
 impl View for Hash {
     type V = Seq<u8>;
 
-    /// The digest.
     closed spec fn view(&self) -> Seq<u8> {
         self.0@
     }
