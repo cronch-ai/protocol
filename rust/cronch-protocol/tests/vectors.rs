@@ -470,7 +470,6 @@ struct ReuseVector {
     error: Option<String>,
 }
 
-/// The value under `key` in the map `value`, if any.
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
     let cbor::Value::Map(entries) = value else {
         return None;
@@ -481,7 +480,6 @@ fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
         .and_then(|(_, v)| cbor::decode(&cbor::encode(v)))
 }
 
-/// The encoding of an envelope's extension call, or of its response's extension result.
 fn extension_part(envelope: &[u8]) -> Vec<u8> {
     let payload = field(&cbor::decode(envelope).unwrap(), "payload").unwrap();
     match field(&payload, "result") {
@@ -490,7 +488,6 @@ fn extension_part(envelope: &[u8]) -> Vec<u8> {
     }
 }
 
-/// Whether `bytes` match `rule` of an extension's CDDL that refers to rules of core.cddl.
 fn conforms_with_core(file: &str, rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
     let spec = format!("{}\n{extension}", cddl(rule));
@@ -560,7 +557,7 @@ fn reuse() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
                 if v.kind == "message" {
-                    // The CDDL cannot express the order of `constructions`, or a hash's code.
+                    // The order of `constructions`, and a hash's code, are beyond the CDDL.
                     let beyond_cddl = [
                         "matches out of order",
                         "matches with a repeat",
