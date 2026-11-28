@@ -335,7 +335,6 @@ def check_limits(m):
 
 
 def check_budget_data(data):
-    """The limits of valid budget/v1 data."""
     m = decode(data)
     if not isinstance(m, dict) or set(m) != {"limits"}:
         raise Invalid("not a map of exactly limits")
@@ -343,7 +342,6 @@ def check_budget_data(data):
 
 
 def check_budget_failure(envelope):
-    """Checks the detail of a failure with a budget/v1 reason, which the response must carry."""
     result = envelope["payload"]["result"]
     if "detail" not in result:
         raise Invalid("a budget/v1 failure without a detail")
@@ -367,7 +365,6 @@ def check_budget_failure(envelope):
 
 
 def check_budget(v):
-    """None if the budget/v1 vector is accepted, else why not."""
     try:
         envelope = decode(bytes.fromhex(v["hex"]))
         check_envelope(envelope)

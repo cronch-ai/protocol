@@ -1,5 +1,3 @@
-//! The `budget/v1` vectors.
-
 use super::{arr, carrying, hex, lean_goal, m, mh, named, nonce, t, u, unhex, Json};
 use cronch_protocol::budget::{self, Detail, Exhausted};
 use cronch_protocol::cbor::{self, Value};
@@ -11,7 +9,6 @@ fn limits(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
     entries.iter().map(|(k, v)| (k.to_string(), *v)).collect()
 }
 
-/// A response to a stand-in request, whose result is a failure with `reason` and `detail`.
 fn failing(reason: &str, detail: Option<Vec<u8>>) -> Envelope {
     Envelope::new(
         (16u8..32).collect(),
@@ -73,7 +70,7 @@ pub fn vectors() -> Json {
                 ("scope", t("all")),
             ])),
         ),
-        // `{"limits": {"calls": 10}}`, with the integer in one byte after the initial byte.
+        // `{"limits": {"calls": 10}}`, with 10 in two bytes rather than one.
         (
             "data not in the encoding profile",
             unhex("a1666c696d697473a16563616c6c73180a"),

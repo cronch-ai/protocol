@@ -369,9 +369,7 @@ struct BudgetVector {
     error: Option<String>,
 }
 
-/// The budget/v1 CDDL, with `rule` as the root. As for `ext`, the `cddl` crate cannot validate
-/// a map key against a `.regexp`, so the keys of `limits` are checked as text here; the decoder
-/// checks the unit rule, and the vectors test it.
+// The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
 fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
     let spec = std::fs::read_to_string(root().join("spec/budget-v1.cddl")).unwrap();
     let original = "limits = { + unit => amount }";
@@ -434,8 +432,7 @@ fn budget() {
             Err(e) => {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some("invalid"), "error: {}", v.name);
-                // What the CDDL here does not express: the unit rule for the keys of `limits`,
-                // and the order of `units`.
+                // Units as map keys, and the order of `units`, are beyond the CDDL here.
                 let beyond_cddl = [
                     "a unit with a capital",
                     "a unit that is a namespace",
