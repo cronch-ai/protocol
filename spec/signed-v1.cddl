@@ -2,11 +2,12 @@
 ;
 ; The data carried under the namespace "signed/v1" in an envelope's `ext`. It is encoded in the
 ; profile of core.md, Section 2, as the content of that byte string. Requirements that CDDL
-; cannot express (the encoding of the public key and of the signature, and the bytes signed) are
+; cannot express (the encoding of the public keys and of the signature, and the bytes signed) are
 ; specified in signed-v1.md.
 
 signed = {
   "key": public-key,
+  ? "audience": public-key,
   "signature": signature,
 }
 

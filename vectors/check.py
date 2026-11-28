@@ -426,31 +426,40 @@ class BadSignature(Exception):
     """A signed/v1 signature that does not verify."""
 
 
+SIGNED_FIELDS = {"key", "audience", "signature"}
+
+
+class WrongAudience(Exception):
+    """signed/v1 data that names an audience other than the receiver."""
+
+
 def check_signed_data(data):
-    """The key and signature of valid signed/v1 data."""
+    """The map of valid signed/v1 data."""
     m = decode(data)
-    if not isinstance(m, dict) or set(m) != {"key", "signature"}:
-        raise Invalid("not a map of exactly key and signature")
-    key, signature = m["key"], m["signature"]
-    if not (isinstance(key, bytes) and len(key) == 32):
-        raise Invalid("key is not 32 bytes")
-    if not (isinstance(signature, bytes) and len(signature) == 64):
-        raise Invalid("signature is not 64 bytes")
-    return key, signature
+    if not isinstance(m, dict) or not {"key", "signature"} <= set(m) <= SIGNED_FIELDS:
+        raise Invalid("not a map of key, an optional audience, and signature")
+    for field, size in (("key", 32), ("audience", 32), ("signature", 64)):
+        if field in m and not (isinstance(m[field], bytes) and len(m[field]) == size):
+            raise Invalid(f"{field} is not {size} bytes")
+    return m
 
 
 def signed_bytes(envelope):
-    """The prefix, then the envelope without signed/v1 in ext; critical unchanged."""
-    ext = {k: v for k, v in envelope["ext"].items() if k != "signed/v1"}
+    """The prefix, then the envelope with signature removed from its signed/v1 data."""
+    data = check_signed_data(envelope["ext"]["signed/v1"])
+    data = {k: v for k, v in data.items() if k != "signature"}
+    ext = {**envelope["ext"], "signed/v1": encode(data)}
     return SIGNED_PREFIX + encode({**envelope, "ext": ext})
 
 
-def check_signed(envelope):
-    """The signer's key, if the envelope's signature verifies."""
-    key, signature = check_signed_data(envelope["ext"]["signed/v1"])
-    if not ed25519_verify_strict(key, signed_bytes(envelope), signature):
+def check_signed(envelope, receiver):
+    """The signer's key, if the signature verifies, for a receiver with the keys `receiver`."""
+    m = check_signed_data(envelope["ext"]["signed/v1"])
+    if not ed25519_verify_strict(m["key"], signed_bytes(envelope), m["signature"]):
         raise BadSignature()
-    return key
+    if "audience" in m and m["audience"] not in receiver:
+        raise WrongAudience()
+    return m["key"]
 
 
 def extension_outcome(namespace, check, b):
@@ -466,6 +475,8 @@ def extension_outcome(namespace, check, b):
         check(envelope)
     except BadSignature:
         return "signature"
+    except WrongAudience:
+        return "audience"
     except Invalid:
         return "invalid"
     return None
@@ -656,7 +667,12 @@ def run(directory):
         for v in json.loads((directory / file).read_text())["vectors"]:
             total += 1
             name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
-            result = extension_outcome(namespace, check, b)
+            if namespace == "signed/v1":
+                keys = [v["receiver"]] if "receiver" in v else []
+                receiver = [bytes.fromhex(k.removeprefix("ed25519:")) for k in keys]
+                result = extension_outcome(namespace, lambda e: check(e, receiver), b)
+            else:
+                result = extension_outcome(namespace, check, b)
             if not v["valid"]:
                 expect(result == v["error"], name, f"outcome {result}, not {v['error']}")
                 continue
@@ -669,7 +685,8 @@ def run(directory):
             if "timeout_ms" in v:
                 expect(check_deadline_data(data) == v["timeout_ms"], name, "timeout differs")
             if "signed_bytes" in v:
-                key, signature = check_signed_data(data)
+                m = check_signed_data(data)
+                key, signature = m["key"], m["signature"]
                 message = signed_bytes(envelope)
                 expect(message.hex() == v["signed_bytes"], name, "signed bytes differ")
                 expect("ed25519:" + key.hex() == v["key"], name, "key differs")

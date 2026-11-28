@@ -29,8 +29,11 @@ under the core, and tests only the extension. An implementation of the extension
   `request_hash`. An implementation that signs MUST also produce the signature in the vector by
   signing `signed_bytes` with `secret_key`, the private key of RFC 8032, Section 7.1
   (<https://www.rfc-editor.org/rfc/rfc8032#section-7.1>), test 1 or test 2;
+- process each vector in `signed-v1.json` as a receiver whose only key is the one given in
+  `receiver`, or as a receiver with no key if the vector has no `receiver`;
 - reject each invalid vector, with `error`: `invalid` if the data violates the encoding profile
-  or the extension's CDDL, and `signature` if the signature does not verify.
+  or the extension's CDDL, `signature` if the signature does not verify, and `audience` if the
+  data names an audience that is not a key of the receiver.
 
 An implementation of `inclusion/v1` MUST also process each vector in `inclusion-v1.json` as its
 `description` specifies. Each of those vectors has a `kind`: `proof` or `request` for extension

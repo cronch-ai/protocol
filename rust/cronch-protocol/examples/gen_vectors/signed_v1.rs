@@ -22,6 +22,7 @@ fn secret(hex: &str) -> [u8; 32] {
 fn with_signature(mut envelope: Envelope, key: [u8; 32], signature: [u8; 64]) -> Envelope {
     let data = Signed {
         key: PublicKey(key),
+        audience: None,
         signature,
     }
     .encode();
@@ -46,7 +47,7 @@ fn sign_by_hand(
     let digest: [u8; 64] = Sha512::new()
         .chain_update(big_r)
         .chain_update(key)
-        .chain_update(signed::signed_bytes(&envelope))
+        .chain_update(signed::signed_bytes(&envelope, &PublicKey(key), None))
         .finalize()
         .into();
     let k = Scalar::from_bytes_mod_order_wide(&digest);
@@ -78,14 +79,21 @@ pub fn vectors() -> Json {
     let goal = lean_goal();
     let call = || Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
 
+    let key_1 = signed::public_key(&secret(SECRET_1));
+    let key_2 = signed::public_key(&secret(SECRET_2));
+
     let mut plain = call();
-    signed::sign(&mut plain, &secret(SECRET_1), false);
+    signed::sign(&mut plain, &secret(SECRET_1), None, false);
+
+    let mut addressed = call();
+    addressed.nonce[15] ^= 0xff;
+    signed::sign(&mut addressed, &secret(SECRET_1), Some(key_2), true);
 
     let mut critical = call();
     Deadline::from_millis(60_000)
         .unwrap()
         .attach(&mut critical, true);
-    signed::sign(&mut critical, &secret(SECRET_1), true);
+    signed::sign(&mut critical, &secret(SECRET_1), None, true);
 
     let mut response = Envelope::new(
         (16u8..32).collect(),
@@ -99,18 +107,26 @@ pub fn vectors() -> Json {
             })),
         }),
     );
-    signed::sign(&mut response, &secret(SECRET_2), false);
+    signed::sign(&mut response, &secret(SECRET_2), Some(key_1), false);
 
     let valid = vec![
-        ("a signed call", SECRET_1, plain.clone()),
+        ("a signed call", SECRET_1, None, plain.clone()),
         (
             "a signed call, critical, with a critical deadline",
             SECRET_1,
+            None,
             critical,
         ),
         (
-            "a signed response to the critical signed call",
+            "a signed call for an audience, critical",
+            SECRET_1,
+            Some(key_2),
+            addressed.clone(),
+        ),
+        (
+            "a signed response to the critical signed call, for its signer",
             SECRET_2,
+            Some(key_1),
             response,
         ),
     ];
@@ -138,6 +154,14 @@ pub fn vectors() -> Json {
             ]),
         ),
         (
+            "an audience of 31 bytes",
+            m(vec![
+                ("key", b(&key)),
+                ("audience", b(&key[..31])),
+                ("signature", b(&signature)),
+            ]),
+        ),
+        (
             "an undefined key",
             m(vec![
                 ("key", b(&key)),
@@ -147,6 +171,17 @@ pub fn vectors() -> Json {
         ),
     ];
 
+    let mut readdressed = addressed.clone();
+    let mut data = Signed::of(&readdressed).unwrap().unwrap();
+    data.audience = Some(key_1);
+    readdressed
+        .ext
+        .insert(signed::NAMESPACE.to_string(), data.encode());
+    let mut unaddressed = addressed.clone();
+    data.audience = None;
+    unaddressed
+        .ext
+        .insert(signed::NAMESPACE.to_string(), data.encode());
     let mut tampered = plain.clone();
     tampered.nonce[0] ^= 1;
     let mut made_critical = plain.clone();
@@ -169,11 +204,13 @@ pub fn vectors() -> Json {
             envelope.nonce[15] = i;
             sign_by_hand(envelope, a, torsion, r, zero)
         })
-        .find(|e| signed::verify(e).is_err())
+        .find(|e| signed::verify(e, &[]).is_err())
         .unwrap();
     let bad_signatures = vec![
         ("the envelope changed after signing", tampered),
         ("signed/v1 made critical after signing", made_critical),
+        ("the audience changed after signing", readdressed),
+        ("the audience removed after signing", unaddressed),
         (
             "the signature of another key",
             with_signature(
@@ -202,20 +239,26 @@ pub fn vectors() -> Json {
     ];
 
     let mut out = Vec::new();
-    for (name, secret_hex, envelope) in valid {
+    for (name, secret_hex, audience, envelope) in valid {
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();
         let key = signed::public_key(&secret(secret_hex));
-        assert_eq!(signed::verify(&decoded), Ok(Some(key)), "{name}");
-        out.push(json!({
+        let receiver: Vec<PublicKey> = audience.into_iter().collect();
+        assert_eq!(signed::verify(&decoded, &receiver), Ok(Some(key)), "{name}");
+        let signed_bytes = signed::signed_bytes(&decoded, &key, audience.as_ref());
+        let mut v = json!({
             "name": name,
             "hex": hex(&bytes),
             "valid": true,
             "secret_key": secret_hex,
             "key": key.to_string(),
-            "signed_bytes": hex(&signed::signed_bytes(&decoded)),
+            "signed_bytes": hex(&signed_bytes),
             "request_hash": decoded.request_hash().to_string(),
-        }));
+        });
+        if let Some(audience) = audience {
+            v["receiver"] = json!(audience.to_string());
+        }
+        out.push(v);
     }
     let malformed = malformed.into_iter().map(|(name, data)| {
         let envelope = carrying(signed::NAMESPACE, cbor::encode(&data));
@@ -224,20 +267,27 @@ pub fn vectors() -> Json {
     let bad = bad_signatures
         .into_iter()
         .map(|(name, envelope)| (name, "signature", envelope));
-    for (name, error, envelope) in malformed.chain(bad) {
+    let misaddressed = ("a call for another receiver", "audience", addressed);
+    for (name, error, envelope) in malformed.chain(bad).chain([misaddressed]) {
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).expect(name);
-        let got = signed::verify(&decoded);
-        let kind = match got {
+        let kind = match signed::verify(&decoded, &[key_1]) {
             Err(signed::Discard::BadSignature) => "signature",
+            Err(signed::Discard::WrongAudience) => "audience",
             Err(signed::Discard::Invalid(_)) => "invalid",
             Ok(_) => panic!("accepted: {name}"),
         };
         assert_eq!(kind, error, "{name}");
-        out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": false,
+            "error": error,
+            "receiver": key_1.to_string(),
+        }));
     }
     json!({
-        "description": "The signed/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; the signature verifies under `key`; signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6) specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify.",
+        "description": "The signed/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; the signature verifies under `key`; signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6) specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify. A vector with `receiver` is processed by a receiver whose only key is `receiver`, and one without it by a receiver with no key; `error` is `audience` if the data names an audience that is not a key of the receiver.",
         "vectors": out,
     })
 }
