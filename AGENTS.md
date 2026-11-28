@@ -74,7 +74,7 @@ builds for WebAssembly, and with `unsafe_code` forbidden.
 `src/cbor/` is verified with Verus (pinned in `rust/verus-version`). Its invariants are the
 theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in their contracts.
 
-- **`cargo verus verify` passes on every commit.** CI runs it.
+- **`cargo verus verify -p cronch-protocol` passes on every commit.** CI runs it.
 - **No `admit`, `assume` or `external_body` in verified code.** A proof that requires one is
   incomplete.
 - **`cfg(verus_only)` only guards imports and attributes**, never code, as Verus's documentation
