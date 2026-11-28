@@ -14,7 +14,7 @@ implementation are formally verified with [Verus](https://github.com/verus-lang/
 
 ```sh
 cd rust
-cargo test
+cargo test --all-features
 python3 ../vectors/check.py
 PATH="$(../scripts/install-verus.sh):$PATH" cargo verus verify
 ```

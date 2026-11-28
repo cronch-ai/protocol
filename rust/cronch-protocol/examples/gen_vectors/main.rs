@@ -1,5 +1,5 @@
 //! Writes the conformance vectors in `vectors/` (run from `rust/`:
-//! `cargo run --example gen_vectors`). The files are the source of truth: `tests/vectors.rs`
+//! `cargo run --example gen_vectors --all-features`). The files are the source of truth: `tests/vectors.rs`
 //! checks this crate against them, and they're meant for checking any other implementation.
 //! Regenerate them only when the spec changes, and review the diff.
 
