@@ -8,8 +8,7 @@
 This document specifies `deadline/v1`, an extension to the core of the Cronch federation protocol
 by which a requester states the time within which it needs a response to a call. A deadline is
 expressed as a duration relative to the transmission of the call, so that nodes need not share a
-clock. It is advisory unless the requester marks it critical, in which case the responder is
-bound to cease work on the call when the deadline elapses.
+clock. A deadline is advisory: it informs the responder's work, but does not bind it.
 
 ## Status of This Document
 
@@ -101,10 +100,7 @@ A responder that receives the same call more than once, as identified by its req
 
 ## 5. Processing by the Responder
 
-### 5.1. Advisory Deadlines
-
-When `deadline/v1` is not listed in the call's `critical`, the deadline is advisory. A responder
-that implements this extension:
+A responder that implements this extension:
 
 - SHOULD NOT begin work on the call after its deadline has elapsed;
 - SHOULD cease work on the call when its deadline elapses; and
@@ -114,30 +110,20 @@ that implements this extension:
 
 A responder MAY refuse a call, with the reason `refused`, whose timeout it judges too short.
 
-### 5.2. Critical Deadlines
+A deadline is advisory whether or not `deadline/v1` is listed in the call's `critical`. Listing it
+has only the meaning that [CORE], Section 5.2, gives it: a responder that does not implement this
+extension responds with the reason `unsupported`, and does not otherwise act on the call.
 
-When `deadline/v1` is listed in the call's `critical`, the deadline is binding on a responder that
-implements this extension. In addition to the requirements of Section 5.1, the responder:
+Note: The deadline is advisory because a requester cannot control, or verify, how an arbitrary
+node performs its work. A requester that lists `deadline/v1` in `critical` learns at once that a
+responder will disregard the deadline, rather than waiting for a response that may come too late.
 
-- MUST NOT begin work on the call after its deadline has elapsed;
-- MUST cease work on the call when its deadline elapses; and
-- if it responds after its deadline has elapsed, MUST respond with a result that it had obtained
-  before the deadline elapsed, or with a failure with the reason `deadline/v1:expired`.
-
-A responder that does not implement this extension responds to such a call with the reason
-`unsupported` ([CORE], Section 5.2), and does not otherwise act on it.
-
-Note: A requester marks a deadline critical when work performed after the deadline is a cost to
-it, for example when work is billed. Whether the deadline is critical or not, the requester can
-disregard a late response; marking it critical constrains the work that the responder performs.
-
-### 5.3. Delegation
+### 5.1. Delegation
 
 A responder that sends calls of its own in order to answer a call with a deadline, for example to
 request constructions for the holes of a partial construction, SHOULD include `deadline/v1` in
 each such call, with a timeout no longer than the time that remains before its own deadline, less
-an allowance for the transmission of responses and for its own work. If the call it answers marks
-`deadline/v1` critical, it SHOULD mark `deadline/v1` critical in each such call.
+an allowance for the transmission of responses and for its own work.
 
 ## 6. Failure Reason
 
@@ -164,8 +150,7 @@ A requester MUST NOT rely on a responder's observance of a deadline, which it ca
 ## 8. Security Considerations
 
 **Unverifiable observance.** A requester cannot determine whether a responder ceased work at its
-deadline, or began work at all. A critical deadline is an obligation on conforming responders, not
-a mechanism of enforcement.
+deadline, or began work at all. This is why a deadline is advisory (Section 5).
 
 **Resource exhaustion.** A deadline bounds the time, but not the other resources, that a call may
 consume. `budget/v1` bounds cost. A responder may refuse any call, including one whose timeout is

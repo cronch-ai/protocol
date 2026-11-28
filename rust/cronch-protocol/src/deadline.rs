@@ -56,7 +56,9 @@ impl Deadline {
             .transpose()
     }
 
-    /// Puts this deadline in `envelope`, binding if `critical` and advisory otherwise.
+    /// Puts this deadline in `envelope`, and lists `deadline/v1` in `critical` if `critical`, so
+    /// that a responder that does not implement it refuses the call. The deadline is advisory
+    /// either way.
     pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
         envelope.ext.insert(NAMESPACE.to_string(), self.encode());
         if critical {
@@ -64,11 +66,6 @@ impl Deadline {
         } else {
             envelope.critical.remove(NAMESPACE);
         }
-    }
-
-    /// Whether `envelope` marks its deadline binding.
-    pub fn is_critical(envelope: &Envelope) -> bool {
-        envelope.critical.contains(NAMESPACE)
     }
 }
 
