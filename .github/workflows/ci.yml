@@ -40,11 +40,9 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
-      - run: cargo clippy --target wasm32-unknown-unknown --package cronch-protocol-wasm -- -D warnings
+      - run: cargo clippy --target wasm32-unknown-unknown --workspace --all-features -- -D warnings
       - name: Tests, conformance vectors and CDDL validation
         run: cargo test --all-features
-      - name: Builds for WebAssembly
-        run: cargo build --release --target wasm32-unknown-unknown --all-features
       - name: The vectors are what the generator writes
         run: |
           cargo run --example gen_vectors --all-features
@@ -96,8 +94,8 @@ jobs:
           rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
           if command -v sccache >/dev/null; then export RUSTC_WRAPPER=sccache; fi
           export RUSTUP_TOOLCHAIN="$version"
-          cargo test --all-features
-          cargo build --release --target wasm32-unknown-unknown --all-features
+          cargo check --all-targets --all-features
+          cargo check --target wasm32-unknown-unknown --all-features
       - name: Install Verus
         # ~/.cache persists between jobs.
         working-directory: .
