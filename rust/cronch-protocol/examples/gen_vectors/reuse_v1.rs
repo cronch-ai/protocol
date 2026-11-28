@@ -1,5 +1,3 @@
-//! The `reuse/v1` vectors.
-
 use super::{arr, b, envelope_fields, hex, hole, lean_goal, m, mh, named, nonce, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::reuse::{self, Lookup, Matches};
@@ -18,8 +16,7 @@ fn respond(request: &Envelope, result: Outcome) -> Envelope {
     )
 }
 
-/// A goal in the stand-in language of the example in reuse-v1.md, Section 2.
-fn renamed() -> Goal {
+fn renamed_goal() -> Goal {
     Goal {
         spec_lang: "lean4@4.35.0".into(),
         spec: "\u{2200} (x y : Nat), x + y = y + x".as_bytes().to_vec(),
@@ -28,15 +25,15 @@ fn renamed() -> Goal {
 }
 
 pub fn vectors() -> Json {
-    // The identity hash a normalization that renames bound variables would give both goals.
-    let identity = reuse::identity_hash(&lean_goal());
+    // Under a normalization that renames bound variables, both goals have this identity hash.
+    let identity = lean_goal().content_hash();
     let lookup = Lookup { identity }.envelope(nonce());
     let mut with_budget = Lookup { identity }.envelope(nonce());
     let calls = [("calls".to_string(), 0)].into_iter().collect();
     Budget::new(calls).unwrap().attach(&mut with_budget, false);
     let constructions: BTreeSet<_> = [
         Construction {
-            goal: renamed().content_hash(),
+            goal: renamed_goal().content_hash(),
             term: b"Nat.add_comm".to_vec(),
             holes: Holes::new(),
             deps: BTreeSet::new(),
@@ -138,7 +135,7 @@ pub fn vectors() -> Json {
                 (
                     "constructions",
                     arr(vec![
-                        cbor::decode(&Object::Goal(renamed()).encode()).unwrap()
+                        cbor::decode(&Object::Goal(renamed_goal()).encode()).unwrap()
                     ]),
                 ),
             ]),
@@ -154,7 +151,7 @@ pub fn vectors() -> Json {
 
     let fetch = Envelope::new(nonce(), Payload::Call(Call::Fetch(identity)));
     let construction = Object::Construction(Construction {
-        goal: renamed().content_hash(),
+        goal: renamed_goal().content_hash(),
         term: b"Nat.add_comm".to_vec(),
         holes: Holes::new(),
         deps: BTreeSet::new(),

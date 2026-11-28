@@ -363,8 +363,6 @@ impl Extension {
         &self.fields
     }
 
-    /// A call or result of this crate's own extensions, whose `kind` is an extension name and
-    /// whose keys are distinct and not `type`.
     pub(crate) fn known(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
         let mut fields: Vec<(Vec<u8>, Value)> = fields
             .into_iter()
@@ -377,7 +375,6 @@ impl Extension {
         }
     }
 
-    /// The fields but `type`, for the extension's module to take one at a time.
     pub(crate) fn reader(&self) -> Fields {
         Fields::untyped(
             self.fields
