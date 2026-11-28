@@ -1,20 +1,16 @@
 ; Cronch Federation Protocol: the jobs/v1 extension.
 ;
-; The data carried under the namespace "jobs/v1" in an envelope's `ext`, encoded in the profile of
-; core.md, Section 2, and the calls and results that jobs-v1.md defines (core.md, Section 6.5).
-; The rules `hash` and `failure` are those of core.cddl. Requirements that CDDL cannot express are
-; specified in jobs-v1.md.
+; The data carried under "jobs/v1" in an envelope's `ext`, encoded in the encoding profile of
+; core.md, and the calls and results that jobs-v1.md defines. The rules `hash` and `failure` are
+; those of core.cddl. Requirements that CDDL cannot express are specified in jobs-v1.md.
 
-; Carried by a `solve` call: the requester accepts a job in answer.
 jobs = {}
 
-; A result of a `solve` that carries jobs/v1: the responder works on the goal as a job.
 job = {
   "type": "jobs/v1:job",
   "id": job-id,
 }
 
-; Calls about a job.
 poll = {
   "type": "jobs/v1:poll",
   "job": job-id,
@@ -25,7 +21,6 @@ cancel = {
   "job": job-id,
 }
 
-; The result of a poll or a cancel.
 status = running / finished / failed
 
 running = {
@@ -46,5 +41,4 @@ failed = {
   "failure": failure,
 }
 
-; Chosen by the responder, and unguessable.
 job-id = bstr .size (16..64)
