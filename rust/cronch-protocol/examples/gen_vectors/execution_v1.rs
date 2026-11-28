@@ -1,5 +1,3 @@
-//! The `execution/v1` vectors.
-
 use super::{b, hex, lean_goal, mh, named, nonce, t, u, unhex, Json};
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};
@@ -8,8 +6,7 @@ use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason, Respon
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// The private keys of <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>, tests 1 and 2: the
-/// requester's and the executor's.
+/// RFC 8032's test keys 1 and 2: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
 const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const EXECUTOR: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
 
@@ -21,7 +18,6 @@ fn executor_key() -> PublicKey {
     signed::public_key(&secret(EXECUTOR))
 }
 
-/// A call, signed by the requester for the executor, with `signed/v1` critical if `critical`.
 fn signed_call(call: Call, critical: bool) -> Envelope {
     let mut envelope = Envelope::new(nonce(), Payload::Call(call));
     signed::sign(
@@ -62,7 +58,6 @@ fn perform(key: &[u8]) -> Perform {
     .unwrap()
 }
 
-/// A perform call with these fields, which need not be valid.
 fn perform_with(fields: Vec<(&str, Value)>) -> Call {
     let fields = fields
         .into_iter()
@@ -102,7 +97,6 @@ fn receipt(request: &Envelope, attestation: Option<&[u8]>) -> Receipt {
     .unwrap()
 }
 
-/// A result of type `execution/v1:receipt` with these fields, which need not be valid.
 fn receipt_with(fields: Vec<(&str, Value)>) -> Outcome {
     let fields = fields
         .into_iter()
@@ -123,15 +117,8 @@ fn receipt_fields(r: &Receipt) -> Vec<(&'static str, Value)> {
 
 pub fn vectors() -> Json {
     let key = [0x11u8; 16];
-    let call = signed_call(perform(&key).to_call(), true);
-    let earlier = signed_call(perform(&key).to_call(), true);
-    let earlier = {
-        // The same perform, sent before with another nonce.
-        let mut e = earlier;
-        e.nonce = vec![0x22; 16];
-        signed::sign(&mut e, &secret(REQUESTER), Some(executor_key()), true);
-        e
-    };
+    let call = perform(&key).envelope(nonce(), &secret(REQUESTER), executor_key());
+    let earlier = perform(&key).envelope(vec![0x22; 16], &secret(REQUESTER), executor_key());
     let plain = receipt(&call, None);
     let attested = receipt(&call, Some(b"attestation of executor build 42"));
     let denied = Failure {
@@ -156,11 +143,11 @@ pub fn vectors() -> Json {
     let invalid: Vec<(&str, Envelope)> = vec![
         (
             "a perform whose signature is not critical",
-            signed_call(perform(&key).to_call(), false),
+            signed_call(perform_with(perform_fields()), false),
         ),
         (
             "an unsigned perform",
-            Envelope::new(nonce(), Payload::Call(perform(&key).to_call())),
+            Envelope::new(nonce(), Payload::Call(perform_with(perform_fields()))),
         ),
         (
             "a perform with an empty operation",
@@ -379,11 +366,11 @@ pub fn vectors() -> Json {
             "name": name, "kind": "message", "hex": hex(&bytes), "valid": false, "error": "invalid",
         }));
     }
-    for (name, request, response, earlier, error) in exchanges {
+    for (name, request, response, earlier_with_same_key, error) in exchanges {
         let Payload::Response(r) = &response.payload else {
             unreachable!()
         };
-        let got = execution::accept(request, r, &earlier);
+        let got = execution::accept(request, r, &earlier_with_same_key);
         let kind = got.as_ref().err().map(|e| match e {
             execution::Discard::OtherRequest => "request",
             execution::Discard::BadSignature => "signature",
@@ -396,7 +383,7 @@ pub fn vectors() -> Json {
             "request": hex(&request.encode()),
             "hex": hex(&response.encode()),
             "valid": error.is_none(),
-            "earlier": earlier.iter().map(|h| h.to_string()).collect::<Vec<_>>(),
+            "earlier": earlier_with_same_key.iter().map(|h| h.to_string()).collect::<Vec<_>>(),
         });
         if let Some(error) = error {
             v["error"] = json!(error);
