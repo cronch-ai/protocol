@@ -78,7 +78,8 @@ jobs:
           fi
       - run: |
           (cd ../rust && rustup toolchain install)
-          cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./wasm-bindgen-version")')"
+          version=$(node -p 'require("./wasm-bindgen-version")')
+          cargo install wasm-bindgen-cli --locked --version "$version"
       - run: npm run build
       - run: npm test
 
