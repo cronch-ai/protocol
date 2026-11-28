@@ -16,7 +16,7 @@ implementation are formally verified with [Verus](https://github.com/verus-lang/
 cd rust
 cargo test --all-features
 python3 ../vectors/check.py
-PATH="$(../scripts/install-verus.sh):$PATH" cargo verus verify
+PATH="$(../scripts/install-verus.sh):$PATH" cargo verus verify -p cronch-protocol
 ```
 
 ## License
