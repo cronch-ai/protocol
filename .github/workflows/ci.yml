@@ -12,14 +12,11 @@ concurrency:
 permissions:
   contents: read
 
-# Two jobs, not one per check: the homelab runners are few, and each job pays for a runner
-# registration and a checkout. `check` is everything on the pinned toolchain; `msrv-and-verus` is
-# the two checks that need toolchains of their own.
 jobs:
   check:
     runs-on: [self-hosted, homelab]
     env:
-      # sccache can't cache incremental builds, and CI doesn't reuse them anyway.
+      # So sccache can cache the build.
       CARGO_INCREMENTAL: "0"
     defaults:
       run:
@@ -29,8 +26,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Rustup
-        # The homelab runners come with rustup and sccache, and keep toolchains between jobs. This
-        # is for one that doesn't.
+        # For a runner without them.
         run: |
           if ! command -v rustup >/dev/null; then
             curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal --default-toolchain none --no-modify-path
@@ -60,7 +56,6 @@ jobs:
         working-directory: .
         run: python3 scripts/check-spec-cddl.py
       - name: wasm-bindgen
-        # A no-op when the runner has this version already.
         run: |
           version=$(node -p 'require("../js/wasm-bindgen-version")')
           cargo install wasm-bindgen-cli --locked --version "$version"
@@ -96,7 +91,6 @@ jobs:
             echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           fi
       - name: Minimum Rust version
-        # The `rust-version` in Cargo.toml, set per step so Verus below gets its own toolchain.
         run: |
           version="$(sed -n 's/^rust-version = "\(.*\)"/\1/p' Cargo.toml)"
           rustup toolchain install "$version" --profile minimal --target wasm32-unknown-unknown
@@ -105,8 +99,7 @@ jobs:
           cargo test --all-features
           cargo build --release --target wasm32-unknown-unknown --all-features
       - name: Install Verus
-        # Into ~/.cache, which the homelab runners keep, so a runner downloads each Verus release
-        # once. The script reinstalls when rust/verus-version changes.
+        # ~/.cache persists between jobs.
         working-directory: .
         run: |
           rustup default stable
