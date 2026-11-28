@@ -11,10 +11,9 @@ rust-version.workspace = true
 vstd = { version = "=0.0.0-2026-11-01-0251", default-features = false, features = ["alloc"] }
 verus_builtin_macros = "=0.0.0-2026-11-01-0251"
 sha2 = { version = "0.11.2", default-features = false }
-ed25519-dalek = { version = "3.0.0", default-features = false, optional = true }
+ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"], optional = true }
 
 [features]
-default = ["ed25519"]
 ed25519 = ["dep:ed25519-dalek"]
 
 [dev-dependencies]
