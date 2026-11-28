@@ -839,8 +839,6 @@ def receipt_signed_bytes(receipt):
 
 
 def execution_outcome(request, response, earlier):
-    """None if a requester that sent `request`, and earlier performs with the same idempotency
-    key whose request hashes are `earlier`, accepts `response`; else why not."""
     payload = response["payload"]
     if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
         return "mismatch"

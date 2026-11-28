@@ -260,13 +260,10 @@ mod crypto {
         Ok(Some(signed.key))
     }
 
-    /// The Ed25519 signature of `message` by `secret_key`.
     pub(crate) fn sign_bytes(secret_key: &[u8; 32], message: &[u8]) -> [u8; 64] {
         SigningKey::from_bytes(secret_key).sign(message).to_bytes()
     }
 
-    /// Whether `signature` is a valid signature of `message` under `key`, by the strict
-    /// conditions of spec/signed-v1.md, Section 5 (2 to 6).
     pub(crate) fn verify_bytes(key: &PublicKey, message: &[u8], signature: &[u8; 64]) -> bool {
         let (r, _) = signature.split_at(32);
         // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
@@ -279,7 +276,6 @@ mod crypto {
         })
     }
 
-    /// Whether an encoded point's y-coordinate is less than p = 2^255 - 19.
     fn is_canonical(point: &[u8]) -> bool {
         match point {
             [first, middle @ .., last] if middle.len() == 30 => {
