@@ -317,28 +317,39 @@ def check_deadline_data(data):
 BUDGET_REASONS = {"budget/v1:exhausted", "budget/v1:unknown_units"}
 
 
-def is_unit(s):
-    return isinstance(s, str) and (
-        re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", s) is not None or is_extension_name(s)
-    )
-
-
-def check_limits(m):
+def check_amounts(m):
     if not isinstance(m, dict) or not m:
-        raise Invalid("limits is not a non-empty map")
+        raise Invalid("amounts are not a non-empty map")
     for unit, amount in m.items():
-        if not is_unit(unit):
+        if not is_extension_name(unit):
             raise Invalid("not a unit")
         if not isinstance(amount, int):
             raise Invalid("an amount that is not an integer")
     return m
 
 
-def check_budget_data(data):
-    m = decode(data)
-    if not isinstance(m, dict) or set(m) != {"limits"}:
-        raise Invalid("not a map of exactly limits")
-    return check_limits(m["limits"])
+def check_units(units):
+    if not isinstance(units, list) or not units:
+        raise Invalid("units are not a non-empty list")
+    if not all(is_extension_name(u) for u in units):
+        raise Invalid("not a unit")
+    encoded = [encode(u) for u in units]
+    if any(not a < b for a, b in zip(encoded, encoded[1:])):
+        raise Invalid("units not in strictly ascending order")
+    return units
+
+
+def check_budget_data(envelope):
+    m = decode(envelope["ext"]["budget/v1"])
+    if not isinstance(m, dict) or not {"limits"} <= set(m) <= {"limits", "critical"}:
+        raise Invalid("not a map of limits and, optionally, critical")
+    limits = check_amounts(m["limits"])
+    critical = check_units(m["critical"]) if "critical" in m else []
+    if not set(critical) <= set(limits):
+        raise Invalid("a critical unit without a limit")
+    if critical and "budget/v1" not in envelope["critical"]:
+        raise Invalid("critical units in a budget that is not critical")
+    return limits, critical
 
 
 def check_budget_failure(envelope):
@@ -349,19 +360,14 @@ def check_budget_failure(envelope):
     if not isinstance(m, dict):
         raise Invalid("detail is not a map")
     if result["reason"] == "budget/v1:exhausted":
-        if not {"unit"} <= set(m) <= {"unit", "spent"} or not is_unit(m["unit"]):
+        if not {"unit"} <= set(m) <= {"unit", "spent"} or not is_extension_name(m["unit"]):
             raise Invalid("not an exhausted detail")
         if "spent" in m:
-            check_limits(m["spent"])
+            check_amounts(m["spent"])
     else:
-        units = m.get("units")
-        if set(m) != {"units"} or not isinstance(units, list) or not units:
+        if set(m) != {"units"}:
             raise Invalid("not an unknown-units detail")
-        if not all(is_unit(u) for u in units):
-            raise Invalid("not a unit")
-        encoded = [encode(u) for u in units]
-        if any(not a < b for a, b in zip(encoded, encoded[1:])):
-            raise Invalid("units not in strictly ascending order")
+        check_units(m["units"])
 
 
 def check_budget(v):
@@ -372,7 +378,8 @@ def check_budget(v):
         return "not a valid envelope"
     try:
         if v["kind"] == "call":
-            if check_budget_data(envelope["ext"]["budget/v1"]) != v.get("limits"):
+            limits, critical = check_budget_data(envelope)
+            if limits != v.get("limits") or set(critical) != set(v.get("critical")):
                 return "limits differ"
         else:
             payload = envelope["payload"]
