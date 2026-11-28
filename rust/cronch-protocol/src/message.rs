@@ -87,7 +87,6 @@ pub enum Call {
         #[cfg_attr(feature = "tsify", tsify(type = "{ hash: Hash }"))]
         Hash,
     ),
-    /// A call an extension defines: a failure, or the results its extension defines.
     #[cfg_attr(feature = "serde", serde(untagged))]
     Extension(Extension),
 }
@@ -117,18 +116,13 @@ pub enum Outcome {
     Failure(Failure),
     #[cfg_attr(feature = "serde", serde(untagged))]
     Object(Object),
-    /// A result an extension defines.
     #[cfg_attr(feature = "serde", serde(untagged))]
     Extension(Extension),
 }
 
-/// A call or result that an extension defines (spec/core.md, Section 6.5): a map whose `type` is
-/// a name qualified by the extension's namespace, such as `reuse/v1:lookup`. The core reads it
-/// as an opaque map; the extension's own module reads its fields.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Extension {
     kind: String,
-    /// Every key but `type`.
     fields: Vec<(Vec<u8>, Value)>,
 }
 
@@ -335,8 +329,6 @@ impl Clone for Extension {
 }
 
 impl Extension {
-    /// A call or result of type `kind` with `fields`, or `None` if `kind` is not an extension
-    /// name or a field is `type`. The fields need not be in order.
     pub fn new(kind: &str, fields: Vec<(String, Value)>) -> Option<Extension> {
         if !wire::is_extension_name(kind.as_bytes()) || fields.iter().any(|(k, _)| k == "type") {
             return None;
@@ -360,7 +352,6 @@ impl Extension {
         &self.kind
     }
 
-    /// The namespace that qualifies the `type`, such as `reuse/v1`.
     pub fn namespace(&self) -> &str {
         self.kind
             .split_once(':')
@@ -421,19 +412,6 @@ impl Envelope {
             .iter()
             .map(String::as_str)
             .find(|ns| !implemented.contains(ns))
-    }
-
-    /// A namespace that the receiver must implement to act on this message and that is not one
-    /// of `implemented`: one in `critical`, or the namespace of an extension call. If there is
-    /// one, the receiver answers a call with `unsupported`, and discards anything else.
-    pub fn unsupported<'a>(&'a self, implemented: &[&str]) -> Option<&'a str> {
-        self.unsupported_critical(implemented)
-            .or(match &self.payload {
-                Payload::Call(Call::Extension(e)) if !implemented.contains(&e.namespace()) => {
-                    Some(e.namespace())
-                }
-                _ => None,
-            })
     }
 
     fn to_value(&self) -> Value {
