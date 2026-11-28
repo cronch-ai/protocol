@@ -192,6 +192,8 @@ pub fn is_critical(envelope: &Envelope) -> bool {
 
 #[cfg(feature = "ed25519")]
 pub use crypto::{public_key, sign, verify};
+#[cfg(feature = "ed25519")]
+pub(crate) use crypto::{sign_bytes, verify_bytes};
 
 #[cfg(feature = "ed25519")]
 mod crypto {
@@ -223,10 +225,9 @@ mod crypto {
         } else {
             envelope.critical.remove(NAMESPACE);
         }
-        let signing_key = SigningKey::from_bytes(secret_key);
-        let key = PublicKey(signing_key.verifying_key().to_bytes());
+        let key = public_key(secret_key);
         let message = signed_bytes(envelope, &key, audience.as_ref());
-        let signature = signing_key.sign(&message).to_bytes();
+        let signature = sign_bytes(secret_key, &message);
         let data = Signed {
             key,
             audience,
@@ -246,17 +247,10 @@ mod crypto {
         let Some(signed) = Signed::of(envelope).map_err(Discard::Invalid)? else {
             return Ok(None);
         };
-        let (r, _) = signed.signature.split_at(32);
-        // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
-        if !is_canonical(&signed.key.0) || !is_canonical(r) {
+        let message = signed_bytes(envelope, &signed.key, signed.audience.as_ref());
+        if !verify_bytes(&signed.key, &message, &signed.signature) {
             return Err(Discard::BadSignature);
         }
-        let key = VerifyingKey::from_bytes(&signed.key.0).map_err(|_| Discard::BadSignature)?;
-        key.verify_strict(
-            &signed_bytes(envelope, &signed.key, signed.audience.as_ref()),
-            &Signature::from_bytes(&signed.signature),
-        )
-        .map_err(|_| Discard::BadSignature)?;
         if signed
             .audience
             .is_some_and(|audience| !receiver.contains(&audience))
@@ -264,6 +258,25 @@ mod crypto {
             return Err(Discard::WrongAudience);
         }
         Ok(Some(signed.key))
+    }
+
+    /// The Ed25519 signature of `message` by `secret_key`.
+    pub(crate) fn sign_bytes(secret_key: &[u8; 32], message: &[u8]) -> [u8; 64] {
+        SigningKey::from_bytes(secret_key).sign(message).to_bytes()
+    }
+
+    /// Whether `signature` is a valid signature of `message` under `key`, by the strict
+    /// conditions of spec/signed-v1.md, Section 5 (2 to 6).
+    pub(crate) fn verify_bytes(key: &PublicKey, message: &[u8], signature: &[u8; 64]) -> bool {
+        let (r, _) = signature.split_at(32);
+        // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
+        if !is_canonical(&key.0) || !is_canonical(r) {
+            return false;
+        }
+        VerifyingKey::from_bytes(&key.0).is_ok_and(|k| {
+            k.verify_strict(message, &Signature::from_bytes(signature))
+                .is_ok()
+        })
     }
 
     /// Whether an encoded point's y-coordinate is less than p = 2^255 - 19.

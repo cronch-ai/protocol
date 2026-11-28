@@ -1,0 +1,30 @@
+; Cronch Federation Protocol: the execution/v1 extension.
+;
+; The call and result that execution-v1.md defines (core.md, Section 6.5). The rule `hash` is
+; that of core.cddl, and `public-key` and `signature` are those of signed-v1.cddl. Requirements
+; that CDDL cannot express (the signature of a receipt, the bytes it signs, and the algorithm
+; code and length of a hash) are specified in execution-v1.md.
+
+; A call: perform one operation of an effect signature, under a capability.
+perform = {
+  "type": "execution/v1:perform",
+  "effect_signature": hash,
+  "operation": tstr .ne "",
+  "args": bstr,
+  "capability": bstr,
+  "idempotency_key": bstr .size (16..64),
+}
+
+; The result of a perform: the executor's signed statement that it performed the operation.
+receipt = {
+  "type": "execution/v1:receipt",
+  "request": hash,
+  "response": bstr,
+  "executor": public-key,
+  "performed_at_ms": uint,
+  ? "attestation": bstr .ne h'',
+  "signature": signature,
+}
+
+public-key = bstr .size 32
+signature = bstr .size 64
