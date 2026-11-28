@@ -3,6 +3,7 @@
 //! checks this crate against them, and they're meant for checking any other implementation.
 //! Regenerate them only when the spec changes, and review the diff.
 
+mod budget_v1;
 mod deadline_v1;
 mod inclusion_v1;
 mod signed_v1;
@@ -783,6 +784,7 @@ fn main() {
     write(&dir, "cbor.json", cbor_vectors());
     write(&dir, "objects.json", object_vectors());
     write(&dir, "messages.json", message_vectors());
+    write(&dir, "budget-v1.json", budget_v1::vectors());
     write(&dir, "deadline-v1.json", deadline_v1::vectors());
     write(&dir, "signed-v1.json", signed_v1::vectors());
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());

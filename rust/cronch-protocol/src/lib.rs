@@ -1,6 +1,7 @@
 //! Reference implementation of the core of the Cronch federation protocol (spec/core.md): the
 //! encoding profile, content hashes, objects and messages; and of the standard extensions
-//! `deadline/v1` (spec/deadline-v1.md) and `signed/v1` (spec/signed-v1.md).
+//! `budget/v1` (spec/budget-v1.md), `deadline/v1` (spec/deadline-v1.md) and `signed/v1`
+//! (spec/signed-v1.md).
 //!
 //! The CBOR layer ([`cbor`]) is formally verified with Verus. Its decoder is total, accepts only
 //! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
@@ -11,6 +12,7 @@
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
 extern crate alloc;
 
+pub mod budget;
 pub mod cbor;
 pub mod deadline;
 pub mod error;
@@ -26,6 +28,7 @@ pub mod signed;
 mod trusted;
 mod wire;
 
+pub use budget::Budget;
 pub use deadline::Deadline;
 pub use error::Error;
 pub use hash::Hash;

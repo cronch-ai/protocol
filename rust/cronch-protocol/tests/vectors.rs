@@ -352,3 +352,105 @@ fn inclusion() {
         }
     }
 }
+
+#[derive(Deserialize)]
+struct BudgetFile {
+    vectors: Vec<BudgetVector>,
+}
+
+#[derive(Deserialize)]
+struct BudgetVector {
+    name: String,
+    kind: String,
+    hex: String,
+    valid: bool,
+    limits: Option<std::collections::BTreeMap<String, u64>>,
+    reason: Option<String>,
+    error: Option<String>,
+}
+
+/// The budget/v1 CDDL, with `rule` as the root. As for `ext`, the `cddl` crate cannot validate
+/// a map key against a `.regexp`, so the keys of `limits` are checked as text here; the decoder
+/// checks the unit rule, and the vectors test it.
+fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
+    let spec = std::fs::read_to_string(root().join("spec/budget-v1.cddl")).unwrap();
+    let original = "limits = { + unit => amount }";
+    assert!(spec.contains(original));
+    let spec = spec.replace(original, "limits = { + tstr => amount }");
+    cddl::validate_cbor_from_slice(&format!("root = {rule}\n{spec}"), bytes, None).is_ok()
+}
+
+#[test]
+fn budget() {
+    use cronch_protocol::budget::{self, Detail};
+    use cronch_protocol::{Budget, Outcome, Payload};
+
+    let text = std::fs::read_to_string(root().join("vectors/budget-v1.json")).unwrap();
+    for v in serde_json::from_str::<BudgetFile>(&text).unwrap().vectors {
+        let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
+        let (got, rule, data) = match v.kind.as_str() {
+            "call" => {
+                let data = envelope.ext[budget::NAMESPACE].clone();
+                let got = Budget::of(&envelope).map(|b| {
+                    let b = b.unwrap();
+                    assert_eq!(b.encode(), data, "re-encoded differently: {}", v.name);
+                    assert_eq!(Some(b.limits()), v.limits.as_ref(), "limits: {}", v.name);
+                });
+                (got, "budget", Some(data))
+            }
+            "failure" => {
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                let Outcome::Failure(f) = &r.result else {
+                    panic!("not a failure: {}", v.name)
+                };
+                let got = Detail::of(&r.result).map(|d| {
+                    let d = d.unwrap();
+                    assert_eq!(
+                        Some(d.encode()),
+                        f.detail,
+                        "re-encoded differently: {}",
+                        v.name
+                    );
+                    assert_eq!(v.reason.as_deref(), Some(f.reason.as_str()), "{}", v.name);
+                });
+                let rule = match f.reason.as_str() {
+                    budget::EXHAUSTED => "exhausted",
+                    _ => "unknown-units",
+                };
+                (got, rule, f.detail.clone())
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        let matches = data
+            .as_deref()
+            .is_some_and(|d| cbor::decode(d).is_some() && budget_conforms(rule, d));
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                assert!(matches, "doesn't match the CDDL: {}", v.name);
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some("invalid"), "error: {}", v.name);
+                // What the CDDL here does not express: the unit rule for the keys of `limits`,
+                // and the order of `units`.
+                let beyond_cddl = [
+                    "a unit with a capital",
+                    "a unit that is a namespace",
+                    "a qualified unit with no name",
+                    "a unit with an underscore",
+                    "unknown units, out of order",
+                    "unknown units, with a repeat",
+                ];
+                assert_eq!(
+                    matches,
+                    beyond_cddl.contains(&v.name.as_str()),
+                    "CDDL: {}",
+                    v.name
+                );
+            }
+        }
+    }
+}
