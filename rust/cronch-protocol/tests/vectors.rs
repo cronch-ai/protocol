@@ -575,7 +575,6 @@ fn reuse() {
     }
 }
 
-/// The extension's data in `envelope`, or its call or result, with the rule each must match.
 fn jobs_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     use cronch_protocol::{jobs, Call, Outcome, Payload};
     if let Some(data) = envelope.ext.get(jobs::NAMESPACE) {
@@ -641,8 +640,7 @@ fn jobs() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
                 if v.kind == "message" {
-                    // A failure's reason and detail are the core's; jobs-v1.md adds the rule
-                    // that `jobs/v1:unknown_job` has no detail.
+                    // The CDDL takes a failure's detail from the core, which allows one here.
                     let beyond_cddl = ["an unknown job, with a detail"];
                     let expected = beyond_cddl.contains(&v.name.as_str());
                     assert_eq!(matches.unwrap_or(true), expected, "CDDL: {}", v.name);
