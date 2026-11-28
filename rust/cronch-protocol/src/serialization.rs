@@ -76,11 +76,9 @@ export type ExtensionValue =
   | ExtensionValue[]
   | { [key: string]: ExtensionValue };
 
-/** A call or result an extension defines: a `type` such as `reuse/v1:lookup`, and its fields. */
 export type Extension = { type: `${string}:${string}` } & { [key: string]: ExtensionValue };
 "#;
 
-/// An extension's call or result: one map, with its `type` and its fields.
 impl Serialize for Extension {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let kind = Value::Text(self.kind().into());

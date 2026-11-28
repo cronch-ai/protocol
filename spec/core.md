@@ -376,7 +376,7 @@ every namespace in `critical`:
   call; and
 - MUST discard a response or an unsolicited object.
 
-An extension may also define calls and results of its own (Section 6.5).
+An extension may also define calls and results of its own.
 
 ### 5.3. Failure
 

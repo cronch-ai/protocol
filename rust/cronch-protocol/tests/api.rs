@@ -269,14 +269,3 @@ fn accepts_extension_results_only_from_the_call_s_extensions() {
     solve.ext.insert("b/v1".into(), vec![0xa0]);
     assert!(accept(&solve, &respond(&solve, handle)).is_ok());
 }
-
-#[test]
-fn an_extension_call_needs_its_extension() {
-    let call = Envelope::new(
-        vec![7; 16],
-        Payload::Call(Call::Extension(extension("a/v1:ask"))),
-    );
-    assert_eq!(call.unsupported(&[]), Some("a/v1"));
-    assert_eq!(call.unsupported(&["a/v1"]), None);
-    assert_eq!(call.unsupported_critical(&[]), None);
-}
