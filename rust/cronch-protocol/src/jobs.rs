@@ -1,12 +1,9 @@
-//! The `jobs/v1` extension: a `solve` answered at once with a job, whose head (the responder's
-//! current best construction) and state the requester polls, and which it may cancel.
-
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::message::{self, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload};
 use crate::message::{Reason, Response};
-use crate::object::decode_value;
+use crate::object::{decode_value, Goal};
 use crate::wire;
 use alloc::string::ToString;
 use alloc::vec;
@@ -17,16 +14,11 @@ pub const JOB: &str = "jobs/v1:job";
 pub const POLL: &str = "jobs/v1:poll";
 pub const CANCEL: &str = "jobs/v1:cancel";
 pub const STATUS: &str = "jobs/v1:status";
-
-/// The failure reason for a call about a job the responder does not have.
 pub const UNKNOWN_JOB: &str = "jobs/v1:unknown_job";
 
-/// The shortest and longest job identifier.
 pub const ID_MIN: usize = 16;
 pub const ID_MAX: usize = 64;
 
-/// A job identifier: 16 to 64 bytes, chosen by the responder, and the authority to poll and
-/// cancel the job.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct JobId(Vec<u8>);
 
@@ -46,15 +38,14 @@ impl JobId {
     }
 }
 
-/// Marks the `solve` in `envelope` as one the requester will accept a job for.
-pub fn offer(envelope: &mut Envelope) {
+pub fn solve_accepting_job(nonce: Vec<u8>, goal: Goal) -> Envelope {
+    let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(goal)));
     envelope
         .ext
         .insert(NAMESPACE.to_string(), cbor::encode(&Value::Map(vec![])));
+    envelope
 }
 
-/// Whether `envelope` is a `solve` that will accept a job. An error means the receiver discards
-/// the message.
 pub fn offered(envelope: &Envelope) -> Result<bool, Error> {
     let Some(data) = envelope.ext.get(NAMESPACE) else {
         return Ok(false);
@@ -66,11 +57,9 @@ pub fn offered(envelope: &Envelope) -> Result<bool, Error> {
     Ok(matches!(envelope.payload, Payload::Call(Call::Solve(_))))
 }
 
-/// A call about a job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobCall {
     Poll(JobId),
-    /// Cease work, then report as `Poll` does.
     Cancel(JobId),
 }
 
@@ -92,7 +81,6 @@ impl JobCall {
         ))
     }
 
-    /// The call about a job `call` is, if it is one. An error means the receiver discards it.
     pub fn of(call: &Call) -> Result<Option<JobCall>, Error> {
         let Call::Extension(e) = call else {
             return Ok(None);
@@ -116,21 +104,15 @@ impl JobCall {
     }
 }
 
-/// A job's state and head, the result of a poll or a cancel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Status {
-    /// Work continues; the head, if the responder has a construction to offer.
     Running(Option<Hash>),
-    /// Work has ceased, with this head as the job's result.
     Finished(Hash),
-    /// Work has ceased without a construction to offer.
     Failed(Failure),
 }
 
-/// A result of this extension.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobResult {
-    /// The answer to a `solve`: the responder works on it as this job.
     Job(JobId),
     Status(Status),
 }
@@ -156,8 +138,6 @@ impl JobResult {
         })
     }
 
-    /// The result of this extension `outcome` is, if it is one. An error means the receiver
-    /// discards the message.
     pub fn of(outcome: &Outcome) -> Result<Option<JobResult>, Error> {
         let Outcome::Extension(e) = outcome else {
             return Ok(None);
@@ -194,7 +174,6 @@ impl JobResult {
     }
 }
 
-/// The failure for a call about a job the responder does not have.
 pub fn unknown_job() -> Failure {
     Failure {
         reason: Reason::Extension(UNKNOWN_JOB.to_string()),
@@ -202,8 +181,6 @@ pub fn unknown_job() -> Failure {
     }
 }
 
-/// Checks every part of `envelope` that this extension defines. On an error, a receiver that
-/// implements it discards the message.
 pub fn check(envelope: &Envelope) -> Result<(), Error> {
     offered(envelope)?;
     match &envelope.payload {
@@ -222,17 +199,12 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
     }
 }
 
-/// Why a requester discards a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
-    /// The response is one the core requires the requester to discard.
     Mismatch(Mismatch),
-    /// The response's result is not one that this extension defines.
     Invalid(Error),
 }
 
-/// The result of `response`, if it is one that `request` allows: for a `solve` that offered a
-/// job, a job or any result the core allows; for a poll or a cancel, a status or a failure.
 pub fn accept<'a>(request: &Envelope, response: &'a Response) -> Result<&'a Outcome, Discard> {
     let outcome = message::accept(request, response).map_err(Discard::Mismatch)?;
     let result = JobResult::of(outcome).map_err(Discard::Invalid)?;

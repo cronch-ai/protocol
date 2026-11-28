@@ -1,5 +1,3 @@
-//! The `jobs/v1` vectors.
-
 use super::{b, carrying, envelope_fields, hex, lean_goal, m, mh, named, nonce, t, u, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
@@ -27,8 +25,7 @@ fn failure(reason: Reason, detail: Option<&[u8]>) -> Failure {
 
 pub fn vectors() -> Json {
     let id = JobId::new((0xa0u8..0xb0).collect()).unwrap();
-    let mut solve = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
-    jobs::offer(&mut solve);
+    let solve = jobs::solve_accepting_job(nonce(), lean_goal());
     let plain_solve = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
     let call = |c: JobCall| Envelope::new(nonce(), Payload::Call(c.to_call()));
     let poll = call(JobCall::Poll(id.clone()));
