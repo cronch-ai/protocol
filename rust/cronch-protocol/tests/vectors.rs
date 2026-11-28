@@ -453,12 +453,12 @@ fn budget() {
 }
 
 #[derive(Deserialize)]
-struct ReuseFile {
-    vectors: Vec<ReuseVector>,
+struct MessageFile {
+    vectors: Vec<MessageVector>,
 }
 
 #[derive(Deserialize)]
-struct ReuseVector {
+struct MessageVector {
     name: String,
     kind: String,
     hex: String,
@@ -500,7 +500,7 @@ fn reuse() {
     use cronch_protocol::Payload;
 
     let text = std::fs::read_to_string(root().join("vectors/reuse-v1.json")).unwrap();
-    for v in serde_json::from_str::<ReuseFile>(&text).unwrap().vectors {
+    for v in serde_json::from_str::<MessageFile>(&text).unwrap().vectors {
         let bytes = unhex(&v.hex);
         let envelope = Envelope::decode(&bytes).unwrap();
         assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
@@ -569,6 +569,83 @@ fn reuse() {
                         "CDDL: {}",
                         v.name
                     );
+                }
+            }
+        }
+    }
+}
+
+/// The extension's data in `envelope`, or its call or result, with the rule each must match.
+fn jobs_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
+    use cronch_protocol::{jobs, Call, Outcome, Payload};
+    if let Some(data) = envelope.ext.get(jobs::NAMESPACE) {
+        return Some(("jobs", data.clone()));
+    }
+    let ours = match &envelope.payload {
+        Payload::Call(Call::Extension(e)) => e.namespace() == jobs::NAMESPACE,
+        Payload::Response(r) => {
+            matches!(&r.result, Outcome::Extension(e) if e.namespace() == jobs::NAMESPACE)
+        }
+        _ => false,
+    };
+    ours.then(|| ("job / poll / cancel / status", extension_part(bytes)))
+}
+
+#[test]
+fn jobs() {
+    use cronch_protocol::{jobs, Payload};
+
+    let text = std::fs::read_to_string(root().join("vectors/jobs-v1.json")).unwrap();
+    for v in serde_json::from_str::<MessageFile>(&text).unwrap().vectors {
+        let bytes = unhex(&v.hex);
+        let envelope = Envelope::decode(&bytes).unwrap();
+        assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
+        let got = match v.kind.as_str() {
+            "message" => jobs::check(&envelope).map_err(|_| "invalid"),
+            "exchange" => {
+                let request = Envelope::decode(&unhex(v.request.as_ref().unwrap())).unwrap();
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                jobs::accept(&request, r)
+                    .map(|_| ())
+                    .map_err(|_| "mismatch")
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        let part = jobs_part(&envelope, &bytes);
+        let matches = part.as_ref().map(|(rule, data)| {
+            cbor::decode(data).is_some() && conforms_with_core("jobs-v1.cddl", rule, data)
+        });
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                if v.kind != "message" {
+                    continue;
+                }
+                assert_eq!(
+                    envelope.encode(),
+                    bytes,
+                    "re-encoded differently: {}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                assert_ne!(matches, Some(false), "doesn't match the CDDL: {}", v.name);
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
+                if v.kind == "message" {
+                    // A failure's reason and detail are the core's; jobs-v1.md adds the rule
+                    // that `jobs/v1:unknown_job` has no detail.
+                    let beyond_cddl = ["an unknown job, with a detail"];
+                    let expected = beyond_cddl.contains(&v.name.as_str());
+                    assert_eq!(matches.unwrap_or(true), expected, "CDDL: {}", v.name);
                 }
             }
         }
