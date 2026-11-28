@@ -412,7 +412,6 @@ def run_budget(directory):
 
 
 def reuse_part(envelope):
-    """The envelope's call or result whose type reuse/v1 qualifies, if any."""
     payload = envelope["payload"]
     part = payload["result"] if payload["type"] == "response" else payload
     kind = part.get("type")
@@ -434,7 +433,6 @@ def check_reuse_message(envelope):
 
 
 def reuse_accepts(request, response):
-    """Whether a requester that sent `request` accepts the response `response`."""
     payload = response["payload"]
     if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
         return False

@@ -1,10 +1,6 @@
-//! The `reuse/v1` extension: identity hashes, under which equivalent goals coincide, and a call
-//! that asks a node for the constructions it knows for goals with a given identity hash.
-
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::message::{self, Call, Envelope, Extension, Mismatch, Outcome, Payload, Response};
-use crate::object::Goal;
 use crate::wire;
 use alloc::collections::BTreeSet;
 use alloc::vec;
@@ -14,21 +10,11 @@ pub const NAMESPACE: &str = "reuse/v1";
 pub const LOOKUP: &str = "reuse/v1:lookup";
 pub const MATCHES: &str = "reuse/v1:matches";
 
-/// The identity hash of a goal whose normal form, under its language's normalization, is
-/// `normal_form`: the normal form's content hash. Normalization is the language's, so the caller
-/// computes the normal form; for a language without one, it is the goal itself.
-pub fn identity_hash(normal_form: &Goal) -> Hash {
-    normal_form.content_hash()
-}
-
-/// A call: the constructions the responder knows for goals with the identity hash `identity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lookup {
     pub identity: Hash,
 }
 
-/// The result of a lookup: content hashes of constructions, each claiming a goal with the
-/// identity hash looked up. They still have to be fetched, and checked against one's own goal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matches {
     pub constructions: BTreeSet<Hash>,
@@ -42,13 +28,10 @@ impl Lookup {
         ))
     }
 
-    /// A lookup in a fresh envelope with `nonce`.
     pub fn envelope(&self, nonce: Vec<u8>) -> Envelope {
         Envelope::new(nonce, Payload::Call(self.to_call()))
     }
 
-    /// The lookup `call` is, if it is one. An error means a receiver that implements this
-    /// extension discards the message.
     pub fn of(call: &Call) -> Result<Option<Lookup>, Error> {
         match ours(call_extension(call)) {
             Some(e) if e.kind() == LOOKUP => {
@@ -71,8 +54,6 @@ impl Matches {
         ))
     }
 
-    /// The matches `outcome` is, if it is one. An error means a receiver that implements this
-    /// extension discards the message.
     pub fn of(outcome: &Outcome) -> Result<Option<Matches>, Error> {
         let e = match outcome {
             Outcome::Extension(e) => Some(e),
@@ -91,8 +72,6 @@ impl Matches {
     }
 }
 
-/// Checks every part of `envelope` that this extension defines. On an error, a receiver that
-/// implements it discards the message.
 pub fn check(envelope: &Envelope) -> Result<(), Error> {
     match &envelope.payload {
         Payload::Call(call) => Lookup::of(call).map(|_| ()),
@@ -101,17 +80,12 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
     }
 }
 
-/// Why a requester discards a response to a lookup.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
-    /// The response is one the core requires the requester to discard.
     Mismatch(Mismatch),
-    /// The response's result is not one that this extension defines.
     Invalid(Error),
 }
 
-/// The constructions `response` lists, if it answers the lookup `request` with matches, or
-/// `None` if it answers with a failure.
 pub fn accept(request: &Envelope, response: &Response) -> Result<Option<Matches>, Discard> {
     let Payload::Call(call) = &request.payload else {
         return Err(Discard::Mismatch(Mismatch::NotACall));
