@@ -1,10 +1,12 @@
+use crate::cbor::Value;
 use crate::hash::Hash;
-use crate::message::Reason;
+use crate::message::{Extension, Reason};
 use crate::object::{Goal, Holes};
 use alloc::collections::BTreeMap;
 use alloc::string::String;
+use alloc::vec;
 use alloc::vec::Vec;
-use serde::de::{Deserializer, Error as _};
+use serde::de::{Deserializer, Error as _, MapAccess, SeqAccess};
 use serde::ser::Serializer;
 use serde::{Deserialize, Serialize};
 
@@ -56,6 +58,160 @@ impl<'de> Deserialize<'de> for Reason {
             "refused" => Reason::Refused,
             _ => Reason::Extension(reason),
         })
+    }
+}
+
+#[cfg(feature = "tsify")]
+#[wasm_bindgen::prelude::wasm_bindgen(typescript_custom_section)]
+const EXTENSION: &'static str = r#"
+/**
+ * A value in an extension's call or result, which the core does not read. Integers are read as
+ * `BigInt`s, and may be written as either.
+ */
+export type ExtensionValue =
+  | bigint
+  | number
+  | string
+  | Uint8Array
+  | ExtensionValue[]
+  | { [key: string]: ExtensionValue };
+
+/** A call or result an extension defines: a `type` such as `reuse/v1:lookup`, and its fields. */
+export type Extension = { type: `${string}:${string}` } & { [key: string]: ExtensionValue };
+"#;
+
+/// An extension's call or result: one map, with its `type` and its fields.
+impl Serialize for Extension {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let kind = Value::Text(self.kind().into());
+        let mut entries = vec![("type", Opaque(&kind))];
+        for (k, v) in self.fields() {
+            entries.push((text::<S::Error>(k)?, Opaque(v)));
+        }
+        s.collect_map(entries)
+    }
+}
+
+impl<'de> Deserialize<'de> for Extension {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Extension, D::Error> {
+        let OpaqueBuf(Value::Map(entries)) = OpaqueBuf::deserialize(d)? else {
+            return Err(D::Error::custom(
+                "an extension's call or result isn't a map",
+            ));
+        };
+        let mut kind = None;
+        let mut fields = Vec::new();
+        for (k, v) in entries {
+            let k = String::from_utf8(k).map_err(D::Error::custom)?;
+            match (k.as_str(), v) {
+                ("type", Value::Text(t)) => {
+                    kind = Some(String::from_utf8(t).map_err(D::Error::custom)?)
+                }
+                ("type", _) => return Err(D::Error::custom("`type` isn't a string")),
+                (_, v) => fields.push((k, v)),
+            }
+        }
+        let kind = kind.ok_or_else(|| D::Error::missing_field("type"))?;
+        Extension::new(&kind, fields)
+            .ok_or_else(|| D::Error::custom("not an extension's call or result"))
+    }
+}
+
+fn text<E: serde::ser::Error>(bytes: &[u8]) -> Result<&str, E> {
+    core::str::from_utf8(bytes).map_err(E::custom)
+}
+
+/// A value an extension defines, which the core does not read. An integer is written as a
+/// `u128`, so that JavaScript reads every one as a `BigInt`.
+struct Opaque<'a>(&'a Value);
+
+impl Serialize for Opaque<'_> {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self.0 {
+            Value::Uint(n) => s.serialize_u128(u128::from(*n)),
+            Value::Bytes(b) => s.serialize_bytes(b),
+            Value::Text(t) => s.serialize_str(text(t)?),
+            Value::Array(items) => s.collect_seq(items.iter().map(Opaque)),
+            Value::Map(entries) => {
+                let mut map = Vec::with_capacity(entries.len());
+                for (k, v) in entries {
+                    map.push((text::<S::Error>(k)?, Opaque(v)));
+                }
+                s.collect_map(map)
+            }
+        }
+    }
+}
+
+/// Reads an unsigned integer, bytes, a string, an array or a map of strings to such values, and
+/// nothing else. A map's keys end up in canonical order.
+struct OpaqueBuf(Value);
+
+impl<'de> Deserialize<'de> for OpaqueBuf {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<OpaqueBuf, D::Error> {
+        struct Visitor;
+
+        impl<'de> serde::de::Visitor<'de> for Visitor {
+            type Value = OpaqueBuf;
+
+            fn expecting(&self, f: &mut core::fmt::Formatter) -> core::fmt::Result {
+                f.write_str("an unsigned integer, bytes, a string, an array or a map")
+            }
+
+            fn visit_u64<E>(self, n: u64) -> Result<OpaqueBuf, E> {
+                Ok(OpaqueBuf(Value::Uint(n)))
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, n: i64) -> Result<OpaqueBuf, E> {
+                u64::try_from(n)
+                    .map(|n| OpaqueBuf(Value::Uint(n)))
+                    .map_err(|_| E::custom("a negative integer"))
+            }
+
+            fn visit_u128<E: serde::de::Error>(self, n: u128) -> Result<OpaqueBuf, E> {
+                u64::try_from(n)
+                    .map(|n| OpaqueBuf(Value::Uint(n)))
+                    .map_err(|_| E::custom("an integer above 2^64 - 1"))
+            }
+
+            fn visit_str<E>(self, s: &str) -> Result<OpaqueBuf, E> {
+                Ok(OpaqueBuf(Value::Text(s.as_bytes().to_vec())))
+            }
+
+            fn visit_string<E>(self, s: String) -> Result<OpaqueBuf, E> {
+                Ok(OpaqueBuf(Value::Text(s.into_bytes())))
+            }
+
+            fn visit_bytes<E>(self, bytes: &[u8]) -> Result<OpaqueBuf, E> {
+                Ok(OpaqueBuf(Value::Bytes(bytes.to_vec())))
+            }
+
+            fn visit_byte_buf<E>(self, bytes: Vec<u8>) -> Result<OpaqueBuf, E> {
+                Ok(OpaqueBuf(Value::Bytes(bytes)))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<OpaqueBuf, A::Error> {
+                let mut items = Vec::new();
+                while let Some(OpaqueBuf(item)) = seq.next_element()? {
+                    items.push(item);
+                }
+                Ok(OpaqueBuf(Value::Array(items)))
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<OpaqueBuf, A::Error> {
+                let mut entries = Vec::new();
+                while let Some((k, OpaqueBuf(v))) = map.next_entry::<String, OpaqueBuf>()? {
+                    entries.push((k.into_bytes(), v));
+                }
+                entries.sort_by(|(a, _), (b, _)| crate::wire::key_order(a, b));
+                if entries.windows(2).any(|w| w[0].0 == w[1].0) {
+                    return Err(A::Error::custom("a key twice in one map"));
+                }
+                Ok(OpaqueBuf(Value::Map(entries)))
+            }
+        }
+
+        d.deserialize_any(Visitor)
     }
 }
 

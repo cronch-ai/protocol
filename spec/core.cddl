@@ -71,7 +71,7 @@ definition-header = {
 
 ; --- Calls and responses (core.md, Section 6).
 
-call = solve / fetch
+call = solve / fetch / extension-call
 
 solve = {
   "type": "solve",
@@ -89,7 +89,7 @@ response = {
   "result": result,
 }
 
-result = construction / goal / definition / not-found / failure
+result = construction / goal / definition / not-found / failure / extension-result
 
 not-found = {
   "type": "not_found",
@@ -100,6 +100,12 @@ failure = {
   "reason": reason,
   ? "detail": bstr .ne h'',
 }
+
+; --- Calls and results defined by extensions (core.md, Section 6.5). The extension defines
+; every key other than "type".
+
+extension-call = { "type": extension-name, * tstr => any }
+extension-result = { "type": extension-name, * tstr => any }
 
 ; --- Values.
 
@@ -113,5 +119,7 @@ namespace = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"
 
 reason = core-reason / extension-reason
 core-reason = "unsolved" / "unsupported" / "refused"
-; A failure reason defined by an extension, for example "deadline/v1:expired".
-extension-reason = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
+; A name qualified by the namespace of the extension that defines it: a failure reason, for
+; example "deadline/v1:expired", or the type of a call or result, for example "reuse/v1:lookup".
+extension-name = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
+extension-reason = extension-name

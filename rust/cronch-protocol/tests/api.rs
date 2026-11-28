@@ -215,3 +215,68 @@ fn no_input_panics() {
         }
     }
 }
+
+fn extension(kind: &str) -> cronch_protocol::Extension {
+    cronch_protocol::Extension::new(kind, vec![]).unwrap()
+}
+
+#[test]
+fn extension_names() {
+    use cronch_protocol::Extension;
+    assert!(Extension::new("reuse/v1:lookup", vec![]).is_some());
+    assert_eq!(extension("reuse/v1:lookup").namespace(), "reuse/v1");
+    for bad in [
+        "reuse/v1",
+        "reuse:lookup",
+        "reuse/v1:",
+        "Reuse/v1:lookup",
+        "solve",
+    ] {
+        assert!(Extension::new(bad, vec![]).is_none(), "{bad}");
+    }
+    let typed = vec![("type".to_string(), cronch_protocol::cbor::Value::Uint(0))];
+    assert!(Extension::new("reuse/v1:lookup", typed).is_none());
+    let twice = vec![
+        ("a".to_string(), cronch_protocol::cbor::Value::Uint(0)),
+        ("a".to_string(), cronch_protocol::cbor::Value::Uint(1)),
+    ];
+    assert!(Extension::new("reuse/v1:lookup", twice).is_none());
+}
+
+#[test]
+fn accepts_extension_results_only_from_the_call_s_extensions() {
+    let call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Extension(extension("a/v1:ask"))),
+    );
+    let own = respond(&call, Outcome::Extension(extension("a/v1:answer")));
+    assert!(accept(&call, &own).is_ok());
+    let other = respond(&call, Outcome::Extension(extension("b/v1:answer")));
+    assert_eq!(accept(&call, &other), Err(Mismatch::WrongKind));
+    let object = respond(&call, Outcome::Object(Object::Goal(goal("1 = 1"))));
+    assert_eq!(accept(&call, &object), Err(Mismatch::WrongKind));
+    assert_eq!(
+        accept(&call, &respond(&call, Outcome::NotFound)),
+        Err(Mismatch::WrongKind)
+    );
+
+    let mut solve = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    let handle = Outcome::Extension(extension("b/v1:answer"));
+    assert_eq!(
+        accept(&solve, &respond(&solve, handle.clone())),
+        Err(Mismatch::WrongKind)
+    );
+    solve.ext.insert("b/v1".into(), vec![0xa0]);
+    assert!(accept(&solve, &respond(&solve, handle)).is_ok());
+}
+
+#[test]
+fn an_extension_call_needs_its_extension() {
+    let call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Extension(extension("a/v1:ask"))),
+    );
+    assert_eq!(call.unsupported(&[]), Some("a/v1"));
+    assert_eq!(call.unsupported(&["a/v1"]), None);
+    assert_eq!(call.unsupported_critical(&[]), None);
+}

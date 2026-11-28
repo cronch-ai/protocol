@@ -211,8 +211,16 @@ def check_object(m):
 NAME = r"[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"
 
 
+EXTENSION_NAME = NAME + r":[a-z0-9]+(_[a-z0-9]+)*"
+
+
 def is_namespace(s):
     return isinstance(s, str) and re.fullmatch(NAME, s) is not None
+
+
+def is_extension_name(s):
+    """A failure reason, call or result that an extension defines (Sections 5.3 and 6.5)."""
+    return isinstance(s, str) and re.fullmatch(EXTENSION_NAME, s) is not None
 
 
 def check_result(m):
@@ -223,14 +231,13 @@ def check_result(m):
         fields(m, "failure", ("reason",), ("detail",))
         reason = m["reason"]
         core = reason in ("unsolved", "unsupported", "refused")
-        extension = isinstance(reason, str) and re.fullmatch(NAME + r":[a-z0-9]+(_[a-z0-9]+)*", reason)
-        if not (core or extension):
+        if not (core or is_extension_name(reason)):
             raise Invalid("not a failure reason")
         if "detail" in m:
             check_bytes(m["detail"])
             if m["detail"] == b"":
                 raise Invalid("empty detail")
-    else:
+    elif not is_extension_name(kind):
         check_object(m)
 
 
@@ -246,7 +253,7 @@ def check_payload(m):
         fields(m, "response", ("request", "result"))
         check_hash(m["request"])
         check_result(m["result"])
-    else:
+    elif not is_extension_name(kind):
         check_object(m)
 
 

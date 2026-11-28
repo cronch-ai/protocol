@@ -59,6 +59,22 @@ pub(crate) fn owned_map(mut entries: Vec<(Vec<u8>, Value)>) -> Value {
     Value::Map(entries)
 }
 
+/// A copy of `value`. `Value` is verified code, and does not derive `Clone`.
+pub(crate) fn clone_value(value: &Value) -> Value {
+    match value {
+        Value::Uint(n) => Value::Uint(*n),
+        Value::Bytes(b) => Value::Bytes(b.clone()),
+        Value::Text(t) => Value::Text(t.clone()),
+        Value::Array(items) => Value::Array(items.iter().map(clone_value).collect()),
+        Value::Map(entries) => Value::Map(
+            entries
+                .iter()
+                .map(|(k, v)| (k.clone(), clone_value(v)))
+                .collect(),
+        ),
+    }
+}
+
 verus! {
 
 broadcast use {
@@ -620,6 +636,14 @@ impl Fields {
         }
     }
 
+    /// The fields not yet taken.
+    pub fn into_entries(self) -> (r: Vec<(Vec<u8>, Value)>)
+        ensures
+            view_entries(r@) == self@,
+    {
+        self.entries
+    }
+
     pub fn finish(self) -> (r: Result<(), Error>)
         ensures
             r is Ok <==> self@.len() == 0,
@@ -883,8 +907,9 @@ fn is_namespace_in(s: &[u8], n: usize) -> bool
     }
 }
 
-/// An extension's failure reason, such as `deadline/v1:expired`.
-pub fn is_extension_reason(s: &[u8]) -> bool {
+/// A name an extension defines, qualified by its namespace: a failure reason such as
+/// `deadline/v1:expired`, or the type of a call or result such as `reuse/v1:lookup`.
+pub fn is_extension_name(s: &[u8]) -> bool {
     let mut i: usize = 0;
     while i < s.len()
         invariant
