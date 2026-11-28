@@ -924,7 +924,6 @@ pub fn is_extension_name(s: &[u8]) -> bool {
     false
 }
 
-/// Lowercase letters and digits, in runs joined by single hyphens, such as `micro-usd`.
 pub fn is_hyphenated_name(s: &[u8]) -> bool {
     is_name(s, 0, s.len(), b'-')
 }

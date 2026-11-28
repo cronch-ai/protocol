@@ -1,6 +1,3 @@
-//! The `budget/v1` extension: the most a requester is willing to have consumed in answering a
-//! call, as a limit in each of one or more units.
-
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::message::{Envelope, Failure, Outcome, Reason};
@@ -12,33 +9,23 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 pub const NAMESPACE: &str = "budget/v1";
-
-/// The failure reason for work that ceased because continuing would exceed a limit.
 pub const EXHAUSTED: &str = "budget/v1:exhausted";
-
-/// The failure reason for a budget with units the responder does not count.
 pub const UNKNOWN_UNITS: &str = "budget/v1:unknown_units";
 
-/// Calls sent to answer the call, by the responder and in turn by those it calls.
 pub const CALLS: &str = "calls";
-/// Language-model tokens processed, as input or output.
 pub const TOKENS: &str = "tokens";
-/// The amount charged, in millionths of a US dollar.
 pub const MICRO_USD: &str = "micro-usd";
 
-/// Whether `s` names a unit: a bare name, or one qualified by an extension's namespace.
 pub fn is_unit(s: &str) -> bool {
     wire::is_hyphenated_name(s.as_bytes()) || wire::is_extension_name(s.as_bytes())
 }
 
-/// A call's budget: at least one limit, each a count of its unit's quantum.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Budget {
     limits: BTreeMap<String, u64>,
 }
 
 impl Budget {
-    /// A budget of `limits`, or `None` if there are none or a unit is not a unit's name.
     pub fn new(limits: BTreeMap<String, u64>) -> Option<Budget> {
         if limits.is_empty() || !limits.keys().all(|u| is_unit(u)) {
             return None;
@@ -48,10 +35,6 @@ impl Budget {
 
     pub fn limits(&self) -> &BTreeMap<String, u64> {
         &self.limits
-    }
-
-    pub fn limit(&self, unit: &str) -> Option<u64> {
-        self.limits.get(unit).copied()
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -68,7 +51,6 @@ impl Budget {
         Budget::new(limits).ok_or(Error::Invalid("a budget without limits"))
     }
 
-    /// The budget `envelope` carries, if any. On an error, the receiver discards the message.
     pub fn of(envelope: &Envelope) -> Result<Option<Budget>, Error> {
         envelope
             .ext
@@ -77,9 +59,6 @@ impl Budget {
             .transpose()
     }
 
-    /// Puts this budget in `envelope`, and lists `budget/v1` in `critical` if `critical`, so
-    /// that a responder that does not implement it refuses the call. The budget is advisory
-    /// either way.
     pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
         envelope.ext.insert(NAMESPACE.to_string(), self.encode());
         if critical {
@@ -89,30 +68,24 @@ impl Budget {
         }
     }
 
-    /// The units of this budget that are not in `counted`, the units a responder counts.
-    pub fn unknown_units(&self, counted: &[&str]) -> BTreeSet<String> {
+    pub fn unknown_units(&self, counted_units: &[&str]) -> BTreeSet<String> {
         self.limits
             .keys()
-            .filter(|u| !counted.contains(&u.as_str()))
+            .filter(|u| !counted_units.contains(&u.as_str()))
             .cloned()
             .collect()
     }
 }
 
-/// The detail of a `budget/v1:exhausted` failure.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Exhausted {
-    /// The unit whose limit continuing would have exceeded.
     pub unit: String,
-    /// The responder's account of what it consumed: a report, not a charge.
     pub spent: Option<BTreeMap<String, u64>>,
 }
 
-/// The detail of a failure with one of this extension's reasons.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detail {
     Exhausted(Exhausted),
-    /// The units the responder does not count.
     UnknownUnits(BTreeSet<String>),
 }
 
@@ -137,7 +110,6 @@ impl Detail {
         })
     }
 
-    /// The detail of a failure with `reason`, which must be one of this extension's.
     pub fn decode(reason: &str, bytes: &[u8]) -> Result<Detail, Error> {
         let mut f = match decode_value(bytes)? {
             Value::Map(entries) => Fields::untyped(entries),
@@ -173,8 +145,6 @@ impl Detail {
         Ok(detail)
     }
 
-    /// The detail of `outcome`, if it is a failure with one of this extension's reasons. On an
-    /// error, the receiver discards the response.
     pub fn of(outcome: &Outcome) -> Result<Option<Detail>, Error> {
         let Outcome::Failure(failure) = outcome else {
             return Ok(None);
@@ -187,7 +157,6 @@ impl Detail {
         Detail::decode(reason, detail).map(Some)
     }
 
-    /// The failure that carries this detail.
     pub fn failure(&self) -> Failure {
         let reason = match self {
             Detail::Exhausted(_) => EXHAUSTED,

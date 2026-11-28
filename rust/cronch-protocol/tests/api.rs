@@ -280,7 +280,7 @@ fn budgets() {
     assert!(Budget::new(limits(&[("Calls", 1)])).is_none());
     let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)])).unwrap();
     assert_eq!(Budget::decode(&b.encode()), Ok(b.clone()));
-    assert_eq!(b.limit(budget::CALLS), Some(3));
+    assert_eq!(b.limits().get(budget::CALLS), Some(&3));
     let unknown = b.unknown_units(&[budget::CALLS, budget::TOKENS]);
     assert_eq!(unknown.into_iter().collect::<Vec<_>>(), ["x/v1:credits"]);
 
