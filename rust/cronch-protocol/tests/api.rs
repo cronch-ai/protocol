@@ -280,6 +280,23 @@ fn budgets() {
     use cronch_protocol::Budget;
     use std::collections::BTreeMap;
     let limits = |e: &[(&str, u64)]| e.iter().map(|(k, v)| (k.to_string(), *v)).collect();
+    use budget::Currency::{Dti, Iso4217};
+    assert_eq!(
+        budget::money(Iso4217("USD"), 6).as_deref(),
+        Some(budget::MICRO_USD)
+    );
+    let cents = budget::money(Iso4217("eur"), 2);
+    assert_eq!(cents.as_deref(), Some("budget/v1:iso4217_eur_e2"));
+    let token = budget::money(Dti("X9J9K872S"), 18);
+    assert_eq!(token.as_deref(), Some("budget/v1:dti_x9j9k872s_e18"));
+    for bad in ["", "US", "USDX", "U$D", "ÜSD", "US1"] {
+        assert_eq!(budget::money(Iso4217(bad), 6), None, "{bad}");
+    }
+    for bad in ["X9J9K872", "X9J9K872S0", "X9J9K872-"] {
+        assert_eq!(budget::money(Dti(bad), 6), None, "{bad}");
+    }
+    assert!(budget::is_unit(&token.unwrap()));
+    assert!(budget::is_unit(budget::MICRO_USD));
     assert!(Budget::new(BTreeMap::new()).is_none());
     assert!(Budget::new(limits(&[("calls", 1)])).is_none());
     let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)])).unwrap();
