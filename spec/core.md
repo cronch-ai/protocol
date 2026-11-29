@@ -29,7 +29,10 @@ them with a checker of its own choosing.
 This document specifies only the core: the objects, the messages and calls that all nodes are
 required to support, and their encoding and identification. Routing, reputation, pricing,
 settlement, and the execution of effects are outside its scope. They are left to implementations
-or to extensions (Section 5.2).
+or to extensions (Section 5.2). So is the transport by which nodes exchange messages.
+
+Note: The transports published with this document are in `spec/transports/`, for example
+`http.md`, which carries messages over HTTP.
 
 `core.cddl`, which accompanies this document, defines the structure of every message and header in
 CDDL [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot

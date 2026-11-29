@@ -36,7 +36,8 @@ The spec is normative, and the code conforms to it, never the other way round.
 - **Minimal core.** A feature goes in the core only if a node that ignores it could not
   interoperate correctly. Otherwise it is an extension, in its own spec (`spec/<name>-v<N>.md`).
   A language definition (core Section 7) is in `spec/languages/<language>.md`, with its vectors
-  in `vectors/<language>.json`.
+  in `vectors/<language>.json`. A transport is in `spec/transports/<transport>.md`, with its
+  vectors in `vectors/<transport>.json`.
 
 # Terms
 
