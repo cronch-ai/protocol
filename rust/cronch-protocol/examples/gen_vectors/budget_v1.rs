@@ -25,6 +25,9 @@ fn failing(reason: &str, detail: Option<Vec<u8>>) -> Envelope {
 
 pub fn vectors() -> Json {
     let budget = |entries: &[(&str, u64)]| Budget::new(limits(entries)).unwrap();
+    use budget::Currency::{Dti, Iso4217};
+    let euro_cents = budget::money(Iso4217("EUR"), 2).unwrap();
+    let token = budget::money(Dti("X9J9K872S"), 18).unwrap();
     let valid: Vec<(&str, Budget, bool, &[&str])> = vec![
         ("a limit on calls", budget(&[(CALLS, 10)]), false, &[]),
         (
@@ -46,6 +49,24 @@ pub fn vectors() -> Json {
             true,
             &[CALLS, CREDITS],
         ),
+        (
+            "a limit in US dollars, in millionths",
+            budget(&[(budget::MICRO_USD, 2_500_000)]),
+            false,
+            &[],
+        ),
+        (
+            "limits in two currencies, one of them required",
+            budget(&[(budget::MICRO_USD, 1_000_000), (&euro_cents, 90)]),
+            false,
+            &[budget::MICRO_USD],
+        ),
+        (
+            "a limit in a digital token, in 10^-18",
+            budget(&[(&token, 5_000_000_000_000_000)]),
+            false,
+            &[],
+        ),
         ("a zero limit: no calls", budget(&[(CALLS, 0)]), false, &[]),
         (
             "2^64 - 1, the largest limit",
@@ -65,6 +86,11 @@ pub fn vectors() -> Json {
         ),
         ("an amount as text", data(m(vec![(CALLS, t("10"))])), false),
         ("a bare unit", data(m(vec![("calls", u(10))])), false),
+        (
+            "a currency code in capitals",
+            data(m(vec![("budget/v1:iso4217_USD_e6", u(10))])),
+            false,
+        ),
         (
             "a hyphenated bare unit",
             data(m(vec![("micro-usd", u(1))])),

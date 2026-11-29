@@ -13,6 +13,37 @@ pub const EXHAUSTED: &str = "budget/v1:exhausted";
 
 pub const CALLS: &str = "budget/v1:calls";
 
+/// Millionths of a US dollar.
+pub const MICRO_USD: &str = "budget/v1:iso4217_usd_e6";
+
+/// A currency, by the standard that assigns its code.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Currency<'a> {
+    /// An alphabetic code of ISO 4217 (<https://en.wikipedia.org/wiki/ISO_4217>), such as `USD`.
+    Iso4217(&'a str),
+    /// A Digital Token Identifier of ISO 24165 (<https://dtif.org/>).
+    Dti(&'a str),
+}
+
+/// The unit of money that counts `currency` in quanta of 10^-`exponent` of one unit of it.
+pub fn money(currency: Currency, exponent: u32) -> Option<String> {
+    let (prefix, code, len) = match currency {
+        Currency::Iso4217(code) => ("iso4217", code, 3),
+        Currency::Dti(code) => ("dti", code, 9),
+    };
+    let alphabet = |b: u8| match currency {
+        Currency::Iso4217(_) => b.is_ascii_alphabetic(),
+        Currency::Dti(_) => b.is_ascii_alphanumeric(),
+    };
+    if code.len() != len || !code.bytes().all(alphabet) {
+        return None;
+    }
+    Some(alloc::format!(
+        "budget/v1:{prefix}_{}_e{exponent}",
+        code.to_ascii_lowercase()
+    ))
+}
+
 pub fn is_unit(s: &str) -> bool {
     wire::is_extension_name(s.as_bytes())
 }

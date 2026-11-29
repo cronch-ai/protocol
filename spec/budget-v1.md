@@ -7,8 +7,9 @@
 
 This document specifies `budget/v1`, an extension to the core of the Cronch federation protocol
 by which a requester states the most it is willing to have consumed in answering a call: a limit
-in each of one or more units, such as calls, or the model tokens or money that other extensions
-define. A budget is advisory: it informs the responder's work, but does not bind it.
+in each of one or more units, such as calls, money in a currency or a digital token, or the model
+tokens that other extensions define. A budget is advisory: it informs the responder's work, but
+does not bind it.
 
 ## Status of This Document
 
@@ -26,8 +27,9 @@ beyond which it does not want work done on its behalf, so that the responder may
 cease work that would exceed the budget, and pass a share of the budget to the calls it delegates.
 
 The pricing of work, the settlement of charges between nodes, and the enforcement of a limit are
-outside the scope of this document. Another extension may define them, together with the units
-they count, and its units may appear in a budget.
+outside the scope of this document. Another extension may define them. This document defines units
+of money in each currency (Section 3.2), so that nodes that price work alike can state limits in
+it, and another extension may define units of its own, which may appear in a budget.
 
 `budget-v1.cddl`, which accompanies this document, defines the structure of the extension's data
 and of the detail of its failure reason in CDDL [RFC8610]. It is normative, together with the
@@ -102,12 +104,6 @@ amounts it counts.
 A unit is named by an extension name ([CORE], Section 6.5) in the namespace of the extension
 that defines it, together with its quantum and the manner in which it is consumed.
 
-This document defines one unit:
-
-`budget/v1:calls`
-: The number of calls sent in order to answer the call: those that the responder sends, and those
-  that are sent in turn in order to answer them.
-
 A unit's name may be a requirement of a call ([CORE], Section 5.2). A receiver understands it if
 it counts the unit (Section 5). A sender MUST NOT require a unit that the call's budget does not
 limit.
@@ -116,8 +112,56 @@ The consumption of a unit includes what is consumed by every node to which the r
 part of the call, as far as the responder knows it. A responder that cannot count a unit exactly
 SHOULD count it in a way that does not underestimate it.
 
-Note: Units for other resources, such as model tokens or money, are left to the extensions that
-define them, which can fix the quantum and the manner of counting that each resource requires.
+Note: Units for other resources, such as model tokens, are left to the extensions that define
+them, which can fix the quantum and the manner of counting that each resource requires.
+
+### 3.1. Calls
+
+`budget/v1:calls`
+: The number of calls sent in order to answer the call: those that the responder sends, and those
+  that are sent in turn in order to answer them.
+
+### 3.2. Money
+
+A unit of money names a currency, by the standard that assigns it a code, and a power of ten:
+
+`budget/v1:iso4217_<code>_e<k>`
+: Money in the currency whose alphabetic code in ISO 4217 [ISO4217] [ISO4217-LIST] is `<code>`,
+  such as a national currency.
+
+`budget/v1:dti_<code>_e<k>`
+: Money in the digital token whose Digital Token Identifier in ISO 24165 [ISO24165] [DTIF] is
+  `<code>`, such as a cryptocurrency.
+
+`<code>` is written in lowercase, and `<k>` is a decimal integer with no leading zero. Such a unit
+counts in quanta of 10^-k of one unit of the currency: of its major unit, for a currency of
+ISO 4217. For example:
+
+- `budget/v1:iso4217_usd_e6` counts millionths of a US dollar, so a limit of one US dollar is
+  `1000000`;
+- `budget/v1:iso4217_eur_e2` counts euro cents; and
+- `budget/v1:iso4217_usd_e0` counts whole US dollars.
+
+The units of one currency, whatever their `<k>`, are the same resource counted in different quanta.
+A budget MAY limit a currency in more than one of them, and each limit applies. A responder that
+counts a currency counts it in every quantum.
+
+The consumption of a unit of money is the cost of the work done in answering the call, in that
+currency: what the responder accounts as its own cost, together with what it pays to others, such
+as the nodes to which it delegates and the services it uses. A responder converts a cost incurred
+in another currency at a rate of its choosing, and rounds a cost that is not a whole number of
+quanta up. A budget that limits more than one currency limits that cost in each.
+
+A unit of either form whose `<code>` its standard does not assign, for example a code that has been
+withdrawn, is not one that this document defines. A responder does not count it, and so does not understand it as a requirement (Section 5).
+
+Note: The sender chooses the quantum, so that a limit can be as fine as the work requires, since
+the encoding profile has no fractional numbers. A currency's minor unit in ISO 4217, such as the
+US cent, is too coarse for the cost of a single model call, for which `e6` or finer suits.
+
+Note: The code is in lowercase because the name of an extension name is ([CORE], Section 6.5).
+The two forms differ in their prefix, so that a code of one standard is never read as one of the
+other.
 
 ## 4. Applicability
 
@@ -228,6 +272,15 @@ that of the call it is itself answering, and about the price it is willing to pa
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
 
+[ISO4217]
+: International Organization for Standardization, "Codes for the representation of currencies",
+  ISO 4217:2015, <https://www.iso.org/iso-4217-currency-codes.html>.
+
+[ISO24165]
+: International Organization for Standardization, "Digital token identifier (DTI) — Registration,
+  assignment and structure — Part 1: Method for registration and assignment", ISO 24165-1,
+  <https://www.iso.org/standard/85546.html>.
+
 [RFC2119]
 : Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
   1997, <https://www.rfc-editor.org/info/rfc2119>.
@@ -239,3 +292,13 @@ that of the call it is itself answering, and about the price it is willing to pa
 [RFC8610]
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
   June 2019, <https://www.rfc-editor.org/info/rfc8610>.
+
+### 9.2. Informative References
+
+[ISO4217-LIST]
+: "ISO 4217", Wikipedia, <https://en.wikipedia.org/wiki/ISO_4217>. The current and withdrawn
+  codes, with their minor units.
+
+[DTIF]
+: Digital Token Identifier Foundation, the registration authority for ISO 24165, which publishes
+  the registry of Digital Token Identifiers, <https://dtif.org/>.
