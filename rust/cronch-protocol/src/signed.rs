@@ -121,8 +121,7 @@ impl Signed {
     /// The data `envelope` carries, if any, without verifying it.
     pub fn of(envelope: &Envelope) -> Result<Option<Signed>, Error> {
         envelope
-            .ext
-            .get(NAMESPACE)
+            .data(NAMESPACE)
             .map(|data| Signed::decode(data))
             .transpose()
     }
@@ -167,11 +166,11 @@ impl fmt::Display for Discard {
 impl core::error::Error for Discard {}
 
 /// The bytes that a signature of `envelope` by `key`, for `audience`, covers. Any `signed/v1`
-/// data that `envelope` carries is replaced.
+/// data that `envelope` carries is replaced, advisory or critical as it was.
 pub fn signed_bytes(envelope: &Envelope, key: &PublicKey, audience: Option<&PublicKey>) -> Vec<u8> {
     let mut unsigned = envelope.clone();
     let data = cbor::encode(&wire::map(unsigned_entries(key, audience)));
-    unsigned.ext.insert(NAMESPACE.to_string(), data);
+    unsigned.replace_data(NAMESPACE.to_string(), data);
     let mut out = PREFIX.to_vec();
     out.extend_from_slice(&unsigned.encode());
     out
@@ -187,7 +186,7 @@ pub fn required() -> Failure {
 
 /// Whether `envelope` requires its receiver to verify its signature.
 pub fn is_critical(envelope: &Envelope) -> bool {
-    envelope.critical.contains(NAMESPACE)
+    envelope.is_critical(NAMESPACE)
 }
 
 #[cfg(feature = "ed25519")]
@@ -197,8 +196,9 @@ pub(crate) use crypto::{sign_bytes, verify_bytes};
 
 #[cfg(feature = "ed25519")]
 mod crypto {
-    use super::{signed_bytes, Discard, PublicKey, Signed, NAMESPACE};
+    use super::{signed_bytes, unsigned_entries, Discard, PublicKey, Signed, NAMESPACE};
     use crate::message::Envelope;
+    use crate::{cbor, wire};
     use alloc::string::ToString;
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
 
@@ -213,19 +213,16 @@ mod crypto {
 
     /// Signs `envelope` with `secret_key`, for `audience` if given, replacing any signature, and
     /// returns the public key. The signature is critical if `critical`. The signed bytes include
-    /// `critical`, so this sets it before signing.
+    /// whether it is, so this places it before signing.
     pub fn sign(
         envelope: &mut Envelope,
         secret_key: &[u8; 32],
         audience: Option<PublicKey>,
         critical: bool,
     ) -> PublicKey {
-        if critical {
-            envelope.critical.insert(NAMESPACE.to_string());
-        } else {
-            envelope.critical.remove(NAMESPACE);
-        }
         let key = public_key(secret_key);
+        let unsigned = cbor::encode(&wire::map(unsigned_entries(&key, audience.as_ref())));
+        envelope.insert_extension(NAMESPACE.to_string(), unsigned, critical);
         let message = signed_bytes(envelope, &key, audience.as_ref());
         let signature = sign_bytes(secret_key, &message);
         let data = Signed {
@@ -234,7 +231,7 @@ mod crypto {
             signature,
         }
         .encode();
-        envelope.ext.insert(NAMESPACE.to_string(), data);
+        envelope.replace_data(NAMESPACE.to_string(), data);
         key
     }
 

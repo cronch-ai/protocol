@@ -1223,8 +1223,7 @@ impl Request {
     /// A `fetch` for `subject` carrying this request, marked critical.
     pub fn fetch(&self, nonce: Vec<u8>, subject: Hash) -> Envelope {
         let mut envelope = Envelope::new(nonce, Payload::Call(Call::Fetch(subject)));
-        envelope.ext.insert(NAMESPACE.to_string(), self.encode());
-        envelope.critical.insert(NAMESPACE.to_string());
+        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), true);
         envelope
     }
 }
@@ -1251,7 +1250,7 @@ pub enum Discard {
 
 /// Reads a received message's `inclusion/v1` data, and verifies any proof in it.
 pub fn check(envelope: &Envelope) -> Result<Carried, Discard> {
-    let Some(data) = envelope.ext.get(NAMESPACE) else {
+    let Some(data) = envelope.data(NAMESPACE) else {
         return Ok(Carried::Nothing);
     };
     if let Payload::Call(Call::Fetch(_)) = envelope.payload {

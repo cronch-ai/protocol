@@ -64,11 +64,11 @@ impl Budget {
     }
 
     pub fn of(envelope: &Envelope) -> Result<Option<Budget>, Error> {
-        let Some(data) = envelope.ext.get(NAMESPACE) else {
+        let Some(data) = envelope.data(NAMESPACE) else {
             return Ok(None);
         };
         let budget = Budget::decode(data)?;
-        if !budget.critical.is_empty() && !envelope.critical.contains(NAMESPACE) {
+        if !budget.critical.is_empty() && !envelope.is_critical(NAMESPACE) {
             return Err(Error::Invalid(
                 "critical units in a budget that isn't critical",
             ));
@@ -77,12 +77,8 @@ impl Budget {
     }
 
     pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
-        envelope.ext.insert(NAMESPACE.to_string(), self.encode());
-        if critical || !self.critical.is_empty() {
-            envelope.critical.insert(NAMESPACE.to_string());
-        } else {
-            envelope.critical.remove(NAMESPACE);
-        }
+        let critical = critical || !self.critical.is_empty();
+        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), critical);
     }
 
     pub fn unknown_units(&self, counted_units: &[&str]) -> Option<Detail> {

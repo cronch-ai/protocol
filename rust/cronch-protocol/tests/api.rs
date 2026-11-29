@@ -296,9 +296,10 @@ fn budgets() {
 
     let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
     b.attach(&mut call, false);
-    assert!(call.critical.contains(budget::NAMESPACE));
+    assert!(call.is_critical(budget::NAMESPACE));
     assert_eq!(Budget::of(&call), Ok(Some(b)));
-    call.critical.remove(budget::NAMESPACE);
+    let data = call.remove_extension(budget::NAMESPACE).unwrap();
+    call.insert_extension(budget::NAMESPACE.to_string(), data, false);
     assert!(Budget::of(&call).is_err());
 
     let failure = Detail::UnknownUnits(units(&["x/v1:tokens", budget::CALLS]));

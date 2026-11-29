@@ -272,18 +272,24 @@ def check_envelope(m):
     if not 16 <= len(m["nonce"]) <= 64:
         raise Invalid("nonce not 16 to 64 bytes long")
     check_payload(m["payload"])
-    ext, critical = m["ext"], m["critical"]
-    if not isinstance(ext, dict) or not all(is_namespace(k) for k in ext):
-        raise Invalid("ext is not a map of namespaces")
-    for data in ext.values():
-        check_bytes(data)
-    if not isinstance(critical, list) or not all(is_namespace(k) for k in critical):
-        raise Invalid("critical is not an array of namespaces")
-    if any(k not in ext for k in critical):
-        raise Invalid("critical namespace absent from ext")
-    encoded = [encode(k) for k in critical]
-    if any(not a < b for a, b in zip(encoded, encoded[1:])):
-        raise Invalid("critical not in strictly ascending order")
+    for field in ("ext", "critical"):
+        if not isinstance(m[field], dict) or not all(is_namespace(k) for k in m[field]):
+            raise Invalid(f"{field} is not a map of namespaces")
+        for data in m[field].values():
+            check_bytes(data)
+    if any(k in m["ext"] for k in m["critical"]):
+        raise Invalid("a namespace in both ext and critical")
+
+
+def extension_data(envelope, namespace):
+    """The data of the extension `namespace`, advisory or critical, or None if it is absent."""
+    return envelope["ext"].get(namespace, envelope["critical"].get(namespace))
+
+
+def with_extension_data(envelope, namespace, data):
+    """The envelope with the data of `namespace` replaced, in the map that holds it."""
+    field = "critical" if namespace in envelope["critical"] else "ext"
+    return {**envelope, field: {**envelope[field], namespace: data}}
 
 
 # --- Headers
@@ -341,7 +347,7 @@ def check_units(units):
 
 
 def check_budget_data(envelope):
-    m = decode(envelope["ext"]["budget/v1"])
+    m = decode(extension_data(envelope, "budget/v1"))
     if not isinstance(m, dict) or not {"limits"} <= set(m) <= {"limits", "critical"}:
         raise Invalid("not a map of limits and, optionally, critical")
     limits = check_amounts(m["limits"])
@@ -405,7 +411,7 @@ def run_budget(directory):
             continue
         envelope = decode(bytes.fromhex(v["hex"]))
         data = (
-            envelope["ext"]["budget/v1"]
+            extension_data(envelope, "budget/v1")
             if v["kind"] == "call"
             else envelope["payload"]["result"]["detail"]
         )
@@ -512,9 +518,9 @@ def jobs_part(envelope):
 
 
 def jobs_offered(envelope):
-    if "jobs/v1" not in envelope["ext"]:
+    if extension_data(envelope, "jobs/v1") is None:
         return False
-    if decode(envelope["ext"]["jobs/v1"]) != {}:
+    if decode(extension_data(envelope, "jobs/v1")) != {}:
         raise Invalid("jobs/v1 data that is not an empty map")
     return envelope["payload"]["type"] == "solve"
 
@@ -750,15 +756,14 @@ def check_signed_data(data):
 
 def signed_bytes(envelope):
     """The prefix, then the envelope with signature removed from its signed/v1 data."""
-    data = check_signed_data(envelope["ext"]["signed/v1"])
+    data = check_signed_data(extension_data(envelope, "signed/v1"))
     data = {k: v for k, v in data.items() if k != "signature"}
-    ext = {**envelope["ext"], "signed/v1": encode(data)}
-    return SIGNED_PREFIX + encode({**envelope, "ext": ext})
+    return SIGNED_PREFIX + encode(with_extension_data(envelope, "signed/v1", encode(data)))
 
 
 def check_signed(envelope, receiver):
     """The signer's key, if the signature verifies, for a receiver with the keys `receiver`."""
-    m = check_signed_data(envelope["ext"]["signed/v1"])
+    m = check_signed_data(extension_data(envelope, "signed/v1"))
     if not ed25519_verify_strict(m["key"], signed_bytes(envelope), m["signature"]):
         raise BadSignature()
     if "audience" in m and m["audience"] not in receiver:
@@ -773,7 +778,7 @@ def extension_outcome(namespace, check, b):
         check_envelope(envelope)
     except Invalid:
         return "not a valid envelope"
-    if namespace not in envelope["ext"]:
+    if extension_data(envelope, namespace) is None:
         return "no extension data"
     try:
         check(envelope)
@@ -1004,9 +1009,9 @@ def check_inclusion(v):
             check_object(subject)
         else:
             check_envelope(data)
-            if "inclusion/v1" not in data["ext"]:
+            if extension_data(data, "inclusion/v1") is None:
                 return None
-            ext = decode(data["ext"]["inclusion/v1"])
+            ext = decode(extension_data(data, "inclusion/v1"))
             if data["payload"]["type"] == "fetch":
                 check_request(ext)
                 return None
@@ -1091,7 +1096,7 @@ def run(directory):
             if "request_hash" in v:
                 expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
     for file, namespace, check in (
-        ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(e["ext"]["deadline/v1"])),
+        ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(extension_data(e, "deadline/v1"))),
         ("signed-v1.json", "signed/v1", check_signed),
     ):
         for v in json.loads((directory / file).read_text())["vectors"]:
@@ -1110,7 +1115,7 @@ def run(directory):
             if result is not None:
                 continue
             envelope = decode(b)
-            data = envelope["ext"][namespace]
+            data = extension_data(envelope, namespace)
             expect(encode(decode(data)) == data, name, "data re-encodes to different bytes")
             if "timeout_ms" in v:
                 expect(check_deadline_data(data) == v["timeout_ms"], name, "timeout differs")

@@ -2,7 +2,7 @@
 //! and results that extensions define.
 //!
 //! Verified: `Envelope::encode` writes the encoding of `envelope_sv`, the envelope as a value, with
-//! `ext` and `critical` in key order whatever order the sets hold them in. `Envelope::decode`
+//! `ext` and `critical` in key order whatever order the maps hold them in. `Envelope::decode`
 //! accepts bytes only if they are the encoding of the envelope it returns, so decoding then
 //! encoding gives back the same bytes. The decoders never panic.
 
@@ -31,15 +31,15 @@ use crate::object::{decode_value, entry, Goal, Object, SGoal, SObject};
 #[cfg(verus_only)]
 use crate::object::{goal_sv, lemma_wf_entries_index, object_sv};
 #[cfg(verus_only)]
-use crate::trusted::{spec_sha256, string_map_view, string_set_view};
-use crate::trusted::{string_map_entries, string_map_insert, string_set_insert, string_set_items};
+use crate::trusted::{spec_sha256, string_map_view};
+use crate::trusted::{string_map_entries, string_map_insert};
 use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
     entry_lt, first, hash_sv, key_before, lemma_entries_determined, lemma_entry_lt_strict,
     lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted, text_sv, utf8,
 };
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
 use vstd::prelude::*;
@@ -71,12 +71,16 @@ pub struct Envelope {
     #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub nonce: Vec<u8>,
     pub payload: Payload,
-    /// Each extension's data, by namespace.
+    /// Each advisory extension's data, by namespace: a receiver that does not implement one
+    /// ignores it.
     #[cfg_attr(feature = "serde", serde(with = "crate::serialization::byte_map"))]
     #[cfg_attr(feature = "tsify", tsify(type = "Record<string, Uint8Array>"))]
     pub ext: BTreeMap<String, Vec<u8>>,
-    /// The namespaces a receiver must implement to act on this message. Each is a key of `ext`.
-    pub critical: BTreeSet<String>,
+    /// Each critical extension's data, by namespace: a receiver must implement every one to act
+    /// on the message. No namespace is in both maps.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::byte_map"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Record<string, Uint8Array>"))]
+    pub critical: BTreeMap<String, Vec<u8>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -266,7 +270,7 @@ impl Envelope {
         let ghost ext_v = view_value(ev);
         let ext = match ev {
             Value::Map(entries) => {
-                let m = ext(entries)?;
+                let m = extensions(entries, &BTreeMap::new())?;
                 proof {
                     assert(sorted_by(ext_v->Map_0, entry_lt()) ==> ext_v == ext_sv(
                         string_map_view(m@),
@@ -278,25 +282,35 @@ impl Envelope {
         };
         let cv = f.required("critical")?;
         let ghost critical_v = view_value(cv);
-        let items = wire::to_array(cv)?;
-        let critical = critical(items, &ext)?;
-        proof {
-            assert(critical_v == critical_sv(string_set_view(critical@)));
-        }
+        let critical = match cv {
+            Value::Map(entries) => {
+                let m = extensions(entries, &ext)?;
+                proof {
+                    assert(sorted_by(critical_v->Map_0, entry_lt()) ==> critical_v == ext_sv(
+                        string_map_view(m@),
+                    ));
+                }
+                m
+            },
+            _ => return Err(Error::Invalid("`critical` isn't a map")),
+        };
         f.finish()?;
         let e = Envelope { nonce, payload, ext, critical };
         proof {
             assert(orig.contains((utf8("version"), version_v)));
             assert forall|d: nat| #[trigger] wf(whole, d) implies whole == envelope_sv(e@) by {
-                lemma_envelope_value(orig, e@, payload_v, ext_v, d);
+                lemma_envelope_value(orig, e@, payload_v, ext_v, critical_v, d);
             }
         }
         Ok(e)
     }
 }
 
-/// Each extension's data, by namespace.
-fn ext(entries: Vec<(Vec<u8>, Value)>) -> (r: Result<BTreeMap<String, Vec<u8>>, Error>)
+/// Each extension's data, by namespace, none of which is a key of `other`.
+fn extensions(entries: Vec<(Vec<u8>, Value)>, other: &BTreeMap<String, Vec<u8>>) -> (r: Result<
+    BTreeMap<String, Vec<u8>>,
+    Error,
+>)
     ensures
         r matches Ok(m) ==> (sorted_by(view_entries(entries@), entry_lt()) ==> SValue::Map(
             view_entries(entries@),
@@ -349,6 +363,9 @@ fn ext(entries: Vec<(Vec<u8>, Value)>) -> (r: Result<BTreeMap<String, Vec<u8>>, 
             assert(x == (ns@, view_value(data)));
         }
         let ns = namespace(Value::Text(ns))?;
+        if other.contains_key(&ns) {
+            return Err(Error::Invalid("a namespace in both `ext` and `critical`"));
+        }
         let data = wire::to_bytes(data)?;
         let ghost before = string_map_view(ext@);
         let ghost key = x.0;
@@ -406,119 +423,6 @@ fn ext(entries: Vec<(Vec<u8>, Value)>) -> (r: Result<BTreeMap<String, Vec<u8>>, 
         }
     }
     Ok(ext)
-}
-
-/// `critical`: namespaces of `ext`, in strictly ascending key order.
-fn critical(items: Vec<Value>, ext: &BTreeMap<String, Vec<u8>>) -> (r: Result<BTreeSet<String>, Error>)
-    ensures
-        r matches Ok(s) ==> SValue::Array(view_items(items@)) == critical_sv(string_set_view(s@)),
-{
-    broadcast use Seq::to_set_ensures;
-
-    let ghost orig = items@;
-    let ghost n = items@.len() as int;
-    proof {
-        lemma_view_items_index(items@);
-    }
-    let mut items = wire::reversed(items);
-    let mut critical = BTreeSet::new();
-    let mut last: Option<String> = None;
-    let ghost mut ks: Seq<Seq<u8>> = Seq::empty();
-    proof {
-        assert(string_set_view(critical@) =~= Set::empty()) by {
-            broadcast use vstd::std_specs::btree::group_btree_axioms;
-            assert(critical@ =~= Set::empty());
-        }
-        assert(ks.to_set() =~= Set::empty());
-        lemma_key_before_strict();
-    }
-    loop
-        invariant
-            0 <= ks.len() <= n,
-            orig.len() == n,
-            items@ == orig.subrange(ks.len() as int, n).reverse(),
-            forall|j: int| 0 <= j < ks.len() ==> view_value(#[trigger] orig[j]) == SValue::Text(ks[j]),
-            sorted_by(ks, key_before()),
-            string_set_view(critical@) == ks.to_set(),
-            match last {
-                Some(s) => ks.len() > 0 && encode_utf8(s@) == ks.last(),
-                None => ks.len() == 0,
-            },
-            strict_order(key_before()),
-        ensures
-            ks.len() == n,
-        decreases n - ks.len(),
-    {
-        let item = match items.pop() {
-            Some(item) => item,
-            None => {
-                proof {
-                    assert(orig.subrange(ks.len() as int, n).len() == 0);
-                }
-                break;
-            },
-        };
-        proof {
-            let k = ks.len() as int;
-            assert(orig.subrange(k, n).reverse().last() == orig[k]);
-            assert(items@ =~= orig.subrange(k + 1, n).reverse());
-            assert(item == orig[k]);
-        }
-        let ns = namespace(item)?;
-        if !ext.contains_key(&ns) {
-            return Err(Error::Invalid("a critical namespace that `ext` lacks"));
-        }
-        let ascending = match &last {
-            Some(prev) => wire::key_lt(prev.as_str().as_bytes(), ns.as_str().as_bytes()),
-            None => true,
-        };
-        if !ascending {
-            return Err(Error::Invalid("`critical` not in strictly ascending order"));
-        }
-        let ghost before = string_set_view(critical@);
-        let ghost b = encode_utf8(ns@);
-        proof {
-            let nk = ks.push(b);
-            if ks.len() > 0 {
-                assert(key_before()(ks.last(), b));
-            }
-            assert forall|i: int, j: int| 0 <= i < j < nk.len() implies #[trigger] key_before()(nk[i], nk[j]) by {
-                if j == ks.len() {
-                    if i < ks.len() - 1 {
-                        assert(key_before()(ks[i], ks.last()));
-                    }
-                } else {
-                    assert(key_before()(ks[i], ks[j]));
-                }
-            }
-            assert(nk.to_set() =~= ks.to_set().insert(b)) by {
-                assert forall|y| nk.contains(y) implies ks.to_set().insert(b).contains(y) by {
-                    let j = choose|j: int| 0 <= j < nk.len() && nk[j] == y;
-                    if j < ks.len() {
-                        assert(ks[j] == y);
-                    }
-                }
-                assert forall|y| ks.to_set().insert(b).contains(y) implies nk.contains(y) by {
-                    if y == b {
-                        assert(nk[ks.len() as int] == y);
-                    } else {
-                        let j = choose|j: int| 0 <= j < ks.len() && ks[j] == y;
-                        assert(nk[j] == y);
-                    }
-                }
-            }
-        }
-        last = Some(ns.clone());
-        string_set_insert(&mut critical, ns);
-        proof {
-            ks = ks.push(b);
-        }
-    }
-    proof {
-        lemma_listing_by(string_set_view(critical@), ks, key_before());
-        assert(view_items(orig) =~= ks.map_values(|k: Seq<u8>| SValue::Text(k)));
-    }
-    Ok(critical)
 }
 
 impl Payload {
@@ -653,6 +557,41 @@ impl Payload {
 }
 
 impl Outcome {
+    fn failure(mut f: Fields, Ghost(v): Ghost<SValue>) -> (r: Result<Outcome, Error>)
+        requires
+            f.inv(),
+            v == SValue::Map(f.orig@),
+            f.taken@ == 1,
+            f.orig@.contains((utf8("type"), text_sv("failure"@))),
+        ensures
+            r matches Ok(o) ==> forall|d: nat| #[trigger] wf(v, d) ==> v == outcome_sv(o@),
+    {
+        let ghost orig = f.orig@;
+        proof {
+            lemma_failure_keys();
+        }
+        let reason = Reason::parse(wire::to_text(f.required("reason")?)?)?;
+        let detail = match f.optional("detail") {
+            Some(v) => Some(wire::to_bytes(v)?),
+            None => None,
+        };
+        if let Some(d) = &detail {
+            if d.is_empty() {
+                return Err(Error::Invalid("an empty `detail`"));
+            }
+        }
+        f.finish()?;
+        let o = Outcome::Failure(Failure { reason, detail });
+        proof {
+            reveal(outcome_sv);
+            let c = outcome_sv(o@)->Map_0;
+            assert forall|d: nat| #[trigger] wf(v, d) implies v == outcome_sv(o@) by {
+                lemma_map_is(orig, c, d);
+            }
+        }
+        Ok(o)
+    }
+
     pub(crate) fn from_value(value: Value) -> (r: Result<Outcome, Error>)
         ensures
             r matches Ok(o) ==> forall|d: nat| #[trigger]
@@ -660,7 +599,7 @@ impl Outcome {
     {
         reveal(outcome_sv);
         let ghost v = view_value(value);
-        let (kind, mut f) = Fields::any(value)?;
+        let (kind, f) = Fields::any(value)?;
         let ghost orig = f.orig@;
         let ghost rest = f@;
         proof {
@@ -678,25 +617,7 @@ impl Outcome {
             }
             Outcome::NotFound
         } else if wire::str_eq(kind.as_str(), "failure") {
-            let reason = Reason::parse(wire::to_text(f.required("reason")?)?)?;
-            let detail = match f.optional("detail") {
-                Some(v) => Some(wire::to_bytes(v)?),
-                None => None,
-            };
-            if let Some(d) = &detail {
-                if d.is_empty() {
-                    return Err(Error::Invalid("an empty `detail`"));
-                }
-            }
-            f.finish()?;
-            let o = Outcome::Failure(Failure { reason, detail });
-            proof {
-                let c = outcome_sv(o@)->Map_0;
-                assert forall|d: nat| #[trigger] wf(v, d) implies v == outcome_sv(o@) by {
-                    lemma_map_is(orig, c, d);
-                }
-            }
-            o
+            return Outcome::failure(f, Ghost(v));
         } else if wire::is_extension_name(kind.as_str().as_bytes()) {
             proof {
                 lemma_extension_entries(v, orig, rest, kind@);
@@ -725,6 +646,29 @@ fn namespace(value: Value) -> (r: Result<String, Error>)
 
 // ---------------------------------------------------------------------------------------
 // Decoding gives back the value
+
+proof fn lemma_failure_keys()
+    ensures
+        key_lt(utf8("type"), utf8("detail")),
+        key_lt(utf8("detail"), utf8("reason")),
+        key_lt(utf8("type"), utf8("reason")),
+{
+    broadcast use vstd::string::group_string_axioms;
+
+    reveal_strlit("type");
+    reveal_strlit("detail");
+    reveal_strlit("reason");
+    assert(is_ascii("type"));
+    assert(is_ascii("detail"));
+    assert(is_ascii("reason"));
+    assert(utf8("type") =~= seq![116u8, 121, 112, 101]);
+    assert(utf8("detail") =~= seq![100u8, 101, 116, 97, 105, 108]);
+    assert(utf8("reason") =~= seq![114u8, 101, 97, 115, 111, 110]);
+    lemma_short_key_lt(utf8("type"), utf8("detail"));
+    lemma_short_key_lt(utf8("detail"), utf8("reason"));
+    lemma_short_key_lt(utf8("type"), utf8("reason"));
+    assert(seq_lt(utf8("detail"), utf8("reason")));
+}
 
 proof fn lemma_message_keys()
     ensures
@@ -840,6 +784,7 @@ proof fn lemma_envelope_value(
     e: SEnvelope,
     payload_v: SValue,
     ext_v: SValue,
+    critical_v: SValue,
     d: nat,
 )
     requires
@@ -850,16 +795,20 @@ proof fn lemma_envelope_value(
         orig.contains((utf8("nonce"), SValue::Bytes(e.nonce))),
         orig.contains((utf8("payload"), payload_v)),
         orig.contains((utf8("version"), SValue::Uint(VERSION as nat))),
-        orig.contains((utf8("critical"), critical_sv(e.critical))),
+        orig.contains((utf8("critical"), critical_v)),
         forall|d: nat| #[trigger] wf(payload_v, d) ==> payload_v == payload_sv(e.payload),
         ext_v is Map,
         sorted_by(ext_v->Map_0, entry_lt()) ==> ext_v == ext_sv(e.ext),
+        critical_v is Map,
+        sorted_by(critical_v->Map_0, entry_lt()) ==> critical_v == ext_sv(e.critical),
     ensures
         orig == envelope_entries(e),
 {
     lemma_entry_wf(orig, utf8("payload"), payload_v, d);
     lemma_entry_wf(orig, utf8("ext"), ext_v, d);
     lemma_wf_entries_sorted(ext_v->Map_0, (d - 2) as nat);
+    lemma_entry_wf(orig, utf8("critical"), critical_v, d);
+    lemma_wf_entries_sorted(critical_v->Map_0, (d - 2) as nat);
     lemma_envelope_keys(e);
     lemma_map_is(orig, envelope_entries(e), d);
 }
@@ -962,7 +911,7 @@ pub ghost struct SEnvelope {
     pub nonce: Seq<u8>,
     pub payload: SPayload,
     pub ext: Set<(Seq<u8>, Seq<u8>)>,
-    pub critical: Set<Seq<u8>>,
+    pub critical: Set<(Seq<u8>, Seq<u8>)>,
 }
 
 pub ghost enum SPayload {
@@ -1082,7 +1031,7 @@ impl View for Envelope {
             nonce: self.nonce@,
             payload: self.payload@,
             ext: string_map_view(self.ext@),
-            critical: string_set_view(self.critical@),
+            critical: string_map_view(self.critical@),
         }
     }
 }
@@ -1149,7 +1098,7 @@ pub open spec fn payload_sv(p: SPayload) -> SValue {
     }
 }
 
-/// `ext`: each namespace's data, in key order.
+/// `ext` or `critical`: each namespace's data, in key order.
 pub open spec fn ext_sv(ext: Set<(Seq<u8>, Seq<u8>)>) -> SValue {
     SValue::Map(listing_by(ext_entries(ext), entry_lt()))
 }
@@ -1159,11 +1108,6 @@ pub open spec fn ext_entries(ext: Set<(Seq<u8>, Seq<u8>)>) -> Set<(Seq<u8>, SVal
     ext.map(|e: (Seq<u8>, Seq<u8>)| (e.0, SValue::Bytes(e.1)))
 }
 
-/// `critical`: its namespaces, in key order.
-pub open spec fn critical_sv(critical: Set<Seq<u8>>) -> SValue {
-    SValue::Array(listing_by(critical, key_before()).map_values(|k: Seq<u8>| SValue::Text(k)))
-}
-
 pub open spec fn envelope_entries(e: SEnvelope) -> Seq<(Seq<u8>, SValue)> {
     seq![
         (utf8("ext"), ext_sv(e.ext)),
@@ -1171,7 +1115,7 @@ pub open spec fn envelope_entries(e: SEnvelope) -> Seq<(Seq<u8>, SValue)> {
         (utf8("nonce"), SValue::Bytes(e.nonce)),
         (utf8("payload"), payload_sv(e.payload)),
         (utf8("version"), SValue::Uint(VERSION as nat)),
-        (utf8("critical"), critical_sv(e.critical)),
+        (utf8("critical"), ext_sv(e.critical)),
     ]
 }
 
@@ -1347,7 +1291,7 @@ impl Payload {
     }
 }
 
-/// `ext` as a map in key order.
+/// `ext` or `critical` as a map in key order.
 fn ext_value(ext: &BTreeMap<String, Vec<u8>>) -> (v: Value)
     ensures
         view_value(v) == ext_sv(string_map_view(ext@)),
@@ -1398,81 +1342,6 @@ fn ext_value(ext: &BTreeMap<String, Vec<u8>>) -> (v: Value)
     Value::Map(sorted)
 }
 
-/// `critical` as an array in key order.
-fn critical_value(critical: &BTreeSet<String>) -> (v: Value)
-    ensures
-        view_value(v) == critical_sv(string_set_view(critical@)),
-{
-    broadcast use Seq::to_set_ensures;
-
-    let names = string_set_items(critical);
-    let ghost bn = names@.map_values(|b: Vec<u8>| b@);
-    let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
-    let mut i: usize = 0;
-    while i < names.len()
-        invariant
-            i <= names@.len(),
-            es@.len() == i,
-            forall|j: int| 0 <= j < i ==> (#[trigger] es@[j]).0@ == names@[j]@,
-        decreases names@.len() - i,
-    {
-        es.push((wire::copy(names[i].as_slice()), Value::Uint(0)));
-        i = i + 1;
-    }
-    let sorted = wire::sort_entries(es);
-    let mut items: Vec<Value> = Vec::new();
-    let mut i: usize = 0;
-    while i < sorted.len()
-        invariant
-            i <= sorted@.len(),
-            items@.len() == i,
-            forall|j: int|
-                0 <= j < i ==> view_value(#[trigger] items@[j]) == SValue::Text(sorted@[j].0@),
-        decreases sorted@.len() - i,
-    {
-        items.push(Value::Text(wire::copy(sorted[i].0.as_slice())));
-        i = i + 1;
-    }
-    proof {
-        let target = string_set_view(critical@);
-        lemma_view_entries_index(es@);
-        lemma_view_entries_index(sorted@);
-        lemma_view_items_index(items@);
-        let ve = view_entries(es@);
-        let vs = view_entries(sorted@);
-        let keys = vs.map_values(|e: (Seq<u8>, SValue)| e.0);
-        assert(sorted_by(keys, key_before())) by {
-            assert forall|a: int, b: int| 0 <= a < b < keys.len() implies #[trigger] key_before()(
-                keys[a],
-                keys[b],
-            ) by {
-                assert(entry_lt()(vs[a], vs[b]));
-            }
-        }
-        assert forall|y| keys.to_set().contains(y) implies target.contains(y) by {
-            let j = choose|j: int| 0 <= j < keys.len() && keys[j] == y;
-            assert(vs.to_set().contains(vs[j]));
-            assert(ve.to_set().contains(vs[j]));
-            let m = choose|m: int| 0 <= m < ve.len() && ve[m] == vs[j];
-            assert(bn[m] == names@[m]@);
-            assert(bn.to_set().contains(bn[m]));
-        }
-        assert forall|y| target.contains(y) implies keys.to_set().contains(y) by {
-            assert(bn.to_set().contains(y));
-            let m = choose|m: int| 0 <= m < bn.len() && bn[m] == y;
-            assert(ve.to_set().contains(ve[m]));
-            assert(vs.to_set().contains(ve[m]));
-            let j = choose|j: int| 0 <= j < vs.len() && vs[j] == ve[m];
-            assert(keys[j] == y);
-        }
-        assert(keys.to_set() =~= target);
-        lemma_key_before_strict();
-        lemma_listing_by(target, keys, key_before());
-        assert(view_items(items@) =~= keys.map_values(|k: Seq<u8>| SValue::Text(k)));
-    }
-    Value::Array(items)
-}
-
 impl Envelope {
     pub fn encode(&self) -> (out: Vec<u8>)
         ensures
@@ -1499,7 +1368,7 @@ impl Envelope {
         es.push(entry("nonce", wire::bytes(self.nonce.as_slice())));
         es.push(entry("payload", self.payload.to_value()));
         es.push(entry("version", Value::Uint(VERSION)));
-        es.push(entry("critical", critical_value(&self.critical)));
+        es.push(entry("critical", ext_value(&self.critical)));
         proof {
             lemma_view_entries_index(es@);
             match envelope_sv(self@) {
@@ -1603,15 +1472,58 @@ impl Envelope {
             nonce,
             payload,
             ext: BTreeMap::new(),
-            critical: BTreeSet::new(),
+            critical: BTreeMap::new(),
         }
     }
 
-    /// A namespace in `critical` that is not one of `implemented`: if there is one, the
-    /// receiver answers a call with `unsupported`, and discards anything else.
+    /// The data the extension `namespace` carries, advisory or critical.
+    pub fn data(&self, namespace: &str) -> Option<&Vec<u8>> {
+        self.ext
+            .get(namespace)
+            .or_else(|| self.critical.get(namespace))
+    }
+
+    /// Whether the extension `namespace` is critical in this message.
+    pub fn is_critical(&self, namespace: &str) -> bool {
+        self.critical.contains_key(namespace)
+    }
+
+    /// Carries `data` for the extension `namespace`, critical if `critical`, in place of any it
+    /// carried.
+    pub fn insert_extension(&mut self, namespace: String, data: Vec<u8>, critical: bool) {
+        self.remove_extension(&namespace);
+        let into = if critical {
+            &mut self.critical
+        } else {
+            &mut self.ext
+        };
+        into.insert(namespace, data);
+    }
+
+    /// Replaces the data of the extension `namespace`, keeping it advisory or critical as it was;
+    /// advisory if the message did not carry it.
+    pub fn replace_data(&mut self, namespace: String, data: Vec<u8>) {
+        let critical = self.is_critical(&namespace);
+        self.insert_extension(namespace, data, critical);
+    }
+
+    /// Stops carrying the extension `namespace`, and returns its data.
+    pub fn remove_extension(&mut self, namespace: &str) -> Option<Vec<u8>> {
+        self.ext
+            .remove(namespace)
+            .or_else(|| self.critical.remove(namespace))
+    }
+
+    /// Every extension the message carries, by namespace, advisory or critical.
+    pub fn extensions(&self) -> impl Iterator<Item = (&String, &Vec<u8>)> {
+        self.ext.iter().chain(self.critical.iter())
+    }
+
+    /// A critical extension that is not one of `implemented`: if there is one, the receiver
+    /// answers a call with `unsupported`, and discards anything else.
     pub fn unsupported_critical<'a>(&'a self, implemented: &[&str]) -> Option<&'a str> {
         self.critical
-            .iter()
+            .keys()
             .map(String::as_str)
             .find(|ns| !implemented.contains(ns))
     }
@@ -1647,7 +1559,7 @@ pub fn accept<'a>(request: &Envelope, response: &'a Response) -> Result<&'a Outc
         (_, Outcome::Failure(_)) => {}
         (_, Outcome::Extension(e)) => {
             let own = matches!(call, Call::Extension(c) if c.namespace() == e.namespace());
-            if !own && !request.ext.contains_key(e.namespace()) {
+            if !own && request.data(e.namespace()).is_none() {
                 return Err(Mismatch::WrongKind);
             }
         }

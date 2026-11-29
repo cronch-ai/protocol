@@ -40,14 +40,16 @@ impl JobId {
 
 pub fn solve_accepting_job(nonce: Vec<u8>, goal: Goal) -> Envelope {
     let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(goal)));
-    envelope
-        .ext
-        .insert(NAMESPACE.to_string(), cbor::encode(&Value::Map(vec![])));
+    envelope.insert_extension(
+        NAMESPACE.to_string(),
+        cbor::encode(&Value::Map(vec![])),
+        false,
+    );
     envelope
 }
 
 pub fn offered(envelope: &Envelope) -> Result<bool, Error> {
-    let Some(data) = envelope.ext.get(NAMESPACE) else {
+    let Some(data) = envelope.data(NAMESPACE) else {
         return Ok(false);
     };
     match decode_value(data)? {

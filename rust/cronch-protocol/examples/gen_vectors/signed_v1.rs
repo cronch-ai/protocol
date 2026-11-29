@@ -165,18 +165,15 @@ pub fn vectors() -> Json {
     let mut readdressed = addressed.clone();
     let mut data = Signed::of(&readdressed).unwrap().unwrap();
     data.audience = Some(key_1);
-    readdressed
-        .ext
-        .insert(signed::NAMESPACE.to_string(), data.encode());
+    readdressed.replace_data(signed::NAMESPACE.to_string(), data.encode());
     let mut unaddressed = addressed.clone();
     data.audience = None;
-    unaddressed
-        .ext
-        .insert(signed::NAMESPACE.to_string(), data.encode());
+    unaddressed.replace_data(signed::NAMESPACE.to_string(), data.encode());
     let mut tampered = plain.clone();
     tampered.nonce[0] ^= 1;
     let mut made_critical = plain.clone();
-    made_critical.critical.insert(signed::NAMESPACE.to_string());
+    let data = made_critical.remove_extension(signed::NAMESPACE).unwrap();
+    made_critical.insert_extension(signed::NAMESPACE.to_string(), data, true);
     let mut high_s = signature;
     high_s[32..].copy_from_slice(&plus_order(&signature[32..]));
     let neutral = {

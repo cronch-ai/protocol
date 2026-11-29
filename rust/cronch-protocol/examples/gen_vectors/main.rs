@@ -425,17 +425,16 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
     let request = solve.request_hash();
     let complete = add_comm(goal.content_hash());
     let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
-    with_ext.ext = BTreeMap::from([
+    // Namespaces `example-*` that no specification defines, so that their data is opaque to
+    // every implementation.
+    with_ext.ext = BTreeMap::from([("example-a/v1".to_string(), vec![0xde, 0xad])]);
+    with_ext.critical = BTreeMap::from([
         (
             "deadline/v1".to_string(),
             cbor::encode(&m(vec![("timeout_ms", u(60_000))])),
         ),
-        // Namespaces that no specification defines, so that their data is opaque to every
-        // implementation.
-        ("example-a/v1".to_string(), vec![0xde, 0xad]),
         ("example-b/v1".to_string(), vec![0x01]),
     ]);
-    with_ext.critical = BTreeSet::from(["deadline/v1".to_string(), "example-b/v1".to_string()]);
     // An extension call and result of a namespace that no specification defines, so that their
     // fields are opaque to every implementation.
     let example = |kind: &str, fields: Vec<(&str, Value)>| {
@@ -534,7 +533,7 @@ fn envelope_fields(payload: Value) -> Vec<(&'static str, Value)> {
         ("nonce", b(&nonce())),
         ("payload", payload),
         ("ext", m(vec![])),
-        ("critical", arr(vec![])),
+        ("critical", m(vec![])),
     ]
 }
 
@@ -594,29 +593,7 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             m(with(envelope_fields(fetch()), "sender", t("me"))),
         ),
         (
-            "critical namespace absent from ext",
-            "invalid",
-            m(with(
-                envelope_fields(fetch()),
-                "critical",
-                arr(vec![t("deadline/v1")]),
-            )),
-        ),
-        (
-            "critical out of order",
-            "invalid",
-            m(with(
-                with(
-                    envelope_fields(fetch()),
-                    "ext",
-                    ext(vec![("signed/v1", b(b"")), ("budget/v1", b(b""))]),
-                ),
-                "critical",
-                arr(vec![t("signed/v1"), t("budget/v1")]),
-            )),
-        ),
-        (
-            "critical with a repeat",
+            "a namespace in both ext and critical",
             "invalid",
             m(with(
                 with(
@@ -625,7 +602,38 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
                     ext(vec![("budget/v1", b(b""))]),
                 ),
                 "critical",
-                arr(vec![t("budget/v1"), t("budget/v1")]),
+                ext(vec![("budget/v1", b(b""))]),
+            )),
+        ),
+        (
+            "critical as a list of namespaces",
+            "invalid",
+            m(with(
+                with(
+                    envelope_fields(fetch()),
+                    "ext",
+                    ext(vec![("budget/v1", b(b""))]),
+                ),
+                "critical",
+                arr(vec![t("budget/v1")]),
+            )),
+        ),
+        (
+            "critical namespace with capitals",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "critical",
+                ext(vec![("Deadline/v1", b(b""))]),
+            )),
+        ),
+        (
+            "critical data that is not a byte string",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "critical",
+                ext(vec![("deadline/v1", u(5))]),
             )),
         ),
         (
