@@ -1,20 +1,12 @@
-use super::{b, carrying, envelope_fields, hex, lean_goal, m, mh, named, nonce, t, u, Json};
+use super::{
+    add_comm, b, carrying, envelope_fields, hex, lean_goal, m, mh, named, nonce, respond, t, u,
+    Json,
+};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
-use cronch_protocol::{Call, Construction, Envelope, Failure, Holes, Object, Outcome, Payload};
-use cronch_protocol::{Reason, Response};
+use cronch_protocol::Reason;
+use cronch_protocol::{Call, Envelope, Failure, Object, Outcome, Payload};
 use serde_json::json;
-use std::collections::BTreeSet;
-
-fn respond(request: &Envelope, result: Outcome) -> Envelope {
-    Envelope::new(
-        (16u8..32).collect(),
-        Payload::Response(Response {
-            request: request.request_hash(),
-            result,
-        }),
-    )
-}
 
 fn failure(reason: Reason, detail: Option<&[u8]>) -> Failure {
     Failure {
@@ -30,22 +22,20 @@ pub fn vectors() -> Json {
     let call = |c: JobCall| Envelope::new(nonce(), Payload::Call(c.to_call()));
     let poll = call(JobCall::Poll(id.clone()));
     let cancel = call(JobCall::Cancel(id.clone()));
-    let head = Construction {
-        goal: lean_goal().content_hash(),
-        term: b"Nat.add_comm".to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    };
+    let head = add_comm(lean_goal().content_hash());
     let head_hash = head.content_hash();
     let status = |s: Status| JobResult::Status(s).to_outcome();
     let job = JobResult::Job(id.clone()).to_outcome();
     let valid = vec![
         ("a solve that will accept a job", solve.clone()),
-        ("a job, in answer", respond(&solve, job.clone())),
+        (
+            "a job, in answer",
+            respond(solve.request_hash(), job.clone()),
+        ),
         (
             "a job with a 64-byte identifier",
             respond(
-                &solve,
+                solve.request_hash(),
                 JobResult::Job(JobId::new(vec![7; 64]).unwrap()).to_outcome(),
             ),
         ),
@@ -53,27 +43,30 @@ pub fn vectors() -> Json {
         ("a cancel", cancel.clone()),
         (
             "running, without a head",
-            respond(&poll, status(Status::Running(None))),
+            respond(poll.request_hash(), status(Status::Running(None))),
         ),
         (
             "running, with a head",
-            respond(&poll, status(Status::Running(Some(head_hash)))),
+            respond(
+                poll.request_hash(),
+                status(Status::Running(Some(head_hash))),
+            ),
         ),
         (
             "done, with a head",
-            respond(&cancel, status(Status::Finished(head_hash))),
+            respond(cancel.request_hash(), status(Status::Finished(head_hash))),
         ),
         (
             "done, with a failure",
             respond(
-                &poll,
+                poll.request_hash(),
                 status(Status::Failed(failure(Reason::Unsolved, None))),
             ),
         ),
         (
             "done, with an extension failure and its detail",
             respond(
-                &poll,
+                poll.request_hash(),
                 status(Status::Failed(failure(
                     Reason::Extension("deadline/v1:expired".into()),
                     Some(b"after 60000 ms"),
@@ -82,7 +75,7 @@ pub fn vectors() -> Json {
         ),
         (
             "an unknown job",
-            respond(&poll, Outcome::Failure(jobs::unknown_job())),
+            respond(poll.request_hash(), Outcome::Failure(jobs::unknown_job())),
         ),
     ];
 
@@ -204,38 +197,49 @@ pub fn vectors() -> Json {
         (
             "a job, for a solve that will accept one",
             &solve,
-            respond(&solve, job.clone()),
+            respond(solve.request_hash(), job.clone()),
             true,
         ),
         (
             "a construction, for a solve that will accept a job",
             &solve,
-            respond(&solve, Outcome::Object(Object::Construction(head.clone()))),
+            respond(
+                solve.request_hash(),
+                Outcome::Object(Object::Construction(head.clone())),
+            ),
             true,
         ),
         (
             "a job, for a solve that will not accept one",
             &plain_solve,
-            respond(&plain_solve, job.clone()),
+            respond(plain_solve.request_hash(), job.clone()),
             false,
         ),
         (
             "a status, for a poll",
             &poll,
-            respond(&poll, status(Status::Running(None))),
+            respond(poll.request_hash(), status(Status::Running(None))),
             true,
         ),
         (
             "a status, for a solve",
             &solve,
-            respond(&solve, status(Status::Running(None))),
+            respond(solve.request_hash(), status(Status::Running(None))),
             false,
         ),
-        ("a job, for a poll", &poll, respond(&poll, job), false),
+        (
+            "a job, for a poll",
+            &poll,
+            respond(poll.request_hash(), job),
+            false,
+        ),
         (
             "a construction, for a cancel",
             &cancel,
-            respond(&cancel, Outcome::Object(Object::Construction(head))),
+            respond(
+                cancel.request_hash(),
+                Outcome::Object(Object::Construction(head)),
+            ),
             false,
         ),
     ];

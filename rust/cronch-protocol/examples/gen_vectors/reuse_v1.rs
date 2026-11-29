@@ -1,27 +1,16 @@
-use super::{arr, b, envelope_fields, hex, hole, lean_goal, m, mh, named, nonce, t, Json};
+use super::{
+    add_comm, arr, b, envelope_fields, hex, hole, lean_goal, m, mh, named, nonce, ordered_pair,
+    respond, t, wrong_code, Json, LEAN,
+};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::reuse::{self, Lookup, Matches};
-use cronch_protocol::{Budget, Call, Construction, Envelope, Holes, Object, Outcome, Payload};
-use cronch_protocol::{Goal, Response};
+use cronch_protocol::Goal;
+use cronch_protocol::{Budget, Call, Construction, Envelope, Object, Outcome, Payload};
 use serde_json::json;
 use std::collections::BTreeSet;
 
-fn respond(request: &Envelope, result: Outcome) -> Envelope {
-    Envelope::new(
-        (16u8..32).collect(),
-        Payload::Response(Response {
-            request: request.request_hash(),
-            result,
-        }),
-    )
-}
-
 fn renamed_goal() -> Goal {
-    Goal {
-        spec_lang: "lean4@4.35.0".into(),
-        spec: "\u{2200} (x y : Nat), x + y = y + x".as_bytes().to_vec(),
-        context: BTreeSet::new(),
-    }
+    hole("\u{2200} (x y : Nat), x + y = y + x")
 }
 
 pub fn vectors() -> Json {
@@ -36,12 +25,7 @@ pub fn vectors() -> Json {
         .unwrap()
         .attach(&mut with_budget, false);
     let constructions: BTreeSet<_> = [
-        Construction {
-            goal: renamed_goal().content_hash(),
-            term: b"Nat.add_comm".to_vec(),
-            holes: Holes::new(),
-            deps: BTreeSet::new(),
-        },
+        add_comm(renamed_goal().content_hash()),
         Construction {
             goal: lean_goal().content_hash(),
             term: b"Nat.rec ?base ?step".to_vec(),
@@ -63,18 +47,16 @@ pub fn vectors() -> Json {
         ("a lookup with a budget", with_budget),
         (
             "matches: two constructions",
-            respond(&lookup, found.to_outcome()),
+            respond(lookup.request_hash(), found.to_outcome()),
         ),
-        ("matches: none", respond(&lookup, none.to_outcome())),
+        (
+            "matches: none",
+            respond(lookup.request_hash(), none.to_outcome()),
+        ),
     ];
 
-    let (lo, hi) = {
-        let mut pair = [named("a"), named("b")];
-        pair.sort();
-        (pair[0], pair[1])
-    };
-    let mut wrong_code = lo.to_multihash();
-    wrong_code[0] = 0x13;
+    let (lo, hi) = ordered_pair();
+    let wrong_code = wrong_code(&lo);
     let call = |entries: Vec<(&str, Value)>| m(envelope_fields(m(entries)));
     let result = |entries: Vec<(&str, Value)>| {
         call(vec![
@@ -107,7 +89,7 @@ pub fn vectors() -> Json {
             call(vec![
                 ("type", t(reuse::LOOKUP)),
                 ("identity", mh(&lo)),
-                ("spec_lang", t("lean4@4.35.0")),
+                ("spec_lang", t(LEAN)),
             ]),
         ),
         (
@@ -154,24 +136,19 @@ pub fn vectors() -> Json {
     ];
 
     let fetch = Envelope::new(nonce(), Payload::Call(Call::Fetch(identity)));
-    let construction = Object::Construction(Construction {
-        goal: renamed_goal().content_hash(),
-        term: b"Nat.add_comm".to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    });
+    let construction = Object::Construction(add_comm(renamed_goal().content_hash()));
     let exchanges = vec![
         (
             "matches in answer to a lookup",
             &lookup,
-            respond(&lookup, found.to_outcome()),
+            respond(lookup.request_hash(), found.to_outcome()),
             None,
         ),
         (
             "a failure in answer to a lookup",
             &lookup,
             respond(
-                &lookup,
+                lookup.request_hash(),
                 Outcome::Failure(cronch_protocol::Failure {
                     reason: cronch_protocol::Reason::Refused,
                     detail: None,
@@ -182,13 +159,13 @@ pub fn vectors() -> Json {
         (
             "matches in answer to a fetch",
             &fetch,
-            respond(&fetch, found.to_outcome()),
+            respond(fetch.request_hash(), found.to_outcome()),
             Some("mismatch"),
         ),
         (
             "a construction in answer to a lookup",
             &lookup,
-            respond(&lookup, Outcome::Object(construction)),
+            respond(lookup.request_hash(), Outcome::Object(construction)),
             Some("mismatch"),
         ),
     ];

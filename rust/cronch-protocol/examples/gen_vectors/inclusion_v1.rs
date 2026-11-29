@@ -1,10 +1,13 @@
 //! The `inclusion/v1` vectors.
 
-use super::{arr, b, hex, hole, m, mh, named, nonce, t, u, with, without, Json};
+use super::{
+    arr, b, hex, hole, m, mh, named, nonce, ordered_pair, t, u, with, without, wrong_code, Json,
+    LEAN,
+};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
 use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash, Header, Holes};
-use cronch_protocol::{Object, Outcome, Payload, Response};
+use cronch_protocol::{Object, Outcome, Payload};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -19,12 +22,12 @@ struct Tree {
 
 fn tree() -> Tree {
     let definition = Definition {
-        spec_lang: "lean4@4.35.0".into(),
+        spec_lang: LEAN.into(),
         body: b"def Sorted : List Nat -> Prop".to_vec(),
         context: BTreeSet::new(),
     };
     let hole_goal = Goal {
-        spec_lang: "lean4@4.35.0".into(),
+        spec_lang: LEAN.into(),
         spec: b"Sorted (merge l r)".to_vec(),
         context: [definition.content_hash()].into_iter().collect(),
     };
@@ -151,13 +154,8 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
             }
         }
     }
-    let (lo, hi) = {
-        let mut pair = [named("a"), named("b")];
-        pair.sort();
-        (pair[0], pair[1])
-    };
-    let mut wrong_code = partial.content_hash().to_multihash();
-    wrong_code[0] = 0x13;
+    let (lo, hi) = ordered_pair();
+    let wrong_code = wrong_code(&partial.content_hash());
     let invalid: Vec<(&str, Value, &Object, Hash, &str)> = vec![
         (
             "wrong root: a valid proof of inclusion in another object",
@@ -382,13 +380,7 @@ fn inclusion_message_vectors(tree: &Tree) -> Vec<Json> {
     }
     .fetch(nonce(), hole.content_hash());
     let respond = |result: Outcome, data: Vec<u8>| {
-        let mut e = Envelope::new(
-            (16u8..32).collect(),
-            Payload::Response(Response {
-                request: fetch.request_hash(),
-                result,
-            }),
-        );
+        let mut e = super::respond(fetch.request_hash(), result);
         e.ext.insert(NAMESPACE.into(), data);
         e
     };
