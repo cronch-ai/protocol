@@ -93,3 +93,16 @@ test("lean4.json", () => {
     }
   }
 });
+
+test("lean4-identity.json", () => {
+  for (const v of load("lean4-identity.json")) {
+    // The export, as lean4export writes it, with the declaration whose type it is.
+    const name = { in: 1000000, str: { pre: 0, str: "sha256_identity" } };
+    const decl = { thm: { name: 1000000, levelParams: v.level_params, type: v.type, value: v.type } };
+    const ndjson = [...v.export, name, decl].map((l) => JSON.stringify(l)).join("\n");
+    const got = cronch.lean4Identity(v.spec_lang, ndjson, "sha256_identity");
+    assert.equal(hex(got.identityKey), v.identity_key, v.name);
+    assert.equal(got.identity, v.identity, v.name);
+    assert.throws(() => cronch.lean4Identity(v.spec_lang, ndjson, "other"), TypeError, v.name);
+  }
+});
