@@ -1,8 +1,9 @@
 //! Reference implementation of the Cronch federation protocol (spec/): the encoding profile,
 //! content hashes, objects and messages of the core, and the standard extensions.
 //!
-//! Each standard extension is a Cargo feature of the same name, such as `inclusion`, and `all`
-//! enables every one. Without features, the crate is the core alone.
+//! Each standard extension is a Cargo feature of the same name, such as `inclusion`, as is the
+//! HTTP transport (`http`), and `all` enables every one. Without features, the crate is the core
+//! alone.
 //!
 //! The CBOR layer ([`cbor`]) is formally verified with Verus. Its decoder is total, accepts only
 //! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
@@ -29,6 +30,8 @@ pub mod error;
 pub mod execution;
 pub mod hash;
 pub mod header;
+#[cfg(feature = "http")]
+pub mod http;
 #[cfg(feature = "inclusion")]
 pub mod inclusion;
 #[cfg(feature = "jobs")]

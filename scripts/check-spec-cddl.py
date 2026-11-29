@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Checks that every CDDL rule quoted in spec/<name>.md matches its definition in spec/<name>.cddl,
-for spec/core.md and for each extension's specification that has a CDDL file.
+for spec/core.md, and for each extension's and each transport's specification that has a CDDL
+file.
 
 Rules are compared after removing comments, whitespace, and trailing commas before a closing
 bracket, so that a rule may be quoted on one line or several. Exits nonzero on any difference,
@@ -44,7 +45,12 @@ def check(spec_dir, name):
 
 def main():
     spec_dir = pathlib.Path(__file__).resolve().parent.parent / "spec"
-    names = sorted(p.stem for p in spec_dir.glob("*.cddl") if p.with_suffix(".md").exists())
+    names = sorted(
+        str(p.relative_to(spec_dir).with_suffix(""))
+        for pattern in ("*.cddl", "transports/*.cddl")
+        for p in spec_dir.glob(pattern)
+        if p.with_suffix(".md").exists()
+    )
     failed = "core" not in names
     for name in names:
         problems, quoted = check(spec_dir, name)

@@ -3,8 +3,9 @@
 
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
-validation of objects and messages, headers and content hashes, the extension data, the rules
-of the Lean 4 language definition that bytes can show, and Ed25519
+validation of objects and messages, headers and content hashes, the extension data, the HTTP
+transport's node descriptors, the rules of the Lean 4 language definition that bytes can show, and
+Ed25519
 (RFC 8032) with the strict verification signed/v1 requires.
 Every vector in this directory is checked against it.
 
@@ -1301,10 +1302,68 @@ def run_lean4(directory):
     return len(vectors), failures
 
 
+# --- The HTTP transport
+
+
+def ascending(items):
+    encoded = [encode(i) for i in items]
+    if any(not a < b for a, b in zip(encoded, encoded[1:])):
+        raise Invalid("a list not in strictly ascending order")
+
+
+def check_descriptor(m):
+    fields(m, "node", ("endpoint", "versions", "extensions", "spec_langs", "keys"))
+    endpoint = m["endpoint"]
+    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
+        raise Invalid("an endpoint that is not an https URI")
+    authority = re.split(r"[/?#]", endpoint[len("https://"):], maxsplit=1)[0]
+    if authority == "":
+        raise Invalid("an endpoint with an empty authority")
+    lists = {k: m[k] for k in ("versions", "extensions", "spec_langs", "keys")}
+    if not all(isinstance(v, list) for v in lists.values()):
+        raise Invalid("a descriptor field that is not a list")
+    if not lists["versions"] or not all(isinstance(v, int) for v in lists["versions"]):
+        raise Invalid("versions are not a non-empty list of integers")
+    if not all(isinstance(e, str) and is_namespace(e) for e in lists["extensions"]):
+        raise Invalid("an extension that is not a namespace")
+    for s in lists["spec_langs"]:
+        check_spec_lang(s)
+    if not all(isinstance(k, bytes) and len(k) == 32 for k in lists["keys"]):
+        raise Invalid("a key that is not 32 bytes")
+    for items in lists.values():
+        ascending(items)
+
+
+def run_http(directory):
+    failures, vectors = [], json.loads((directory / "http.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"http.json: {v['name']}"
+        b = bytes.fromhex(v["hex"])
+        try:
+            m = decode(b)
+            check_descriptor(m)
+        except Invalid as e:
+            if v["valid"]:
+                failures.append(f"{name}: {e}")
+            continue
+        if not v["valid"]:
+            failures.append(f"{name}: accepted")
+            continue
+        if encode(m) != b:
+            failures.append(f"{name}: does not re-encode")
+        stated = {k: sorted(m[k]) for k in ("versions", "extensions", "spec_langs")}
+        stated["keys"] = sorted(k.hex() for k in m["keys"])
+        if m["endpoint"] != v["endpoint"] or any(stated[k] != sorted(v[k]) for k in stated):
+            failures.append(f"{name}: the descriptor's fields")
+    return len(vectors), failures
+
+
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
-    for run_extension in (run_budget, run_execution, run_inclusion, run_jobs, run_lean4, run_reuse):
+    for run_extension in (
+        run_budget, run_execution, run_http, run_inclusion, run_jobs, run_lean4, run_reuse
+    ):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures
     for failure in failures:

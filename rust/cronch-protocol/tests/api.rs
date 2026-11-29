@@ -342,3 +342,32 @@ fn requirements() {
     bare.require("deadline/v1");
     assert!(Envelope::decode(&bare.encode()).is_err());
 }
+
+#[cfg(feature = "http")]
+#[test]
+fn descriptors() {
+    use cronch_protocol::http::Descriptor;
+    let set = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
+    let make = |endpoint: &str, versions: &[u64], extensions: &[&str], langs: &[&str]| {
+        Descriptor::new(
+            endpoint.to_string(),
+            versions.iter().copied().collect(),
+            set(extensions),
+            set(langs),
+            BTreeSet::new(),
+        )
+    };
+    let d = make(
+        "https://node.example/",
+        &[1],
+        &["jobs/v1", "budget/v1"],
+        &["lean4@4.35.0"],
+    )
+    .unwrap();
+    assert_eq!(Descriptor::decode(&d.encode()), Ok(d));
+    assert!(make("http://node.example/", &[1], &[], &[]).is_none());
+    assert!(make("https://", &[1], &[], &[]).is_none());
+    assert!(make("https://node.example/", &[], &[], &[]).is_none());
+    assert!(make("https://node.example/", &[1], &["jobs"], &[]).is_none());
+    assert!(make("https://node.example/", &[1], &[], &[""]).is_none());
+}

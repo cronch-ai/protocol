@@ -38,6 +38,9 @@ under the core, and tests only the extension. An implementation of the extension
 An implementation of a language definition in `spec/languages/` MUST process each vector in the
 language's file, such as `lean4.json`, as that file's `description` specifies.
 
+An implementation of a transport in `spec/transports/` MUST process each vector in the
+transport's file, such as `http.json`, as that file's `description` specifies.
+
 An implementation of any other extension MUST process each vector in the extension's file as
 that file's `description` specifies.
 

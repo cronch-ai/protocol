@@ -3,6 +3,8 @@
 
 use cronch_protocol::{cbor, Envelope, Error, Object, Outcome, Payload, Response};
 use serde::Deserialize;
+#[cfg(feature = "http")]
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 
 #[derive(Deserialize)]
@@ -918,5 +920,67 @@ fn lean4() {
             "module: {}",
             v.name
         );
+    }
+}
+
+#[cfg(feature = "http")]
+#[derive(Deserialize)]
+struct DescriptorFile {
+    vectors: Vec<DescriptorVector>,
+}
+
+#[cfg(feature = "http")]
+#[derive(Deserialize)]
+struct DescriptorVector {
+    name: String,
+    hex: String,
+    valid: bool,
+    endpoint: Option<String>,
+    versions: Option<BTreeSet<u64>>,
+    extensions: Option<BTreeSet<String>>,
+    spec_langs: Option<BTreeSet<String>>,
+    keys: Option<BTreeSet<String>>,
+    error: Option<String>,
+}
+
+#[cfg(feature = "http")]
+fn descriptor_conforms(bytes: &[u8]) -> bool {
+    let read = |file: &str| std::fs::read_to_string(root().join("spec").join(file)).unwrap();
+    let spec = format!(
+        "{}\n{}\n{}",
+        cddl("descriptor"),
+        read("signed-v1.cddl"),
+        read("transports/http.cddl")
+    );
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+}
+
+#[cfg(feature = "http")]
+#[test]
+fn http_descriptors() {
+    use cronch_protocol::http::Descriptor;
+
+    let text = std::fs::read_to_string(root().join("vectors/http.json")).unwrap();
+    let vectors = serde_json::from_str::<DescriptorFile>(&text)
+        .unwrap()
+        .vectors;
+    assert!(!vectors.is_empty());
+    for v in vectors {
+        let bytes = unhex(&v.hex);
+        let decoded = Descriptor::decode(&bytes);
+        if !v.valid {
+            assert!(decoded.is_err(), "accepted: {}", v.name);
+            assert_eq!(v.error.as_deref(), Some("invalid"), "{}", v.name);
+            continue;
+        }
+        let d = decoded.unwrap_or_else(|e| panic!("{}: {e}", v.name));
+        assert_eq!(d.encode(), bytes, "{}", v.name);
+        assert!(descriptor_conforms(&bytes), "{}: CDDL", v.name);
+        assert_eq!(Some(d.endpoint()), v.endpoint.as_deref(), "{}", v.name);
+        assert_eq!(Some(d.versions()), v.versions.as_ref(), "{}", v.name);
+        assert_eq!(Some(d.extensions()), v.extensions.as_ref(), "{}", v.name);
+        assert_eq!(Some(d.spec_langs()), v.spec_langs.as_ref(), "{}", v.name);
+        let keys: BTreeSet<String> = d.keys().iter().map(|k| hex(k)).collect();
+        assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
     }
 }
