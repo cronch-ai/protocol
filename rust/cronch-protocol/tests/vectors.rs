@@ -539,6 +539,7 @@ struct MessageVector {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
+    all(feature = "exchange", feature = "ed25519"),
     all(feature = "execution", feature = "ed25519")
 ))]
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
@@ -554,6 +555,7 @@ fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
+    all(feature = "exchange", feature = "ed25519"),
     all(feature = "execution", feature = "ed25519")
 ))]
 fn extension_part(envelope: &[u8]) -> Vec<u8> {
@@ -1102,5 +1104,196 @@ fn lean4_identity() {
         let hash = lean4::identity(&v.spec_lang, &t).unwrap();
         assert_eq!(hash.to_string(), v.identity, "identity: {}", v.name);
         assert_eq!(hash, cronch_protocol::Hash::of(&key), "{}", v.name);
+    }
+}
+
+#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[derive(Deserialize)]
+struct ExchangeFile {
+    vectors: Vec<ExchangeVector>,
+}
+
+#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[derive(Deserialize)]
+struct ExchangeVector {
+    name: String,
+    kind: String,
+    hex: String,
+    valid: bool,
+    request: Option<String>,
+    request_hash: Option<String>,
+    receiver: Option<String>,
+    ruling_signed_bytes: Option<String>,
+    key: Option<String>,
+    term: Option<String>,
+    construction: Option<String>,
+    opening: Option<String>,
+    error: Option<String>,
+}
+
+// The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
+#[cfg(all(feature = "exchange", feature = "ed25519"))]
+fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
+    let extension = std::fs::read_to_string(root().join("spec/exchange-v1.cddl")).unwrap();
+    let original = "\"price\": { + unit => amount },";
+    assert!(extension.contains(original));
+    let extension = extension.replace(original, "\"price\": { + tstr => amount },");
+    let spec = format!("{}\n{extension}", cddl(rule));
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+}
+
+/// Whether the `exchange/v1` parts of `envelope`, whose encoding is `bytes`, match the
+/// extension's CDDL.
+#[cfg(all(feature = "exchange", feature = "ed25519"))]
+fn exchange_parts_conform(envelope: &Envelope, bytes: &[u8]) -> bool {
+    use cronch_protocol::exchange::NAMESPACE;
+    use cronch_protocol::Call;
+    let data = envelope
+        .data(NAMESPACE)
+        .is_none_or(|d| exchange_conforms("offer", d));
+    let ours = match &envelope.payload {
+        Payload::Call(Call::Extension(e)) => e.namespace() == NAMESPACE,
+        Payload::Response(Response {
+            result: Outcome::Extension(e),
+            ..
+        }) => e.namespace() == NAMESPACE,
+        _ => false,
+    };
+    let part = !ours || exchange_conforms("sealed / dispute / ruling", &extension_part(bytes));
+    data && part
+}
+
+#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[test]
+fn exchange() {
+    use cronch_protocol::exchange::{self, Discard, OpenError, Ruling, Sealed};
+    use cronch_protocol::{signed, Call, PublicKey};
+
+    let open_error = |e: OpenError| match e {
+        OpenError::Lock => "lock",
+        OpenError::Tag => "tag",
+        OpenError::Term => "term",
+    };
+    let text = std::fs::read_to_string(root().join("vectors/exchange-v1.json")).unwrap();
+    for v in serde_json::from_str::<ExchangeFile>(&text).unwrap().vectors {
+        let bytes = unhex(&v.hex);
+        let envelope = Envelope::decode(&bytes).unwrap();
+        assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
+        assert_eq!(
+            envelope.encode(),
+            bytes,
+            "re-encoded differently: {}",
+            v.name
+        );
+        match v.kind.as_str() {
+            "message" => {
+                let got = exchange::check(&envelope);
+                assert_eq!(got.is_ok(), v.valid, "{}: {got:?}", v.name);
+                let matches = exchange_parts_conform(&envelope, &bytes);
+                if v.valid {
+                    assert!(matches, "doesn't match the CDDL: {}", v.name);
+                    assert_eq!(
+                        Some(envelope.request_hash().to_string()),
+                        v.request_hash,
+                        "request hash: {}",
+                        v.name
+                    );
+                    if let Some(receiver) = &v.receiver {
+                        let receiver: PublicKey = receiver.parse().unwrap();
+                        assert!(signed::verify(&envelope, &[receiver]).unwrap().is_some());
+                    }
+                    if let Payload::Response(r) = &envelope.payload {
+                        if let Some(ruling) = Ruling::of(&r.result).unwrap() {
+                            assert!(exchange::verify_ruling(&ruling), "signature: {}", v.name);
+                            assert_eq!(Some(hex(&ruling.signed_bytes())), v.ruling_signed_bytes);
+                        }
+                    }
+                } else {
+                    assert_eq!(v.error.as_deref(), Some("invalid"), "{}", v.name);
+                    // Requirements, the payload's kind, units, and lengths with no upper bound
+                    // are beyond the CDDL.
+                    let beyond_cddl = [
+                        "an offer that doesn't require exchange/v1",
+                        "an offer whose signature is not required",
+                        "an unsigned offer",
+                        "exchange/v1 data on a fetch",
+                        "a price in a unit that isn't an extension name",
+                        "a sealed construction whose ciphertext is 15 bytes",
+                        "a sealed construction whose signature is not required",
+                        "an unsigned sealed construction",
+                        "a dispute whose signature is not required",
+                    ];
+                    assert_eq!(
+                        matches,
+                        beyond_cddl.contains(&v.name.as_str()),
+                        "CDDL: {}",
+                        v.name
+                    );
+                }
+            }
+            "open" => {
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                let sealed = Sealed::of(&r.result).unwrap().unwrap();
+                match exchange::open(&sealed, &unhex(v.key.as_ref().unwrap())) {
+                    Ok(c) => {
+                        assert!(v.valid, "opened: {}", v.name);
+                        assert_eq!(Some(hex(&c.term)), v.term, "term: {}", v.name);
+                        assert_eq!(
+                            Some(Object::Construction(c).content_hash().to_string()),
+                            v.construction,
+                            "{}",
+                            v.name
+                        );
+                    }
+                    Err(e) => {
+                        assert!(!v.valid, "didn't open: {}", v.name);
+                        assert_eq!(v.error.as_deref(), Some(open_error(e)), "{}", v.name);
+                    }
+                }
+            }
+            "exchange" => {
+                let request = Envelope::decode(&unhex(v.request.as_ref().unwrap())).unwrap();
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                let got = if matches!(request.payload, Payload::Call(Call::Extension(_))) {
+                    exchange::accept_ruling(&request, r).map(|_| ())
+                } else {
+                    exchange::accept_sealed(&request, &envelope).map(|_| ())
+                };
+                let got = got.map_err(|e| match e {
+                    Discard::OtherGoal => "goal",
+                    Discard::OtherExchange => "exchange",
+                    Discard::BadSignature => "signature",
+                    Discard::Mismatch(_) | Discard::Invalid(_) => "mismatch",
+                });
+                assert_eq!(got.err(), v.error.as_deref(), "{}", v.name);
+                assert_eq!(got.is_ok(), v.valid, "{}", v.name);
+            }
+            "dispute" => {
+                let arbiter: PublicKey = v.receiver.as_ref().unwrap().parse().unwrap();
+                assert!(signed::verify(&envelope, &[arbiter]).unwrap().is_some());
+                match exchange::arbitrate(&envelope, &arbiter) {
+                    Some(evidence) => {
+                        assert!(v.valid, "established: {}", v.name);
+                        assert_eq!(Some(evidence.request.to_string()), v.request);
+                        assert_eq!(Some(evidence.construction.to_string()), v.construction);
+                        match evidence.opened {
+                            Ok(c) => assert_eq!(Some(hex(&c.term)), v.term, "{}", v.name),
+                            Err(e) => {
+                                assert_eq!(v.opening.as_deref(), Some(open_error(e)), "{}", v.name)
+                            }
+                        }
+                    }
+                    None => {
+                        assert!(!v.valid, "not established: {}", v.name);
+                        assert_eq!(v.error.as_deref(), Some("evidence"), "{}", v.name);
+                    }
+                }
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        }
     }
 }

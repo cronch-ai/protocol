@@ -4,9 +4,9 @@
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
 validation of objects and messages, headers and content hashes, the extension data, the HTTP
-transport's node descriptors, the rules of the Lean 4 language definition that bytes can show, and
-Ed25519
-(RFC 8032) with the strict verification signed/v1 requires.
+transport's node descriptors, the rules of the Lean 4 language definition that bytes can show,
+Ed25519 (RFC 8032) with the strict verification signed/v1 requires, and ChaCha20-Poly1305
+(RFC 8439).
 Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
@@ -792,6 +792,344 @@ def extension_outcome(namespace, check, b):
     return None
 
 
+# --- exchange/v1
+
+RULING_PREFIX = b"cronch/exchange/v1/ruling\x00"
+MASK32 = 0xFFFFFFFF
+
+
+def chacha20_block(key, counter, nonce):
+    """RFC 8439, Section 2.3."""
+
+    def rotl(v, n):
+        return ((v << n) & MASK32) | (v >> (32 - n))
+
+    def quarter(s, a, b, c, d):
+        s[a] = (s[a] + s[b]) & MASK32
+        s[d] = rotl(s[d] ^ s[a], 16)
+        s[c] = (s[c] + s[d]) & MASK32
+        s[b] = rotl(s[b] ^ s[c], 12)
+        s[a] = (s[a] + s[b]) & MASK32
+        s[d] = rotl(s[d] ^ s[a], 8)
+        s[c] = (s[c] + s[d]) & MASK32
+        s[b] = rotl(s[b] ^ s[c], 7)
+
+    words = lambda b: [int.from_bytes(b[i : i + 4], "little") for i in range(0, len(b), 4)]
+    initial = [0x61707865, 0x3320646E, 0x79622D32, 0x6B206574, *words(key), counter, *words(nonce)]
+    s = list(initial)
+    for _ in range(10):
+        for a, b, c, d in ((0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)):
+            quarter(s, a, b, c, d)
+        for a, b, c, d in ((0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)):
+            quarter(s, a, b, c, d)
+    return b"".join(((x + y) & MASK32).to_bytes(4, "little") for x, y in zip(s, initial))
+
+
+def chacha20(key, counter, nonce, data):
+    """RFC 8439, Section 2.4."""
+    out = bytearray()
+    for i in range(0, len(data), 64):
+        block = chacha20_block(key, counter + i // 64, nonce)
+        out += bytes(x ^ y for x, y in zip(data[i : i + 64], block))
+    return bytes(out)
+
+
+def poly1305(key, message):
+    """RFC 8439, Section 2.5."""
+    r = int.from_bytes(key[:16], "little") & 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF
+    s, p, acc = int.from_bytes(key[16:], "little"), (1 << 130) - 5, 0
+    for i in range(0, len(message), 16):
+        acc = (acc + int.from_bytes(message[i : i + 16] + b"\x01", "little")) * r % p
+    return ((acc + s) % (1 << 128)).to_bytes(16, "little")
+
+
+def aead_tag(key, nonce, aad, ciphertext):
+    """The tag of AEAD_CHACHA20_POLY1305, RFC 8439, Section 2.8."""
+    pad = lambda b: b + bytes(-len(b) % 16)
+    lengths = len(aad).to_bytes(8, "little") + len(ciphertext).to_bytes(8, "little")
+    return poly1305(chacha20_block(key, 0, nonce)[:32], pad(aad) + pad(ciphertext) + lengths)
+
+
+def aead_open(key, nonce, aad, sealed):
+    """The plaintext of AEAD_CHACHA20_POLY1305, or None if the tag does not verify."""
+    ciphertext, tag = sealed[:-16], sealed[-16:]
+    if len(sealed) < 16 or aead_tag(key, nonce, aad, ciphertext) != tag:
+        return None
+    return chacha20(key, 1, nonce, ciphertext)
+
+
+def exchange_part(envelope):
+    payload = envelope["payload"]
+    part = payload["result"] if payload["type"] == "response" else payload
+    kind = part.get("type")
+    return part if isinstance(kind, str) and kind.startswith("exchange/v1:") else None
+
+
+def check_key(v, size, what):
+    if not (isinstance(v, bytes) and len(v) == size):
+        raise Invalid(f"{what} is not {size} bytes")
+
+
+def check_offer(data):
+    m = decode(data)
+    if not isinstance(m, dict) or not {"price"} <= set(m) <= {"price", "arbiter"}:
+        raise Invalid("not a map of price and an optional arbiter")
+    price = m["price"]
+    if not isinstance(price, dict) or not price:
+        raise Invalid("a price that is not a non-empty map")
+    if not all(is_extension_name(u) and isinstance(a, int) for u, a in price.items()):
+        raise Invalid("a price not of units and amounts")
+    if "arbiter" in m:
+        check_key(m["arbiter"], 32, "arbiter")
+    return m
+
+
+def check_sealed(part):
+    fields(part, "exchange/v1:sealed", ("header", "ciphertext", "lock"), ("pay_to", "proof"))
+    h = part["header"]
+    fields(h, "construction", ("goal", "term", "holes", "deps"))
+    check_hash(h["goal"])
+    check_hash(h["term"])
+    if h["holes"] != [] or h["deps"] != []:
+        raise Invalid("a sealed construction with holes or deps")
+    check_bytes(part["ciphertext"])
+    if len(part["ciphertext"]) < 16:
+        raise Invalid("a ciphertext shorter than its tag")
+    check_hash(part["lock"])
+    if "pay_to" in part and not (isinstance(part["pay_to"], str) and part["pay_to"]):
+        raise Invalid("pay_to is not non-empty text")
+    if "proof" in part:
+        p = part["proof"]
+        if not isinstance(p, dict) or set(p) != {"system", "proof"}:
+            raise Invalid("a proof not of system and proof")
+        if not (isinstance(p["system"], str) and p["system"]):
+            raise Invalid("an empty proof system")
+        if not (isinstance(p["proof"], bytes) and p["proof"]):
+            raise Invalid("an empty proof")
+
+
+def check_ruling(part):
+    fields(part, "exchange/v1:ruling", ("request", "construction", "verdict", "arbiter", "signature"))
+    check_hash(part["request"])
+    check_hash(part["construction"])
+    if part["verdict"] not in ("valid", "invalid"):
+        raise Invalid("a verdict neither valid nor invalid")
+    check_key(part["arbiter"], 32, "arbiter")
+    check_key(part["signature"], 64, "signature")
+
+
+def check_exchange_message(envelope):
+    required = envelope["required"]
+    data = extension_data(envelope, "exchange/v1")
+    if data is not None:
+        check_offer(data)
+        if envelope["payload"]["type"] != "solve":
+            raise Invalid("exchange/v1 data on a message that is not a solve")
+        if "exchange/v1" not in required or "signed/v1" not in required:
+            raise Invalid("an offer that does not require exchange/v1 and signed/v1")
+    part = exchange_part(envelope)
+    if part is None:
+        return
+    kind = part["type"]
+    if kind == "exchange/v1:sealed" and envelope["payload"]["type"] == "response":
+        check_sealed(part)
+        if "signed/v1" not in required:
+            raise Invalid("a sealed construction that does not require signed/v1")
+    elif kind == "exchange/v1:dispute" and envelope["payload"]["type"] != "response":
+        fields(part, kind, ("offer", "response", "key"))
+        check_bytes(part["offer"])
+        check_bytes(part["response"])
+        check_key(part["key"], 32, "key")
+        if "signed/v1" not in required:
+            raise Invalid("a dispute that does not require signed/v1")
+    elif kind == "exchange/v1:ruling" and envelope["payload"]["type"] == "response":
+        check_ruling(part)
+    else:
+        raise Invalid("an exchange/v1 call or result that exchange-v1.md does not define")
+
+
+def sealed_content_hash(sealed):
+    return multihash(encode(sealed["header"]))
+
+
+def open_sealed(sealed, key):
+    """The term, or why the opening fails (Section 5)."""
+    if len(key) != 32 or multihash(key) != sealed["lock"]:
+        return None, "lock"
+    term = aead_open(key, bytes(12), sealed_content_hash(sealed), sealed["ciphertext"])
+    if term is None:
+        return None, "tag"
+    if multihash(term) != sealed["header"]["term"]:
+        return None, "term"
+    return term, None
+
+
+def ruling_signed_bytes(ruling):
+    return RULING_PREFIX + encode({k: v for k, v in ruling.items() if k != "signature"})
+
+
+def signer(envelope):
+    """The signer by the conditions of signed/v1 other than its audience, or None."""
+    data = extension_data(envelope, "signed/v1")
+    if data is None:
+        return None
+    try:
+        m = check_signed_data(data)
+        return check_signed(envelope, [m.get("audience")])
+    except (Invalid, BadSignature):
+        return None
+
+
+def sealed_outcome(offer, response):
+    """None if the requester accepts the response to the offer (Section 4.1), else why not."""
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(offer)):
+        return "mismatch"
+    result = payload["result"]
+    if result["type"] != "exchange/v1:sealed":
+        is_construction = result["type"] == "construction"
+        if is_construction and result["goal"] == content_hash(offer["payload"]["goal"]):
+            return None
+        return None if result["type"] == "failure" else "mismatch"
+    if offer["payload"]["type"] != "solve" or extension_data(offer, "exchange/v1") is None:
+        return "mismatch"
+    if result["header"]["goal"] != content_hash(offer["payload"]["goal"]):
+        return "goal"
+    if signer(response) is None:
+        return "signature"
+    return None
+
+
+def ruling_outcome(dispute, response):
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(dispute)):
+        return "mismatch"
+    result = payload["result"]
+    if result["type"] == "failure":
+        return None
+    if result["type"] != "exchange/v1:ruling" or dispute["payload"]["type"] != "exchange/v1:dispute":
+        return "mismatch"
+    offer_bytes = dispute["payload"]["offer"]
+    offer = decode(offer_bytes)
+    sealed = decode(dispute["payload"]["response"])["payload"]["result"]
+    arbiter = decode(extension_data(offer, "exchange/v1")).get("arbiter")
+    if (
+        result["request"] != multihash(offer_bytes)
+        or result["construction"] != sealed_content_hash(sealed)
+        or result["arbiter"] != arbiter
+    ):
+        return "exchange"
+    if not ed25519_verify_strict(result["arbiter"], ruling_signed_bytes(result), result["signature"]):
+        return "signature"
+    return None
+
+
+def arbitrate(dispute, arbiter):
+    """The request hash, sealed content hash, term and opening error that a dispute's evidence
+    establishes (Section 8.1), or None if the arbiter responds with exchange/v1:evidence."""
+    part = dispute["payload"]
+    try:
+        offer, response = decode(part["offer"]), decode(part["response"])
+        for e in (offer, response):
+            check_envelope(e)
+            check_exchange_message(e)
+    except Invalid:
+        return None
+    data = extension_data(offer, "exchange/v1")
+    if data is None or decode(data).get("arbiter") != arbiter:
+        return None
+    requester = signer(offer)
+    if requester is None or signer(dispute) != requester:
+        return None
+    if exchange_part(response) is None or sealed_outcome(offer, response) is not None:
+        return None
+    sealed = response["payload"]["result"]
+    if multihash(part["key"]) != sealed["lock"]:
+        return None
+    term, error = open_sealed(sealed, part["key"])
+    return multihash(part["offer"]), sealed_content_hash(sealed), term, error
+
+
+def run_exchange(directory):
+    failures, vectors = [], json.loads((directory / "exchange-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, b = f"exchange-v1.json: {v['name']}", bytes.fromhex(v["hex"])
+        try:
+            envelope = decode(b)
+            check_envelope(envelope)
+        except Invalid:
+            failures.append(f"{name}: not a valid envelope")
+            continue
+        if encode(envelope) != b:
+            failures.append(f"{name}: re-encodes to different bytes")
+        receiver = [bytes.fromhex(v["receiver"].removeprefix("ed25519:"))] if "receiver" in v else None
+        try:
+            check_exchange_message(envelope)
+            if receiver is not None:
+                check_signed(envelope, receiver)
+            result = None
+        except (Invalid, BadSignature, WrongAudience):
+            result = "invalid"
+        kind = v["kind"]
+        if kind == "message":
+            if result != (None if v["valid"] else v["error"]):
+                failures.append(f"{name}: outcome {result}")
+                continue
+            if not v["valid"]:
+                continue
+            if text_form(multihash(b)) != v["request_hash"]:
+                failures.append(f"{name}: request hash differs")
+            if "ruling_signed_bytes" in v:
+                part = exchange_part(envelope)
+                message = ruling_signed_bytes(part)
+                if message.hex() != v["ruling_signed_bytes"]:
+                    failures.append(f"{name}: ruling signed bytes differ")
+                secret = bytes.fromhex(v["secret_key"])
+                if ed25519_public_key(secret) != part["arbiter"]:
+                    failures.append(f"{name}: not the secret key's public key")
+                if ed25519_sign(secret, message) != part["signature"]:
+                    failures.append(f"{name}: ruling signature differs")
+            continue
+        if result is not None:
+            failures.append(f"{name}: not a valid message")
+            continue
+        if kind == "open":
+            sealed = envelope["payload"]["result"]
+            term, error = open_sealed(sealed, bytes.fromhex(v["key"]))
+            if error != v.get("error"):
+                failures.append(f"{name}: opening {error}, not {v.get('error')}")
+            elif term is not None and (
+                term.hex() != v["term"] or text_form(sealed_content_hash(sealed)) != v["construction"]
+            ):
+                failures.append(f"{name}: term or construction differs")
+        elif kind == "exchange":
+            request = decode(bytes.fromhex(v["request"]))
+            check_envelope(request)
+            if request["payload"]["type"] == "exchange/v1:dispute":
+                got = ruling_outcome(request, envelope)
+            else:
+                got = sealed_outcome(request, envelope)
+            if got != v.get("error"):
+                failures.append(f"{name}: outcome {got}, not {v.get('error')}")
+        elif kind == "dispute":
+            got = arbitrate(envelope, receiver[0])
+            if got is None:
+                if v["valid"]:
+                    failures.append(f"{name}: evidence not established")
+                continue
+            if not v["valid"]:
+                failures.append(f"{name}: evidence established")
+                continue
+            request, construction, term, error = got
+            if text_form(request) != v["request"] or text_form(construction) != v["construction"]:
+                failures.append(f"{name}: request or construction differs")
+            if error != v.get("opening") or (term is not None and term.hex() != v["term"]):
+                failures.append(f"{name}: opening differs")
+        else:
+            failures.append(f"{name}: unknown kind {kind}")
+    return len(vectors), failures
+
+
 # --- execution/v1
 
 RECEIPT_PREFIX = b"cronch/execution/v1/receipt\x00"
@@ -1506,6 +1844,7 @@ def main():
     total, failures = run(directory)
     for run_extension in (
         run_budget,
+        run_exchange,
         run_execution,
         run_http,
         run_inclusion,

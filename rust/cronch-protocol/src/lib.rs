@@ -25,6 +25,8 @@ pub mod cbor;
 #[cfg(feature = "deadline")]
 pub mod deadline;
 pub mod error;
+#[cfg(feature = "exchange")]
+pub mod exchange;
 #[cfg(feature = "execution")]
 pub mod execution;
 pub mod hash;

@@ -1,0 +1,56 @@
+; Cronch Federation Protocol: the exchange/v1 extension.
+;
+; The data carried under "exchange/v1" in the `ext` of an offer, and the calls and results that
+; exchange-v1.md defines, each encoded in the profile of core.md. The rules `hash` and
+; `extension-name` are those of core.cddl, and `public-key` and `signature` are those of
+; signed-v1.cddl. Requirements that CDDL cannot express are specified in exchange-v1.md.
+
+offer = {
+  "price": { + unit => amount },
+  ? "arbiter": public-key,
+}
+
+unit = extension-name
+amount = uint
+
+sealed = {
+  "type": "exchange/v1:sealed",
+  "header": sealed-header,
+  "ciphertext": bstr,
+  "lock": hash,
+  ? "pay_to": tstr .ne "",
+  ? "proof": validity-proof,
+}
+
+; A construction header (core.cddl's `construction-header`) with no holes and no dependencies.
+sealed-header = {
+  "type": "construction",
+  "goal": hash,
+  "term": hash,
+  "holes": [],
+  "deps": [],
+}
+
+validity-proof = {
+  "system": tstr .ne "",
+  "proof": bstr .ne h'',
+}
+
+dispute = {
+  "type": "exchange/v1:dispute",
+  "offer": bstr,
+  "response": bstr,
+  "key": bstr .size 32,
+}
+
+ruling = {
+  "type": "exchange/v1:ruling",
+  "request": hash,
+  "construction": hash,
+  "verdict": "valid" / "invalid",
+  "arbiter": public-key,
+  "signature": signature,
+}
+
+public-key = bstr .size 32
+signature = bstr .size 64

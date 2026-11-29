@@ -1562,7 +1562,12 @@ impl Extension {
         &self.fields
     }
 
-    #[cfg(any(feature = "execution", feature = "jobs", feature = "reuse"))]
+    #[cfg(any(
+        feature = "exchange",
+        feature = "execution",
+        feature = "jobs",
+        feature = "reuse"
+    ))]
     pub(crate) fn known(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
         let mut fields: Vec<(Vec<u8>, Value)> = fields
             .into_iter()
@@ -1575,7 +1580,12 @@ impl Extension {
         }
     }
 
-    #[cfg(any(feature = "execution", feature = "jobs", feature = "reuse"))]
+    #[cfg(any(
+        feature = "exchange",
+        feature = "execution",
+        feature = "jobs",
+        feature = "reuse"
+    ))]
     pub(crate) fn reader(&self) -> Fields {
         Fields::untyped(
             self.fields
