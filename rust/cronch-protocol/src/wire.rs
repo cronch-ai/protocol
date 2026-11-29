@@ -45,6 +45,16 @@ pub(crate) fn key_order(a: &[u8], b: &[u8]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }
 
+#[cfg_attr(
+    not(any(
+        feature = "budget",
+        feature = "deadline",
+        feature = "execution",
+        feature = "inclusion",
+        feature = "signed"
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn map(entries: Vec<(&str, Value)>) -> Value {
     owned_map(
         entries
@@ -54,6 +64,16 @@ pub(crate) fn map(entries: Vec<(&str, Value)>) -> Value {
     )
 }
 
+#[cfg_attr(
+    not(any(
+        feature = "budget",
+        feature = "deadline",
+        feature = "execution",
+        feature = "inclusion",
+        feature = "signed"
+    )),
+    allow(dead_code)
+)]
 pub(crate) fn owned_map(mut entries: Vec<(Vec<u8>, Value)>) -> Value {
     entries.sort_by(|(a, _), (b, _)| key_order(a, b));
     Value::Map(entries)
