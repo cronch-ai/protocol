@@ -504,6 +504,9 @@ outside the scope of this document.
 `spec_lang` values are compared bytewise. Each language definition assigns its own identifier,
 which SHOULD have the form `<language>@<version>`.
 
+Note: The language definitions published with this document are in `spec/languages/`, for
+example `lean4.md`, the definition of `lean4@<version>`.
+
 A construction in one language does not satisfy a goal in another. A translation between
 languages may itself be expressed as a construction, which is either certified (its correctness is
 itself a checkable construction) or a trusted adapter, which each node may accept or reject.

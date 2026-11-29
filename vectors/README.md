@@ -35,6 +35,9 @@ under the core, and tests only the extension. An implementation of the extension
   or the extension's CDDL, `signature` if the signature does not verify, and `audience` if the
   data names an audience that is not a key of the receiver.
 
+An implementation of a language definition in `spec/languages/` MUST process each vector in the
+language's file, such as `lean4.json`, as that file's `description` specifies.
+
 An implementation of any other extension MUST process each vector in the extension's file as
 that file's `description` specifies.
 
