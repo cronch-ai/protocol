@@ -1,0 +1,139 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as cronch from "./cronch.js";
+
+const utf8 = (s) => new TextEncoder().encode(s);
+const bytes = (n, from = 0) => new Uint8Array(n).map((_, i) => from + i);
+const nonce = bytes(16);
+
+const goal = {
+  type: "goal",
+  spec_lang: "lean4@4.35.0",
+  spec: utf8("1 = 1"),
+  context: [],
+};
+
+const envelope = (payload, fields = {}) => ({
+  type: "envelope",
+  nonce,
+  payload,
+  ext: {},
+  critical: {},
+  ...fields,
+});
+
+const solve = envelope({ type: "solve", goal });
+
+function thrown(f) {
+  try {
+    f();
+  } catch (e) {
+    return e;
+  }
+  assert.fail("nothing thrown");
+}
+
+test("a deadline round-trips, and is critical only when asked", () => {
+  assert.equal(cronch.deadlineOf(solve), undefined);
+  const advisory = cronch.withDeadline(solve, 30_000n, false);
+  assert.equal(cronch.deadlineOf(advisory), 30_000n);
+  assert.deepEqual(advisory.critical, {});
+  assert.deepEqual(Object.keys(advisory.ext), ["deadline/v1"]);
+  assert.deepEqual(Object.keys(cronch.withDeadline(solve, 1n, true).critical), ["deadline/v1"]);
+  assert.equal(thrown(() => cronch.withDeadline(solve, 0n, false)).name, "TypeError");
+});
+
+test("a budget round-trips, and names the critical units nobody counts", () => {
+  const budget = { limits: { "budget/v1:calls": 3n, "x/v1:usd": 5n }, critical: ["x/v1:usd"] };
+  const sent = cronch.withBudget(solve, budget, false);
+  assert.deepEqual(cronch.budgetOf(sent), budget);
+  assert.deepEqual(Object.keys(sent.critical), ["budget/v1"]);
+  assert.equal(cronch.budgetUnknownUnits(sent, ["x/v1:usd"]), undefined);
+  const unknown = cronch.budgetUnknownUnits(sent, []);
+  assert.equal(unknown.reason, "budget/v1:unknown_units");
+  assert.ok(unknown.detail instanceof Uint8Array);
+  assert.equal(cronch.budgetExhausted("budget/v1:calls", undefined).reason, "budget/v1:exhausted");
+});
+
+test("a solve offers jobs, and job calls and results round-trip", () => {
+  assert.equal(cronch.jobsOffered(solve), false);
+  const offered = cronch.offerJobs(cronch.withDeadline(solve, 5n, false));
+  assert.equal(cronch.jobsOffered(offered), true);
+  assert.equal(cronch.deadlineOf(offered), 5n);
+
+  const job = bytes(16, 100);
+  const poll = envelope(cronch.jobCall({ kind: "poll", job }));
+  assert.deepEqual(cronch.jobCallOf(poll), { kind: "poll", job });
+  assert.equal(cronch.jobCallOf(solve), undefined);
+
+  const head = cronch.contentHash(goal);
+  for (const result of [
+    { kind: "job", id: job },
+    { kind: "running" },
+    { kind: "running", head },
+    { kind: "finished", head },
+    { kind: "failed", failure: { type: "failure", reason: "unsolved" } },
+  ]) {
+    const outcome = cronch.jobResult(result);
+    assert.deepEqual(cronch.jobResultOf(outcome), result);
+    const response = envelope({ type: "response", request: head, result: outcome });
+    cronch.checkExtensions(response);
+  }
+  assert.equal(cronch.jobResultOf({ type: "not_found" }), undefined);
+});
+
+test("checkExtensions rejects data that doesn't match its extension", () => {
+  cronch.checkExtensions(solve);
+  const bad = { ...solve, ext: { "deadline/v1": utf8("nope") } };
+  assert.equal(thrown(() => cronch.checkExtensions(bad)).name, "CronchError");
+  const badJob = envelope({ type: "jobs/v1:poll", job: bytes(3) });
+  assert.equal(thrown(() => cronch.checkExtensions(badJob)).name, "CronchError");
+});
+
+test("a signed envelope verifies, for its audience only", () => {
+  const secret = bytes(32, 1);
+  const other = bytes(32, 2);
+  const key = cronch.publicKey(secret);
+  const node = cronch.publicKey(other);
+  assert.match(key, /^ed25519:[0-9a-f]{64}$/);
+
+  assert.equal(cronch.verifyEnvelope(solve, [node]), undefined);
+  const signed = cronch.signEnvelope(solve, secret, node, true);
+  assert.deepEqual(Object.keys(signed.critical), ["signed/v1"]);
+  assert.equal(cronch.signedOf(signed).key, key);
+  assert.equal(cronch.signedOf(signed).audience, node);
+  assert.equal(cronch.verifyEnvelope(signed, [node]), key);
+  assert.equal(thrown(() => cronch.verifyEnvelope(signed, [key])).name, "CronchError");
+
+  const tampered = { ...signed, nonce: bytes(16, 9) };
+  assert.equal(thrown(() => cronch.verifyEnvelope(tampered, [node])).name, "CronchError");
+
+  const message = cronch.signedBytes(signed, key, node);
+  assert.deepEqual(message.slice(0, 17), utf8("cronch/signed/v1\0"));
+});
+
+test("an inclusion proof is built from a chain and checked by the requester", () => {
+  const construction = {
+    type: "construction",
+    goal: cronch.contentHash(goal),
+    term: utf8("rfl"),
+    holes: [],
+    deps: [],
+  };
+  const root = cronch.contentHash(construction);
+  const subject = cronch.contentHash(goal);
+  const request = cronch.inclusionFetch(nonce, subject, root);
+  assert.equal(cronch.inclusionRequestOf(request), root);
+  assert.equal(cronch.inclusionRequestOf(solve), undefined);
+
+  const response = envelope({
+    type: "response",
+    request: cronch.requestHash(request),
+    result: goal,
+  });
+  assert.equal(cronch.included(request, response), false);
+  const proven = cronch.withInclusionProof(response, [construction, goal]);
+  cronch.checkExtensions(proven);
+  assert.equal(cronch.included(request, proven), true);
+  assert.equal(thrown(() => cronch.withInclusionProof(response, [goal, construction])).name, "TypeError");
+});
