@@ -91,6 +91,6 @@ theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in thei
   decoded envelopes to encode back to their bytes, and distinct objects to have distinct headers
   unless SHA-256 has a collision. Headers are verified to round-trip, and the header of an
   object to hash to its content hash. `inclusion` proofs are verified to be accepted exactly when
-  valid, to be built whenever a chain admits one, and to round-trip; its message processing
-  (`check`, `included`) is not verified yet. All of it is tested against the vectors and fuzzed in
-  `tests/api.rs`.
+  valid, to be built whenever a chain admits one, and to round-trip, and its message processing
+  (`check`, `included`) to follow the extension's rules. `message::accept` is not verified
+  yet. All of it is tested against the vectors and fuzzed in `tests/api.rs`.

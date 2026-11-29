@@ -8,7 +8,8 @@
 //! - `String::from_utf8`: assumed to accept exactly the bytes that are valid UTF-8 in `vstd`'s
 //!   model (`vstd::utf8::valid_utf8`), and to return the string they decode to.
 //! - Listing a `BTreeMap` with string keys: assumed to give each entry once, with each key as
-//!   its UTF-8 bytes. Inserting into one: assumed to replace any entry with an equal key. `vstd`
+//!   its UTF-8 bytes. Inserting into one: assumed to replace any entry with an equal key. Looking
+//!   a key up in one: assumed to give the one entry with that key, if there is one. `vstd`
 //!   specifies these only for keys whose `Ord` it models, which `String`'s is not.
 
 use alloc::collections::BTreeMap;
@@ -72,5 +73,17 @@ pub(crate) fn string_map_insert(m: &mut BTreeMap<String, Vec<u8>>, k: String, v:
     m.insert(k, v);
 }
 
+/// TRUSTED: `m.get(k)`, the data of the one entry whose key is `k`, if there is one.
+#[verifier::external_body]
+pub(crate) fn string_map_get<'a>(m: &'a BTreeMap<String, Vec<u8>>, k: &str) -> (r: Option<&'a Vec<u8>>)
+    ensures
+        match r {
+            Some(v) => forall|b: Seq<u8>|
+                #[trigger] string_map_view(m@).contains((encode_utf8(k@), b)) <==> b == v@,
+            None => forall|b: Seq<u8>| !#[trigger] string_map_view(m@).contains((encode_utf8(k@), b)),
+        },
+{
+    m.get(k)
+}
 
 } // verus!
