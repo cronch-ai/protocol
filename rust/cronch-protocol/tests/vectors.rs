@@ -97,7 +97,7 @@ fn deadline() {
 
     for v in load("deadline-v1.json") {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
-        let data = &envelope.ext[deadline::NAMESPACE];
+        let data = envelope.data(deadline::NAMESPACE).unwrap();
         match Deadline::of(&envelope) {
             Ok(Some(d)) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
@@ -136,7 +136,7 @@ fn signed() {
     use cronch_protocol::{signed, PublicKey, Signed};
     for v in load("signed-v1.json") {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
-        let data = &envelope.ext[signed::NAMESPACE];
+        let data = envelope.data(signed::NAMESPACE).unwrap();
         let receiver: Vec<PublicKey> = v.receiver.iter().map(|k| k.parse().unwrap()).collect();
         match signed::verify(&envelope, &receiver) {
             Ok(Some(key)) => {
@@ -337,7 +337,7 @@ fn inclusion() {
                     "message" => {
                         assert!(conforms("message", &bytes), "CDDL: {}", v.name);
                         let envelope = Envelope::decode(&bytes).unwrap();
-                        match envelope.ext.get(NAMESPACE) {
+                        match envelope.data(NAMESPACE) {
                             Some(data) => ("inclusion-data", data.clone()),
                             None => continue,
                         }
@@ -403,7 +403,7 @@ fn budget() {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
         let (got, rule, data) = match v.kind.as_str() {
             "call" => {
-                let data = envelope.ext[budget::NAMESPACE].clone();
+                let data = envelope.data(budget::NAMESPACE).unwrap().clone();
                 let got = Budget::of(&envelope).map(|b| {
                     let b = b.unwrap();
                     assert_eq!(b.encode(), data, "re-encoded differently: {}", v.name);
@@ -639,7 +639,7 @@ fn reuse() {
 #[cfg(feature = "jobs")]
 fn jobs_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     use cronch_protocol::{jobs, Call, Outcome, Payload};
-    if let Some(data) = envelope.ext.get(jobs::NAMESPACE) {
+    if let Some(data) = envelope.data(jobs::NAMESPACE) {
         return Some(("jobs", data.clone()));
     }
     let ours = match &envelope.payload {

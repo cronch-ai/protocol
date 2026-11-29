@@ -160,7 +160,8 @@ pub fn vectors() -> Json {
     for (name, data, critical) in invalid {
         let mut envelope = carrying(budget::NAMESPACE, data);
         if critical {
-            envelope.critical.insert(budget::NAMESPACE.to_string());
+            let data = envelope.remove_extension(budget::NAMESPACE).unwrap();
+            envelope.insert_extension(budget::NAMESPACE.to_string(), data, true);
         }
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).expect(name);

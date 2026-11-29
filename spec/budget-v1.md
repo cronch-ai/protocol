@@ -76,10 +76,10 @@ amount = uint
 unit = extension-name
 ```
 
-The data of the extension is the byte string under the key `budget/v1` in an envelope's `ext`
-([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE], Section 2,
-and MUST match the rule `budget` of `budget-v1.cddl`, whose rule `extension-name` is that of
-[CORE].
+The data of the extension is the byte string under the key `budget/v1` in an envelope's `ext` or
+`critical` ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE],
+Section 2, and MUST match the rule `budget` of `budget-v1.cddl`, whose rule `extension-name` is that
+of [CORE].
 
 `limits`
 : A map from each unit that the budget limits to its limit, as a count of the unit's quantum. It
@@ -90,7 +90,7 @@ and MUST match the rule `budget` of `budget-v1.cddl`, whose rule `extension-name
 : Optional. The critical units: those of `limits` that the responder MUST count in order to act
   on the call (Section 5). Each MUST be a key of `limits`, and they MUST appear in strictly
   ascending order of their encodings, as map keys do, and therefore without repetition. If
-  `critical` is present, the envelope's `critical` MUST list `budget/v1`.
+  `critical` is present, `budget/v1` MUST be critical in the envelope.
 
 The maps are closed, as are the maps of the core ([CORE], Section 2.3): the data MUST NOT contain
 any key other than `limits` and `critical`.
@@ -98,7 +98,7 @@ any key other than `limits` and `critical`.
 A receiver that implements this extension MUST discard, without responding, a message whose
 `budget/v1` data violates the encoding profile or does not match `budget-v1.cddl`. It MUST NOT
 attempt to repair the data, nor treat the message as if it carried no budget. The same holds of
-a message whose budget has critical units and whose `critical` does not list `budget/v1`.
+a message whose budget has critical units and in which `budget/v1` is not critical.
 
 Note: A budget with critical units requires `budget/v1` to be critical because a responder that
 does not implement this extension would otherwise ignore the budget, critical units included.
@@ -152,14 +152,14 @@ critical.
 
 A responder MAY refuse a call, with the reason `refused`, whose budget it judges too small.
 
-A budget is advisory whether or not `budget/v1` is listed in the call's `critical`, and whether or
-not it has critical units. Listing `budget/v1` has only the meaning that [CORE], Section 5.2,
+A budget is advisory whether or not `budget/v1` is critical in the call, and whether or not it
+has critical units. Making `budget/v1` critical has only the meaning that [CORE], Section 5.2,
 gives it: a responder that does not implement this extension responds with the reason
 `unsupported`, and does not otherwise act on the call. A critical unit is one that the responder
 counts, not one whose limit it observes.
 
 Note: The budget is advisory because a requester cannot control, or verify, the resources that an
-arbitrary node consumes. A requester that lists `budget/v1` in `critical` learns at once that a
+arbitrary node consumes. A requester that makes `budget/v1` critical learns at once that a
 responder will disregard the budget.
 
 ### 5.1. Delegation

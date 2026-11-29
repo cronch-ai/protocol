@@ -33,10 +33,10 @@ The core defines no means of requesting or carrying such a chain. This document 
 an extension in the sense of [CORE], Section 5.2. It adds no payload type and no call: a request
 for a proof is carried by a `fetch` call, and a proof by a message that carries the subject.
 
-The extension is identified by the namespace `inclusion/v1`. Its data, in the `ext` field of an
-envelope, is a single data item in the encoding profile of [CORE], Section 2, whose structure is
-defined in CDDL [RFC8610] in `inclusion-v1.cddl`. That file is normative, together with the
-requirements in this document that CDDL cannot express. It refers to rules defined in
+The extension is identified by the namespace `inclusion/v1`. Its data, in the `ext` or `critical`
+field of an envelope, is a single data item in the encoding profile of [CORE], Section 2, whose
+structure is defined in CDDL [RFC8610] in `inclusion-v1.cddl`. That file is normative, together with
+the requirements in this document that CDDL cannot express. It refers to rules defined in
 `core.cddl`.
 
 ### 1.2. Conventions
@@ -205,21 +205,21 @@ inclusion-request = {
 ```
 
 A requester requests a proof by sending a `fetch` call ([CORE], Section 6.2) whose `hash` is the
-content hash of the subject, and whose `ext` maps `inclusion/v1` to the encoding of an
-`inclusion-request`.
+content hash of the subject, and that carries `inclusion/v1` with the encoding of an
+`inclusion-request` as its data.
 
 `root`
 : The content hash of the root.
 
-A requester that would not use the subject without a proof SHOULD list `inclusion/v1` in the
-call's `critical`, so that a responder that does not implement this extension responds with the
+A requester that would not use the subject without a proof SHOULD make `inclusion/v1` critical in
+the call, so that a responder that does not implement this extension responds with the
 failure reason `unsupported` ([CORE], Section 5.2) rather than with the subject alone.
 
 ### 4.2. Response
 
 A responder that implements this extension, and responds to a `fetch` call that carries an
-`inclusion-request` with the requested object as its result, MUST map `inclusion/v1`, in the
-`ext` of the response, to the encoding of an `inclusion-proof` that is valid for that object
+`inclusion-request` with the requested object as its result, MUST carry in the response, as
+the data of `inclusion/v1`, the encoding of an `inclusion-proof` that is valid for that object
 with the requested `root` as its expected root (Section 3.3). It MUST NOT respond with the object
 without such a proof.
 
@@ -238,11 +238,11 @@ Note: The `root` and the `hash` of a request may be equal. The proof is then emp
 A requester processes a response to a `fetch` call that carried an `inclusion-request` as
 [CORE], Section 6.3, specifies, and then as follows, if the result is an object:
 
-- If the response's `ext` maps `inclusion/v1` to data, the requester MUST verify that data as a
+- If the response carries `inclusion/v1`, the requester MUST verify its data as a
   proof for the result, with the requested `root` as the expected root (Section 3.3). It MUST
   discard the response if the data is not the encoding of an `inclusion-proof`, or if the proof
   is invalid.
-- If the response's `ext` does not contain `inclusion/v1`, the responder does not implement this
+- If the response does not carry `inclusion/v1`, the responder does not implement this
   extension. The requester MAY use the object, as [CORE] permits, but MUST NOT treat it as
   included in the root on the basis of the response.
 
@@ -264,12 +264,12 @@ The **subject** of a message is:
 
 No other message has a subject.
 
-A sender MAY map `inclusion/v1`, in the `ext` of any message that has a subject, to the encoding
-of an `inclusion-proof` for that subject. A receiver that implements this extension MUST verify
-the proof (Section 3.3), with the expected root given by Section 4.3 if the message is a response
-to a request that carried an `inclusion-request`, and with no expected root otherwise. A valid
-proof shows that the subject is included in the root of the proof for the subject. The receiver
-decides whether that root is of consequence to it.
+A sender MAY carry `inclusion/v1` in any message that has a subject, with the encoding of an
+`inclusion-proof` for that subject as its data. A receiver that implements this extension MUST
+verify the proof (Section 3.3), with the expected root given by Section 4.3 if the message is a
+response to a request that carried an `inclusion-request`, and with no expected root otherwise. A
+valid proof shows that the subject is included in the root of the proof for the subject. The
+receiver decides whether that root is of consequence to it.
 
 Note: For example, a node that delegates a hole of a construction it holds may attach to the
 `solve` call a proof whose only link is the construction's header, with the field `holes`. The
@@ -278,7 +278,7 @@ responder then knows the content hash of the construction to which the goal belo
 ## 6. Message Processing
 
 A receiver that implements this extension processes a message as [CORE], Section 8, specifies.
-If the message's `ext` contains `inclusion/v1`, then, before it processes the payload, the
+If the message carries `inclusion/v1`, then, before it processes the payload, the
 receiver MUST discard the message, without responding, if:
 
 - the message is a `fetch` call, and the data is not the encoding, in the profile of [CORE],

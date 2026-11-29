@@ -1,8 +1,8 @@
 ; Cronch Federation Protocol: Core, version 1.
 ;
 ; The structure of every core message and header. Requirements that CDDL cannot express (the
-; encoding profile, the order of `context`, `deps`, `holes` and `critical`, and the algorithm
-; code and length of a hash) are specified in core.md.
+; encoding profile, the order of `context`, `deps` and `holes`, that no namespace is a key of both
+; `ext` and `critical`, and the algorithm code and length of a hash) are specified in core.md.
 
 message = envelope
 
@@ -12,12 +12,12 @@ envelope = {
   "nonce": bstr .size (16..64),
   "payload": payload,
   "ext": extensions,
-  "critical": [* namespace],
+  "critical": extensions,
 }
 
 payload = goal / construction / definition / call / response
 
-; Extension data, keyed by namespace.
+; Extension data, keyed by namespace: advisory in `ext`, critical in `critical`.
 extensions = { * namespace => bstr }
 
 ; --- Objects (core.md, Section 4).

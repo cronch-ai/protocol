@@ -59,9 +59,9 @@ deadline = {
 timeout = uint .ge 1
 ```
 
-The data of the extension is the byte string under the key `deadline/v1` in an envelope's `ext`
-([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE], Section 2,
-and MUST match the rule `deadline` of `deadline-v1.cddl`.
+The data of the extension is the byte string under the key `deadline/v1` in an envelope's `ext` or
+`critical` ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE],
+Section 2, and MUST match the rule `deadline` of `deadline-v1.cddl`.
 
 `timeout_ms`
 : The timeout, in milliseconds. It MUST NOT be zero.
@@ -110,12 +110,12 @@ A responder that implements this extension:
 
 A responder MAY refuse a call, with the reason `refused`, whose timeout it judges too short.
 
-A deadline is advisory whether or not `deadline/v1` is listed in the call's `critical`. Listing it
+A deadline is advisory whether or not `deadline/v1` is critical in the call. Making it critical
 has only the meaning that [CORE], Section 5.2, gives it: a responder that does not implement this
 extension responds with the reason `unsupported`, and does not otherwise act on the call.
 
 Note: The deadline is advisory because a requester cannot control, or verify, how an arbitrary
-node performs its work. A requester that lists `deadline/v1` in `critical` learns at once that a
+node performs its work. A requester that makes `deadline/v1` critical learns at once that a
 responder will disregard the deadline, rather than waiting for a response that may come too late.
 
 ### 5.1. Delegation

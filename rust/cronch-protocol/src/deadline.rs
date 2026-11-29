@@ -50,8 +50,7 @@ impl Deadline {
     /// The deadline `envelope` carries, if any. On an error, the receiver discards the message.
     pub fn of(envelope: &Envelope) -> Result<Option<Deadline>, Error> {
         envelope
-            .ext
-            .get(NAMESPACE)
+            .data(NAMESPACE)
             .map(|data| Deadline::decode(data))
             .transpose()
     }
@@ -60,12 +59,7 @@ impl Deadline {
     /// that a responder that does not implement it refuses the call. The deadline is advisory
     /// either way.
     pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
-        envelope.ext.insert(NAMESPACE.to_string(), self.encode());
-        if critical {
-            envelope.critical.insert(NAMESPACE.to_string());
-        } else {
-            envelope.critical.remove(NAMESPACE);
-        }
+        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), critical);
     }
 }
 

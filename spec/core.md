@@ -329,7 +329,7 @@ envelope = {
   "nonce": bstr .size (16..64),
   "payload": payload,
   "ext": extensions,
-  "critical": [* namespace],
+  "critical": extensions,
 }
 
 payload = goal / construction / definition / call / response
@@ -353,8 +353,8 @@ Every message is an envelope.
   to it.
 
 `ext`, `critical`
-: The extensions carried by the message (Section 5.2). Both fields are always present, and are
-  empty if the message carries no extensions.
+: The extensions carried by the message, advisory and critical (Section 5.2). Both fields are
+  always present, and are empty if the message carries no extensions of that kind.
 
 Core messages are not authenticated. No requirement of the core depends on the identity of a
 sender, since correctness is established by local checking and responses are correlated by
@@ -362,15 +362,18 @@ request hash. Authentication is provided by the `signed/v1` extension.
 
 ### 5.2. Extensions
 
-`ext` maps the **namespace** of each extension carried by the message to that extension's data, as
-bytes whose format the extension defines. An extension SHOULD encode its data in the profile of
-Section 2. A namespace consists of the extension's name and major version, for example
-`deadline/v1`, with the syntax given in `core.cddl`.
+`ext` and `critical` each map the **namespace** of an extension carried by the message to that
+extension's data, as bytes whose format the extension defines. An extension SHOULD encode its data
+in the profile of Section 2. A namespace consists of the extension's name and major version, for
+example `deadline/v1`, with the syntax given in `core.cddl`.
 
-A receiver ignores any extension it does not implement, unless the extension's namespace appears
-in `critical`. Each namespace in `critical` MUST be a key of `ext`, and the namespaces MUST appear
-in strictly ascending order of their encodings, as map keys do. A receiver that does not implement
-every namespace in `critical`:
+An extension is **critical** in a message if its data is in `critical`, and **advisory** if it is
+in `ext`. A namespace MUST NOT be a key of both. A message's **extensions** are the keys of the
+two together, and an extension's **data** is the value under its namespace in whichever of the
+two holds it.
+
+A receiver ignores any advisory extension it does not implement. A receiver that does not
+implement every critical extension:
 
 - MUST respond to a call with the failure reason `unsupported`, and MUST NOT otherwise act on the
   call; and
@@ -394,8 +397,8 @@ The core defines the following reasons:
 : The responder attempted the goal and has no construction to offer.
 
 `unsupported`
-: The responder does not support the goal's `spec_lang`, or a namespace listed in the request's
-  `critical`.
+: The responder does not support the goal's `spec_lang`, or one of the request's critical
+  extensions.
 
 `refused`
 : The responder declines the request.
@@ -475,15 +478,15 @@ does not match the extension's definition of it.
 
 A receiver that does not implement the extension whose namespace qualifies the `type` of a call
 MUST respond to the call with the failure reason `unsupported`, and MUST NOT otherwise act on it,
-as if that namespace were listed in `critical` (Section 5.2). An extension call is not required to
-list its namespace in `critical`, nor to carry data under it in `ext`.
+as if that extension were critical (Section 5.2). An extension call is not required to carry data
+under its namespace in `ext` or `critical`.
 
 A call permits, in addition to the results of Section 6.3, an extension result whose namespace
-either qualifies the call's `type` or is a key of the call's `ext`, if that extension defines the
+either qualifies the call's `type` or is one of the call's extensions, if that extension defines the
 result as one of that call. An extension call permits a failure, and no other core result.
 
 Note: An extension call is a call in every other respect. It has a request hash, it is answered by
-a `response`, and it may carry extensions in `ext`.
+a `response`, and it may carry extensions.
 
 ## 7. Language Definitions
 
@@ -516,9 +519,9 @@ itself a checkable construction) or a trusted adapter, which each node may accep
 A receiver MUST discard, without responding, any message that does not conform to this document:
 a message that violates the encoding profile (Section 2), that does not match `core.cddl`, or that
 violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
-length of a hash, or a namespace in `critical` that is absent from `ext`.
+length of a hash, or a namespace that is a key of both `ext` and `critical`.
 
-A receiver then applies the rules for `critical` (Section 5.2) and for extension calls
+A receiver then applies the rules for critical extensions (Section 5.2) and for extension calls
 (Section 6.5), and processes the payload: a call according to Sections 6.1, 6.2 and 6.5, a
 response according to Section 6.3, and an unsolicited object according to Section 5.1.
 
