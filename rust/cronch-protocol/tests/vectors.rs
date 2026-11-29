@@ -985,3 +985,122 @@ fn http_descriptors() {
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
     }
 }
+
+/// The elaborated type that an export of lean4export states, with `root` as its type.
+#[cfg(feature = "lean4")]
+fn elaborated_type(
+    lines: &[serde_json::Value],
+    root: u64,
+    params: &[u64],
+) -> cronch_protocol::lean4::ElaboratedType {
+    use cronch_protocol::lean4::{ElaboratedType, Expr, Level, Name, NamePart};
+    use serde_json::Value as Json;
+    use std::collections::BTreeMap;
+
+    let mut names: BTreeMap<u64, Name> = BTreeMap::from([(0, Vec::new())]);
+    let mut levels: BTreeMap<u64, usize> = BTreeMap::from([(0, 0)]);
+    let mut exprs: BTreeMap<u64, usize> = BTreeMap::new();
+    let mut t = ElaboratedType {
+        level_params: Vec::new(),
+        levels: vec![Level::Zero],
+        exprs: Vec::new(),
+    };
+    let id = |v: &Json| v.as_u64().unwrap();
+    for line in lines {
+        if let Some(n) = line.get("in") {
+            let (pre, part) = match (line.get("str"), line.get("num")) {
+                (Some(s), _) => (
+                    id(&s["pre"]),
+                    NamePart::Str(s["str"].as_str().unwrap().into()),
+                ),
+                (_, Some(n)) => (id(&n["pre"]), NamePart::Num(id(&n["i"]))),
+                _ => panic!("a name of neither kind"),
+            };
+            let mut name = names[&pre].clone();
+            name.push(part);
+            names.insert(id(n), name);
+        } else if let Some(l) = line.get("il") {
+            let at = |v: &Json| levels[&id(v)];
+            let level = match (line.get("succ"), line.get("max"), line.get("imax")) {
+                (Some(s), _, _) => Level::Succ(at(s)),
+                (_, Some(m), _) => Level::Max(at(&m[0]), at(&m[1])),
+                (_, _, Some(m)) => Level::IMax(at(&m[0]), at(&m[1])),
+                _ => Level::Param(names[&id(&line["param"])].clone()),
+            };
+            levels.insert(id(l), t.levels.len());
+            t.levels.push(level);
+        } else if let Some(e) = line.get("ie") {
+            let at = |v: &Json| exprs[&id(v)];
+            let (kind, v) = line
+                .as_object()
+                .unwrap()
+                .iter()
+                .find(|(k, _)| *k != "ie")
+                .unwrap();
+            let expr = match kind.as_str() {
+                "bvar" => Expr::BVar(id(v)),
+                "sort" => Expr::Sort(levels[&id(v)]),
+                "const" => Expr::Const(
+                    names[&id(&v["name"])].clone(),
+                    v["us"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|u| levels[&id(u)])
+                        .collect(),
+                ),
+                "app" => Expr::App(at(&v["fn"]), at(&v["arg"])),
+                "lam" => Expr::Lam(at(&v["type"]), at(&v["body"])),
+                "forallE" => Expr::ForallE(at(&v["type"]), at(&v["body"])),
+                "letE" => Expr::LetE(at(&v["type"]), at(&v["value"]), at(&v["body"])),
+                "natVal" => Expr::Nat(v.as_str().unwrap().into()),
+                "strVal" => Expr::Str(v.as_str().unwrap().into()),
+                "mdata" => Expr::MData(at(&v["expr"])),
+                "proj" => Expr::Proj(
+                    names[&id(&v["typeName"])].clone(),
+                    id(&v["idx"]),
+                    at(&v["struct"]),
+                ),
+                other => panic!("an expression of kind {other}"),
+            };
+            exprs.insert(id(e), t.exprs.len());
+            t.exprs.push(expr);
+        }
+    }
+    t.level_params = params.iter().map(|p| names[p].clone()).collect();
+    t.exprs.truncate(exprs[&root] + 1);
+    t
+}
+
+#[cfg(feature = "lean4")]
+#[test]
+fn lean4_identity() {
+    use cronch_protocol::lean4;
+
+    #[derive(Deserialize)]
+    struct IdentityFile {
+        vectors: Vec<IdentityVector>,
+    }
+    #[derive(Deserialize)]
+    struct IdentityVector {
+        name: String,
+        spec_lang: String,
+        export: Vec<serde_json::Value>,
+        #[serde(rename = "type")]
+        root: u64,
+        level_params: Vec<u64>,
+        identity_key: String,
+        identity: String,
+    }
+    let text = std::fs::read_to_string(root().join("vectors/lean4-identity.json")).unwrap();
+    let vectors = serde_json::from_str::<IdentityFile>(&text).unwrap().vectors;
+    assert!(!vectors.is_empty());
+    for v in vectors {
+        let t = elaborated_type(&v.export, v.root, &v.level_params);
+        let key = lean4::identity_key(&v.spec_lang, &t).expect(&v.name);
+        assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
+        let hash = lean4::identity(&v.spec_lang, &t).unwrap();
+        assert_eq!(hash.to_string(), v.identity, "identity: {}", v.name);
+        assert_eq!(hash, cronch_protocol::Hash::of(&key), "{}", v.name);
+    }
+}

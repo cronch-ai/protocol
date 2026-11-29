@@ -1358,11 +1358,141 @@ def run_http(directory):
     return len(vectors), failures
 
 
+# --- The identity function of lean4 (spec/languages/lean4.md, Section 6)
+
+
+def lean_identity_key(spec_lang, export, root, params):
+    """The identity key of the elaborated type that `export` states, with `root` as its type."""
+    names, levels, exprs = {0: []}, {0: ("zero", None)}, {}
+    for line in export:
+        if "in" in line:
+            if "str" in line:
+                names[line["in"]] = names[line["str"]["pre"]] + [line["str"]["str"]]
+            else:
+                names[line["in"]] = names[line["num"]["pre"]] + [line["num"]["i"]]
+        elif "il" in line:
+            kind = next(k for k in line if k != "il")
+            levels[line["il"]] = (kind, line[kind])
+        elif "ie" in line:
+            kind = next(k for k in line if k != "ie")
+            exprs[line["ie"]] = (kind, line[kind])
+    position = {tuple(names[p]): i for i, p in enumerate(params)}
+    level_keys, keys = {}, {}
+
+    def digest(array):
+        return hashlib.sha256(encode(array)).digest()
+
+    def level(i):
+        if i not in level_keys:
+            kind, v = levels[i]
+            if kind == "zero":
+                level_keys[i] = digest(["zero"])
+            elif kind == "succ":
+                level_keys[i] = digest(["succ", level(v)])
+            elif kind in ("max", "imax"):
+                level_keys[i] = digest([kind, level(v[0]), level(v[1])])
+            else:
+                level_keys[i] = digest(["param", position[tuple(names[v])]])
+        return level_keys[i]
+
+    def const_key(name, us):
+        return digest(["const", name, [level(u) for u in us]])
+
+    false = const_key(["False"], [])
+
+    def head(i):
+        """The expression `i` is, through any metadata, and its arguments if it is applied."""
+        args = []
+        while exprs[i][0] in ("app", "mdata"):
+            kind, v = exprs[i]
+            if kind == "app":
+                args.insert(0, v["arg"])
+                i = v["fn"]
+            else:
+                i = v["expr"]
+        kind, v = exprs[i]
+        f = ("const", names[v["name"]], v["us"]) if kind == "const" else ("expr", i)
+        return f, args
+
+    def application(f, args):
+        """The key of `f`, a constant or an expression that is not applied, applied to `args`."""
+        if f[0] == "const":
+            name, us = f[1], f[2]
+            if name == ["Not"] and not us and len(args) == 1:
+                return digest(["forall", key(args[0]), false])
+            if name == ["Ne"] and len(us) == 1 and len(args) == 3:
+                return digest(["forall", application(("const", ["Eq"], us), args), false])
+            if name == ["GT", "gt"] and len(us) == 1 and len(args) == 4:
+                return application(("const", ["LT", "lt"], us), args[:2] + [args[3], args[2]])
+            if name == ["GE", "ge"] and len(us) == 1 and len(args) == 4:
+                return application(("const", ["LE", "le"], us), args[:2] + [args[3], args[2]])
+        if not args:
+            return const_key(f[1], f[2]) if f[0] == "const" else key(f[1])
+        return digest(["app", application(f, args[:-1]), key(args[-1])])
+
+    def key(i):
+        if i in keys:
+            return keys[i]
+        kind, v = exprs[i]
+        if kind in ("app", "mdata", "const"):
+            k = application(*head(i))
+        elif kind == "bvar":
+            k = digest(["bvar", v])
+        elif kind == "sort":
+            k = digest(["sort", level(v)])
+        elif kind == "forallE":
+            k = digest(["forall", key(v["type"]), key(v["body"])])
+        elif kind == "lam":
+            k = digest(["lam", key(v["type"]), key(v["body"])])
+        elif kind == "letE":
+            k = digest(["let", key(v["type"]), key(v["value"]), key(v["body"])])
+        elif kind == "natVal":
+            k = digest(["nat", str(int(v))])
+        elif kind == "strVal":
+            k = digest(["str", v])
+        elif kind == "proj":
+            k = digest(["proj", names[v["typeName"]], v["idx"], key(v["struct"])])
+        else:
+            raise Invalid(f"an expression of kind {kind}")
+        keys[i] = k
+        return k
+
+    # Each expression refers only to earlier ones, so taking them in order bounds the recursion.
+    for i in sorted(exprs):
+        if i <= root:
+            key(i)
+    return encode(["lean4/identity", spec_lang, key(root)])
+
+
+def run_lean4_identity(directory):
+    failures, file = [], "lean4-identity.json"
+    vectors = json.loads((directory / file).read_text())["vectors"]
+    for v in vectors:
+        name = f"{file}: {v['name']}"
+        try:
+            k = lean_identity_key(v["spec_lang"], v["export"], v["type"], v["level_params"])
+        except (Invalid, KeyError) as e:
+            failures.append(f"{name}: {e!r}")
+            continue
+        if k.hex() != v["identity_key"]:
+            failures.append(f"{name}: identity key differs")
+        if text_form(multihash(k)) != v["identity"]:
+            failures.append(f"{name}: identity hash differs")
+    return len(vectors), failures
+
+
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
     for run_extension in (
-        run_budget, run_execution, run_http, run_inclusion, run_jobs, run_lean4, run_reuse
+        run_budget,
+        run_execution,
+        run_http,
+        run_inclusion,
+        run_jobs,
+        run_lean4,
+        run_lean4_identity,
+        run_reuse,
     ):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures

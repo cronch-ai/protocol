@@ -541,7 +541,8 @@ The `spec_lang` of a goal identifies a language definition. A language definitio
    content hash, of a construction for that hole. Composition MUST fail if the term refers to a
    hole that `holes` does not contain, or if `holes` contains a goal the term does not refer to.
 
-A language definition MAY also specify a normalization procedure, for use by `reuse/v1`.
+A language definition MAY also specify a normalization procedure or an identity function, by which
+equivalent goals share an identity hash, for use by `reuse/v1`.
 
 The means by which nodes produce terms in a language, such as tactics, elaboration or search, are
 outside the scope of this document.
