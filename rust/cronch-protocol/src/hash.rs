@@ -239,6 +239,17 @@ pub open spec fn multihash(digest: Seq<u8>) -> Seq<u8> {
     seq![SHA2_256, 32u8] + digest
 }
 
+/// The hash whose digest is the SHA-256 digest of `bytes`.
+pub closed spec fn spec_hash_of(bytes: Seq<u8>) -> Hash {
+    Hash(spec_sha256(bytes))
+}
+
+pub broadcast proof fn lemma_spec_hash_of(bytes: Seq<u8>)
+    ensures
+        #[trigger] spec_hash_of(bytes)@ == spec_sha256(bytes)@,
+{
+}
+
 impl Hash {
     /// The SHA-256 digest of `bytes`. An object's content hash is the digest of its header
     /// (`Object::header`); a call's request hash is the digest of its envelope's encoding.

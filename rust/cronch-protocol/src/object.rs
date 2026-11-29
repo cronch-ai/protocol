@@ -375,7 +375,7 @@ pub open spec fn wf_definition(d: SDefinition) -> bool {
     wf_fields(d.spec_lang, d.body, d.context)
 }
 
-proof fn lemma_keys()
+pub(crate) proof fn lemma_keys()
     ensures
         utf8("spec") == seq![115u8, 112, 101, 99],
         utf8("body") == seq![98u8, 111, 100, 121],
@@ -482,7 +482,7 @@ proof fn lemma_wf_entries_4(es: Seq<(Seq<u8>, SValue)>, d: nat)
 }
 
 /// The rest of a goal's or definition's entries, once `"type"` is taken.
-proof fn lemma_object_rest(
+pub(crate) proof fn lemma_object_rest(
     first_entry: (Seq<u8>, SValue),
     kind: Seq<char>,
     context: Set<Hash>,
@@ -521,7 +521,7 @@ proof fn lemma_object_rest(
     assert(first(seq![es[2]], utf8("context"), 0));
 }
 
-proof fn lemma_object_wf(
+pub(crate) proof fn lemma_object_wf(
     first: (Seq<u8>, SValue),
     kind: Seq<char>,
     context: Set<Hash>,
@@ -559,7 +559,7 @@ proof fn lemma_object_wf(
 }
 
 /// What a well-formed goal, definition or header says about its fields.
-proof fn lemma_object_bounds(
+pub(crate) proof fn lemma_object_bounds(
     first: (Seq<u8>, SValue),
     kind: Seq<char>,
     context: Set<Hash>,
@@ -582,7 +582,7 @@ proof fn lemma_object_bounds(
     lemma_listing_len(context);
 }
 
-proof fn lemma_object_entries_injective(
+pub(crate) proof fn lemma_object_entries_injective(
     a: (Seq<u8>, SValue),
     b: (Seq<u8>, SValue),
     kind: Seq<char>,
@@ -831,6 +831,69 @@ impl Construction {
     /// Whether every obligation is discharged.
     pub fn is_complete(&self) -> bool {
         self.holes.0.is_empty()
+    }
+
+    /// The content hashes of the holes.
+    pub(crate) fn hole_hashes(&self) -> (r: BTreeSet<Hash>)
+        ensures
+            r@ == self@.holes.dom(),
+    {
+        broadcast use vstd::std_specs::btree::group_btree_axioms;
+
+        let ghost m = self.holes.0@;
+        let mut set: BTreeSet<Hash> = BTreeSet::new();
+        let mut it = self.holes.0.keys();
+        let ghost all = IteratorSpec::remaining(&it).unref();
+        let ghost mut done: Seq<Hash> = Seq::empty();
+        proof {
+            broadcast use vstd::laws_cmp::lemma_ref_obeys_cmp_spec;
+
+            let rem = IteratorSpec::remaining(&it);
+            assert(vstd::std_specs::btree::key_obeys_cmp_spec::<Hash>());
+            vstd::std_specs::btree::axiom_increasing_seq_meaning::<&Hash>(rem);
+            assert forall|a: int, b: int| 0 <= a < b < all.len() implies #[trigger] hash_lt()(
+                all[a],
+                all[b],
+            ) by {
+                assert(OrdSpec::cmp_spec(&rem[a], &rem[b]) is Less);
+                assert(all[a] == *rem[a]);
+                assert(all[b] == *rem[b]);
+            }
+            lemma_listing(m.dom(), all);
+            assert(self.holes@.dom() =~= m.dom());
+        }
+        loop
+            invariant
+                IteratorSpec::decrease(&it) is Some,
+                IteratorSpec::obeys_prophetic_iter_laws(&it),
+                all == done + IteratorSpec::remaining(&it).unref(),
+                set@ == done.to_set(),
+            ensures
+                done == all,
+            decreases IteratorSpec::decrease(&it)->0,
+        {
+            let ghost before = IteratorSpec::remaining(&it).unref();
+            match it.next() {
+                Some(hash) => {
+                    proof {
+                        assert(before[0] == *hash);
+                        assert(IteratorSpec::remaining(&it).unref() =~= before.drop_first());
+                        done.lemma_push_to_set_commute(*hash);
+                        done = done.push(*hash);
+                        assert(all =~= done + IteratorSpec::remaining(&it).unref());
+                    }
+                    set.insert(*hash);
+                },
+                None => {
+                    assert(done =~= all);
+                    break;
+                },
+            }
+        }
+        proof {
+            lemma_listing_exists(m.dom());
+        }
+        set
     }
 
     /// The header's fields, in canonical key order.
@@ -1563,7 +1626,7 @@ pub proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
     }
 }
 
-proof fn lemma_wf_entries_5(es: Seq<(Seq<u8>, SValue)>, d: nat)
+pub(crate) proof fn lemma_wf_entries_5(es: Seq<(Seq<u8>, SValue)>, d: nat)
     requires
         es.len() == 5,
     ensures
@@ -1585,7 +1648,7 @@ proof fn lemma_wf_entries_5(es: Seq<(Seq<u8>, SValue)>, d: nat)
         && wf_entries(e1, d)));
 }
 
-proof fn lemma_construction_keys()
+pub(crate) proof fn lemma_construction_keys()
     ensures
         key_lt(utf8("deps"), utf8("goal")),
         key_lt(utf8("goal"), utf8("term")),
@@ -1938,7 +2001,7 @@ fn holes(value: Value) -> (r: Result<Holes, Error>)
 
 /// The `spec_lang`, the field under `key` and the `context` of a goal or definition: the map
 /// entries left in `f`, besides its `"type"`.
-fn object_fields(f: Fields, key: &'static str, Ghost(kind): Ghost<Seq<char>>) -> (r: Result<
+pub(crate) fn object_fields(f: Fields, key: &'static str, Ghost(kind): Ghost<Seq<char>>) -> (r: Result<
     (String, Vec<u8>, BTreeSet<Hash>),
     Error,
 >)
@@ -2077,7 +2140,7 @@ pub open spec fn sha256_collides() -> bool {
     exists|x: Seq<u8>, y: Seq<u8>| #[trigger] sha256_collision(x, y)
 }
 
-proof fn lemma_multihash_injective(a: Seq<u8>, b: Seq<u8>)
+pub(crate) proof fn lemma_multihash_injective(a: Seq<u8>, b: Seq<u8>)
     ensures
         multihash(a) == multihash(b) ==> a == b,
 {
@@ -2204,20 +2267,14 @@ proof fn lemma_construction_headers_injective(x: SConstruction, y: SConstruction
     }
 }
 
-/// Distinct well-formed objects have distinct headers, unless SHA-256 has a collision: a header
-/// holds digests of an object's byte strings and the content hashes of its holes, in place of
-/// the byte strings and holes themselves.
-pub proof fn theorem_header_injective(a: SObject, b: SObject)
+proof fn lemma_header_entries_injective(a: SObject, b: SObject)
     requires
         wf_object(a),
         wf_object(b),
-        enc(SValue::Map(header_entries_of(a))) == enc(SValue::Map(header_entries_of(b))),
+        header_entries_of(a) == header_entries_of(b),
     ensures
         a == b || sha256_collides(),
 {
-    lemma_header_wf(a);
-    lemma_header_wf(b);
-    theorem_injective(SValue::Map(header_entries_of(a)), SValue::Map(header_entries_of(b)));
     let (ha, hb) = (header_entries_of(a), header_entries_of(b));
     lemma_keys();
     match (a, b) {
@@ -2233,6 +2290,23 @@ pub proof fn theorem_header_injective(a: SObject, b: SObject)
         },
         _ => assert(ha.len() != hb.len()),
     }
+}
+
+/// Distinct well-formed objects have distinct headers, unless SHA-256 has a collision: a header
+/// holds digests of an object's byte strings and the content hashes of its holes, in place of
+/// the byte strings and holes themselves.
+pub proof fn theorem_header_injective(a: SObject, b: SObject)
+    requires
+        wf_object(a),
+        wf_object(b),
+        enc(SValue::Map(header_entries_of(a))) == enc(SValue::Map(header_entries_of(b))),
+    ensures
+        a == b || sha256_collides(),
+{
+    lemma_header_wf(a);
+    lemma_header_wf(b);
+    theorem_injective(SValue::Map(header_entries_of(a)), SValue::Map(header_entries_of(b)));
+    lemma_header_entries_injective(a, b);
 }
 
 /// Distinct well-formed objects have distinct content hashes, unless SHA-256 has a collision.

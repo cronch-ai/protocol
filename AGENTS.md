@@ -88,5 +88,6 @@ theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in thei
 - **Prefer proofs to tests, and tests to nothing.** The object and message decoders are verified
   never to panic, objects to round-trip, envelopes to encode to their canonical value,
   decoded envelopes to encode back to their bytes, and distinct objects to have distinct headers
-  unless SHA-256 has a collision. The `Header` type (`header.rs`) and `inclusion` are not
-  verified yet. All of it is tested against the vectors and fuzzed in `tests/api.rs`.
+  unless SHA-256 has a collision. Headers are verified to round-trip, and the header of an
+  object to hash to its content hash. `inclusion` is not verified yet. All of it is tested
+  against the vectors and fuzzed in `tests/api.rs`.
