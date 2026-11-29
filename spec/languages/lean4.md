@@ -321,6 +321,10 @@ identity key, encoded as a hash ([REUSE], Section 2.2).
 The vectors of `vectors/lean4-identity.json` give elaborated types, as Lean writes them in the
 format of `lean4export` [LEAN4EXPORT], and their identity hashes.
 
+Note: Only `T` and the levels and expressions it reaches are part of its key. An export of `T` can
+hold other entries, for example the types and values of the declarations that `T` refers to, and
+they do not change the key.
+
 Note: Two goals with the same identity hash are stated by the same type, so a construction for one
 is in most cases a construction for the other. A term can still depend on how its goal is written,
 for example on a bound variable's name through a tactic such as `intro`, so a construction found

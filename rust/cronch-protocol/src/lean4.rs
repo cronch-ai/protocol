@@ -357,9 +357,58 @@ fn is_decimal(s: &str) -> bool {
 }
 
 /// The key of `t`'s type: each level, then each expression, from the keys of those before it.
+/// Which levels and expressions the type, the last expression, refers to, directly or not; or
+/// `None` if one of them refers to an entry that doesn't precede it.
+fn reachable(t: &ElaboratedType) -> Option<(Vec<bool>, Vec<bool>)> {
+    let n = t.exprs.len();
+    let mut exprs = alloc::vec![false; n];
+    let mut levels = alloc::vec![false; t.levels.len()];
+    *exprs.last_mut()? = true;
+    for i in (0..n).rev() {
+        if !exprs[i] {
+            continue;
+        }
+        let (es, ls): (Vec<usize>, &[usize]) = match &t.exprs[i] {
+            Expr::BVar(_) | Expr::Nat(_) | Expr::Str(_) => (Vec::new(), &[]),
+            Expr::Sort(l) => (Vec::new(), core::slice::from_ref(l)),
+            Expr::Const(_, us) => (Vec::new(), us),
+            Expr::App(a, b) | Expr::Lam(a, b) | Expr::ForallE(a, b) => (alloc::vec![*a, *b], &[]),
+            Expr::LetE(a, b, c) => (alloc::vec![*a, *b, *c], &[]),
+            Expr::Proj(_, _, e) | Expr::MData(e) => (alloc::vec![*e], &[]),
+        };
+        for j in es {
+            *exprs.get_mut(j).filter(|_| j < i)? = true;
+        }
+        for l in ls {
+            *levels.get_mut(*l)? = true;
+        }
+    }
+    for i in (0..levels.len()).rev() {
+        if !levels[i] {
+            continue;
+        }
+        let ls: &[usize] = match &t.levels[i] {
+            Level::Zero | Level::Param(_) => &[],
+            Level::Succ(l) => core::slice::from_ref(l),
+            Level::Max(a, b) | Level::IMax(a, b) => &[*a, *b],
+        };
+        for l in ls.iter().copied() {
+            *levels.get_mut(l).filter(|_| l < i)? = true;
+        }
+    }
+    Some((levels, exprs))
+}
+
+/// The key of the type, computed from the entries it reaches. Others, such as the rest of an
+/// export, are not part of it and are skipped.
 fn keys(t: &ElaboratedType) -> Option<Key> {
+    let (live_levels, live_exprs) = reachable(t)?;
     let mut levels: Vec<Key> = Vec::with_capacity(t.levels.len());
-    for level in &t.levels {
+    for (i, level) in t.levels.iter().enumerate() {
+        if !live_levels[i] {
+            levels.push([0; 32]);
+            continue;
+        }
         let before = |i: &usize| levels.get(*i).map(key_value);
         let k = match level {
             Level::Zero => node(alloc::vec![text("zero")]),
@@ -389,6 +438,10 @@ fn keys(t: &ElaboratedType) -> Option<Key> {
     let false_key = constant(&name(&["False"]), &[])?;
     let mut exprs: Vec<Key> = Vec::with_capacity(t.exprs.len());
     for (i, expr) in t.exprs.iter().enumerate() {
+        if !live_exprs[i] {
+            exprs.push([0; 32]);
+            continue;
+        }
         let before = |j: &usize| (*j < i).then(|| exprs[*j]);
         let k = match expr {
             Expr::BVar(n) => node(alloc::vec![text("bvar"), Value::Uint(*n)]),

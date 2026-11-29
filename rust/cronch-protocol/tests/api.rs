@@ -418,8 +418,21 @@ fn lean4_identity() {
     assert_eq!(identity_key(lang, &forward), None);
     // A level that refers to one after it.
     let mut level = id("u");
-    level.levels[0] = Level::Succ(1);
+    level.levels[1] = Level::Succ(2);
+    level.levels.push(Level::Zero);
     assert_eq!(identity_key(lang, &level), None);
+    // Entries the type doesn't reach are not part of its key, even ones that refer forward.
+    let mut unreached = id("u");
+    unreached.levels[0] = Level::Succ(1);
+    unreached.exprs = vec![
+        Expr::App(5, 5),
+        Expr::Sort(1),
+        Expr::BVar(0),
+        Expr::BVar(1),
+        Expr::ForallE(2, 3),
+        Expr::ForallE(1, 4),
+    ];
+    assert_eq!(identity_key(lang, &unreached), Some(key.clone()));
     // No expression at all.
     let empty = ElaboratedType {
         level_params: vec![],

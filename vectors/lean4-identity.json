@@ -1,5 +1,5 @@
 {
-  "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 6). Each vector gives a goal's elaborated type: `export` is a list of entries in the format of lean4export (https://github.com/leanprover/lean4export), `type` the id of the expression that is the type, and `level_params` the ids of the names of its universe parameters, in order. For a goal with that type and the `spec_lang` `spec_lang`, an implementation MUST compute the identity key `identity_key` (hex) and the identity hash `identity`. `spec` is a statement that elaborates to the type. A vector whose `source` is `lean` is an export that Lean 4.35.0 and lean4export 3.1.0 wrote, `lean, renamed` the same with a binder's name or information changed, and `hand` one written by hand.",
+  "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 6). Each vector gives a goal's elaborated type: `export` is a list of entries in the format of lean4export (https://github.com/leanprover/lean4export), `type` the id of the expression that is the type, and `level_params` the ids of the names of its universe parameters, in order. For a goal with that type and the `spec_lang` `spec_lang`, an implementation MUST compute the identity key `identity_key` (hex) and the identity hash `identity`. Only the entries that the type reaches enter its key, and an implementation MUST ignore the others. `spec`, if not null, is a statement that elaborates to the type. A vector whose `source` is `lean` is an export that Lean 4.35.0 and lean4export 3.1.0 wrote, cut down to the entries the type reaches; `lean, renamed` is the same with a binder's name or information changed, `lean, extended` the same with entries added that the type doesn't reach, and `hand` one written by hand. For each hand-written vector with a `spec`, Lean's own export of that `spec` has the same identity key.",
   "vectors": [
     {
       "export": [
@@ -3302,6 +3302,607 @@
     {
       "export": [
         {
+          "in": 1,
+          "str": {
+            "pre": 0,
+            "str": "Prod"
+          }
+        },
+        {
+          "in": 6,
+          "str": {
+            "pre": 1,
+            "str": "mk"
+          }
+        },
+        {
+          "bvar": 0,
+          "ie": 16
+        },
+        {
+          "in": 14,
+          "str": {
+            "pre": 0,
+            "str": "Nat"
+          }
+        },
+        {
+          "il": 7,
+          "succ": 0
+        },
+        {
+          "const": {
+            "name": 14,
+            "us": []
+          },
+          "ie": 44
+        },
+        {
+          "in": 22,
+          "str": {
+            "pre": 0,
+            "str": "OfNat"
+          }
+        },
+        {
+          "in": 23,
+          "str": {
+            "pre": 0,
+            "str": "x"
+          }
+        },
+        {
+          "in": 34,
+          "str": {
+            "pre": 22,
+            "str": "ofNat"
+          }
+        },
+        {
+          "in": 36,
+          "str": {
+            "pre": 0,
+            "str": "instOfNatNat"
+          }
+        },
+        {
+          "in": 37,
+          "str": {
+            "pre": 0,
+            "str": "Eq"
+          }
+        },
+        {
+          "in": 46,
+          "str": {
+            "pre": 1,
+            "str": "fst"
+          }
+        },
+        {
+          "in": 48,
+          "str": {
+            "pre": 0,
+            "str": "p"
+          }
+        },
+        {
+          "const": {
+            "name": 1,
+            "us": [
+              0,
+              0
+            ]
+          },
+          "ie": 161
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 161
+          },
+          "ie": 162
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 162
+          },
+          "ie": 163
+        },
+        {
+          "const": {
+            "name": 6,
+            "us": [
+              0,
+              0
+            ]
+          },
+          "ie": 164
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 164
+          },
+          "ie": 165
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 165
+          },
+          "ie": 166
+        },
+        {
+          "const": {
+            "name": 34,
+            "us": [
+              0
+            ]
+          },
+          "ie": 167
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 167
+          },
+          "ie": 168
+        },
+        {
+          "ie": 169,
+          "natVal": "1"
+        },
+        {
+          "app": {
+            "arg": 169,
+            "fn": 168
+          },
+          "ie": 170
+        },
+        {
+          "const": {
+            "name": 36,
+            "us": []
+          },
+          "ie": 171
+        },
+        {
+          "app": {
+            "arg": 169,
+            "fn": 171
+          },
+          "ie": 172
+        },
+        {
+          "app": {
+            "arg": 172,
+            "fn": 170
+          },
+          "ie": 173
+        },
+        {
+          "app": {
+            "arg": 173,
+            "fn": 166
+          },
+          "ie": 174
+        },
+        {
+          "ie": 175,
+          "natVal": "2"
+        },
+        {
+          "app": {
+            "arg": 175,
+            "fn": 168
+          },
+          "ie": 176
+        },
+        {
+          "app": {
+            "arg": 175,
+            "fn": 171
+          },
+          "ie": 177
+        },
+        {
+          "app": {
+            "arg": 177,
+            "fn": 176
+          },
+          "ie": 178
+        },
+        {
+          "app": {
+            "arg": 178,
+            "fn": 174
+          },
+          "ie": 179
+        },
+        {
+          "const": {
+            "name": 37,
+            "us": [
+              7
+            ]
+          },
+          "ie": 180
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 180
+          },
+          "ie": 181
+        },
+        {
+          "ie": 182,
+          "lam": {
+            "binderInfo": "default",
+            "body": 16,
+            "name": 23,
+            "type": 44
+          }
+        },
+        {
+          "const": {
+            "name": 46,
+            "us": [
+              0,
+              0
+            ]
+          },
+          "ie": 183
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 183
+          },
+          "ie": 184
+        },
+        {
+          "app": {
+            "arg": 44,
+            "fn": 184
+          },
+          "ie": 185
+        },
+        {
+          "app": {
+            "arg": 16,
+            "fn": 185
+          },
+          "ie": 186
+        },
+        {
+          "app": {
+            "arg": 186,
+            "fn": 182
+          },
+          "ie": 187
+        },
+        {
+          "app": {
+            "arg": 187,
+            "fn": 181
+          },
+          "ie": 188
+        },
+        {
+          "app": {
+            "arg": 173,
+            "fn": 188
+          },
+          "ie": 189
+        },
+        {
+          "ie": 190,
+          "letE": {
+            "body": 189,
+            "name": 48,
+            "nondep": false,
+            "type": 163,
+            "value": 179
+          }
+        }
+      ],
+      "identity": "sha256:309f26ea9da4e929373dfc51f475fcc641e923f581266719371beaa511602b42",
+      "identity_key": "836e6c65616e342f6964656e746974796c6c65616e3440342e33352e305820f261badeb5bee6627a4eb1709d9a2c475728a5c3655d5813e6dbfa078b17257c",
+      "level_params": [],
+      "name": "a let, a function and Prod.fst",
+      "source": "lean",
+      "spec": "let p := (1, 2); (fun x : Nat => x) p.1 = 1",
+      "spec_lang": "lean4@4.35.0",
+      "type": 190
+    },
+    {
+      "export": [
+        {
+          "in": 100001,
+          "str": {
+            "pre": 0,
+            "str": "w"
+          }
+        },
+        {
+          "il": 100002,
+          "param": 100001
+        },
+        {
+          "ie": 100003,
+          "sort": 100002
+        },
+        {
+          "in": 1,
+          "str": {
+            "pre": 0,
+            "str": "Nat"
+          }
+        },
+        {
+          "il": 1,
+          "succ": 0
+        },
+        {
+          "const": {
+            "name": 1,
+            "us": []
+          },
+          "ie": 1
+        },
+        {
+          "in": 4,
+          "str": {
+            "pre": 0,
+            "str": "n"
+          }
+        },
+        {
+          "bvar": 0,
+          "ie": 5
+        },
+        {
+          "in": 12,
+          "str": {
+            "pre": 0,
+            "str": "Eq"
+          }
+        },
+        {
+          "in": 24,
+          "str": {
+            "pre": 0,
+            "str": "HAdd"
+          }
+        },
+        {
+          "in": 33,
+          "str": {
+            "pre": 24,
+            "str": "hAdd"
+          }
+        },
+        {
+          "in": 40,
+          "str": {
+            "pre": 0,
+            "str": "instHAdd"
+          }
+        },
+        {
+          "in": 101,
+          "str": {
+            "pre": 0,
+            "str": "instAddNat"
+          }
+        },
+        {
+          "in": 102,
+          "str": {
+            "pre": 0,
+            "str": "OfNat"
+          }
+        },
+        {
+          "in": 110,
+          "str": {
+            "pre": 102,
+            "str": "ofNat"
+          }
+        },
+        {
+          "in": 111,
+          "str": {
+            "pre": 0,
+            "str": "instOfNatNat"
+          }
+        },
+        {
+          "const": {
+            "name": 110,
+            "us": [
+              0
+            ]
+          },
+          "ie": 823
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 823
+          },
+          "ie": 824
+        },
+        {
+          "ie": 825,
+          "natVal": "0"
+        },
+        {
+          "app": {
+            "arg": 825,
+            "fn": 824
+          },
+          "ie": 826
+        },
+        {
+          "const": {
+            "name": 111,
+            "us": []
+          },
+          "ie": 827
+        },
+        {
+          "app": {
+            "arg": 825,
+            "fn": 827
+          },
+          "ie": 828
+        },
+        {
+          "app": {
+            "arg": 828,
+            "fn": 826
+          },
+          "ie": 829
+        },
+        {
+          "const": {
+            "name": 12,
+            "us": [
+              1
+            ]
+          },
+          "ie": 2140
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 2140
+          },
+          "ie": 2443
+        },
+        {
+          "const": {
+            "name": 33,
+            "us": [
+              0,
+              0,
+              0
+            ]
+          },
+          "ie": 3563
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 3563
+          },
+          "ie": 3564
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 3564
+          },
+          "ie": 3565
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 3565
+          },
+          "ie": 3566
+        },
+        {
+          "const": {
+            "name": 40,
+            "us": [
+              0
+            ]
+          },
+          "ie": 3567
+        },
+        {
+          "app": {
+            "arg": 1,
+            "fn": 3567
+          },
+          "ie": 3568
+        },
+        {
+          "const": {
+            "name": 101,
+            "us": []
+          },
+          "ie": 3569
+        },
+        {
+          "app": {
+            "arg": 3569,
+            "fn": 3568
+          },
+          "ie": 3570
+        },
+        {
+          "app": {
+            "arg": 3570,
+            "fn": 3566
+          },
+          "ie": 3571
+        },
+        {
+          "app": {
+            "arg": 5,
+            "fn": 3571
+          },
+          "ie": 5761
+        },
+        {
+          "app": {
+            "arg": 829,
+            "fn": 5761
+          },
+          "ie": 7764
+        },
+        {
+          "app": {
+            "arg": 7764,
+            "fn": 2443
+          },
+          "ie": 7765
+        },
+        {
+          "app": {
+            "arg": 5,
+            "fn": 7765
+          },
+          "ie": 7766
+        },
+        {
+          "forallE": {
+            "binderInfo": "default",
+            "body": 7766,
+            "name": 4,
+            "type": 1
+          },
+          "ie": 7767
+        }
+      ],
+      "identity": "sha256:f5e8aec6054b7a32a3e14fcb9a6c4cfa1b005d39e05258384aa6fd49094a28fa",
+      "identity_key": "836e6c65616e342f6964656e746974796c6c65616e3440342e33352e3058206bf5d4ccb293a08761bad383377793bd0d1e2ffa8e0e1788081387fa72652c36",
+      "level_params": [],
+      "name": "n + 0 = n, among entries the type doesn't reach",
+      "source": "lean, extended",
+      "spec": "∀ n : Nat, n + 0 = n",
+      "spec_lang": "lean4@4.35.0",
+      "type": 7767
+    },
+    {
+      "export": [
+        {
           "il": 1,
           "succ": 0
         },
@@ -3623,9 +4224,9 @@
       "identity": "sha256:f5158c2f78140cdc59a0e994ebb386483284f0b935cb78c57f12e31cf2a4e9d7",
       "identity_key": "836e6c65616e342f6964656e746974796c6c65616e3440342e33352e30582083393f532f63b1553edac2e24ba232dabac8ebad84fa43b095e8916716b0c3be",
       "level_params": [],
-      "name": "a let, a function and a projection",
+      "name": "a projection, which no spec elaborates to",
       "source": "hand",
-      "spec": "let p := (1, 2); (fun x : Nat => x) p.1 = 1",
+      "spec": null,
       "spec_lang": "lean4@4.35.0",
       "type": 34
     },
