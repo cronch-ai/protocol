@@ -523,6 +523,11 @@ impl Fields {
     }
 
     /// The fields of a map with no `"type"`, such as an extension's data.
+    // Kept in every build, not cfg'd out, so that Verus verifies it without the extensions.
+    #[cfg_attr(
+        not(any(feature = "budget", feature = "deadline", feature = "signed")),
+        allow(dead_code)
+    )]
     pub fn untyped(entries: Vec<(Vec<u8>, Value)>) -> (f: Fields)
         ensures
             f.inv(),

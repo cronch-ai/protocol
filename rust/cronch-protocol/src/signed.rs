@@ -192,7 +192,7 @@ pub fn is_critical(envelope: &Envelope) -> bool {
 
 #[cfg(feature = "ed25519")]
 pub use crypto::{public_key, sign, verify};
-#[cfg(feature = "ed25519")]
+#[cfg(all(feature = "ed25519", feature = "execution"))]
 pub(crate) use crypto::{sign_bytes, verify_bytes};
 
 #[cfg(feature = "ed25519")]

@@ -1,7 +1,7 @@
 //! Checks this crate against the conformance vectors in `vectors/`, every valid vector against
 //! `spec/core.cddl`, and its extension data against the extension's CDDL.
 
-use cronch_protocol::{cbor, deadline, Deadline, Envelope, Error, Object};
+use cronch_protocol::{cbor, Envelope, Error, Object};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -10,11 +10,13 @@ struct File {
     vectors: Vec<Vector>,
 }
 
+#[cfg(feature = "inclusion")]
 #[derive(Deserialize)]
 struct InclusionFile {
     vectors: Vec<InclusionVector>,
 }
 
+#[cfg(feature = "inclusion")]
 #[derive(Deserialize)]
 struct InclusionVector {
     name: String,
@@ -36,6 +38,7 @@ struct Vector {
     hash: Option<String>,
     request_hash: Option<String>,
     error: Option<String>,
+    #[cfg_attr(not(feature = "deadline"), allow(dead_code))]
     timeout_ms: Option<u64>,
     #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
     key: Option<String>,
@@ -81,13 +84,17 @@ fn conforms(rule: &str, bytes: &[u8]) -> bool {
     cddl::validate_cbor_from_slice(&cddl(rule), bytes, None).is_ok()
 }
 
+#[cfg(any(feature = "deadline", feature = "ed25519"))]
 fn extension_conforms(file: &str, rule: &str, bytes: &[u8]) -> bool {
     let spec = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
     cddl::validate_cbor_from_slice(&format!("root = {rule}\n{spec}"), bytes, None).is_ok()
 }
 
+#[cfg(feature = "deadline")]
 #[test]
 fn deadline() {
+    use cronch_protocol::{deadline, Deadline};
+
     for v in load("deadline-v1.json") {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
         let data = &envelope.ext[deadline::NAMESPACE];
@@ -275,12 +282,14 @@ fn messages() {
     }
 }
 
+#[cfg(feature = "inclusion")]
 fn conforms_to_inclusion(rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec/inclusion-v1.cddl")).unwrap();
     let spec = format!("{}\n{extension}", cddl(rule));
     cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
 
+#[cfg(feature = "inclusion")]
 #[test]
 fn inclusion() {
     use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Request, NAMESPACE};
@@ -353,11 +362,13 @@ fn inclusion() {
     }
 }
 
+#[cfg(feature = "budget")]
 #[derive(Deserialize)]
 struct BudgetFile {
     vectors: Vec<BudgetVector>,
 }
 
+#[cfg(feature = "budget")]
 #[derive(Deserialize)]
 struct BudgetVector {
     name: String,
@@ -371,6 +382,7 @@ struct BudgetVector {
 }
 
 // The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
+#[cfg(feature = "budget")]
 fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec/budget-v1.cddl")).unwrap();
     let original = "amounts = { + unit => amount }";
@@ -380,6 +392,7 @@ fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
     cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
 
+#[cfg(feature = "budget")]
 #[test]
 fn budget() {
     use cronch_protocol::budget::{self, Detail};
@@ -466,11 +479,21 @@ fn budget() {
     }
 }
 
+#[cfg(any(
+    feature = "reuse",
+    feature = "jobs",
+    all(feature = "execution", feature = "ed25519")
+))]
 #[derive(Deserialize)]
 struct MessageFile {
     vectors: Vec<MessageVector>,
 }
 
+#[cfg(any(
+    feature = "reuse",
+    feature = "jobs",
+    all(feature = "execution", feature = "ed25519")
+))]
 #[derive(Deserialize)]
 struct MessageVector {
     name: String,
@@ -479,17 +502,24 @@ struct MessageVector {
     valid: bool,
     request: Option<String>,
     request_hash: Option<String>,
+    #[cfg_attr(not(feature = "reuse"), allow(dead_code))]
     identity: Option<String>,
+    #[cfg_attr(not(feature = "reuse"), allow(dead_code))]
     constructions: Option<Vec<String>>,
     error: Option<String>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
     receiver: Option<String>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
     receipt_signed_bytes: Option<String>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
     earlier: Option<Vec<String>>,
 }
 
+#[cfg(any(
+    feature = "reuse",
+    feature = "jobs",
+    all(feature = "execution", feature = "ed25519")
+))]
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
     let cbor::Value::Map(entries) = value else {
         return None;
@@ -500,6 +530,11 @@ fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
         .and_then(|(_, v)| cbor::decode(&cbor::encode(v)))
 }
 
+#[cfg(any(
+    feature = "reuse",
+    feature = "jobs",
+    all(feature = "execution", feature = "ed25519")
+))]
 fn extension_part(envelope: &[u8]) -> Vec<u8> {
     let payload = field(&cbor::decode(envelope).unwrap(), "payload").unwrap();
     match field(&payload, "result") {
@@ -508,12 +543,18 @@ fn extension_part(envelope: &[u8]) -> Vec<u8> {
     }
 }
 
+#[cfg(any(
+    feature = "reuse",
+    feature = "jobs",
+    all(feature = "execution", feature = "ed25519")
+))]
 fn conforms_with_core(file: &str, rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
     let spec = format!("{}\n{extension}", cddl(rule));
     cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
 
+#[cfg(feature = "reuse")]
 #[test]
 fn reuse() {
     use cronch_protocol::reuse::{self, Lookup, Matches};
@@ -595,6 +636,7 @@ fn reuse() {
     }
 }
 
+#[cfg(feature = "jobs")]
 fn jobs_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, Vec<u8>)> {
     use cronch_protocol::{jobs, Call, Outcome, Payload};
     if let Some(data) = envelope.ext.get(jobs::NAMESPACE) {
@@ -610,6 +652,7 @@ fn jobs_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, Vec<u8>
     ours.then(|| ("job / poll / cancel / status", extension_part(bytes)))
 }
 
+#[cfg(feature = "jobs")]
 #[test]
 fn jobs() {
     use cronch_protocol::{jobs, Payload};
@@ -670,7 +713,7 @@ fn jobs() {
     }
 }
 
-#[cfg(feature = "ed25519")]
+#[cfg(all(feature = "execution", feature = "ed25519"))]
 #[test]
 fn execution() {
     use cronch_protocol::execution::{self, Discard, Receipt};
