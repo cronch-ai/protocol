@@ -11,7 +11,8 @@ source. A construction names each construction it cites, and each of its holes, 
 from the content hash, so that a node without Lean can read both from the term's bytes.
 Composition declares each of them as a theorem before the construction's own, and acceptance is
 Lean's: the module so formed elaborates, the kernel accepts it, and it assumes no axiom beyond
-Lean's three.
+Lean's three. Goals whose statements Lean elaborates to the same type share an identity hash, by
+which `reuse/v1` finds constructions for equivalent goals.
 
 ## Status of This Document
 
@@ -24,8 +25,8 @@ incompatible revisions before version 1 of the core is finalized.
 
 This document specifies the three things that [CORE], Section 7, requires of a language
 definition: the encoding of specifications and terms (Section 3), composition (Section 4) and
-acceptance (Section 5). It defines no normalization procedure, so `reuse/v1` does not apply to
-goals in this language, and no definitions: a goal's `context` is empty (Section 3.2).
+acceptance (Section 5). It also defines an identity function for `reuse/v1` (Section 6). It
+defines no definitions: a goal's `context` is empty (Section 3.2).
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.1).
@@ -55,6 +56,12 @@ Module
 Well-formed
 : Of a goal or construction: meeting every requirement of Section 3. Only well-formed objects
   are composed or checked.
+
+Elaborated type
+: The type, and the universe parameters, to which Lean elaborates a goal's `spec` (Section 6.1).
+
+Key
+: The SHA-256 digest by which a part of an elaborated type is identified (Section 6.2).
 
 ## 2. Identifier
 
@@ -207,7 +214,122 @@ A node MAY bound the time, memory and size of elaboration, and MAY reject a cons
 exceeds its bounds, even though the construction satisfies its goal. A node MUST NOT accept a
 construction that does not satisfy its goal.
 
-## 6. Kernel Exports
+## 6. Identity
+
+This section defines the identity function of this language ([REUSE], Section 2.2). Goals whose
+`spec`s Lean elaborates to the same type have the same identity hash, whatever the names of their
+bound variables and universe parameters, and however they write the type: with whatever notation,
+parentheses and spacing, and with the coercions and instances that elaboration fills in made
+explicit or not. Four notational definitions are also unfolded (Section 6.2).
+
+### 6.1. The Elaborated Type
+
+The **elaborated type** of a well-formed goal whose `spec_lang` is `lean4@<version>` is the type
+`T`, and the list of universe parameters `P`, of the theorem `sha256_identity` that the release
+`<version>` of Lean 4 adds to its environment when it elaborates the module
+
+```
+theorem sha256_identity : <spec> := sorry
+```
+
+as Section 5 elaborates a module: as a file with no `import` command, and with every option at
+its default value. `T` is a closed expression of Lean's kernel, with no metavariable and no free
+variable, and `P` names, in order, each universe parameter that `T` mentions.
+
+A goal has no elaborated type if elaboration reports an error, for example because the `spec` is
+not a type. Such a goal has no identity key, and its identity hash is its content hash
+([REUSE], Section 2.2).
+
+Note: The name `sha256_identity` cannot occur in a `spec`, which may not contain the bytes
+`sha256_` (Section 3.2). `sorry` does not change the theorem's type.
+
+### 6.2. Keys
+
+The **key** of each universe level and expression of `T` is the SHA-256 digest [FIPS180-4] of the
+encoding, in the profile of [CORE], Section 2, of an array that this section gives for it, in
+which each key is a byte string of 32 bytes.
+
+A **name** is not hashed. It is an array of its components, from the root: a text string for each
+string component, and an unsigned integer for each numeric component. The anonymous name is the
+empty array. For example, the name `LT.lt` is `["LT", "lt"]`.
+
+The key of a universe level is that of:
+
+| Level | Array |
+|---|---|
+| `zero` | `["zero"]` |
+| `succ l` | `["succ", key of l]` |
+| `max a b` | `["max", key of a, key of b]` |
+| `imax a b` | `["imax", key of a, key of b]` |
+| `param n` | `["param", i]`, where `i` is the position of `n` in `P`, from 0 |
+
+The key of an expression other than an application is that of:
+
+| Expression | Array |
+|---|---|
+| `bvar i` | `["bvar", i]` |
+| `sort l` | `["sort", key of l]` |
+| `const n us` | `["const", name n, [key of each level of us, in order]]` |
+| `forallE n t b bi` | `["forall", key of t, key of b]` |
+| `lam n t b bi` | `["lam", key of t, key of b]` |
+| `letE n t v b nd` | `["let", key of t, key of v, key of b]` |
+| `lit (natVal k)` | `["nat", k in decimal, with no leading zero, as a text string]` |
+| `lit (strVal s)` | `["str", s]` |
+| `proj n i e` | `["proj", name n, i, key of e]` |
+| `mdata m e` | none: its key is the key of `e` |
+
+The names `n` and binder information `bi` of `forallE`, `lam` and `letE`, the flag `nd` of
+`letE`, and the metadata `m` of `mdata` are not part of any key.
+
+An application `e` is `f a1 ... an`, for some `n` of at least 1, where `f` is not an application.
+Its key is:
+
+1. if `f` is `const Not []` and `n` is 1: the key of `["forall", key of a1, F]`;
+2. if `f` is `const Ne [u]` and `n` is 3: the key of `["forall", E, F]`, where `E` is the key of
+   the application `const Eq [u] a1 a2 a3`;
+3. if `f` is `const GT.gt [u]` and `n` is 4: the key of the application
+   `const LT.lt [u] a1 a2 a4 a3`;
+4. if `f` is `const GE.ge [u]` and `n` is 4: the key of the application
+   `const LE.le [u] a1 a2 a4 a3`;
+5. otherwise, the key of `["app", key of f a1 ... a(n-1), key of an]`, where
+   `f a1 ... a(n-1)` is `f` if `n` is 1.
+
+Here `F` is the key of `const False []`, and the key of each application is itself given by these
+rules.
+
+Note: Each of rules 1 to 4 replaces a definition of Lean's prelude, applied to all its arguments,
+by its body: `¬ p` by `p → False`, `a ≠ b` by `a = b → False`, `a > b` by `b < a`, and `a ≥ b` by
+`b ≤ a`. Both sides are the same type to the kernel. The type of a `forallE` is not under its
+binder, so the arguments keep their bound variables. No other definition is unfolded.
+
+Note: Bound variables are de Bruijn indices in the kernel, so their names are not part of `T`.
+Universe parameters are identified by position, so `∀ (α : Type u), α → α` and
+`∀ (α : Type v), α → α` have the same key.
+
+### 6.3. Identity Key
+
+The identity key of a goal with an elaborated type is the encoding, in the profile of [CORE],
+Section 2, of the array
+
+```
+["lean4/identity", spec_lang, key of T]
+```
+
+where `spec_lang` is the goal's `spec_lang`. Its identity hash is the SHA-256 digest of its
+identity key, encoded as a hash ([REUSE], Section 2.2).
+
+The vectors of `vectors/lean4-identity.json` give elaborated types, as Lean writes them in the
+format of `lean4export` [LEAN4EXPORT], and their identity hashes.
+
+Note: Two goals with the same identity hash are stated by the same type, so a construction for one
+is in most cases a construction for the other. A term can still depend on how its goal is written,
+for example on a bound variable's name through a tactic such as `intro`, so a construction found
+through `reuse/v1` is checked against the requester's own goal ([REUSE], Section 5).
+
+Note: Computing an identity key requires Lean. A node that cannot elaborate a goal, for example
+within the bounds it sets (Section 5), cannot index or look up that goal by identity.
+
+## 7. Kernel Exports
 
 Note: This section is informative.
 
@@ -218,7 +340,7 @@ module, so it is not part of any content hash, and a node that receives one from
 regenerate it from the source to compare. An extension may define how an export travels with a
 construction; this document defines none.
 
-## 7. Security Considerations
+## 8. Security Considerations
 
 **Elaboration runs code.** Elaborating a module runs tactics, macros and other metaprograms that
 the term contains or invokes. A node should elaborate in a sandbox with no network access and no
@@ -226,7 +348,7 @@ access to its own data, and with bounds on time and memory (Section 5).
 
 **Trust in the elaborator.** Lean's elaborator is large. A node should accept a construction only
 on the verdict of a kernel, preferably checking an export with a second, independent kernel
-(Section 6), and should record which checker accepted each construction ([CORE], Section 11).
+(Section 7), and should record which checker accepted each construction ([CORE], Section 11).
 
 **Axioms.** An accepted construction may assume only the axioms of Section 5. A node that permits
 fewer, for example one that refuses `Classical.choice`, may impose its own policy, but then
@@ -236,15 +358,23 @@ rejects constructions that satisfy their goals.
 name is declared in `holes` or `deps` (Section 3.5). Producers should write names only where they
 are used.
 
-## 8. References
+## 9. References
 
-### 8.1. Normative References
+### 9.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
 
+[FIPS180-4]
+: National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
+  August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
+
 [LEAN]
 : The Lean 4 releases, <https://github.com/leanprover/lean4/releases>.
+
+[REUSE]
+: "Cronch Federation Protocol: Reuse of Equivalent Goals (`reuse/v1`)", version 1,
+  `spec/reuse-v1.md`.
 
 [RFC2119]
 : Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
@@ -257,3 +387,8 @@ are used.
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
   2017, <https://www.rfc-editor.org/info/rfc8174>.
+
+### 9.2. Informative References
+
+[LEAN4EXPORT]
+: The exporter of Lean 4 environments, <https://github.com/leanprover/lean4export>.
