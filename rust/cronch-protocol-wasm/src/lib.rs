@@ -8,6 +8,8 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+mod lean4;
+
 type Result<T> = core::result::Result<T, JsValue>;
 
 #[wasm_bindgen(typescript_custom_section)]
