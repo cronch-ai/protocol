@@ -61,3 +61,35 @@ test("messages.json", () => {
     }
   }
 });
+
+test("lean4.json", () => {
+  for (const v of load("lean4.json")) {
+    const goal = cronch.decodeObject(unhex(v.goal));
+    if (v.construction === undefined) {
+      if (v.valid) {
+        cronch.lean4CheckGoal(goal);
+        assert.equal(cronch.lean4HoleName(cronch.contentHash(goal)), v.hole_name, v.name);
+      } else {
+        rejection(() => cronch.lean4CheckGoal(goal));
+      }
+      continue;
+    }
+    const construction = cronch.decodeObject(unhex(v.construction));
+    if (!v.valid) {
+      rejection(() => cronch.lean4CheckConstruction(construction, goal));
+      continue;
+    }
+    cronch.lean4CheckConstruction(construction, goal);
+    assert.equal(
+      cronch.lean4CitationName(cronch.contentHash(construction)),
+      v.citation_name,
+      v.name,
+    );
+    const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
+    if (v.module === null) {
+      rejection(() => cronch.lean4Module(construction, objects, v.filling));
+    } else {
+      assert.equal(cronch.lean4Module(construction, objects, v.filling), v.module, v.name);
+    }
+  }
+});
