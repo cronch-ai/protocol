@@ -1,5 +1,5 @@
-//! The core's messages (spec/core.md, Sections 5 and 6): envelopes, the two calls, their
-//! responses, and failures; and the calls and results that extensions define.
+//! The core's messages: envelopes, the two calls, their responses, and failures; and the calls
+//! and results that extensions define.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
@@ -502,7 +502,7 @@ impl Outcome {
     }
 }
 
-/// Why a requester discards a response (spec/core.md, Section 6.3).
+/// Why a requester discards a response.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mismatch {
     /// The envelope sent was not a call.

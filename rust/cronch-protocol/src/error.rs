@@ -6,7 +6,7 @@ verus! {
 /// Why bytes are not a message or object of the protocol, or not one to act on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Error {
-    /// Not one item of the CBOR profile, in its one encoding (spec/core.md, Section 2).
+    /// Not one item of the CBOR profile, in its one encoding.
     NotCanonical,
     /// An envelope of a protocol version this implementation does not implement.
     UnsupportedVersion(u64),

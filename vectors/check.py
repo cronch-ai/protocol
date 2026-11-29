@@ -27,7 +27,7 @@ class UnsupportedVersion(Invalid):
     """An envelope of a protocol version other than 1."""
 
 
-# --- The encoding profile (Section 2)
+# --- The encoding profile
 
 
 def read_head(b, p):
@@ -122,7 +122,7 @@ def encode(v):
     raise ValueError(f"cannot encode {type(v)}")
 
 
-# --- Hashes (Section 3)
+# --- Hashes
 
 
 def multihash(data):
@@ -147,7 +147,7 @@ def check_hash_set(v):
         raise Invalid("hashes not in strictly ascending order")
 
 
-# --- Objects (Section 4) and messages (Sections 5 and 6)
+# --- Objects and messages
 
 
 def fields(m, kind, required, optional=()):
@@ -285,7 +285,7 @@ def check_envelope(m):
         raise Invalid("critical not in strictly ascending order")
 
 
-# --- Headers (Section 3.1)
+# --- Headers
 
 
 def header(m):
@@ -450,7 +450,7 @@ def reuse_accepts(request, response):
     if kind == "reuse/v1:matches":
         return is_lookup
     if is_lookup:
-        return False  # An extension call permits no other core result (core.md, Section 6.5).
+        return False  # An extension call permits no other core result.
     return kind in OBJECTS or kind == "not_found"
 
 
@@ -966,7 +966,7 @@ def check_request(m):
 
 
 def proof_root(proof, subject):
-    """The root of a well-formed proof for a subject (Section 3.3), or Unproven."""
+    """The root of a well-formed proof for a subject, or Unproven."""
     headers = [link["header"] for link in proof["path"]] + [header(subject)]
     digests = [multihash(encode(h)) for h in headers]
     for i, link in enumerate(proof["path"]):
