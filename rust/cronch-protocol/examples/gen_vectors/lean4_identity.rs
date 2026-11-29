@@ -98,6 +98,53 @@ const TRUE: &str = r#"
 {"const": {"name": 1, "us": []}, "ie": 1}
 "#;
 
+/// `let p := (1, 2); (fun x : Nat => x) p.1 = 1`, whose `p.1` Lean elaborates to `Prod.fst`.
+const LET_FUN: &str = r#"
+{"in": 1, "str": {"pre": 0, "str": "Prod"}}
+{"in": 6, "str": {"pre": 1, "str": "mk"}}
+{"bvar": 0, "ie": 16}
+{"in": 14, "str": {"pre": 0, "str": "Nat"}}
+{"il": 7, "succ": 0}
+{"const": {"name": 14, "us": []}, "ie": 44}
+{"in": 22, "str": {"pre": 0, "str": "OfNat"}}
+{"in": 23, "str": {"pre": 0, "str": "x"}}
+{"in": 34, "str": {"pre": 22, "str": "ofNat"}}
+{"in": 36, "str": {"pre": 0, "str": "instOfNatNat"}}
+{"in": 37, "str": {"pre": 0, "str": "Eq"}}
+{"in": 46, "str": {"pre": 1, "str": "fst"}}
+{"in": 48, "str": {"pre": 0, "str": "p"}}
+{"const": {"name": 1, "us": [0, 0]}, "ie": 161}
+{"app": {"arg": 44, "fn": 161}, "ie": 162}
+{"app": {"arg": 44, "fn": 162}, "ie": 163}
+{"const": {"name": 6, "us": [0, 0]}, "ie": 164}
+{"app": {"arg": 44, "fn": 164}, "ie": 165}
+{"app": {"arg": 44, "fn": 165}, "ie": 166}
+{"const": {"name": 34, "us": [0]}, "ie": 167}
+{"app": {"arg": 44, "fn": 167}, "ie": 168}
+{"ie": 169, "natVal": "1"}
+{"app": {"arg": 169, "fn": 168}, "ie": 170}
+{"const": {"name": 36, "us": []}, "ie": 171}
+{"app": {"arg": 169, "fn": 171}, "ie": 172}
+{"app": {"arg": 172, "fn": 170}, "ie": 173}
+{"app": {"arg": 173, "fn": 166}, "ie": 174}
+{"ie": 175, "natVal": "2"}
+{"app": {"arg": 175, "fn": 168}, "ie": 176}
+{"app": {"arg": 175, "fn": 171}, "ie": 177}
+{"app": {"arg": 177, "fn": 176}, "ie": 178}
+{"app": {"arg": 178, "fn": 174}, "ie": 179}
+{"const": {"name": 37, "us": [7]}, "ie": 180}
+{"app": {"arg": 44, "fn": 180}, "ie": 181}
+{"ie": 182, "lam": {"binderInfo": "default", "body": 16, "name": 23, "type": 44}}
+{"const": {"name": 46, "us": [0, 0]}, "ie": 183}
+{"app": {"arg": 44, "fn": 183}, "ie": 184}
+{"app": {"arg": 44, "fn": 184}, "ie": 185}
+{"app": {"arg": 16, "fn": 185}, "ie": 186}
+{"app": {"arg": 186, "fn": 182}, "ie": 187}
+{"app": {"arg": 187, "fn": 181}, "ie": 188}
+{"app": {"arg": 173, "fn": 188}, "ie": 189}
+{"ie": 190, "letE": {"body": 189, "name": 48, "nondep": false, "type": 163, "value": 179}}
+"#;
+
 fn lines(text: &str) -> Vec<Json> {
     text.lines()
         .filter(|l| !l.trim().is_empty())
@@ -321,31 +368,44 @@ pub fn vectors() -> Json {
         e.nat_eq(one, two)
     };
     let add_zero = lines(ADD_ZERO);
-    let cases: Vec<(&str, &str, &str, Stated)> = vec![
+    // Entries that the type doesn't reach, as in an export of more than the goal, among them a
+    // universe parameter that the type doesn't have.
+    let unreached = [
+        json!({"in": 100001, "str": {"pre": 0, "str": "w"}}),
+        json!({"il": 100002, "param": 100001}),
+        json!({"ie": 100003, "sort": 100002}),
+    ];
+    let with_unreached: Vec<Json> = unreached.iter().cloned().chain(add_zero.clone()).collect();
+    let cases: Vec<(&str, &str, Option<&str>, Stated)> = vec![
         (
             "n + 0 = n",
             "lean",
-            "∀ n : Nat, n + 0 = n",
+            Some("∀ n : Nat, n + 0 = n"),
             lean(ADD_ZERO, 7767),
         ),
         (
             "n + 0 = n, with another bound variable",
             "lean, renamed",
-            "∀ m : Nat, m + 0 = m",
+            Some("∀ m : Nat, m + 0 = m"),
             (renamed(&add_zero, "n", "m"), 7767, Vec::new()),
         ),
         (
             "n + 0 = n, with an implicit binder",
             "lean, renamed",
-            "∀ {n : Nat}, n + 0 = n",
+            Some("∀ {n : Nat}, n + 0 = n"),
             (implicit(&add_zero), 7767, Vec::new()),
         ),
-        ("1 + 1 = 2", "lean", "1 + 1 = 2", lean(ONE_PLUS_ONE, 7767)),
-        ("True", "lean", "True", lean(TRUE, 1)),
+        (
+            "1 + 1 = 2",
+            "lean",
+            Some("1 + 1 = 2"),
+            lean(ONE_PLUS_ONE, 7767),
+        ),
+        ("True", "lean", Some("True"), lean(TRUE, 1)),
         (
             "1 = 2 → False",
             "hand",
-            "1 = 2 → False",
+            Some("1 = 2 → False"),
             by_hand(
                 |e| {
                     let eq = one_eq_two(e);
@@ -358,7 +418,7 @@ pub fn vectors() -> Json {
         (
             "¬ (1 = 2), unfolded",
             "hand",
-            "¬ (1 = 2)",
+            Some("¬ (1 = 2)"),
             by_hand(
                 |e| {
                     let eq = one_eq_two(e);
@@ -371,7 +431,7 @@ pub fn vectors() -> Json {
         (
             "1 ≠ 2, unfolded",
             "hand",
-            "1 ≠ 2",
+            Some("1 ≠ 2"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -386,7 +446,7 @@ pub fn vectors() -> Json {
         (
             "1 < 2",
             "hand",
-            "1 < 2",
+            Some("1 < 2"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -398,7 +458,7 @@ pub fn vectors() -> Json {
         (
             "2 > 1, unfolded",
             "hand",
-            "2 > 1",
+            Some("2 > 1"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -410,7 +470,7 @@ pub fn vectors() -> Json {
         (
             "1 ≤ 2",
             "hand",
-            "1 ≤ 2",
+            Some("1 ≤ 2"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -422,7 +482,7 @@ pub fn vectors() -> Json {
         (
             "2 ≥ 1, unfolded",
             "hand",
-            "2 ≥ 1",
+            Some("2 ≥ 1"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -434,7 +494,7 @@ pub fn vectors() -> Json {
         (
             "2 < 1, which differs from 1 < 2",
             "hand",
-            "2 < 1",
+            Some("2 < 1"),
             by_hand(
                 |e| {
                     let (one, two) = (e.numeral(1), e.numeral(2));
@@ -446,7 +506,7 @@ pub fn vectors() -> Json {
         (
             "the identity on Sort u",
             "hand",
-            "∀ (α : Sort u), α → α",
+            Some("∀ (α : Sort u), α → α"),
             by_hand(
                 |e| {
                     let u = e.name("u");
@@ -463,7 +523,7 @@ pub fn vectors() -> Json {
         (
             "the identity on Sort v, which has another universe parameter",
             "hand",
-            "∀ (β : Sort v), β → β",
+            Some("∀ (β : Sort v), β → β"),
             by_hand(
                 |e| {
                     let v = e.name("v");
@@ -480,7 +540,7 @@ pub fn vectors() -> Json {
         (
             "a string literal",
             "hand",
-            "\"a\" = \"a\"",
+            Some("\"a\" = \"a\""),
             by_hand(
                 |e| {
                     let one = e.level(json!({"succ": 0}));
@@ -495,7 +555,7 @@ pub fn vectors() -> Json {
         (
             "1 = 2 → False, under metadata",
             "hand",
-            "1 = 2 → False",
+            Some("1 = 2 → False"),
             by_hand(
                 |e| {
                     let eq = one_eq_two(e);
@@ -507,9 +567,21 @@ pub fn vectors() -> Json {
             ),
         ),
         (
-            "a let, a function and a projection",
+            "a let, a function and Prod.fst",
+            "lean",
+            Some("let p := (1, 2); (fun x : Nat => x) p.1 = 1"),
+            lean(LET_FUN, 190),
+        ),
+        (
+            "n + 0 = n, among entries the type doesn't reach",
+            "lean, extended",
+            Some("∀ n : Nat, n + 0 = n"),
+            (with_unreached, 7767, Vec::new()),
+        ),
+        (
+            "a projection, which no spec elaborates to",
             "hand",
-            "let p := (1, 2); (fun x : Nat => x) p.1 = 1",
+            None,
             by_hand(
                 |e| {
                     let one = e.level(json!({"succ": 0}));
@@ -572,6 +644,10 @@ pub fn vectors() -> Json {
     let same = |a: &str, b: &str| identities[a] == identities[b];
     assert!(same("n + 0 = n", "n + 0 = n, with another bound variable"));
     assert!(same("n + 0 = n", "n + 0 = n, with an implicit binder"));
+    assert!(same(
+        "n + 0 = n",
+        "n + 0 = n, among entries the type doesn't reach"
+    ));
     assert!(same("1 = 2 → False", "¬ (1 = 2), unfolded"));
     assert!(same("1 = 2 → False", "1 ≠ 2, unfolded"));
     assert!(same("1 = 2 → False", "1 = 2 → False, under metadata"));
@@ -584,7 +660,7 @@ pub fn vectors() -> Json {
     ));
     assert!(!same("n + 0 = n", "n + 0 = n, in another release of Lean"));
     json!({
-        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 6). Each vector gives a goal's elaborated type: `export` is a list of entries in the format of lean4export (https://github.com/leanprover/lean4export), `type` the id of the expression that is the type, and `level_params` the ids of the names of its universe parameters, in order. For a goal with that type and the `spec_lang` `spec_lang`, an implementation MUST compute the identity key `identity_key` (hex) and the identity hash `identity`. `spec` is a statement that elaborates to the type. A vector whose `source` is `lean` is an export that Lean 4.35.0 and lean4export 3.1.0 wrote, `lean, renamed` the same with a binder's name or information changed, and `hand` one written by hand.",
+        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 6). Each vector gives a goal's elaborated type: `export` is a list of entries in the format of lean4export (https://github.com/leanprover/lean4export), `type` the id of the expression that is the type, and `level_params` the ids of the names of its universe parameters, in order. For a goal with that type and the `spec_lang` `spec_lang`, an implementation MUST compute the identity key `identity_key` (hex) and the identity hash `identity`. Only the entries that the type reaches enter its key, and an implementation MUST ignore the others. `spec`, if not null, is a statement that elaborates to the type. A vector whose `source` is `lean` is an export that Lean 4.35.0 and lean4export 3.1.0 wrote, cut down to the entries the type reaches; `lean, renamed` is the same with a binder's name or information changed, `lean, extended` the same with entries added that the type doesn't reach, and `hand` one written by hand. For each hand-written vector with a `spec`, Lean's own export of that `spec` has the same identity key.",
         "vectors": out,
     })
 }

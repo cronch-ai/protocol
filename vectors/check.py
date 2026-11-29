@@ -1457,10 +1457,30 @@ def lean_identity_key(spec_lang, export, root, params):
         keys[i] = k
         return k
 
-    # Each expression refers only to earlier ones, so taking them in order bounds the recursion.
-    for i in sorted(exprs):
-        if i <= root:
-            key(i)
+    def children(i):
+        kind, v = exprs[i]
+        if kind == "app":
+            return [v["fn"], v["arg"]]
+        if kind == "mdata":
+            return [v["expr"]]
+        if kind in ("forallE", "lam"):
+            return [v["type"], v["body"]]
+        if kind == "letE":
+            return [v["type"], v["value"], v["body"]]
+        if kind == "proj":
+            return [v["struct"]]
+        return []
+
+    # Only the expressions `root` reaches are keyed. Each refers only to earlier ones, so taking
+    # them in order bounds the recursion.
+    reached, stack = set(), [root]
+    while stack:
+        i = stack.pop()
+        if i not in reached:
+            reached.add(i)
+            stack.extend(children(i))
+    for i in sorted(reached):
+        key(i)
     return encode(["lean4/identity", spec_lang, key(root)])
 
 
