@@ -7,8 +7,9 @@
 
 This document specifies `reuse/v1`, an extension to the core of the Cronch federation protocol by
 which a node finds constructions for goals that are equivalent to its own, but not identical. Each
-language may define a normalization procedure, which maps equivalent goals to a single goal, and
-the content hash of that goal is the **identity hash** of every goal it normalizes. A requester
+language may define an **identity hash** that equivalent goals share: the content hash of a single
+goal to which its normalization procedure maps them, or the hash of a key that its identity
+function computes from each. A requester
 asks another node, by identity hash, for the constructions it knows, and checks any that it uses
 against its own goal.
 
@@ -28,8 +29,8 @@ found by a node that asks about the other. This extension provides a second iden
 the identity hash, under which such goals coincide, and a call by which a node asks another for the
 constructions it knows under that identifier.
 
-The normalization procedure of each language is defined by that language ([CORE], Section 7), and
-is outside the scope of this document.
+The normalization procedure or identity function of each language is defined by that language
+([CORE], Section 7), and is outside the scope of this document.
 
 `reuse-v1.cddl`, which accompanies this document, defines the structure of the extension's call
 and result in CDDL [RFC8610]. It is normative, together with the requirements in this document
@@ -49,45 +50,72 @@ Sections and paragraphs marked "Note" are informative.
 This document uses the terms defined in [CORE], Section 1.3, and the following:
 
 Normalization
-: A language's procedure that maps a goal to a goal (Section 2).
+: A language's procedure that maps a goal to a goal (Section 2.1).
 
 Normal form
 : The goal to which normalization maps a goal.
 
+Identity function
+: A language's procedure that maps a goal to its identity key (Section 2.2).
+
+Identity key
+: The bytes from which an identity function's identity hash is computed (Section 2.2).
+
 Identity hash
-: The content hash of a goal's normal form (Section 2).
+: The identifier that equivalent goals share (Section 2).
 
 Equivalent goals
 : Goals that have the same identity hash.
 
 ## 2. Identity Hashes
 
-The normalization procedure of a language, where its language definition specifies one ([CORE],
-Section 7), MUST:
+A language definition MAY specify how the identity hash of each of its goals is computed
+([CORE], Section 7): by a normalization (Section 2.1), or by an identity function (Section 2.2),
+but not both. The identity hash of a goal in a language that specifies neither is its content hash.
+
+A language's normalization or identity function is part of its definition, and is identified by its
+`spec_lang`. A change to it that changes the identity hash of any goal requires a new `spec_lang`.
+
+A language SHOULD give two goals the same identity hash only if the language accepts the same
+complete terms for both, and SHOULD give the same identity hash to as many such goals as is
+practical.
+
+Note: An identity hash shared by goals with different constructions causes lookups to return
+constructions that fail to check (Section 5). It cannot cause an invalid construction to be
+accepted.
+
+### 2.1. Normalization
+
+A language's normalization procedure MUST:
 
 1. map each goal in the language to a goal with the same `spec_lang`;
 2. be deterministic, so that every node maps a goal to the same normal form; and
 3. map a normal form to itself.
 
-The normalization of a language that does not specify one maps each goal to itself.
-
-The **identity hash** of a goal is the content hash ([CORE], Section 3.1) of its normal form. The
-identity hash of a goal in a language without normalization is therefore its content hash.
-
-A language's normalization is part of its definition, and is identified by its `spec_lang`. A
-change to it that changes the normal form of any goal requires a new `spec_lang`.
-
-A language's normalization SHOULD map two goals to the same normal form only if the language
-accepts the same complete terms for both, and SHOULD map to the same normal form as many such
-goals as is practical.
-
-Note: A normalization that maps goals with different constructions to one normal form causes
-lookups to return constructions that fail to check (Section 5). It cannot cause an invalid
-construction to be accepted.
+The identity hash of a goal is then the content hash ([CORE], Section 3.1) of its normal form.
 
 For example, in a language whose normalization renames bound variables in order of appearance,
 `∀ a b : Nat, a + b = b + a` and `∀ x y : Nat, x + y = y + x` have different content hashes and
 the same identity hash.
+
+### 2.2. Identity Functions
+
+A language's identity function maps each goal in the language to its **identity key**: the
+encoding, in the profile of [CORE], Section 2, of an array whose first element is a text string
+that the language definition chooses to name its identity function, whose second is the goal's
+`spec_lang`, and whose other elements the language definition specifies. It MUST be deterministic,
+so that every node computes the same identity key for a goal.
+
+The identity hash of a goal is then the SHA-256 digest [FIPS180-4] of its identity key, encoded as
+a hash ([CORE], Section 3.2). An identity function MAY map a goal to no identity key, for example a
+goal that its language cannot interpret, and the identity hash of such a goal is its content hash.
+
+Note: An identity function suits a language whose equivalent goals are best recognized by a
+structure that is not itself a goal, such as the type to which a checker elaborates a statement.
+An identity key is an array and a header is a map, so an identity hash that an identity function
+computes differs from every content hash, unless SHA-256 has a collision. Since the key contains
+the `spec_lang`, goals in different languages have different identity hashes, as normalization
+keeps them apart by preserving the `spec_lang`.
 
 ## 3. Lookup
 
@@ -128,7 +156,7 @@ receiver that implements this extension MUST ignore it there.
 
 A responder that implements this extension SHOULD index the constructions it holds by the identity
 hash of the goal each claims to satisfy, computed with its own implementation of each language's
-normalization. In answer to a lookup, it:
+normalization or identity function. In answer to a lookup, it:
 
 - SHOULD list only constructions that it can supply in answer to `fetch` ([CORE], Section 6.2);
 - MAY list only some of the constructions it knows, for example the most recent, or those it has
@@ -160,12 +188,12 @@ calls.
 
 **Correctness is unaffected.** Every construction obtained through this extension is checked
 against the requester's goal before it is relied on, so neither a faulty responder nor a
-disagreement between implementations of a normalization can cause an invalid construction to be
+disagreement between implementations of an identity hash can cause an invalid construction to be
 accepted. Either can cause a lookup to return constructions that fail to check.
 
-**Normalization disagreement.** Nodes that normalize a goal differently compute different
-identity hashes, and fail to find each other's constructions. Each language definition that
-specifies a normalization SHOULD accompany it with test vectors of goals and their normal forms.
+**Disagreement.** Nodes that compute a goal's identity hash differently fail to find each other's
+constructions. Each language definition that specifies a normalization or an identity function
+SHOULD accompany it with test vectors of goals and their identity hashes.
 
 **Resource exhaustion.** A responder may list many constructions, each of which a requester may
 fetch and check. A requester may fetch as few as it chooses.
@@ -180,6 +208,10 @@ compute its identity hash and recognize lookups for it.
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
+
+[FIPS180-4]
+: National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
+  August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
 
 [RFC2119]
 : Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March

@@ -388,3 +388,43 @@ fn descriptors() {
     assert!(make("https://node.example/", &[1], &["jobs"], &[]).is_none());
     assert!(make("https://node.example/", &[1], &[], &[""]).is_none());
 }
+
+#[cfg(feature = "lean4")]
+#[test]
+fn lean4_identity() {
+    use cronch_protocol::lean4::{identity, identity_key, ElaboratedType, Expr, Level, NamePart};
+    let name = |s: &str| vec![NamePart::Str(s.into())];
+    // `∀ (α : Sort u), α → α`, the identity on `Sort u`.
+    let id = |param: &str| ElaboratedType {
+        level_params: vec![name(param)],
+        levels: vec![Level::Zero, Level::Param(name("u"))],
+        exprs: vec![
+            Expr::Sort(1),
+            Expr::BVar(0),
+            Expr::BVar(1),
+            Expr::ForallE(1, 2),
+            Expr::ForallE(0, 3),
+        ],
+    };
+    let lang = "lean4@4.35.0";
+    let key = identity_key(lang, &id("u")).unwrap();
+    assert_eq!(identity(lang, &id("u")), Some(Hash::of(&key)));
+    assert_ne!(identity(lang, &id("u")), identity("lean4@4.36.0", &id("u")));
+    // A universe parameter the type doesn't have.
+    assert_eq!(identity_key(lang, &id("v")), None);
+    // An expression that refers to one after it.
+    let mut forward = id("u");
+    forward.exprs[0] = Expr::ForallE(1, 4);
+    assert_eq!(identity_key(lang, &forward), None);
+    // A level that refers to one after it.
+    let mut level = id("u");
+    level.levels[0] = Level::Succ(1);
+    assert_eq!(identity_key(lang, &level), None);
+    // No expression at all.
+    let empty = ElaboratedType {
+        level_params: vec![],
+        levels: vec![],
+        exprs: vec![],
+    };
+    assert_eq!(identity_key(lang, &empty), None);
+}

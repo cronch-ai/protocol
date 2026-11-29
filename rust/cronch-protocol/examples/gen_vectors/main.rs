@@ -10,6 +10,7 @@ mod http;
 mod inclusion_v1;
 mod jobs_v1;
 mod lean4;
+mod lean4_identity;
 mod reuse_v1;
 mod signed_v1;
 
@@ -906,5 +907,6 @@ fn main() {
     write(&dir, "jobs-v1.json", jobs_v1::vectors());
     write(&dir, "http.json", http::vectors());
     write(&dir, "lean4.json", lean4::vectors());
+    write(&dir, "lean4-identity.json", lean4_identity::vectors());
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
 }
