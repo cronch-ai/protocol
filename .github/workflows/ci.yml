@@ -57,7 +57,7 @@ jobs:
         run: python3 scripts/check-spec-cddl.py
       - name: wasm-bindgen
         run: |
-          version=$(node -p 'require("../js/wasm-bindgen-version")')
+          version=$(node -p 'require("../js/wasm-bindgen-version.cjs")')
           cargo install wasm-bindgen-cli --locked --version "$version"
       - name: JS build
         working-directory: js

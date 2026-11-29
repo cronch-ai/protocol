@@ -1,8 +1,6 @@
-"use strict";
-
-const assert = require("node:assert/strict");
-const { test } = require("node:test");
-const cronch = require("..");
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import * as cronch from "./cronch.js";
 
 const utf8 = (s) => new TextEncoder().encode(s);
 const nonce = new Uint8Array(16).map((_, i) => i);

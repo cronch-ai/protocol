@@ -43,6 +43,14 @@ jobs:
         run: |
           name=cronch-protocol-spec-${{ steps.version.outputs.version }}
           git archive --prefix="$name/" -o "$name.tar.gz" HEAD spec vectors LICENSE-SPEC
+      - name: Build the JavaScript package
+        if: steps.version.outputs.exists == 'false'
+        working-directory: js
+        run: |
+          cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./wasm-bindgen-version.cjs")')"
+          npm run build
+          npm test
+          npm pack --pack-destination ..
       - name: Create release
         if: steps.version.outputs.exists == 'false'
         env:
@@ -51,7 +59,8 @@ jobs:
           version=${{ steps.version.outputs.version }}
           crate="cronch-protocol-$version.crate"
           spec="cronch-protocol-spec-$version.tar.gz"
+          js="cronch-protocol-$version.tgz"
           cp "rust/target/package/$crate" .
-          sha256sum "$crate" "$spec" > SHA256SUMS
-          gh release create "v$version" "$crate" "$spec" SHA256SUMS \
+          sha256sum "$crate" "$spec" "$js" > SHA256SUMS
+          gh release create "v$version" "$crate" "$spec" "$js" SHA256SUMS \
             --target "$GITHUB_SHA" --generate-notes
