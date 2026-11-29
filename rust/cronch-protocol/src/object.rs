@@ -1544,7 +1544,7 @@ proof fn lemma_holes_wf(m: Map<Hash, SGoal>, d: nat)
     lemma_wf_items_all(xs, (d - 1) as nat);
 }
 
-proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
+pub proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
     requires
         wf_entries(es, d),
     ensures

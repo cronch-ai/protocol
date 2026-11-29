@@ -9,8 +9,8 @@
 //! - `String::from_utf8`: assumed to accept exactly the bytes that are valid UTF-8 in `vstd`'s
 //!   model (`vstd::utf8::valid_utf8`), and to return the string they decode to.
 //! - Listing a `BTreeMap` or `BTreeSet` of strings: assumed to give each entry once, with each
-//!   string as its UTF-8 bytes. `vstd` specifies these listings only for keys whose `Ord` it
-//!   models, which `String`'s is not.
+//!   string as its UTF-8 bytes. Inserting into one: assumed to replace any entry with an equal
+//!   key. `vstd` specifies these only for keys whose `Ord` it models, which `String`'s is not.
 
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -73,6 +73,26 @@ pub(crate) fn string_set_items(s: &BTreeSet<String>) -> (r: Vec<Vec<u8>>)
         forall|i: int, j: int| 0 <= i < j < r@.len() ==> (#[trigger] r@[i])@ != (#[trigger] r@[j])@,
 {
     s.iter().map(|x| x.as_bytes().to_vec()).collect()
+}
+
+/// TRUSTED: `m.insert(k, v)`, which replaces any entry whose key is `k`.
+#[verifier::external_body]
+pub(crate) fn string_map_insert(m: &mut BTreeMap<String, Vec<u8>>, k: String, v: Vec<u8>)
+    ensures
+        forall|e: (Seq<u8>, Seq<u8>)| #[trigger]
+            string_map_view(final(m)@).contains(e) <==> (e == (encode_utf8(k@), v@) || (
+            string_map_view(old(m)@).contains(e) && e.0 != encode_utf8(k@))),
+{
+    m.insert(k, v);
+}
+
+/// TRUSTED: `s.insert(k)`.
+#[verifier::external_body]
+pub(crate) fn string_set_insert(s: &mut BTreeSet<String>, k: String)
+    ensures
+        string_set_view(final(s)@) == string_set_view(old(s)@).insert(encode_utf8(k@)),
+{
+    s.insert(k);
 }
 
 } // verus!
