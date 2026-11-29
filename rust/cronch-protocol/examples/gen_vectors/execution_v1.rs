@@ -1,8 +1,8 @@
-use super::{b, hex, lean_goal, mh, named, nonce, t, u, unhex, Json};
+use super::{b, effect_signature, hex, lean_goal, mh, named, nonce, respond, t, u, unhex, Json};
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};
-use cronch_protocol::{signed, Call, Construction, Definition, Envelope, Extension, Failure};
-use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason, Response};
+use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure};
+use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -27,24 +27,6 @@ fn signed_call(call: Call, critical: bool) -> Envelope {
         critical,
     );
     envelope
-}
-
-fn respond(request: &Envelope, result: Outcome) -> Envelope {
-    Envelope::new(
-        (16u8..32).collect(),
-        Payload::Response(Response {
-            request: request.request_hash(),
-            result,
-        }),
-    )
-}
-
-fn effect_signature() -> Definition {
-    Definition {
-        spec_lang: "effect-sig@1".into(),
-        body: b"sendEmail : Email -> Unit".to_vec(),
-        context: BTreeSet::new(),
-    }
 }
 
 fn perform(key: &[u8]) -> Perform {
@@ -127,15 +109,19 @@ pub fn vectors() -> Json {
     };
     let valid = vec![
         ("a perform, signed for its executor", call.clone(), true),
-        ("a receipt", respond(&call, plain.to_outcome()), false),
+        (
+            "a receipt",
+            respond(call.request_hash(), plain.to_outcome()),
+            false,
+        ),
         (
             "a receipt with an attestation",
-            respond(&call, attested.to_outcome()),
+            respond(call.request_hash(), attested.to_outcome()),
             false,
         ),
         (
             "denied",
-            respond(&call, Outcome::Failure(denied.clone())),
+            respond(call.request_hash(), Outcome::Failure(denied.clone())),
             false,
         ),
     ];
@@ -204,14 +190,14 @@ pub fn vectors() -> Json {
         (
             "a receipt with an empty attestation",
             respond(
-                &call,
+                call.request_hash(),
                 receipt_with(replace(receipt_fields(&plain), "attestation", Some(b(b"")))),
             ),
         ),
         (
             "a receipt whose executor is 31 bytes",
             respond(
-                &call,
+                call.request_hash(),
                 receipt_with(replace(
                     receipt_fields(&plain),
                     "executor",
@@ -222,7 +208,7 @@ pub fn vectors() -> Json {
         (
             "a receipt whose signature is 63 bytes",
             respond(
-                &call,
+                call.request_hash(),
                 receipt_with(replace(
                     receipt_fields(&plain),
                     "signature",
@@ -233,7 +219,7 @@ pub fn vectors() -> Json {
         (
             "a receipt whose time is text",
             respond(
-                &call,
+                call.request_hash(),
                 receipt_with(replace(
                     receipt_fields(&plain),
                     "performed_at_ms",
@@ -244,14 +230,14 @@ pub fn vectors() -> Json {
         (
             "a receipt without a response",
             respond(
-                &call,
+                call.request_hash(),
                 receipt_with(replace(receipt_fields(&plain), "response", None)),
             ),
         ),
         (
             "an execution/v1 result that this document does not define",
             respond(
-                &call,
+                call.request_hash(),
                 Outcome::Extension(Extension::new("execution/v1:done", vec![]).unwrap()),
             ),
         ),
@@ -274,56 +260,56 @@ pub fn vectors() -> Json {
         (
             "a receipt",
             &call,
-            respond(&call, plain.to_outcome()),
+            respond(call.request_hash(), plain.to_outcome()),
             vec![],
             None,
         ),
         (
             "the receipt of an earlier perform with the same idempotency key",
             &call,
-            respond(&call, receipt(&earlier, None).to_outcome()),
+            respond(call.request_hash(), receipt(&earlier, None).to_outcome()),
             vec![earlier.request_hash()],
             None,
         ),
         (
             "a failure",
             &call,
-            respond(&call, Outcome::Failure(denied)),
+            respond(call.request_hash(), Outcome::Failure(denied)),
             vec![],
             None,
         ),
         (
             "the receipt of an earlier perform the requester did not send",
             &call,
-            respond(&call, receipt(&earlier, None).to_outcome()),
+            respond(call.request_hash(), receipt(&earlier, None).to_outcome()),
             vec![],
             Some("request"),
         ),
         (
             "the receipt of another call",
             &call,
-            respond(&call, other.to_outcome()),
+            respond(call.request_hash(), other.to_outcome()),
             vec![],
             Some("request"),
         ),
         (
             "a receipt whose response was altered after signing",
             &call,
-            respond(&call, forged),
+            respond(call.request_hash(), forged),
             vec![],
             Some("signature"),
         ),
         (
             "a receipt for a solve",
             &solve,
-            respond(&solve, receipt(&solve, None).to_outcome()),
+            respond(solve.request_hash(), receipt(&solve, None).to_outcome()),
             vec![],
             Some("mismatch"),
         ),
         (
             "a construction for a perform",
             &call,
-            respond(&call, Outcome::Object(construction)),
+            respond(call.request_hash(), Outcome::Object(construction)),
             vec![],
             Some("mismatch"),
         ),

@@ -1,14 +1,13 @@
 //! The `signed/v1` vectors.
 
-use super::{b, carrying, hex, lean_goal, m, nonce, t, unhex, Json};
+use super::{add_comm, b, carrying, hex, lean_goal, m, nonce, respond, t, unhex, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{signed, Deadline, PublicKey, Signed};
-use cronch_protocol::{Call, Construction, Envelope, Holes, Object, Outcome, Payload, Response};
+use cronch_protocol::{Call, Envelope, Object, Outcome, Payload};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::{EdwardsPoint, Scalar};
 use serde_json::json;
 use sha2::{Digest, Sha512};
-use std::collections::BTreeSet;
 
 /// The private keys of <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>, tests 1 and 2.
 const SECRET_1: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
@@ -95,17 +94,9 @@ pub fn vectors() -> Json {
         .attach(&mut critical, true);
     signed::sign(&mut critical, &secret(SECRET_1), None, true);
 
-    let mut response = Envelope::new(
-        (16u8..32).collect(),
-        Payload::Response(Response {
-            request: critical.request_hash(),
-            result: Outcome::Object(Object::Construction(Construction {
-                goal: goal.content_hash(),
-                term: b"Nat.add_comm".to_vec(),
-                holes: Holes::new(),
-                deps: BTreeSet::new(),
-            })),
-        }),
+    let mut response = respond(
+        critical.request_hash(),
+        Outcome::Object(Object::Construction(add_comm(goal.content_hash()))),
     );
     signed::sign(&mut response, &secret(SECRET_2), Some(key_1), false);
 

@@ -1,7 +1,7 @@
-use super::{arr, carrying, hex, lean_goal, m, mh, named, nonce, t, u, unhex, Json};
+use super::{arr, carrying, hex, lean_goal, m, mh, named, nonce, respond, t, u, unhex, Json};
 use cronch_protocol::budget::{self, Detail, Exhausted};
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{Budget, Call, Envelope, Failure, Outcome, Payload, Reason, Response};
+use cronch_protocol::{Budget, Call, Envelope, Failure, Outcome, Payload, Reason};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,14 +18,11 @@ fn units(names: &[&str]) -> BTreeSet<String> {
 }
 
 fn failing(reason: &str, detail: Option<Vec<u8>>) -> Envelope {
-    Envelope::new(
-        (16u8..32).collect(),
-        Payload::Response(Response {
-            request: named("a call with a budget"),
-            result: Outcome::Failure(Failure {
-                reason: Reason::Extension(reason.to_string()),
-                detail,
-            }),
+    respond(
+        named("a call with a budget"),
+        Outcome::Failure(Failure {
+            reason: Reason::Extension(reason.to_string()),
+            detail,
         }),
     )
 }

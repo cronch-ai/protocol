@@ -12,6 +12,7 @@ mod reuse_v1;
 mod signed_v1;
 
 use cronch_protocol::cbor::{self, Value};
+use cronch_protocol::hash::MULTIHASH_LEN;
 use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
 use cronch_protocol::{Holes, Object, Outcome, Payload, Reason, Response};
 use serde_json::{json, Value as Json};
@@ -60,9 +61,30 @@ fn nonce() -> Vec<u8> {
     (0u8..16).collect()
 }
 
+fn respond(request: Hash, result: Outcome) -> Envelope {
+    Envelope::new(
+        (16u8..32).collect(),
+        Payload::Response(Response { request, result }),
+    )
+}
+
 /// Stand-in hashes, for references to objects the vectors do not include.
 fn named(name: &str) -> Hash {
     Hash::of(name.as_bytes())
+}
+
+/// Two stand-in hashes, the lesser first.
+fn ordered_pair() -> (Hash, Hash) {
+    let mut pair = [named("a"), named("b")];
+    pair.sort();
+    (pair[0], pair[1])
+}
+
+/// The multihash of `hash` with an unassigned function code.
+fn wrong_code(hash: &Hash) -> [u8; MULTIHASH_LEN] {
+    let mut multihash = hash.to_multihash();
+    multihash[0] = 0x13;
+    multihash
 }
 
 fn cbor_vectors() -> Json {
@@ -166,26 +188,44 @@ fn cbor_vectors() -> Json {
     })
 }
 
+const LEAN: &str = "lean4@4.35.0";
+const EFFECT_SIG: &str = "effect-sig@1";
+const ADD_COMM: &str = "Nat.add_comm";
+
 fn lean_goal() -> Goal {
-    Goal {
-        spec_lang: "lean4@4.35.0".into(),
-        spec: "\u{2200} (a b : Nat), a + b = b + a".as_bytes().to_vec(),
-        context: BTreeSet::new(),
-    }
+    hole("\u{2200} (a b : Nat), a + b = b + a")
 }
 
 fn hole(spec: &str) -> Goal {
     Goal {
-        spec_lang: "lean4@4.35.0".into(),
+        spec_lang: LEAN.into(),
         spec: spec.as_bytes().to_vec(),
         context: BTreeSet::new(),
+    }
+}
+
+fn effect_signature() -> Definition {
+    Definition {
+        spec_lang: EFFECT_SIG.into(),
+        body: b"sendEmail : Email -> Unit".to_vec(),
+        context: BTreeSet::new(),
+    }
+}
+
+/// A complete construction for `goal`, with no dependencies.
+fn add_comm(goal: Hash) -> Construction {
+    Construction {
+        goal,
+        term: ADD_COMM.as_bytes().to_vec(),
+        holes: Holes::new(),
+        deps: BTreeSet::new(),
     }
 }
 
 fn objects() -> Vec<(&'static str, Object)> {
     let goal = lean_goal();
     let with_context = Goal {
-        spec_lang: "lean4@4.35.0".into(),
+        spec_lang: LEAN.into(),
         spec: b"Sorted (mergeSort l)".to_vec(),
         context: [named("Sorted"), named("mergeSort")].into_iter().collect(),
     };
@@ -201,13 +241,11 @@ fn objects() -> Vec<(&'static str, Object)> {
         deps: BTreeSet::new(),
     };
     let complete = Construction {
-        goal: goal.content_hash(),
-        term: b"Nat.add_comm".to_vec(),
-        holes: Holes::new(),
-        deps: [named("Nat.add_comm")].into_iter().collect(),
+        deps: [named(ADD_COMM)].into_iter().collect(),
+        ..add_comm(goal.content_hash())
     };
     let definition = Definition {
-        spec_lang: "effect-sig@1".into(),
+        spec_lang: EFFECT_SIG.into(),
         body: b"readSheet : SheetId -> Rows".to_vec(),
         context: BTreeSet::new(),
     };
@@ -245,7 +283,7 @@ fn goal_value(g: &Goal) -> Value {
 fn goal_fields(context: Value) -> Vec<(&'static str, Value)> {
     vec![
         ("type", t("goal")),
-        ("spec_lang", t("lean4@4.35.0")),
+        ("spec_lang", t(LEAN)),
         ("spec", b(b"True")),
         ("context", context),
     ]
@@ -267,13 +305,8 @@ fn with(
 }
 
 fn invalid_objects() -> Vec<(&'static str, Value)> {
-    let (lo, hi) = {
-        let mut pair = [named("a"), named("b")];
-        pair.sort();
-        (pair[0], pair[1])
-    };
-    let mut wrong_code = lo.to_multihash();
-    wrong_code[0] = 0x13;
+    let (lo, hi) = ordered_pair();
+    let wrong_code = wrong_code(&lo);
     let short = &lo.to_multihash()[..33];
     let (early, late) = {
         let mut pair = [hole("p"), hole("q")];
@@ -389,12 +422,7 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
     let goal = lean_goal();
     let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     let request = solve.request_hash();
-    let complete = Construction {
-        goal: goal.content_hash(),
-        term: b"Nat.add_comm".to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    };
+    let complete = add_comm(goal.content_hash());
     let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     with_ext.ext = BTreeMap::from([
         (
@@ -446,47 +474,26 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
         ("fetch, 64-byte nonce, the maximum", long_nonce),
         (
             "response: a construction",
-            Envelope::new(
-                (16u8..32).collect(),
-                Payload::Response(Response {
-                    request,
-                    result: Outcome::Object(Object::Construction(complete)),
-                }),
-            ),
+            respond(request, Outcome::Object(Object::Construction(complete))),
         ),
-        (
-            "response: not found",
-            Envelope::new(
-                (16u8..32).collect(),
-                Payload::Response(Response {
-                    request,
-                    result: Outcome::NotFound,
-                }),
-            ),
-        ),
+        ("response: not found", respond(request, Outcome::NotFound)),
         (
             "response: a core failure",
-            Envelope::new(
-                (16u8..32).collect(),
-                Payload::Response(Response {
-                    request,
-                    result: Outcome::Failure(Failure {
-                        reason: Reason::Unsolved,
-                        detail: None,
-                    }),
+            respond(
+                request,
+                Outcome::Failure(Failure {
+                    reason: Reason::Unsolved,
+                    detail: None,
                 }),
             ),
         ),
         (
             "response: an extension failure reason, with detail",
-            Envelope::new(
-                (16u8..32).collect(),
-                Payload::Response(Response {
-                    request,
-                    result: Outcome::Failure(Failure {
-                        reason: Reason::Extension("deadline/v1:expired".into()),
-                        detail: Some(b"after 60000 ms".to_vec()),
-                    }),
+            respond(
+                request,
+                Outcome::Failure(Failure {
+                    reason: Reason::Extension("deadline/v1:expired".into()),
+                    detail: Some(b"after 60000 ms".to_vec()),
                 }),
             ),
         ),
@@ -501,26 +508,19 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
         ),
         (
             "response: an extension result",
-            Envelope::new(
-                (16u8..32).collect(),
-                Payload::Response(Response {
-                    request: extension_request,
-                    result: Outcome::Extension(example(
-                        "example-a/v1:found",
-                        vec![("hashes", arr(vec![mh(&named("y"))]))],
-                    )),
-                }),
+            respond(
+                extension_request,
+                Outcome::Extension(example(
+                    "example-a/v1:found",
+                    vec![("hashes", arr(vec![mh(&named("y"))]))],
+                )),
             ),
         ),
         (
             "unsolicited object",
             Envelope::new(
                 nonce(),
-                Payload::Object(Object::Definition(Definition {
-                    spec_lang: "effect-sig@1".into(),
-                    body: b"sendEmail : Email -> Unit".to_vec(),
-                    context: BTreeSet::new(),
-                })),
+                Payload::Object(Object::Definition(effect_signature())),
             ),
         ),
     ]
