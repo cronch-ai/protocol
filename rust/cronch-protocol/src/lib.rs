@@ -8,8 +8,9 @@
 //! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
 //! the objects and messages of the specification to and from CBOR values. The object and message
 //! decoders are verified never to panic, objects to round-trip, envelopes to encode to their
-//! canonical value, and decoded envelopes to encode back to the bytes they came from; see
-//! [`object`] and [`message`].
+//! canonical value, and decoded envelopes to encode back to the bytes they came from. Distinct
+//! well-formed objects are verified to have distinct headers, and so distinct content hashes,
+//! unless SHA-256 has a collision. See [`object`] and [`message`].
 
 #![no_std]
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]

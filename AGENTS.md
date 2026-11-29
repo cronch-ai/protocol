@@ -84,5 +84,7 @@ theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in thei
 - **Trusted code lives in `src/trusted.rs`**, each function with the smallest specification the
   proofs need.
 - **Prefer proofs to tests, and tests to nothing.** The object and message decoders are verified
-  never to panic, objects to round-trip, envelopes to encode to their canonical value, and
-  decoded envelopes to encode back to their bytes. `header` and `inclusion` are not verified yet. All of it is tested against the vectors and fuzzed in `tests/api.rs`.
+  never to panic, objects to round-trip, envelopes to encode to their canonical value,
+  decoded envelopes to encode back to their bytes, and distinct objects to have distinct headers
+  unless SHA-256 has a collision. The `Header` type (`header.rs`) and `inclusion` are not
+  verified yet. All of it is tested against the vectors and fuzzed in `tests/api.rs`.
