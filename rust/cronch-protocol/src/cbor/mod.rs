@@ -1,5 +1,5 @@
-//! The protocol's CBOR profile (spec/core.md, "Encoding"): deterministic CBOR restricted to
-//! unsigned integers, byte strings, text strings, arrays and maps with text keys.
+//! The protocol's CBOR profile: deterministic CBOR restricted to unsigned integers, byte strings,
+//! text strings, arrays and maps with text keys.
 //!
 //! Everything here is verified with Verus. `decode` and `encode` carry the profile's
 //! invariants in their contracts; `theorems` proves them.
