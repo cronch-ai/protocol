@@ -14,6 +14,11 @@
 //! - The root of a valid proof is the content hash of a well-formed object only if the proof's
 //!   first header is that object's header, unless SHA-256 has a collision
 //!   (`theorem_root_header`).
+//! - `check` returns what inclusion-v1 makes of a message's data (`spec_check`): nothing, the
+//!   request of a `fetch`, or a proof valid for the message's subject with its root; any other data
+//!   is discarded. `Request::fetch` builds a `fetch` that `check` reads back as its request.
+//! - `included` decides as `spec_included` says, for a response that `message::accept` has
+//!   matched to its request. `message::accept` itself is not verified.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
@@ -21,6 +26,7 @@
     clippy::assign_op_pattern,
     clippy::match_like_matches_macro,
     clippy::redundant_as_str,
+    clippy::redundant_static_lifetimes,
     clippy::vec_init_then_push
 )]
 
@@ -43,21 +49,27 @@ use crate::header::{
 #[cfg(verus_only)]
 use crate::lemmas::*;
 use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload};
+#[cfg(verus_only)]
+use crate::message::{extension_data, SCall, SEnvelope, SOutcome, SPayload};
 use crate::object::{decode_value, entry, Object};
 #[cfg(verus_only)]
 use crate::object::{
     header_entries_of, lemma_wf_entries_index, lemma_wf_items_all, lemma_wf_items_index,
     sha256_collides, wf_object, SObject,
 };
+use crate::trusted::string_map_insert;
 #[cfg(verus_only)]
-use crate::trusted::spec_sha256;
+use crate::trusted::{spec_sha256, string_map_view};
 use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
-    entry_lt, first, hash_sv, lemma_entries_determined, lemma_entry_lt_strict, lemma_short_key_lt,
-    lemma_text_sv_injective, lemma_wf_entries_sorted, text_sv, utf8,
+    entry_lt, first, hash_sv, lemma_entries_determined, lemma_entry_lt_strict,
+    lemma_hash_sv_injective, lemma_short_key_lt, lemma_text_sv_injective, lemma_wf_entries_sorted,
+    text_sv, utf8,
 };
-use alloc::string::ToString;
+use alloc::borrow::ToOwned;
+use alloc::collections::BTreeMap;
+use alloc::string::String;
 use alloc::vec::Vec;
 use vstd::prelude::*;
 #[cfg(verus_only)]
@@ -65,13 +77,13 @@ use vstd::string::is_ascii;
 #[cfg(verus_only)]
 use vstd::utf8::encode_utf8;
 
-pub const NAMESPACE: &str = "inclusion/v1";
-
 /// The failure reason for a `fetch` whose object the responder has but cannot prove to be part
 /// of the requested root.
 pub const NO_PROOF: &str = "inclusion/v1:no_proof";
 
 verus! {
+
+pub const NAMESPACE: &'static str = "inclusion/v1";
 
 broadcast use {
     crate::hash::lemma_hash_obeys_cmp,
@@ -1203,30 +1215,8 @@ pub proof fn theorem_root_header(path: Seq<SLink>, subject: SHeader, root: SObje
     theorem_header_hash_injective(h0, header_of(root));
 }
 
-} // verus!
-
-/// The header of the object a message carries: a solve's goal, a response's object, or a
-/// delivered object. `None` for a fetch or a response without an object.
-pub fn subject(envelope: &Envelope) -> Option<Header> {
-    match &envelope.payload {
-        Payload::Call(Call::Solve(goal)) => Some(goal.into()),
-        Payload::Call(Call::Fetch(_) | Call::Extension(_)) => None,
-        Payload::Response(r) => match &r.result {
-            Outcome::Object(o) => Some(o.into()),
-            Outcome::NotFound | Outcome::Failure(_) | Outcome::Extension(_) => None,
-        },
-        Payload::Object(o) => Some(o.into()),
-    }
-}
-
-impl Request {
-    /// A `fetch` for `subject` carrying this request, marked critical.
-    pub fn fetch(&self, nonce: Vec<u8>, subject: Hash) -> Envelope {
-        let mut envelope = Envelope::new(nonce, Payload::Call(Call::Fetch(subject)));
-        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), true);
-        envelope
-    }
-}
+// ---------------------------------------------------------------------------------------
+// Messages
 
 /// The `inclusion/v1` data of a received message.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1248,23 +1238,237 @@ pub enum Discard {
     Mismatch(Mismatch),
 }
 
-/// Reads a received message's `inclusion/v1` data, and verifies any proof in it.
-pub fn check(envelope: &Envelope) -> Result<Carried, Discard> {
-    let Some(data) = envelope.data(NAMESPACE) else {
-        return Ok(Carried::Nothing);
-    };
-    if let Payload::Call(Call::Fetch(_)) = envelope.payload {
-        return Request::decode(data)
-            .map(Carried::Request)
-            .map_err(Discard::Invalid);
+/// What a receiver makes of a message's `inclusion/v1` data, as inclusion-v1 specifies it.
+pub ghost enum Checked {
+    Nothing,
+    Request(Hash),
+    Proof(Seq<SLink>, Hash),
+    /// The message is discarded: its data is malformed, or on a message that cannot carry it.
+    Invalid,
+    /// The message is discarded: its proof does not hold for its subject.
+    Unproven,
+}
+
+/// The subject of a message: a `solve`'s goal, a response's object, or a delivered object.
+pub open spec fn spec_subject(p: SPayload) -> Option<SHeader> {
+    match p {
+        SPayload::Call(SCall::Solve(g)) => Some(header_of(SObject::Goal(g))),
+        SPayload::Response(r) => match r.result {
+            SOutcome::Object(o) => Some(header_of(o)),
+            _ => None,
+        },
+        SPayload::Object(o) => Some(header_of(o)),
+        _ => None,
     }
-    let subject = subject(envelope).ok_or(Discard::Invalid(Error::Invalid(
-        "inclusion/v1 data on a message without an object",
-    )))?;
-    let proof = Proof::decode(data).map_err(Discard::Invalid)?;
-    let root = proof.verify(&subject).map_err(Discard::Unproven)?;
+}
+
+pub open spec fn is_fetch(p: SPayload) -> bool {
+    p matches SPayload::Call(SCall::Fetch(_))
+}
+
+/// A `fetch` carries a request, and a message with a subject a proof that is valid for it. Any
+/// other data, or data on any other message, is invalid.
+pub open spec fn spec_check(e: SEnvelope) -> Checked {
+    match extension_data(e, encode_utf8(NAMESPACE@)) {
+        None => Checked::Nothing,
+        Some(b) => if is_fetch(e.payload) {
+            if exists|root: Hash| b == #[trigger] enc(request_sv(root)) {
+                Checked::Request(choose|root: Hash| b == #[trigger] enc(request_sv(root)))
+            } else {
+                Checked::Invalid
+            }
+        } else {
+            match spec_subject(e.payload) {
+                None => Checked::Invalid,
+                Some(s) => if exists|p: Seq<SLink>| wf_proof(p) && b == #[trigger] enc(proof_sv(p)) {
+                    let p = choose|p: Seq<SLink>| wf_proof(p) && b == #[trigger] enc(proof_sv(p));
+                    if valid_proof(p, s) {
+                        Checked::Proof(p, proof_root(p, s))
+                    } else {
+                        Checked::Unproven
+                    }
+                } else {
+                    Checked::Invalid
+                },
+            }
+        },
+    }
+}
+
+/// Whether a response to a request proves that its object is part of the requested root: `None`
+/// if the requester discards the response.
+pub open spec fn spec_included(request: SEnvelope, response: SEnvelope) -> Option<bool> {
+    match spec_check(request) {
+        Checked::Invalid | Checked::Unproven => None,
+        Checked::Nothing | Checked::Proof(..) => Some(false),
+        Checked::Request(asked) => match spec_check(response) {
+            Checked::Invalid | Checked::Unproven => None,
+            Checked::Proof(_, root) => if root == asked {
+                Some(true)
+            } else {
+                None
+            },
+            Checked::Nothing | Checked::Request(_) => Some(false),
+        },
+    }
+}
+
+/// The header of the object a message carries: a solve's goal, a response's object, or a
+/// delivered object. `None` for a fetch or a response without an object.
+pub fn subject(envelope: &Envelope) -> (r: Option<Header>)
+    ensures
+        match spec_subject(envelope@.payload) {
+            Some(s) => r matches Some(h) && h@ == s,
+            None => r is None,
+        },
+{
+    match &envelope.payload {
+        Payload::Call(Call::Solve(goal)) => Some(Header::of_goal(goal)),
+        Payload::Call(Call::Fetch(_)) => None,
+        Payload::Call(Call::Extension(_)) => None,
+        Payload::Response(r) => match &r.result {
+            Outcome::Object(o) => Some(Header::of_object(o)),
+            Outcome::NotFound => None,
+            Outcome::Failure(_) => None,
+            Outcome::Extension(_) => None,
+        },
+        Payload::Object(o) => Some(Header::of_object(o)),
+    }
+}
+
+impl Request {
+    /// A `fetch` for `subject` carrying this request, marked critical.
+    pub fn fetch(&self, nonce: Vec<u8>, subject: Hash) -> (e: Envelope)
+        ensures
+            e@ == (SEnvelope {
+                nonce: nonce@,
+                payload: SPayload::Call(SCall::Fetch(subject)),
+                ext: Set::empty(),
+                critical: set![(encode_utf8(NAMESPACE@), enc(request_sv(self.root)))],
+            }),
+            spec_check(e@) == Checked::Request(self.root),
+    {
+        broadcast use vstd::std_specs::btree::group_btree_axioms;
+
+        let ext: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut critical: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        proof {
+            assert(string_map_view(ext@) =~= Set::empty());
+            assert(string_map_view(critical@) =~= Set::empty());
+        }
+        string_map_insert(&mut critical, NAMESPACE.to_owned(), self.encode());
+        let e = Envelope { nonce, payload: Payload::Call(Call::Fetch(subject)), ext, critical };
+        proof {
+            let ns = encode_utf8(NAMESPACE@);
+            let b = enc(request_sv(self.root));
+            assert(string_map_view(e.critical@) =~= set![(ns, b)]);
+            assert(e@.critical.contains((ns, b)));
+            assert(!exists|x: Seq<u8>| #[trigger] e@.ext.contains((ns, x)));
+            assert(extension_data(e@, ns) == Some(b));
+            assert forall|root: Hash| b == #[trigger] enc(request_sv(root)) implies root == self.root by {
+                lemma_request_injective(root, self.root);
+            }
+        }
+        e
+    }
+}
+
+proof fn lemma_request_injective(a: Hash, b: Hash)
+    requires
+        enc(request_sv(a)) == enc(request_sv(b)),
+    ensures
+        a == b,
+{
+    lemma_request_wf(a);
+    lemma_request_wf(b);
+    theorem_injective(request_sv(a), request_sv(b));
+    assert(request_entries(a)[0] == request_entries(b)[0]);
+    lemma_hash_sv_injective(a, b);
+}
+
+/// Reads a received message's `inclusion/v1` data, and verifies any proof in it.
+pub fn check(envelope: &Envelope) -> (r: Result<Carried, Discard>)
+    ensures
+        match spec_check(envelope@) {
+            Checked::Nothing => r == Ok::<Carried, Discard>(Carried::Nothing),
+            Checked::Request(root) => r == Ok::<Carried, Discard>(Carried::Request(Request { root })),
+            Checked::Proof(p, root) => r matches Ok(Carried::Proof(x, h)) && x@ == p && h == root,
+            Checked::Invalid => r matches Err(Discard::Invalid(_)),
+            Checked::Unproven => r matches Err(Discard::Unproven(_)),
+        },
+{
+    let ghost e = envelope@;
+    let data = match envelope.data(NAMESPACE) {
+        Some(data) => data,
+        None => return Ok(Carried::Nothing),
+    };
+    let ghost b = data@;
+    if let Payload::Call(Call::Fetch(_)) = &envelope.payload {
+        return match Request::decode(data.as_slice()) {
+            Ok(q) => {
+                proof {
+                    let c = choose|root: Hash| b == #[trigger] enc(request_sv(root));
+                    lemma_request_injective(c, q.root);
+                }
+                Ok(Carried::Request(q))
+            },
+            Err(err) => Err(Discard::Invalid(err)),
+        };
+    }
+    let subject = match subject(envelope) {
+        Some(s) => s,
+        None => {
+            return Err(
+                Discard::Invalid(Error::Invalid("inclusion/v1 data on a message without an object")),
+            )
+        },
+    };
+    let proof = match Proof::decode(data.as_slice()) {
+        Ok(p) => p,
+        Err(err) => return Err(Discard::Invalid(err)),
+    };
+    proof {
+        let c = choose|p: Seq<SLink>| wf_proof(p) && b == #[trigger] enc(proof_sv(p));
+        assert(wf_proof(c) && b == enc(proof_sv(c)));
+        assert(proof@ == c);
+    }
+    let root = match proof.verify(&subject) {
+        Ok(root) => root,
+        Err(rejection) => return Err(Discard::Unproven(rejection)),
+    };
     Ok(Carried::Proof(proof, root))
 }
+
+/// Whether `request` and the response that `message::accept` matched to it prove that the
+/// response's object is part of the root the request asked about.
+fn proves(request: &Envelope, response: &Envelope) -> (r: Result<bool, Discard>)
+    ensures
+        match spec_included(request@, response@) {
+            Some(b) => r == Ok::<bool, Discard>(b),
+            None => r is Err,
+        },
+        (spec_check(request@) matches Checked::Request(asked) && spec_check(response@) matches Checked::Proof(
+            _,
+            root,
+        ) && root != asked) ==> r == Err::<bool, Discard>(Discard::Unproven(Rejection::WrongRoot)),
+{
+    let asked = match check(request)? {
+        Carried::Request(asked) => asked,
+        Carried::Nothing => return Ok(false),
+        Carried::Proof(..) => return Ok(false),
+    };
+    match check(response)? {
+        Carried::Proof(_, root) => if root.eq(&asked.root) {
+            Ok(true)
+        } else {
+            Err(Discard::Unproven(Rejection::WrongRoot))
+        },
+        Carried::Nothing => Ok(false),
+        Carried::Request(_) => Ok(false),
+    }
+}
+
+} // verus!
 
 /// Whether `response` proves that its object is part of the root `request` asked about.
 /// `Ok(false)` if either message has no `inclusion/v1` data; `Err` if the requester must
@@ -1274,12 +1478,5 @@ pub fn included(request: &Envelope, response: &Envelope) -> Result<bool, Discard
         return Err(Discard::Mismatch(Mismatch::WrongKind));
     };
     message::accept(request, r).map_err(Discard::Mismatch)?;
-    let Carried::Request(asked) = check(request)? else {
-        return Ok(false);
-    };
-    match check(response)? {
-        Carried::Proof(_, root) if root == asked.root => Ok(true),
-        Carried::Proof(..) => Err(Discard::Unproven(Rejection::WrongRoot)),
-        Carried::Nothing | Carried::Request(_) => Ok(false),
-    }
+    proves(request, response)
 }

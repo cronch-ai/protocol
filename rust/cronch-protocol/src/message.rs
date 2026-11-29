@@ -32,7 +32,7 @@ use crate::object::{decode_value, entry, Goal, Object, SGoal, SObject};
 use crate::object::{goal_sv, lemma_wf_entries_index, object_sv};
 #[cfg(verus_only)]
 use crate::trusted::{spec_sha256, string_map_view};
-use crate::trusted::{string_map_entries, string_map_insert};
+use crate::trusted::{string_map_entries, string_map_get, string_map_insert};
 use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
@@ -1380,6 +1380,68 @@ impl Envelope {
     }
 }
 
+/// Why a requester discards a response.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Mismatch {
+    /// The envelope sent was not a call.
+    NotACall,
+    /// The response answers some other request.
+    OtherRequest,
+    /// The result is not one the call allows.
+    WrongKind,
+    /// A construction for a goal other than the one asked about.
+    OtherGoal,
+    /// A fetched object whose content hash is not the one asked for.
+    OtherObject,
+}
+
+/// The data an envelope carries for the namespace `ns`, as its UTF-8 bytes: in `ext`, or else in
+/// `critical`.
+pub open spec fn extension_data(e: SEnvelope, ns: Seq<u8>) -> Option<Seq<u8>> {
+    if exists|b: Seq<u8>| #[trigger] e.ext.contains((ns, b)) {
+        Some(choose|b: Seq<u8>| #[trigger] e.ext.contains((ns, b)))
+    } else if exists|b: Seq<u8>| #[trigger] e.critical.contains((ns, b)) {
+        Some(choose|b: Seq<u8>| #[trigger] e.critical.contains((ns, b)))
+    } else {
+        None
+    }
+}
+
+impl Envelope {
+    /// The data the extension `namespace` carries, advisory or critical.
+    pub fn data(&self, namespace: &str) -> (r: Option<&Vec<u8>>)
+        ensures
+            match extension_data(self@, encode_utf8(namespace@)) {
+                Some(b) => r matches Some(v) && v@ == b,
+                None => r is None,
+            },
+    {
+        let ghost ns = encode_utf8(namespace@);
+        match string_map_get(&self.ext, namespace) {
+            Some(v) => {
+                proof {
+                    assert(self@.ext.contains((ns, v@)));
+                    let c = choose|b: Seq<u8>| #[trigger] self@.ext.contains((ns, b));
+                    assert(self@.ext.contains((ns, c)));
+                }
+                Some(v)
+            },
+            None => {
+                let r = string_map_get(&self.critical, namespace);
+                proof {
+                    assert(!exists|b: Seq<u8>| #[trigger] self@.ext.contains((ns, b)));
+                    if let Some(v) = r {
+                        assert(self@.critical.contains((ns, v@)));
+                        let c = choose|b: Seq<u8>| #[trigger] self@.critical.contains((ns, b));
+                        assert(self@.critical.contains((ns, c)));
+                    }
+                }
+                r
+            },
+        }
+    }
+}
+
 } // verus!
 
 impl Clone for Extension {
@@ -1476,13 +1538,6 @@ impl Envelope {
         }
     }
 
-    /// The data the extension `namespace` carries, advisory or critical.
-    pub fn data(&self, namespace: &str) -> Option<&Vec<u8>> {
-        self.ext
-            .get(namespace)
-            .or_else(|| self.critical.get(namespace))
-    }
-
     /// Whether the extension `namespace` is critical in this message.
     pub fn is_critical(&self, namespace: &str) -> bool {
         self.critical.contains_key(namespace)
@@ -1527,21 +1582,6 @@ impl Envelope {
             .map(String::as_str)
             .find(|ns| !implemented.contains(ns))
     }
-}
-
-/// Why a requester discards a response.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Mismatch {
-    /// The envelope sent was not a call.
-    NotACall,
-    /// The response answers some other request.
-    OtherRequest,
-    /// The result is not one the call allows.
-    WrongKind,
-    /// A construction for a goal other than the one asked about.
-    OtherGoal,
-    /// A fetched object whose content hash is not the one asked for.
-    OtherObject,
 }
 
 /// The result of `response`, if it is an answer `request` allows. What is accepted still has to
