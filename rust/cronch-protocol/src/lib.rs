@@ -1,6 +1,9 @@
 //! Reference implementation of the Cronch federation protocol (spec/): the encoding profile,
 //! content hashes, objects and messages of the core, and the standard extensions.
 //!
+//! Each standard extension is a Cargo feature of the same name, such as `inclusion`, and `all`
+//! enables every one. Without features, the crate is the core alone.
+//!
 //! The CBOR layer ([`cbor`]) is formally verified with Verus. Its decoder is total, accepts only
 //! canonical encodings, and accepts the encoding of every well-formed value. The typed layer maps
 //! the objects and messages of the specification to and from CBOR values. The object and message
@@ -10,26 +13,35 @@
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
 extern crate alloc;
 
+#[cfg(feature = "budget")]
 pub mod budget;
 pub mod cbor;
+#[cfg(feature = "deadline")]
 pub mod deadline;
 pub mod error;
+#[cfg(feature = "execution")]
 pub mod execution;
 pub mod hash;
 pub mod header;
+#[cfg(feature = "inclusion")]
 pub mod inclusion;
+#[cfg(feature = "jobs")]
 pub mod jobs;
 mod lemmas;
 pub mod message;
 pub mod object;
+#[cfg(feature = "reuse")]
 pub mod reuse;
 #[cfg(feature = "serde")]
 mod serialization;
+#[cfg(feature = "signed")]
 pub mod signed;
 mod trusted;
 mod wire;
 
+#[cfg(feature = "budget")]
 pub use budget::Budget;
+#[cfg(feature = "deadline")]
 pub use deadline::Deadline;
 pub use error::Error;
 pub use hash::Hash;
@@ -38,4 +50,5 @@ pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
 };
 pub use object::{Construction, Definition, Goal, Holes, Object};
+#[cfg(feature = "signed")]
 pub use signed::{PublicKey, Signed};

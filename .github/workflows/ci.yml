@@ -41,6 +41,8 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo clippy --all-targets --all-features -- -D warnings
       - run: cargo clippy --target wasm32-unknown-unknown --workspace --all-features -- -D warnings
+      - name: The core alone, without extensions
+        run: cargo test
       - name: Tests, conformance vectors and CDDL validation
         run: cargo test --all-features
       - name: The vectors are what the generator writes

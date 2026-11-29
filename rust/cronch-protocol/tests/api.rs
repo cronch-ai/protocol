@@ -1,6 +1,6 @@
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Holes, Mismatch, Object};
-use cronch_protocol::{Deadline, Outcome, Payload, Response, Signed};
+use cronch_protocol::{Outcome, Payload, Response};
 use std::collections::BTreeSet;
 
 fn goal(spec: &str) -> Goal {
@@ -200,17 +200,20 @@ fn no_input_panics() {
         }
         if let Ok(envelope) = Envelope::decode(&bytes) {
             assert_eq!(envelope.encode(), bytes);
-            let _ = Deadline::of(&envelope);
+            #[cfg(feature = "deadline")]
+            let _ = cronch_protocol::Deadline::of(&envelope);
             #[cfg(feature = "ed25519")]
             let _ = cronch_protocol::signed::verify(&envelope, &[]);
         }
         if let Ok(object) = Object::decode(&bytes) {
             assert_eq!(object.encode(), bytes);
         }
-        if let Ok(deadline) = Deadline::decode(&bytes) {
+        #[cfg(feature = "deadline")]
+        if let Ok(deadline) = cronch_protocol::Deadline::decode(&bytes) {
             assert_eq!(deadline.encode(), bytes);
         }
-        if let Ok(signed) = Signed::decode(&bytes) {
+        #[cfg(feature = "signed")]
+        if let Ok(signed) = cronch_protocol::Signed::decode(&bytes) {
             assert_eq!(signed.encode(), bytes);
         }
     }
@@ -270,6 +273,7 @@ fn accepts_extension_results_only_from_the_call_s_extensions() {
     assert!(accept(&solve, &respond(&solve, handle)).is_ok());
 }
 
+#[cfg(feature = "budget")]
 #[test]
 fn budgets() {
     use cronch_protocol::budget::{self, Detail};
