@@ -50,7 +50,6 @@ pub(crate) fn key_order(a: &[u8], b: &[u8]) -> Ordering {
         feature = "budget",
         feature = "deadline",
         feature = "execution",
-        feature = "inclusion",
         feature = "signed"
     )),
     allow(dead_code)
@@ -69,7 +68,6 @@ pub(crate) fn map(entries: Vec<(&str, Value)>) -> Value {
         feature = "budget",
         feature = "deadline",
         feature = "execution",
-        feature = "inclusion",
         feature = "signed"
     )),
     allow(dead_code)

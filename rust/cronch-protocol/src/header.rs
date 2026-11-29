@@ -159,6 +159,11 @@ pub open spec fn header_digest(h: SHeader) -> Seq<u8> {
     spec_sha256(enc(header_sv(h)))@
 }
 
+/// A header's content hash.
+pub open spec fn header_hash(h: SHeader) -> Hash {
+    spec_hash_of(enc(header_sv(h)))
+}
+
 pub open spec fn header_kind(h: SHeader) -> Seq<char> {
     match h {
         SHeader::Goal { .. } => "goal"@,
@@ -227,13 +232,13 @@ pub proof fn lemma_header_of(o: SObject)
     }
 }
 
-proof fn lemma_header_wf(h: SHeader)
+pub(crate) proof fn lemma_header_wf(h: SHeader, d: nat)
     requires
+        d >= 2,
         wf_header(h),
     ensures
-        wf(header_sv(h), MAX_DEPTH as nat),
+        wf(header_sv(h), d),
 {
-    let d = MAX_DEPTH as nat;
     match h {
         SHeader::Goal { spec_lang, spec, context } => {
             lemma_object_wf((utf8("spec"), hash_sv(spec)), "goal"@, context, spec_lang, d);
@@ -327,7 +332,7 @@ impl Header {
     {
         proof {
             if wf_header(self@) {
-                lemma_header_wf(self@);
+                lemma_header_wf(self@, MAX_DEPTH as nat);
             }
         }
         cbor::encode(&self.to_value())
@@ -342,7 +347,7 @@ impl Header {
     {
         proof {
             assert forall|h: SHeader| wf_header(h) implies wf(header_sv(h), MAX_DEPTH as nat) by {
-                lemma_header_wf(h);
+                lemma_header_wf(h, MAX_DEPTH as nat);
             }
         }
         let value = decode_value(bytes)?;
@@ -359,8 +364,11 @@ impl Header {
     pub fn content_hash(&self) -> (h: Hash)
         ensures
             h@ == header_digest(self@),
+            h == header_hash(self@),
     {
-        Hash::of(self.encode().as_slice())
+        let h = Hash::of(self.encode().as_slice());
+        assert(h@ == header_hash(self@)@);
+        h
     }
 
     pub(crate) fn to_value(&self) -> (v: Value)
@@ -701,7 +709,7 @@ fn construction_fields(f: Fields) -> (r: Result<(Hash, Hash, BTreeSet<Hash>, BTr
 // ---------------------------------------------------------------------------------------
 // Distinct headers have distinct content hashes
 
-proof fn lemma_headers_injective(a: SHeader, b: SHeader)
+pub(crate) proof fn lemma_headers_injective(a: SHeader, b: SHeader)
     requires
         header_entries(a) == header_entries(b),
     ensures
@@ -773,8 +781,8 @@ pub proof fn theorem_header_hash_injective(a: SHeader, b: SHeader)
     if ea != eb {
         assert(sha256_collision(ea, eb));
     } else {
-        lemma_header_wf(a);
-        lemma_header_wf(b);
+        lemma_header_wf(a, MAX_DEPTH as nat);
+        lemma_header_wf(b, MAX_DEPTH as nat);
         theorem_injective(header_sv(a), header_sv(b));
         lemma_headers_injective(a, b);
     }

@@ -1548,7 +1548,7 @@ impl Object {
     }
 }
 
-proof fn lemma_wf_items_index(xs: Seq<SValue>, d: nat)
+pub(crate) proof fn lemma_wf_items_index(xs: Seq<SValue>, d: nat)
     requires
         wf_items(xs, d),
     ensures
@@ -1565,7 +1565,7 @@ proof fn lemma_wf_items_index(xs: Seq<SValue>, d: nat)
     }
 }
 
-proof fn lemma_wf_items_all(xs: Seq<SValue>, d: nat)
+pub(crate) proof fn lemma_wf_items_all(xs: Seq<SValue>, d: nat)
     requires
         forall|i: int| 0 <= i < xs.len() ==> #[trigger] wf(xs[i], d),
     ensures
