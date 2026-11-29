@@ -104,3 +104,5 @@ jobs:
         run: scripts/install-verus.sh "$HOME/.cache/cronch-protocol/verus" >> "$GITHUB_PATH"
       - name: Verify
         run: cargo verus verify -p cronch-protocol
+      - name: Verify the extensions
+        run: cargo verus verify -p cronch-protocol --features all

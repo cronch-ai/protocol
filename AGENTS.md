@@ -76,7 +76,8 @@ builds for WebAssembly, and with `unsafe_code` forbidden.
 `src/cbor/` is verified with Verus (pinned in `rust/verus-version`). Its invariants are the
 theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in their contracts.
 
-- **`cargo verus verify -p cronch-protocol` passes on every commit.** CI runs it.
+- **`cargo verus verify -p cronch-protocol` passes on every commit**, with no features and with
+  `--features all`. CI runs both.
 - **No `admit`, `assume` or `external_body` in verified code.** A proof that requires one is
   incomplete.
 - **`cfg(verus_only)` only guards imports and attributes**, never code, as Verus's documentation
@@ -89,5 +90,7 @@ theorems in `src/cbor/theorems.rs`, and `decode` and `encode` carry them in thei
   never to panic, objects to round-trip, envelopes to encode to their canonical value,
   decoded envelopes to encode back to their bytes, and distinct objects to have distinct headers
   unless SHA-256 has a collision. Headers are verified to round-trip, and the header of an
-  object to hash to its content hash. `inclusion` is not verified yet. All of it is tested
-  against the vectors and fuzzed in `tests/api.rs`.
+  object to hash to its content hash. `inclusion` proofs are verified to be accepted exactly when
+  valid, to be built whenever a chain admits one, and to round-trip; its message processing
+  (`check`, `included`) is not verified yet. All of it is tested against the vectors and fuzzed in
+  `tests/api.rs`.
