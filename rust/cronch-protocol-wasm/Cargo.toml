@@ -1,6 +1,6 @@
 [package]
 name = "cronch-protocol-wasm"
-version = "0.1.0"
+version = "0.2.0"
 description = "JavaScript bindings to the reference implementation of the Cronch federation protocol's core, for WebAssembly"
 edition.workspace = true
 license.workspace = true
