@@ -10,6 +10,8 @@
 //!   `b` that `decode` accepts.
 //! - `header` is the encoding of a well-formed CBOR value whenever the object is well formed, and
 //!   `content_hash` is the SHA-256 digest of `header`.
+//! - Distinct well-formed objects have distinct headers and distinct content hashes, unless
+//!   SHA-256 has a collision (`theorem_header_injective`, `theorem_content_hash_injective`).
 //!
 //! An object is well formed if its `spec_lang` is not empty, each hole is a well-formed goal
 //! under its own content hash, and no length reaches 2^64.
@@ -39,8 +41,8 @@ use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
     entry_lt, first, hash_set_sv, hash_sv, lemma_entries_determined, lemma_entry_lt_strict,
-    lemma_hash_set_sv_injective, lemma_hash_set_wf, lemma_short_key_lt, lemma_text_sv_injective,
-    lemma_wf_entries_sorted, text_sv, utf8,
+    lemma_hash_set_sv_injective, lemma_hash_set_wf, lemma_hash_sv_injective, lemma_short_key_lt,
+    lemma_text_sv_injective, lemma_wf_entries_sorted, text_sv, utf8,
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -2058,6 +2060,198 @@ pub(crate) fn spec_lang(value: Value) -> (r: Result<String, Error>)
         return Err(Error::Invalid("an empty `spec_lang`"));
     }
     Ok(s)
+}
+
+// ---------------------------------------------------------------------------------------
+// Distinct objects have distinct headers
+
+/// Two different inputs with the same SHA-256 digest.
+pub open spec fn sha256_collision(x: Seq<u8>, y: Seq<u8>) -> bool {
+    x != y && spec_sha256(x)@ == spec_sha256(y)@
+}
+
+/// Whether SHA-256 has a collision. Finding one is believed infeasible, so a theorem that
+/// concludes `a == b || sha256_collides()` says that `a` and `b` are equal unless someone holds a
+/// SHA-256 collision.
+pub open spec fn sha256_collides() -> bool {
+    exists|x: Seq<u8>, y: Seq<u8>| #[trigger] sha256_collision(x, y)
+}
+
+proof fn lemma_multihash_injective(a: Seq<u8>, b: Seq<u8>)
+    ensures
+        multihash(a) == multihash(b) ==> a == b,
+{
+    if multihash(a) == multihash(b) {
+        assert(a =~= multihash(a).subrange(2, multihash(a).len() as int));
+        assert(b =~= multihash(b).subrange(2, multihash(b).len() as int));
+    }
+}
+
+/// Equal digests of `x` and `y` mean equal inputs, or a collision.
+proof fn lemma_digest_injective(x: Seq<u8>, y: Seq<u8>)
+    ensures
+        multihash(spec_sha256(x)@) == multihash(spec_sha256(y)@) ==> x == y || sha256_collides(),
+{
+    lemma_multihash_injective(spec_sha256(x)@, spec_sha256(y)@);
+    if x != y && spec_sha256(x)@ == spec_sha256(y)@ {
+        assert(sha256_collision(x, y));
+    }
+}
+
+/// The header of a well-formed object is a well-formed value.
+pub proof fn lemma_header_wf(o: SObject)
+    requires
+        wf_object(o),
+    ensures
+        wf(SValue::Map(header_entries_of(o)), MAX_DEPTH as nat),
+{
+    match o {
+        SObject::Goal(g) => lemma_object_wf(
+            (utf8("spec"), SValue::Bytes(multihash(spec_sha256(g.spec)@))),
+            "goal"@,
+            g.context,
+            g.spec_lang,
+            MAX_DEPTH as nat,
+        ),
+        SObject::Construction(c) => lemma_construction_header_wf(c, MAX_DEPTH as nat),
+        SObject::Definition(d) => lemma_object_wf(
+            (utf8("body"), SValue::Bytes(multihash(spec_sha256(d.body)@))),
+            "definition"@,
+            d.context,
+            d.spec_lang,
+            MAX_DEPTH as nat,
+        ),
+    }
+}
+
+proof fn lemma_goal_headers_injective(x: SGoal, y: SGoal)
+    requires
+        goal_header_entries(x) == goal_header_entries(y),
+    ensures
+        x == y || sha256_collides(),
+{
+    let (fx, fy) = (
+        (utf8("spec"), SValue::Bytes(multihash(spec_sha256(x.spec)@))),
+        (utf8("spec"), SValue::Bytes(multihash(spec_sha256(y.spec)@))),
+    );
+    lemma_object_entries_injective(fx, fy, "goal"@, x.context, y.context, x.spec_lang, y.spec_lang);
+    lemma_digest_injective(x.spec, y.spec);
+}
+
+proof fn lemma_definition_headers_injective(x: SDefinition, y: SDefinition)
+    requires
+        definition_header_entries(x) == definition_header_entries(y),
+    ensures
+        x == y || sha256_collides(),
+{
+    let (fx, fy) = (
+        (utf8("body"), SValue::Bytes(multihash(spec_sha256(x.body)@))),
+        (utf8("body"), SValue::Bytes(multihash(spec_sha256(y.body)@))),
+    );
+    lemma_object_entries_injective(
+        fx,
+        fy,
+        "definition"@,
+        x.context,
+        y.context,
+        x.spec_lang,
+        y.spec_lang,
+    );
+    lemma_digest_injective(x.body, y.body);
+}
+
+/// Well-formed goals with the same content hash are equal, or SHA-256 has a collision.
+pub proof fn lemma_goal_hash_injective(x: SGoal, y: SGoal)
+    requires
+        wf_goal(x),
+        wf_goal(y),
+        goal_hash(x) == goal_hash(y),
+    ensures
+        x == y || sha256_collides(),
+{
+    let ex = enc(SValue::Map(goal_header_entries(x)));
+    let ey = enc(SValue::Map(goal_header_entries(y)));
+    if ex != ey {
+        assert(sha256_collision(ex, ey));
+    } else {
+        lemma_header_wf(SObject::Goal(x));
+        lemma_header_wf(SObject::Goal(y));
+        theorem_injective(SValue::Map(goal_header_entries(x)), SValue::Map(goal_header_entries(y)));
+        lemma_goal_headers_injective(x, y);
+    }
+}
+
+proof fn lemma_construction_headers_injective(x: SConstruction, y: SConstruction)
+    requires
+        wf_construction(x),
+        wf_construction(y),
+        construction_header_entries(x) == construction_header_entries(y),
+    ensures
+        x == y || sha256_collides(),
+{
+    let (hx, hy) = (construction_header_entries(x), construction_header_entries(y));
+    assert(hx[0] == hy[0] && hx[1] == hy[1] && hx[2] == hy[2] && hx[4] == hy[4]);
+    lemma_hash_set_sv_injective(x.deps, y.deps);
+    lemma_hash_sv_injective(x.goal, y.goal);
+    lemma_digest_injective(x.term, y.term);
+    lemma_hash_set_sv_injective(x.holes.dom(), y.holes.dom());
+    if !sha256_collides() {
+        assert forall|h: Hash| #[trigger] x.holes.contains_key(h) implies x.holes[h] == y.holes[h] by {
+            assert(y.holes.contains_key(h));
+            lemma_goal_hash_injective(x.holes[h], y.holes[h]);
+        }
+        assert(x.holes =~= y.holes);
+    }
+}
+
+/// Distinct well-formed objects have distinct headers, unless SHA-256 has a collision: a header
+/// holds digests of an object's byte strings and the content hashes of its holes, in place of
+/// the byte strings and holes themselves.
+pub proof fn theorem_header_injective(a: SObject, b: SObject)
+    requires
+        wf_object(a),
+        wf_object(b),
+        enc(SValue::Map(header_entries_of(a))) == enc(SValue::Map(header_entries_of(b))),
+    ensures
+        a == b || sha256_collides(),
+{
+    lemma_header_wf(a);
+    lemma_header_wf(b);
+    theorem_injective(SValue::Map(header_entries_of(a)), SValue::Map(header_entries_of(b)));
+    let (ha, hb) = (header_entries_of(a), header_entries_of(b));
+    lemma_keys();
+    match (a, b) {
+        (SObject::Goal(x), SObject::Goal(y)) => lemma_goal_headers_injective(x, y),
+        (SObject::Construction(x), SObject::Construction(y)) => {
+            lemma_construction_headers_injective(x, y)
+        },
+        (SObject::Definition(x), SObject::Definition(y)) => {
+            lemma_definition_headers_injective(x, y)
+        },
+        (SObject::Goal(_), SObject::Definition(_)) | (SObject::Definition(_), SObject::Goal(_)) => {
+            assert(ha[0].0[0] != hb[0].0[0]);
+        },
+        _ => assert(ha.len() != hb.len()),
+    }
+}
+
+/// Distinct well-formed objects have distinct content hashes, unless SHA-256 has a collision.
+pub proof fn theorem_content_hash_injective(a: SObject, b: SObject)
+    requires
+        wf_object(a),
+        wf_object(b),
+        spec_sha256(enc(SValue::Map(header_entries_of(a))))@ == spec_sha256(
+            enc(SValue::Map(header_entries_of(b))),
+        )@,
+    ensures
+        a == b || sha256_collides(),
+{
+    let (ea, eb) = (enc(SValue::Map(header_entries_of(a))), enc(SValue::Map(header_entries_of(b))));
+    if ea != eb {
+        assert(sha256_collision(ea, eb));
+    } else {
+        theorem_header_injective(a, b);
+    }
 }
 
 } // verus!
