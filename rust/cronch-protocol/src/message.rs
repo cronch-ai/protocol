@@ -1,18 +1,42 @@
 //! The core's messages: envelopes, the two calls, their responses, and failures; and the calls
 //! and results that extensions define.
+//!
+//! Verified: `Envelope::encode` writes the encoding of `envelope_sv`, the envelope as a value, with
+//! `ext` and `critical` in key order whatever order the sets hold them in. The decoders never
+//! panic.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
-#![allow(clippy::redundant_as_str, clippy::while_let_loop)]
+#![allow(
+    clippy::assign_op_pattern,
+    clippy::redundant_as_str,
+    clippy::vec_init_then_push,
+    clippy::while_let_loop
+)]
 
+use crate::cbor::spec::SValue;
+#[cfg(verus_only)]
+use crate::cbor::spec::*;
+#[cfg(verus_only)]
+use crate::cbor::value::*;
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::object::{decode_value, Goal, Object};
+#[cfg(verus_only)]
+use crate::lemmas::*;
+use crate::object::{decode_value, entry, Goal, Object, SGoal, SObject};
+#[cfg(verus_only)]
+use crate::object::{goal_sv, object_sv};
+#[cfg(verus_only)]
+use crate::trusted::{spec_sha256, string_map_view, string_set_view};
+use crate::trusted::{string_map_entries, string_set_items};
 use crate::wire::{self, Fields};
+#[cfg(verus_only)]
+use crate::wire::{
+    entry_lt, hash_sv, key_before, lemma_entry_lt_strict, lemma_key_before_strict, text_sv, utf8,
+};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
-use alloc::vec;
 use alloc::vec::Vec;
 use vstd::prelude::*;
 
@@ -313,6 +337,554 @@ fn namespace(value: Value) -> Result<String, Error> {
     Ok(s)
 }
 
+// ---------------------------------------------------------------------------------------
+// Messages as values
+
+/// An envelope as a value. Namespaces are held as their UTF-8 bytes, as map keys are.
+pub ghost struct SEnvelope {
+    pub nonce: Seq<u8>,
+    pub payload: SPayload,
+    pub ext: Set<(Seq<u8>, Seq<u8>)>,
+    pub critical: Set<Seq<u8>>,
+}
+
+pub ghost enum SPayload {
+    Response(SResponse),
+    Call(SCall),
+    Object(SObject),
+}
+
+pub ghost enum SCall {
+    Solve(SGoal),
+    Fetch(Hash),
+    Extension(SExtension),
+}
+
+pub ghost struct SResponse {
+    pub request: Hash,
+    pub result: SOutcome,
+}
+
+pub ghost enum SOutcome {
+    NotFound,
+    Failure(SFailure),
+    Object(SObject),
+    Extension(SExtension),
+}
+
+pub ghost struct SFailure {
+    pub reason: Seq<char>,
+    pub detail: Option<Seq<u8>>,
+}
+
+/// An extension's call or result: its `type`, and its other fields.
+pub ghost struct SExtension {
+    pub kind: Seq<char>,
+    pub fields: Seq<(Seq<u8>, SValue)>,
+}
+
+impl View for Extension {
+    type V = SExtension;
+
+    closed spec fn view(&self) -> SExtension {
+        SExtension { kind: self.kind@, fields: view_entries(self.fields@) }
+    }
+}
+
+impl View for Reason {
+    type V = Seq<char>;
+
+    open spec fn view(&self) -> Seq<char> {
+        match self {
+            Reason::Unsolved => "unsolved"@,
+            Reason::Unsupported => "unsupported"@,
+            Reason::Refused => "refused"@,
+            Reason::Extension(s) => s@,
+        }
+    }
+}
+
+impl View for Failure {
+    type V = SFailure;
+
+    open spec fn view(&self) -> SFailure {
+        SFailure {
+            reason: self.reason@,
+            detail: match self.detail {
+                Some(d) => Some(d@),
+                None => None,
+            },
+        }
+    }
+}
+
+impl View for Outcome {
+    type V = SOutcome;
+
+    open spec fn view(&self) -> SOutcome {
+        match self {
+            Outcome::NotFound => SOutcome::NotFound,
+            Outcome::Failure(f) => SOutcome::Failure(f@),
+            Outcome::Object(o) => SOutcome::Object(o@),
+            Outcome::Extension(e) => SOutcome::Extension(e@),
+        }
+    }
+}
+
+impl View for Call {
+    type V = SCall;
+
+    open spec fn view(&self) -> SCall {
+        match self {
+            Call::Solve(g) => SCall::Solve(g@),
+            Call::Fetch(h) => SCall::Fetch(*h),
+            Call::Extension(e) => SCall::Extension(e@),
+        }
+    }
+}
+
+impl View for Payload {
+    type V = SPayload;
+
+    open spec fn view(&self) -> SPayload {
+        match self {
+            Payload::Response(r) => SPayload::Response(
+                SResponse { request: r.request, result: r.result@ },
+            ),
+            Payload::Call(c) => SPayload::Call(c@),
+            Payload::Object(o) => SPayload::Object(o@),
+        }
+    }
+}
+
+impl View for Envelope {
+    type V = SEnvelope;
+
+    open spec fn view(&self) -> SEnvelope {
+        SEnvelope {
+            nonce: self.nonce@,
+            payload: self.payload@,
+            ext: string_map_view(self.ext@),
+            critical: string_set_view(self.critical@),
+        }
+    }
+}
+
+/// `es` with `e` before the first entry whose key comes after its own.
+pub open spec fn with_entry(es: Seq<(Seq<u8>, SValue)>, e: (Seq<u8>, SValue)) -> Seq<
+    (Seq<u8>, SValue),
+>
+    decreases es.len(),
+{
+    if es.len() == 0 {
+        seq![e]
+    } else if key_lt(e.0, es[0].0) {
+        seq![e] + es
+    } else {
+        seq![es[0]] + with_entry(es.drop_first(), e)
+    }
+}
+
+pub open spec fn extension_sv(e: SExtension) -> SValue {
+    SValue::Map(with_entry(e.fields, (utf8("type"), text_sv(e.kind))))
+}
+
+pub open spec fn outcome_sv(o: SOutcome) -> SValue {
+    match o {
+        SOutcome::NotFound => SValue::Map(seq![(utf8("type"), text_sv("not_found"@))]),
+        SOutcome::Failure(f) => SValue::Map(
+            match f.detail {
+                Some(d) => seq![
+                    (utf8("type"), text_sv("failure"@)),
+                    (utf8("detail"), SValue::Bytes(d)),
+                    (utf8("reason"), text_sv(f.reason)),
+                ],
+                None => seq![
+                    (utf8("type"), text_sv("failure"@)),
+                    (utf8("reason"), text_sv(f.reason)),
+                ],
+            },
+        ),
+        SOutcome::Object(x) => object_sv(x),
+        SOutcome::Extension(e) => extension_sv(e),
+    }
+}
+
+pub open spec fn payload_sv(p: SPayload) -> SValue {
+    match p {
+        SPayload::Response(r) => SValue::Map(
+            seq![
+                (utf8("type"), text_sv("response"@)),
+                (utf8("result"), outcome_sv(r.result)),
+                (utf8("request"), hash_sv(r.request)),
+            ],
+        ),
+        SPayload::Call(SCall::Solve(g)) => SValue::Map(
+            seq![(utf8("goal"), goal_sv(g)), (utf8("type"), text_sv("solve"@))],
+        ),
+        SPayload::Call(SCall::Fetch(h)) => SValue::Map(
+            seq![(utf8("hash"), hash_sv(h)), (utf8("type"), text_sv("fetch"@))],
+        ),
+        SPayload::Call(SCall::Extension(e)) => extension_sv(e),
+        SPayload::Object(x) => object_sv(x),
+    }
+}
+
+/// `ext`: each namespace's data, in key order.
+pub open spec fn ext_sv(ext: Set<(Seq<u8>, Seq<u8>)>) -> SValue {
+    SValue::Map(
+        listing_by(ext.map(|e: (Seq<u8>, Seq<u8>)| (e.0, SValue::Bytes(e.1))), entry_lt()),
+    )
+}
+
+/// `critical`: its namespaces, in key order.
+pub open spec fn critical_sv(critical: Set<Seq<u8>>) -> SValue {
+    SValue::Array(listing_by(critical, key_before()).map_values(|k: Seq<u8>| SValue::Text(k)))
+}
+
+pub open spec fn envelope_sv(e: SEnvelope) -> SValue {
+    SValue::Map(
+        seq![
+            (utf8("ext"), ext_sv(e.ext)),
+            (utf8("type"), text_sv("envelope"@)),
+            (utf8("nonce"), SValue::Bytes(e.nonce)),
+            (utf8("payload"), payload_sv(e.payload)),
+            (utf8("version"), SValue::Uint(VERSION as nat)),
+            (utf8("critical"), critical_sv(e.critical)),
+        ],
+    )
+}
+
+impl Extension {
+    pub(crate) fn to_value(&self) -> (v: Value)
+        ensures
+            view_value(v) == extension_sv(self@),
+    {
+        let mut entries = wire::copy_entries(self.fields.as_slice());
+        let ghost es = view_entries(entries@);
+        let ghost t = (utf8("type"), text_sv(self.kind@));
+        let key = wire::copy("type".as_bytes());
+        proof {
+            lemma_view_entries_index(entries@);
+            assert(es.skip(0) =~= es);
+            assert(es.take(0) + with_entry(es, t) =~= with_entry(es, t));
+        }
+        let mut at: usize = 0;
+        loop
+            invariant
+                at <= entries@.len(),
+                es == view_entries(entries@),
+                es.len() == entries@.len(),
+                forall|j: int|
+                    0 <= j < entries@.len() ==> #[trigger] es[j] == (
+                        entries@[j].0@,
+                        view_value(entries@[j].1),
+                    ),
+                key@ == t.0,
+                with_entry(es, t) == es.take(at as int) + with_entry(es.skip(at as int), t),
+            ensures
+                at <= entries@.len(),
+                with_entry(es, t) == es.take(at as int) + seq![t] + es.skip(at as int),
+            decreases entries@.len() - at,
+        {
+            if at == entries.len() {
+                proof {
+                    assert(es.skip(at as int) =~= Seq::<(Seq<u8>, SValue)>::empty());
+                }
+                break;
+            }
+            let after = wire::key_lt(key.as_slice(), entries[at].0.as_slice());
+            proof {
+                let rest = es.skip(at as int);
+                assert(rest[0] == es[at as int]);
+                assert(after == key_lt(t.0, rest[0].0));
+            }
+            if after {
+                break;
+            }
+            proof {
+                let rest = es.skip(at as int);
+                assert(rest.drop_first() =~= es.skip(at + 1));
+                assert(es.take(at + 1) =~= es.take(at as int) + seq![rest[0]]);
+            }
+            at = at + 1;
+        }
+        entries.insert(at, (key, wire::text(self.kind.as_str())));
+        proof {
+            lemma_view_entries_index(entries@);
+            assert(view_entries(entries@) =~= with_entry(es, t));
+        }
+        Value::Map(entries)
+    }
+}
+
+/// The text of a failure reason.
+fn reason_text(reason: &Reason) -> (v: Value)
+    ensures
+        view_value(v) == text_sv(reason@),
+{
+    match reason {
+        Reason::Unsolved => wire::text("unsolved"),
+        Reason::Unsupported => wire::text("unsupported"),
+        Reason::Refused => wire::text("refused"),
+        Reason::Extension(s) => wire::text(s.as_str()),
+    }
+}
+
+impl Outcome {
+    pub(crate) fn to_value(&self) -> (v: Value)
+        ensures
+            view_value(v) == outcome_sv(self@),
+    {
+        match self {
+            Outcome::Object(o) => o.to_value(),
+            Outcome::NotFound => {
+                let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+                es.push(entry("type", wire::text("not_found")));
+                proof {
+                    lemma_view_entries_index(es@);
+                    assert(view_entries(es@) =~= seq![(utf8("type"), text_sv("not_found"@))]);
+                }
+                Value::Map(es)
+            },
+            Outcome::Failure(failure) => {
+                let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+                es.push(entry("type", wire::text("failure")));
+                if let Some(detail) = &failure.detail {
+                    es.push(entry("detail", wire::bytes(detail.as_slice())));
+                }
+                es.push(entry("reason", reason_text(&failure.reason)));
+                proof {
+                    lemma_view_entries_index(es@);
+                    match outcome_sv(self@) {
+                        SValue::Map(target) => assert(view_entries(es@) =~= target),
+                        _ => {},
+                    }
+                }
+                Value::Map(es)
+            },
+            Outcome::Extension(e) => e.to_value(),
+        }
+    }
+}
+
+impl Payload {
+    fn to_value(&self) -> (v: Value)
+        ensures
+            view_value(v) == payload_sv(self@),
+    {
+        match self {
+            Payload::Object(o) => o.to_value(),
+            Payload::Call(Call::Solve(goal)) => {
+                let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+                es.push(entry("goal", goal.to_value()));
+                es.push(entry("type", wire::text("solve")));
+                proof {
+                    lemma_view_entries_index(es@);
+                    assert(view_entries(es@) =~= seq![
+                        (utf8("goal"), goal_sv(goal@)),
+                        (utf8("type"), text_sv("solve"@)),
+                    ]);
+                }
+                Value::Map(es)
+            },
+            Payload::Call(Call::Fetch(hash)) => {
+                let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+                es.push(entry("hash", wire::hash(hash)));
+                es.push(entry("type", wire::text("fetch")));
+                proof {
+                    lemma_view_entries_index(es@);
+                    assert(view_entries(es@) =~= seq![
+                        (utf8("hash"), hash_sv(*hash)),
+                        (utf8("type"), text_sv("fetch"@)),
+                    ]);
+                }
+                Value::Map(es)
+            },
+            Payload::Call(Call::Extension(e)) => e.to_value(),
+            Payload::Response(r) => {
+                let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+                es.push(entry("type", wire::text("response")));
+                es.push(entry("result", r.result.to_value()));
+                es.push(entry("request", wire::hash(&r.request)));
+                proof {
+                    lemma_view_entries_index(es@);
+                    assert(view_entries(es@) =~= seq![
+                        (utf8("type"), text_sv("response"@)),
+                        (utf8("result"), outcome_sv(r.result@)),
+                        (utf8("request"), hash_sv(r.request)),
+                    ]);
+                }
+                Value::Map(es)
+            },
+        }
+    }
+}
+
+/// `ext` as a map in key order.
+fn ext_value(ext: &BTreeMap<String, Vec<u8>>) -> (v: Value)
+    ensures
+        view_value(v) == ext_sv(string_map_view(ext@)),
+{
+    broadcast use Seq::to_set_ensures;
+
+    let pairs = string_map_entries(ext);
+    let ghost bp = pairs@.map_values(|e: (Vec<u8>, Vec<u8>)| (e.0@, e.1@));
+    let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+    let mut i: usize = 0;
+    while i < pairs.len()
+        invariant
+            i <= pairs@.len(),
+            es@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> (#[trigger] es@[j]).0@ == pairs@[j].0@ && view_value(es@[j].1)
+                    == SValue::Bytes(pairs@[j].1@),
+        decreases pairs@.len() - i,
+    {
+        let (k, d) = &pairs[i];
+        es.push((wire::copy(k.as_slice()), wire::bytes(d.as_slice())));
+        i = i + 1;
+    }
+    let ghost target = string_map_view(ext@).map(|e: (Seq<u8>, Seq<u8>)| (e.0, SValue::Bytes(e.1)));
+    proof {
+        lemma_view_entries_index(es@);
+        let ve = view_entries(es@);
+        assert forall|y| ve.to_set().contains(y) implies target.contains(y) by {
+            let j = choose|j: int| 0 <= j < ve.len() && ve[j] == y;
+            assert(bp[j] == (pairs@[j].0@, pairs@[j].1@));
+            assert(bp.to_set().contains(bp[j]));
+            assert(y == (bp[j].0, SValue::Bytes(bp[j].1)));
+        }
+        assert forall|y| target.contains(y) implies ve.to_set().contains(y) by {
+            let p = choose|p: (Seq<u8>, Seq<u8>)|
+                string_map_view(ext@).contains(p) && y == (p.0, SValue::Bytes(p.1));
+            assert(bp.to_set().contains(p));
+            let j = choose|j: int| 0 <= j < bp.len() && bp[j] == p;
+            assert(ve[j] == y);
+        }
+        assert(ve.to_set() =~= target);
+    }
+    let sorted = wire::sort_entries(es);
+    proof {
+        lemma_entry_lt_strict();
+        lemma_listing_by(target, view_entries(sorted@), entry_lt());
+    }
+    Value::Map(sorted)
+}
+
+/// `critical` as an array in key order.
+fn critical_value(critical: &BTreeSet<String>) -> (v: Value)
+    ensures
+        view_value(v) == critical_sv(string_set_view(critical@)),
+{
+    broadcast use Seq::to_set_ensures;
+
+    let names = string_set_items(critical);
+    let ghost bn = names@.map_values(|b: Vec<u8>| b@);
+    let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+    let mut i: usize = 0;
+    while i < names.len()
+        invariant
+            i <= names@.len(),
+            es@.len() == i,
+            forall|j: int| 0 <= j < i ==> (#[trigger] es@[j]).0@ == names@[j]@,
+        decreases names@.len() - i,
+    {
+        es.push((wire::copy(names[i].as_slice()), Value::Uint(0)));
+        i = i + 1;
+    }
+    let sorted = wire::sort_entries(es);
+    let mut items: Vec<Value> = Vec::new();
+    let mut i: usize = 0;
+    while i < sorted.len()
+        invariant
+            i <= sorted@.len(),
+            items@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> view_value(#[trigger] items@[j]) == SValue::Text(sorted@[j].0@),
+        decreases sorted@.len() - i,
+    {
+        items.push(Value::Text(wire::copy(sorted[i].0.as_slice())));
+        i = i + 1;
+    }
+    proof {
+        let target = string_set_view(critical@);
+        lemma_view_entries_index(es@);
+        lemma_view_entries_index(sorted@);
+        lemma_view_items_index(items@);
+        let ve = view_entries(es@);
+        let vs = view_entries(sorted@);
+        let keys = vs.map_values(|e: (Seq<u8>, SValue)| e.0);
+        assert(sorted_by(keys, key_before())) by {
+            assert forall|a: int, b: int| 0 <= a < b < keys.len() implies #[trigger] key_before()(
+                keys[a],
+                keys[b],
+            ) by {
+                assert(entry_lt()(vs[a], vs[b]));
+            }
+        }
+        assert forall|y| keys.to_set().contains(y) implies target.contains(y) by {
+            let j = choose|j: int| 0 <= j < keys.len() && keys[j] == y;
+            assert(vs.to_set().contains(vs[j]));
+            assert(ve.to_set().contains(vs[j]));
+            let m = choose|m: int| 0 <= m < ve.len() && ve[m] == vs[j];
+            assert(bn[m] == names@[m]@);
+            assert(bn.to_set().contains(bn[m]));
+        }
+        assert forall|y| target.contains(y) implies keys.to_set().contains(y) by {
+            assert(bn.to_set().contains(y));
+            let m = choose|m: int| 0 <= m < bn.len() && bn[m] == y;
+            assert(ve.to_set().contains(ve[m]));
+            assert(vs.to_set().contains(ve[m]));
+            let j = choose|j: int| 0 <= j < vs.len() && vs[j] == ve[m];
+            assert(keys[j] == y);
+        }
+        assert(keys.to_set() =~= target);
+        lemma_key_before_strict();
+        lemma_listing_by(target, keys, key_before());
+        assert(view_items(items@) =~= keys.map_values(|k: Seq<u8>| SValue::Text(k)));
+    }
+    Value::Array(items)
+}
+
+impl Envelope {
+    pub fn encode(&self) -> (out: Vec<u8>)
+        ensures
+            out@ == enc(envelope_sv(self@)),
+    {
+        cbor::encode(&self.to_value())
+    }
+
+    /// The hash a response to this envelope names in its `request`.
+    pub fn request_hash(&self) -> (h: Hash)
+        ensures
+            h@ == spec_sha256(enc(envelope_sv(self@)))@,
+    {
+        Hash::of(self.encode().as_slice())
+    }
+
+    fn to_value(&self) -> (v: Value)
+        ensures
+            view_value(v) == envelope_sv(self@),
+    {
+        let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
+        es.push(entry("ext", ext_value(&self.ext)));
+        es.push(entry("type", wire::text("envelope")));
+        es.push(entry("nonce", wire::bytes(self.nonce.as_slice())));
+        es.push(entry("payload", self.payload.to_value()));
+        es.push(entry("version", Value::Uint(VERSION)));
+        es.push(entry("critical", critical_value(&self.critical)));
+        proof {
+            lemma_view_entries_index(es@);
+            match envelope_sv(self@) {
+                SValue::Map(target) => assert(view_entries(es@) =~= target),
+                _ => {},
+            }
+        }
+        Value::Map(es)
+    }
+}
+
 } // verus!
 
 impl Clone for Extension {
@@ -385,16 +957,6 @@ impl Extension {
                 .collect(),
         )
     }
-
-    pub(crate) fn to_value(&self) -> Value {
-        let mut entries: Vec<(Vec<u8>, Value)> = self
-            .fields
-            .iter()
-            .map(|(k, v)| (k.clone(), wire::clone_value(v)))
-            .collect();
-        entries.push((b"type".to_vec(), wire::text(&self.kind)));
-        wire::owned_map(entries)
-    }
 }
 
 impl Reason {
@@ -419,15 +981,6 @@ impl Envelope {
         }
     }
 
-    pub fn encode(&self) -> Vec<u8> {
-        cbor::encode(&self.to_value())
-    }
-
-    /// The hash a response to this envelope names in its `request`.
-    pub fn request_hash(&self) -> Hash {
-        Hash::of(&self.encode())
-    }
-
     /// A namespace in `critical` that is not one of `implemented`: if there is one, the
     /// receiver answers a call with `unsupported`, and discards anything else.
     pub fn unsupported_critical<'a>(&'a self, implemented: &[&str]) -> Option<&'a str> {
@@ -435,72 +988,6 @@ impl Envelope {
             .iter()
             .map(String::as_str)
             .find(|ns| !implemented.contains(ns))
-    }
-
-    fn to_value(&self) -> Value {
-        let mut critical: Vec<&String> = self.critical.iter().collect();
-        critical.sort_by(|a, b| wire::key_order(a.as_bytes(), b.as_bytes()));
-        wire::map(vec![
-            ("type", wire::text("envelope")),
-            ("version", Value::Uint(VERSION)),
-            ("nonce", wire::bytes(&self.nonce)),
-            ("payload", self.payload.to_value()),
-            (
-                "ext",
-                wire::owned_map(
-                    self.ext
-                        .iter()
-                        .map(|(ns, data)| (ns.as_bytes().to_vec(), wire::bytes(data)))
-                        .collect(),
-                ),
-            ),
-            (
-                "critical",
-                Value::Array(critical.into_iter().map(|ns| wire::text(ns)).collect()),
-            ),
-        ])
-    }
-}
-
-impl Payload {
-    fn to_value(&self) -> Value {
-        match self {
-            Payload::Object(o) => o.to_value(),
-            Payload::Call(Call::Solve(goal)) => wire::map(vec![
-                ("type", wire::text("solve")),
-                ("goal", goal.to_value()),
-            ]),
-            Payload::Call(Call::Fetch(hash)) => wire::map(vec![
-                ("type", wire::text("fetch")),
-                ("hash", wire::hash(hash)),
-            ]),
-            Payload::Call(Call::Extension(e)) => e.to_value(),
-            Payload::Response(r) => wire::map(vec![
-                ("type", wire::text("response")),
-                ("request", wire::hash(&r.request)),
-                ("result", r.result.to_value()),
-            ]),
-        }
-    }
-}
-
-impl Outcome {
-    pub(crate) fn to_value(&self) -> Value {
-        match self {
-            Outcome::Object(o) => o.to_value(),
-            Outcome::NotFound => wire::map(vec![("type", wire::text("not_found"))]),
-            Outcome::Failure(failure) => {
-                let mut entries = vec![
-                    ("type", wire::text("failure")),
-                    ("reason", wire::text(failure.reason.as_str())),
-                ];
-                if let Some(detail) = &failure.detail {
-                    entries.push(("detail", wire::bytes(detail)));
-                }
-                wire::map(entries)
-            }
-            Outcome::Extension(e) => e.to_value(),
-        }
     }
 }
 

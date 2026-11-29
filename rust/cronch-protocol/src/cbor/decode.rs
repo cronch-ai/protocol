@@ -246,7 +246,7 @@ fn valid_utf8_exec(input: &[u8], start: usize, end: usize) -> (r: bool)
 }
 
 /// Whether `input[a0..a1]` comes strictly before `input[b0..b1]`.
-fn slice_lt(input: &[u8], a0: usize, a1: usize, b0: usize, b1: usize) -> (r: bool)
+pub(crate) fn slice_lt(input: &[u8], a0: usize, a1: usize, b0: usize, b1: usize) -> (r: bool)
     requires
         a0 <= a1 <= input.len(),
         b0 <= b1 <= input.len(),

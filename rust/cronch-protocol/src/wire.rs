@@ -13,7 +13,7 @@
 )]
 
 use crate::cbor::spec::SValue;
-use crate::cbor::Value;
+use crate::cbor::{self, Value};
 #[cfg(verus_only)]
 use crate::cbor::{lemmas::*, spec::*, value::*};
 use crate::error::Error;
@@ -59,22 +59,6 @@ pub(crate) fn owned_map(mut entries: Vec<(Vec<u8>, Value)>) -> Value {
     Value::Map(entries)
 }
 
-/// A copy of `value`. `Value` is verified code, and does not derive `Clone`.
-pub(crate) fn clone_value(value: &Value) -> Value {
-    match value {
-        Value::Uint(n) => Value::Uint(*n),
-        Value::Bytes(b) => Value::Bytes(b.clone()),
-        Value::Text(t) => Value::Text(t.clone()),
-        Value::Array(items) => Value::Array(items.iter().map(clone_value).collect()),
-        Value::Map(entries) => Value::Map(
-            entries
-                .iter()
-                .map(|(k, v)| (k.clone(), clone_value(v)))
-                .collect(),
-        ),
-    }
-}
-
 verus! {
 
 broadcast use {
@@ -111,6 +95,24 @@ pub open spec fn hash_set_sv(s: Set<Hash>) -> SValue {
 /// Map entries ordered by their keys, as `key_lt` orders them.
 pub open spec fn entry_lt() -> spec_fn((Seq<u8>, SValue), (Seq<u8>, SValue)) -> bool {
     |a: (Seq<u8>, SValue), b: (Seq<u8>, SValue)| crate::cbor::spec::key_lt(a.0, b.0)
+}
+
+/// Map keys in order, as `key_lt` orders them.
+pub open spec fn key_before() -> spec_fn(Seq<u8>, Seq<u8>) -> bool {
+    |a: Seq<u8>, b: Seq<u8>| crate::cbor::spec::key_lt(a, b)
+}
+
+pub proof fn lemma_key_before_strict()
+    ensures
+        strict_order(key_before()),
+{
+    assert forall|x: Seq<u8>| !#[trigger] key_before()(x, x) by {
+        lemma_seq_lt_irreflexive(enc_key(x));
+    }
+    assert forall|x: Seq<u8>, y: Seq<u8>, z: Seq<u8>| #[trigger]
+        key_before()(x, y) && #[trigger] key_before()(y, z) implies key_before()(x, z) by {
+        lemma_seq_lt_transitive(enc_key(x), enc_key(y), enc_key(z));
+    }
 }
 
 pub proof fn lemma_text_sv_injective(a: Seq<char>, b: Seq<char>)
@@ -309,23 +311,123 @@ pub fn str_eq(a: &str, b: &str) -> (r: bool)
     bytes_eq(a.as_bytes(), b.as_bytes())
 }
 
-/// Whether `a` comes strictly before `b` in `key_order`.
-pub fn key_lt(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return a.len() < b.len();
+/// Whether map key `a` comes strictly before `b`: `key_order`, compared as the keys' encodings.
+pub fn key_lt(a: &[u8], b: &[u8]) -> (r: bool)
+    ensures
+        r == crate::cbor::spec::key_lt(a@, b@),
+        a@ != b@ ==> r || crate::cbor::spec::key_lt(b@, a@),
+{
+    proof {
+        assert(a@.len() == a.len() && b@.len() == b.len());
     }
-    let mut i: usize = 0;
-    while i < a.len()
-        invariant
-            i <= a.len() == b.len(),
-        decreases a.len() - i,
-    {
-        if a[i] != b[i] {
-            return a[i] < b[i];
+    let mut keys: Vec<u8> = Vec::new();
+    cbor::encode::encode_into(&Value::Text(copy(a)), &mut keys);
+    let mid = keys.len();
+    cbor::encode::encode_into(&Value::Text(copy(b)), &mut keys);
+    proof {
+        assert(keys@.subrange(0, mid as int) =~= enc_key(a@));
+        assert(keys@.subrange(mid as int, keys@.len() as int) =~= enc_key(b@));
+        if a@ != b@ {
+            lemma_seq_lt_total(enc_key(a@), enc_key(b@));
+            if enc_key(a@) == enc_key(b@) {
+                lemma_enc_key_injective(a@, b@);
+            }
         }
-        i = i + 1;
     }
-    false
+    cbor::decode::slice_lt(keys.as_slice(), 0, mid, mid, keys.len())
+}
+
+/// Distinct keys have distinct encodings.
+pub proof fn lemma_enc_key_injective(a: Seq<u8>, b: Seq<u8>)
+    requires
+        a.len() < limit(),
+        b.len() < limit(),
+        enc_key(a) == enc_key(b),
+    ensures
+        a == b,
+{
+    let s = enc_key(a);
+    lemma_head_len(3, a.len());
+    lemma_head_len(3, b.len());
+    assert(s.subrange(0, head(3, a.len()).len() as int) =~= head(3, a.len()));
+    assert(enc_key(b).subrange(0, head(3, b.len()).len() as int) =~= head(3, b.len()));
+    lemma_read_head_complete(s, 0, 3, a.len());
+    lemma_read_head_complete(s, 0, 3, b.len());
+    assert(a =~= s.subrange(head(3, a.len()).len() as int, s.len() as int));
+    assert(b =~= s.subrange(head(3, b.len()).len() as int, s.len() as int));
+}
+
+/// A copy of `value`. `Value` does not derive `Clone`.
+#[verifier::loop_isolation(false)]
+pub fn clone_value(value: &Value) -> (r: Value)
+    ensures
+        view_value(r) == view_value(*value),
+    decreases value,
+{
+    match value {
+        Value::Uint(n) => Value::Uint(*n),
+        Value::Bytes(b) => Value::Bytes(copy(b.as_slice())),
+        Value::Text(t) => Value::Text(copy(t.as_slice())),
+        Value::Array(items) => {
+            let mut out: Vec<Value> = Vec::new();
+            let mut i: usize = 0;
+            while i < items.len()
+                invariant
+                    i <= items.len(),
+                    out@.len() == i,
+                    forall|j: int|
+                        0 <= j < i ==> view_value(#[trigger] out@[j]) == view_value(items@[j]),
+                decreases items.len() - i,
+            {
+                proof {
+                    vstd::std_specs::vec::axiom_vec_index_decreases(*items, i as int);
+                    assert(*items == value->Array_0);
+                    assert(decreases_to!(*value => *items));
+                    assert(decreases_to!(*value => items[i as int]));
+                }
+                out.push(clone_value(&items[i]));
+                i = i + 1;
+            }
+            proof {
+                lemma_view_items_index(out@);
+                lemma_view_items_index(items@);
+                assert(view_items(out@) =~= view_items(items@));
+            }
+            Value::Array(out)
+        },
+        Value::Map(entries) => {
+            let mut out: Vec<(Vec<u8>, Value)> = Vec::new();
+            let mut i: usize = 0;
+            while i < entries.len()
+                invariant
+                    i <= entries.len(),
+                    out@.len() == i,
+                    forall|j: int|
+                        0 <= j < i ==> (#[trigger] out@[j]).0@ == entries@[j].0@ && view_value(
+                            out@[j].1,
+                        ) == view_value(entries@[j].1),
+                decreases entries.len() - i,
+            {
+                let (k, v) = &entries[i];
+                proof {
+                    vstd::std_specs::vec::axiom_vec_index_decreases(*entries, i as int);
+                    assert(*entries == value->Map_0);
+                    assert(decreases_to!(*value => *entries));
+                    assert(decreases_to!(*entries => entries[i as int]));
+                    assert(decreases_to!(entries[i as int] => entries[i as int].1));
+                    assert(decreases_to!(*value => entries[i as int].1));
+                }
+                out.push((copy(k.as_slice()), clone_value(v)));
+                i = i + 1;
+            }
+            proof {
+                lemma_view_entries_index(out@);
+                lemma_view_entries_index(entries@);
+                assert(view_entries(out@) =~= view_entries(entries@));
+            }
+            Value::Map(out)
+        },
+    }
 }
 
 // ---------------------------------------------------------------------------------------
@@ -362,6 +464,203 @@ pub fn copy(b: &[u8]) -> (r: Vec<u8>)
         assert(out@ =~= b@.subrange(0, i as int));
     }
     assert(out@ =~= b@);
+    out
+}
+
+/// A copy of a map's entries.
+pub fn copy_entries(entries: &[(Vec<u8>, Value)]) -> (r: Vec<(Vec<u8>, Value)>)
+    ensures
+        view_entries(r@) == view_entries(entries@),
+{
+    let mut out: Vec<(Vec<u8>, Value)> = Vec::new();
+    let mut i: usize = 0;
+    while i < entries.len()
+        invariant
+            i <= entries.len(),
+            out@.len() == i,
+            forall|j: int|
+                0 <= j < i ==> (#[trigger] out@[j]).0@ == entries@[j].0@ && view_value(out@[j].1)
+                    == view_value(entries@[j].1),
+        decreases entries.len() - i,
+    {
+        let (k, v) = &entries[i];
+        out.push((copy(k.as_slice()), clone_value(v)));
+        i = i + 1;
+    }
+    proof {
+        lemma_view_entries_index(out@);
+        lemma_view_entries_index(entries@);
+        assert(view_entries(out@) =~= view_entries(entries@));
+    }
+    out
+}
+
+/// Entries with distinct keys, in key order.
+pub fn sort_entries(entries: Vec<(Vec<u8>, Value)>) -> (r: Vec<(Vec<u8>, Value)>)
+    requires
+        forall|i: int, j: int|
+            0 <= i < j < entries@.len() ==> (#[trigger] entries@[i]).0@
+                != (#[trigger] entries@[j]).0@,
+    ensures
+        view_entries(r@).to_set() == view_entries(entries@).to_set(),
+        sorted_by(view_entries(r@), entry_lt()),
+{
+    broadcast use Seq::to_set_ensures;
+
+    let ghost orig = view_entries(entries@);
+    proof {
+        lemma_view_entries_index(entries@);
+        lemma_entry_lt_strict();
+    }
+    let mut rest = entries;
+    let mut out: Vec<(Vec<u8>, Value)> = Vec::new();
+    proof {
+        assert(orig.take(rest@.len() as int) =~= orig);
+        assert(view_entries(out@) =~= Seq::<(Seq<u8>, SValue)>::empty());
+        assert(orig.skip(rest@.len() as int).to_set() =~= Set::<(Seq<u8>, SValue)>::empty());
+        assert(Seq::<(Seq<u8>, SValue)>::empty().to_set() =~= Set::<(Seq<u8>, SValue)>::empty());
+    }
+    loop
+        invariant
+            orig.len() == entries@.len(),
+            forall|j: int|
+                0 <= j < orig.len() ==> #[trigger] orig[j] == (
+                    entries@[j].0@,
+                    view_value(entries@[j].1),
+                ),
+            forall|i: int, j: int|
+                0 <= i < j < orig.len() ==> (#[trigger] orig[i]).0 != (#[trigger] orig[j]).0,
+            rest@.len() <= orig.len(),
+            forall|j: int| 0 <= j < rest@.len() ==> #[trigger] rest@[j] == entries@[j],
+            view_entries(out@).to_set() == orig.skip(rest@.len() as int).to_set(),
+            sorted_by(view_entries(out@), entry_lt()),
+            strict_order(entry_lt()),
+        ensures
+            rest@.len() == 0,
+        decreases rest@.len(),
+    {
+        let ghost n = rest@.len() as int;
+        let x = match rest.pop() {
+            Some(x) => x,
+            None => break,
+        };
+        let ghost xv = (x.0@, view_value(x.1));
+        let ghost ov = view_entries(out@);
+        proof {
+            assert(x == entries@[n - 1]);
+            assert(xv == orig[n - 1]);
+            lemma_view_entries_index(out@);
+            assert forall|j: int| 0 <= j < ov.len() implies (#[trigger] ov[j]).0 != xv.0 by {
+                assert(ov.to_set().contains(ov[j]));
+                assert(orig.skip(n).contains(ov[j]));
+                let m = choose|m: int| 0 <= m < orig.skip(n).len() && orig.skip(n)[m] == ov[j];
+                assert(orig[n + m] == ov[j]);
+            }
+        }
+        let mut i: usize = 0;
+        loop
+            invariant
+                i <= out@.len(),
+                ov == view_entries(out@),
+                ov.len() == out@.len(),
+                forall|j: int|
+                    0 <= j < out@.len() ==> #[trigger] ov[j] == (
+                        out@[j].0@,
+                        view_value(out@[j].1),
+                    ),
+                forall|j: int| 0 <= j < i ==> entry_lt()(#[trigger] ov[j], xv),
+                xv == (x.0@, view_value(x.1)),
+                forall|j: int| 0 <= j < ov.len() ==> (#[trigger] ov[j]).0 != xv.0,
+            ensures
+                i <= out@.len(),
+                forall|j: int| 0 <= j < i ==> entry_lt()(#[trigger] ov[j], xv),
+                i < out@.len() ==> entry_lt()(xv, ov[i as int]),
+            decreases out@.len() - i,
+        {
+            if i == out.len() {
+                break;
+            }
+            let before = key_lt(out[i].0.as_slice(), x.0.as_slice());
+            proof {
+                assert(ov[i as int] == (out@[i as int].0@, view_value(out@[i as int].1)));
+                assert(before == crate::cbor::spec::key_lt(ov[i as int].0, xv.0));
+            }
+            if !before {
+                proof {
+                    assert(ov[i as int].0 != xv.0);
+                }
+                break;
+            }
+            i = i + 1;
+        }
+        out.insert(i, x);
+        proof {
+            let nv = ov.insert(i as int, xv);
+            lemma_view_entries_index(out@);
+            assert(view_entries(out@) =~= nv);
+            assert forall|a: int, b: int| 0 <= a < b < nv.len() implies #[trigger] entry_lt()(
+                nv[a],
+                nv[b],
+            ) by {
+                if b == i {
+                    assert(nv[a] == ov[a]);
+                } else if a == i {
+                    assert(nv[b] == ov[b - 1]);
+                    if b - 1 > i {
+                        assert(entry_lt()(ov[i as int], ov[b - 1]));
+                    }
+                } else {
+                    let a0 = if a < i { a } else { a - 1 };
+                    let b0 = if b < i { b } else { b - 1 };
+                    assert(nv[a] == ov[a0] && nv[b] == ov[b0]);
+                    assert(entry_lt()(ov[a0], ov[b0]));
+                }
+            }
+            assert(nv.to_set() =~= ov.to_set().insert(xv)) by {
+                assert forall|y| nv.contains(y) implies ov.to_set().insert(xv).contains(y) by {
+                    let k = choose|k: int| 0 <= k < nv.len() && nv[k] == y;
+                    if k < i {
+                        assert(ov[k] == y);
+                    } else if k > i {
+                        assert(ov[k - 1] == y);
+                    }
+                }
+                assert forall|y| ov.to_set().insert(xv).contains(y) implies nv.contains(y) by {
+                    if y == xv {
+                        assert(nv[i as int] == y);
+                    } else {
+                        let k = choose|k: int| 0 <= k < ov.len() && ov[k] == y;
+                        if k < i {
+                            assert(nv[k] == y);
+                        } else {
+                            assert(nv[k + 1] == y);
+                        }
+                    }
+                }
+            }
+            let s1 = orig.skip(n - 1);
+            let s0 = orig.skip(n);
+            assert(s1.to_set() =~= s0.to_set().insert(xv)) by {
+                assert forall|y| s1.contains(y) implies s0.to_set().insert(xv).contains(y) by {
+                    let k = choose|k: int| 0 <= k < s1.len() && s1[k] == y;
+                    if k > 0 {
+                        assert(s0[k - 1] == y);
+                    }
+                }
+                assert forall|y| s0.to_set().insert(xv).contains(y) implies s1.contains(y) by {
+                    if y == xv {
+                        assert(s1[0] == y);
+                    } else {
+                        let k = choose|k: int| 0 <= k < s0.len() && s0[k] == y;
+                        assert(s1[k + 1] == y);
+                    }
+                }
+            }
+        }
+    }
+    proof {
+        assert(orig.skip(0) =~= orig);
+    }
     out
 }
 

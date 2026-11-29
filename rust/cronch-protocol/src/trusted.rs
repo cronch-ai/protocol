@@ -8,13 +8,17 @@
 //!   more: the proofs never depend on which digest it returns.
 //! - `String::from_utf8`: assumed to accept exactly the bytes that are valid UTF-8 in `vstd`'s
 //!   model (`vstd::utf8::valid_utf8`), and to return the string they decode to.
+//! - Listing a `BTreeMap` or `BTreeSet` of strings: assumed to give each entry once, with each
+//!   string as its UTF-8 bytes. `vstd` specifies these listings only for keys whose `Ord` it
+//!   models, which `String`'s is not.
 
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use sha2::{Digest, Sha256};
 use vstd::prelude::*;
 #[cfg(verus_only)]
-use vstd::utf8::{decode_utf8, valid_utf8};
+use vstd::utf8::{decode_utf8, encode_utf8, valid_utf8};
 
 verus! {
 
@@ -38,6 +42,37 @@ pub(crate) fn string_from_utf8(bytes: Vec<u8>) -> (r: Option<String>)
         r matches Some(s) ==> s@ == decode_utf8(bytes@),
 {
     String::from_utf8(bytes).ok()
+}
+
+/// A map with string keys as its entries, each key as its UTF-8 bytes.
+pub open spec fn string_map_view(m: Map<String, Vec<u8>>) -> Set<(Seq<u8>, Seq<u8>)> {
+    m.kv_pairs().map(|kv: (String, Vec<u8>)| (encode_utf8(kv.0@), kv.1@))
+}
+
+/// A set of strings as their UTF-8 bytes.
+pub open spec fn string_set_view(s: Set<String>) -> Set<Seq<u8>> {
+    s.map(|x: String| encode_utf8(x@))
+}
+
+/// TRUSTED: the entries of `m`, each key as its UTF-8 bytes, in some order.
+#[verifier::external_body]
+pub(crate) fn string_map_entries(m: &BTreeMap<String, Vec<u8>>) -> (r: Vec<(Vec<u8>, Vec<u8>)>)
+    ensures
+        r@.map_values(|e: (Vec<u8>, Vec<u8>)| (e.0@, e.1@)).to_set() == string_map_view(m@),
+        forall|i: int, j: int|
+            0 <= i < j < r@.len() ==> (#[trigger] r@[i]).0@ != (#[trigger] r@[j]).0@,
+{
+    m.iter().map(|(k, v)| (k.as_bytes().to_vec(), v.clone())).collect()
+}
+
+/// TRUSTED: the strings of `s` as their UTF-8 bytes, in some order.
+#[verifier::external_body]
+pub(crate) fn string_set_items(s: &BTreeSet<String>) -> (r: Vec<Vec<u8>>)
+    ensures
+        r@.map_values(|b: Vec<u8>| b@).to_set() == string_set_view(s@),
+        forall|i: int, j: int| 0 <= i < j < r@.len() ==> (#[trigger] r@[i])@ != (#[trigger] r@[j])@,
+{
+    s.iter().map(|x| x.as_bytes().to_vec()).collect()
 }
 
 } // verus!
