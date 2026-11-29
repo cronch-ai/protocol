@@ -128,7 +128,7 @@ pub enum Object {
     Definition(Definition),
 }
 
-fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
+pub(crate) fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
     ensures
         r.0@ == utf8(key),
         r.1 == value,

@@ -115,6 +115,23 @@ pub open spec fn listing(s: Set<Hash>) -> Seq<Hash> {
     choose|q: Seq<Hash>| sorted_by(q, hash_lt()) && q.to_set() == s
 }
 
+/// The one listing of `s` sorted by `lt`, as `ext` and `critical` list their namespaces.
+pub open spec fn listing_by<T>(s: Set<T>, lt: spec_fn(T, T) -> bool) -> Seq<T> {
+    choose|q: Seq<T>| sorted_by(q, lt) && q.to_set() == s
+}
+
+pub proof fn lemma_listing_by<T>(s: Set<T>, q: Seq<T>, lt: spec_fn(T, T) -> bool)
+    requires
+        strict_order(lt),
+        sorted_by(q, lt),
+        q.to_set() == s,
+    ensures
+        listing_by(s, lt) == q,
+{
+    assert(exists|p: Seq<T>| sorted_by(p, lt) && p.to_set() == s);
+    lemma_sorted_unique(listing_by(s, lt), q, lt);
+}
+
 spec fn hash_le() -> spec_fn(Hash, Hash) -> bool {
     |a: Hash, b: Hash| a == b || seq_lt(a@, b@)
 }
