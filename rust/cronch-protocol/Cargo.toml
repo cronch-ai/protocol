@@ -11,15 +11,17 @@ rust-version.workspace = true
 vstd = { version = "=0.0.0-2026-11-01-0251", default-features = false, features = ["alloc"] }
 verus_builtin_macros = "=0.0.0-2026-11-01-0251"
 sha2 = { version = "0.11.2", default-features = false }
+chacha20poly1305 = { version = "0.11.0", default-features = false, optional = true }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"], optional = true }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"], optional = true }
 tsify = { version = "0.5.8", default-features = false, features = ["js"], optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
 
 [features]
-all = ["budget", "deadline", "execution", "http", "inclusion", "jobs", "lean4", "reuse", "signed"]
+all = ["budget", "deadline", "exchange", "execution", "http", "inclusion", "jobs", "lean4", "reuse", "signed"]
 budget = []
 deadline = []
+exchange = ["signed", "dep:chacha20poly1305"]
 execution = ["signed"]
 http = []
 inclusion = []
@@ -32,6 +34,7 @@ serde = ["dep:serde"]
 tsify = ["serde", "dep:tsify", "dep:wasm-bindgen"]
 
 [dev-dependencies]
+chacha20poly1305 = { version = "0.11.0", default-features = false }
 curve25519-dalek = { version = "5.0.0", default-features = false }
 cddl = "0.10.7"
 serde = { version = "1", features = ["derive"] }

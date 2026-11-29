@@ -5,6 +5,7 @@
 
 mod budget_v1;
 mod deadline_v1;
+mod exchange_v1;
 mod execution_v1;
 mod http;
 mod inclusion_v1;
@@ -901,6 +902,7 @@ fn main() {
     write(&dir, "messages.json", message_vectors());
     write(&dir, "budget-v1.json", budget_v1::vectors());
     write(&dir, "deadline-v1.json", deadline_v1::vectors());
+    write(&dir, "exchange-v1.json", exchange_v1::vectors());
     write(&dir, "execution-v1.json", execution_v1::vectors());
     write(&dir, "signed-v1.json", signed_v1::vectors());
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());

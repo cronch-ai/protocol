@@ -156,7 +156,12 @@ fn changing_any_part_changes_the_hash() {
 #[test]
 fn no_input_panics() {
     let mut seeds: Vec<Vec<u8>> = Vec::new();
-    for file in ["messages.json", "deadline-v1.json", "signed-v1.json"] {
+    for file in [
+        "messages.json",
+        "deadline-v1.json",
+        "signed-v1.json",
+        "exchange-v1.json",
+    ] {
         let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../vectors/");
         let text = std::fs::read_to_string(format!("{path}{file}")).unwrap();
         seeds.extend(
@@ -204,6 +209,21 @@ fn no_input_panics() {
             let _ = cronch_protocol::Deadline::of(&envelope);
             #[cfg(feature = "ed25519")]
             let _ = cronch_protocol::signed::verify(&envelope, &[]);
+            #[cfg(all(feature = "exchange", feature = "ed25519"))]
+            {
+                use cronch_protocol::exchange;
+                let _ = exchange::check(&envelope);
+                let _ = exchange::arbitrate(&envelope, &cronch_protocol::PublicKey([0; 32]));
+                if let Payload::Response(r) = &envelope.payload {
+                    if let Ok(Some(sealed)) = exchange::Sealed::of(&r.result) {
+                        let _ = exchange::open(&sealed, &[0x42; 32]);
+                    }
+                }
+            }
+        }
+        #[cfg(feature = "exchange")]
+        if let Ok(offer) = cronch_protocol::exchange::Offer::decode(&bytes) {
+            assert_eq!(offer.encode(), bytes);
         }
         if let Ok(object) = Object::decode(&bytes) {
             assert_eq!(object.encode(), bytes);
