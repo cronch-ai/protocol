@@ -7,7 +7,8 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-/// The path of a node's descriptor at its origin, a well-known URI (RFC 8615).
+/// The path of a node's descriptor at its origin, a well-known URI
+/// (<https://www.rfc-editor.org/info/rfc8615/>).
 pub const WELL_KNOWN: &str = "/.well-known/cronch";
 
 pub const MEDIA_TYPE: &str = "application/cbor";
