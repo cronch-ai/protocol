@@ -3,14 +3,13 @@ use crate::error::Error;
 use crate::message::{Envelope, Failure, Outcome, Reason};
 use crate::object::decode_value;
 use crate::wire::{self, Fields};
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
 pub const NAMESPACE: &str = "budget/v1";
 pub const EXHAUSTED: &str = "budget/v1:exhausted";
-pub const UNKNOWN_UNITS: &str = "budget/v1:unknown_units";
 
 pub const CALLS: &str = "budget/v1:calls";
 
@@ -21,34 +20,22 @@ pub fn is_unit(s: &str) -> bool {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Budget {
     limits: BTreeMap<String, u64>,
-    critical: BTreeSet<String>,
 }
 
 impl Budget {
-    pub fn new(limits: BTreeMap<String, u64>, critical: BTreeSet<String>) -> Option<Budget> {
-        if limits.is_empty()
-            || !limits.keys().all(|u| is_unit(u))
-            || !critical.iter().all(|u| limits.contains_key(u))
-        {
+    pub fn new(limits: BTreeMap<String, u64>) -> Option<Budget> {
+        if limits.is_empty() || !limits.keys().all(|u| is_unit(u)) {
             return None;
         }
-        Some(Budget { limits, critical })
+        Some(Budget { limits })
     }
 
     pub fn limits(&self) -> &BTreeMap<String, u64> {
         &self.limits
     }
 
-    pub fn critical(&self) -> &BTreeSet<String> {
-        &self.critical
-    }
-
     pub fn encode(&self) -> Vec<u8> {
-        let mut entries = vec![("limits", amounts_value(&self.limits))];
-        if !self.critical.is_empty() {
-            entries.push(("critical", units_value(&self.critical)));
-        }
-        cbor::encode(&wire::map(entries))
+        cbor::encode(&wire::map(vec![("limits", amounts_value(&self.limits))]))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Budget, Error> {
@@ -57,38 +44,33 @@ impl Budget {
             _ => return Err(Error::Invalid("budget/v1 data isn't a map")),
         };
         let limits = to_amounts(f.required("limits")?)?;
-        let critical = f.optional("critical").map(to_units).transpose()?;
         f.finish()?;
-        Budget::new(limits, critical.unwrap_or_default())
-            .ok_or(Error::Invalid("a critical unit without a limit"))
+        Ok(Budget { limits })
     }
 
     pub fn of(envelope: &Envelope) -> Result<Option<Budget>, Error> {
         let Some(data) = envelope.data(NAMESPACE) else {
             return Ok(None);
         };
-        let budget = Budget::decode(data)?;
-        if !budget.critical.is_empty() && !envelope.is_critical(NAMESPACE) {
-            return Err(Error::Invalid(
-                "critical units in a budget that isn't critical",
-            ));
+        Budget::decode(data).map(Some)
+    }
+
+    /// Carries the budget in `envelope`, requiring `budget/v1` if `required`, and requiring each
+    /// of `units`, which must be units the budget limits.
+    pub fn attach(&self, envelope: &mut Envelope, required: bool, units: &[&str]) {
+        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), required);
+        for unit in units {
+            envelope.require(unit);
         }
-        Ok(Some(budget))
     }
 
-    pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
-        let critical = critical || !self.critical.is_empty();
-        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), critical);
-    }
-
-    pub fn unknown_units(&self, counted_units: &[&str]) -> Option<Detail> {
-        let unknown: BTreeSet<String> = self
-            .critical
-            .iter()
-            .filter(|u| !counted_units.contains(&u.as_str()))
-            .cloned()
-            .collect();
-        (!unknown.is_empty()).then_some(Detail::UnknownUnits(unknown))
+    /// The units of the budget that `envelope` requires.
+    pub fn required_units<'a>(&'a self, envelope: &Envelope) -> Vec<&'a str> {
+        self.limits
+            .keys()
+            .map(String::as_str)
+            .filter(|u| envelope.is_required(u))
+            .collect()
     }
 }
 
@@ -101,7 +83,6 @@ pub struct Exhausted {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Detail {
     Exhausted(Exhausted),
-    UnknownUnits(BTreeSet<String>),
 }
 
 impl Detail {
@@ -114,7 +95,6 @@ impl Detail {
                 }
                 wire::map(entries)
             }
-            Detail::UnknownUnits(units) => wire::map(vec![("units", units_value(units))]),
         })
     }
 
@@ -128,7 +108,6 @@ impl Detail {
                 unit: to_unit(f.required("unit")?)?,
                 spent: f.optional("spent").map(to_amounts).transpose()?,
             }),
-            UNKNOWN_UNITS => Detail::UnknownUnits(to_units(f.required("units")?)?),
             _ => return Err(Error::Invalid("not a budget/v1 failure reason")),
         };
         f.finish()?;
@@ -140,7 +119,7 @@ impl Detail {
             return Ok(None);
         };
         let reason = failure.reason.as_str();
-        if reason != EXHAUSTED && reason != UNKNOWN_UNITS {
+        if reason != EXHAUSTED {
             return Ok(None);
         }
         let detail = failure.detail.as_deref().ok_or(Error::Missing("detail"))?;
@@ -150,7 +129,6 @@ impl Detail {
     pub fn failure(&self) -> Failure {
         let reason = match self {
             Detail::Exhausted(_) => EXHAUSTED,
-            Detail::UnknownUnits(_) => UNKNOWN_UNITS,
         };
         Failure {
             reason: Reason::Extension(reason.to_string()),
@@ -168,38 +146,12 @@ fn amounts_value(amounts: &BTreeMap<String, u64>) -> Value {
     )
 }
 
-fn units_value(units: &BTreeSet<String>) -> Value {
-    let mut units: Vec<&String> = units.iter().collect();
-    units.sort_by(|a, b| wire::key_order(a.as_bytes(), b.as_bytes()));
-    Value::Array(units.into_iter().map(|u| wire::text(u)).collect())
-}
-
 fn to_unit(value: Value) -> Result<String, Error> {
     let s = wire::to_text(value)?;
     if !is_unit(&s) {
         return Err(Error::Invalid("not a unit"));
     }
     Ok(s)
-}
-
-fn to_units(value: Value) -> Result<BTreeSet<String>, Error> {
-    let mut units = BTreeSet::new();
-    let mut last: Option<String> = None;
-    for item in wire::to_array(value)? {
-        let unit = to_unit(item)?;
-        if last
-            .as_ref()
-            .is_some_and(|l| wire::key_order(l.as_bytes(), unit.as_bytes()).is_ge())
-        {
-            return Err(Error::Invalid("units not in strictly ascending order"));
-        }
-        last = Some(unit.clone());
-        units.insert(unit);
-    }
-    if units.is_empty() {
-        return Err(Error::Invalid("an empty list of units"));
-    }
-    Ok(units)
 }
 
 fn to_amounts(value: Value) -> Result<BTreeMap<String, u64>, Error> {

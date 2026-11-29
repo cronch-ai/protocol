@@ -9,14 +9,13 @@ use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
 use cronch_protocol::signed::{self, PublicKey, Signed};
 use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome};
 use js_sys::Uint8Array;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &'static str = r#"
 export interface BudgetData {
   limits: Record<string, bigint>;
-  critical: string[];
 }
 
 export type JobCallData = { kind: "poll" | "cancel"; job: Uint8Array };
@@ -97,17 +96,17 @@ pub fn deadline_of(
     Ok(d.map(|d| d.timeout_ms.get()))
 }
 
-/// `envelope` with a `deadline/v1` timeout of `timeout_ms`, critical if `critical`.
+/// `envelope` with a `deadline/v1` timeout of `timeout_ms`, required if `required`.
 #[wasm_bindgen(js_name = withDeadline, unchecked_return_type = "Envelope")]
 pub fn with_deadline(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
     timeout_ms: u64,
-    critical: bool,
+    required: bool,
 ) -> Result<JsValue> {
     let mut e = valid_envelope(&envelope)?;
     Deadline::from_millis(timeout_ms)
         .ok_or_else(|| type_error("a timeout is at least 1 ms"))?
-        .attach(&mut e, critical);
+        .attach(&mut e, required);
     envelope_js(&e)
 }
 
@@ -125,46 +124,44 @@ pub fn budget_of(
         set(&limits, unit, &JsValue::from(*amount));
     }
     set(&data, "limits", &limits);
-    set(&data, "critical", &to_js(b.critical()));
     Ok(data.into())
 }
 
-/// `envelope` with the `budget/v1` budget `budget`, critical if `critical` or if the budget has
-/// critical units.
+/// The units of `envelope`'s budget that it requires, which a responder must count.
+#[wasm_bindgen(js_name = budgetRequiredUnits)]
+pub fn budget_required_units(
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
+) -> Result<Vec<String>> {
+    let e = valid_envelope(&envelope)?;
+    let Some(b) = Budget::of(&e).map_err(rejection)? else {
+        return Ok(Vec::new());
+    };
+    Ok(b.required_units(&e).into_iter().map(String::from).collect())
+}
+
+/// `envelope` with the `budget/v1` budget `budget`, requiring `budget/v1` if `required` and
+/// each of `requiredUnits`, units the budget limits.
 #[wasm_bindgen(js_name = withBudget, unchecked_return_type = "Envelope")]
 pub fn with_budget(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
     #[wasm_bindgen(unchecked_param_type = "BudgetData")] budget: JsValue,
-    critical: bool,
+    required: bool,
+    #[wasm_bindgen(js_name = requiredUnits)] required_units: Vec<String>,
 ) -> Result<JsValue> {
     #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
     struct Data {
         limits: BTreeMap<String, u64>,
-        critical: BTreeSet<String>,
     }
     let data = from_js::<Data>(&budget)?;
-    let b = Budget::new(data.limits, data.critical)
-        .ok_or_else(|| type_error("not a budget/v1 budget"))?;
+    let b = Budget::new(data.limits).ok_or_else(|| type_error("not a budget/v1 budget"))?;
+    if !required_units.iter().all(|u| b.limits().contains_key(u)) {
+        return Err(type_error("a required unit that the budget doesn't limit"));
+    }
     let mut e = valid_envelope(&envelope)?;
-    b.attach(&mut e, critical);
+    let units: Vec<&str> = required_units.iter().map(String::as_str).collect();
+    b.attach(&mut e, required, &units);
     envelope_js(&e)
-}
-
-/// The `budget/v1:unknown_units` failure for the critical units of `envelope`'s budget that
-/// aren't in `counted`, or `undefined` if every one is.
-#[wasm_bindgen(js_name = budgetUnknownUnits, unchecked_return_type = "Outcome | undefined")]
-pub fn budget_unknown_units(
-    #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
-    counted: Vec<String>,
-) -> Result<JsValue> {
-    let Some(b) = Budget::of(&valid_envelope(&envelope)?).map_err(rejection)? else {
-        return Ok(JsValue::UNDEFINED);
-    };
-    let counted: Vec<&str> = counted.iter().map(String::as_str).collect();
-    Ok(match b.unknown_units(&counted) {
-        Some(detail) => to_js(&Outcome::Failure(detail.failure())),
-        None => JsValue::UNDEFINED,
-    })
 }
 
 /// The `budget/v1:exhausted` failure for `unit`, with what was spent if given.
@@ -204,8 +201,7 @@ pub fn offer_jobs(
     };
     let offered = jobs::solve_accepting_job(e.nonce.clone(), goal);
     for (namespace, data) in offered.ext {
-        let critical = e.is_critical(&namespace);
-        e.insert_extension(namespace, data, critical);
+        e.replace_data(namespace, data);
     }
     envelope_js(&e)
 }
@@ -358,17 +354,17 @@ pub fn public_key_of(secret: &[u8]) -> Result<String> {
 }
 
 /// `envelope`, signed with the Ed25519 private key `secret`, for `audience` if given, and with
-/// `signed/v1` critical if `critical`.
+/// `signed/v1` required if `required`.
 #[wasm_bindgen(js_name = signEnvelope, unchecked_return_type = "Envelope")]
 pub fn sign_envelope(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
     secret: &[u8],
     audience: Option<String>,
-    critical: bool,
+    required: bool,
 ) -> Result<JsValue> {
     let audience = audience.as_deref().map(public_key).transpose()?;
     let mut e = valid_envelope(&envelope)?;
-    signed::sign(&mut e, &secret_key(secret)?, audience, critical);
+    signed::sign(&mut e, &secret_key(secret)?, audience, required);
     envelope_js(&e)
 }
 
@@ -431,8 +427,7 @@ pub fn with_inclusion_proof(
     let proof = Proof::from_chain(&refs)
         .ok_or_else(|| type_error("an object in the chain doesn't hold the next one's hash"))?;
     let mut e = valid_envelope(&envelope)?;
-    let critical = e.is_critical(inclusion::NAMESPACE);
-    e.insert_extension(inclusion::NAMESPACE.to_string(), proof.encode(), critical);
+    e.replace_data(inclusion::NAMESPACE.to_string(), proof.encode());
     inclusion::check(&e)
         .map_err(|_| type_error("the chain doesn't end at the envelope's object"))?;
     envelope_js(&e)

@@ -33,8 +33,8 @@ The core defines no means of requesting or carrying such a chain. This document 
 an extension in the sense of [CORE], Section 5.2. It adds no payload type and no call: a request
 for a proof is carried by a `fetch` call, and a proof by a message that carries the subject.
 
-The extension is identified by the namespace `inclusion/v1`. Its data, in the `ext` or `critical`
-field of an envelope, is a single data item in the encoding profile of [CORE], Section 2, whose
+The extension is identified by the namespace `inclusion/v1`. Its data, in the `ext` field of an
+envelope, is a single data item in the encoding profile of [CORE], Section 2, whose
 structure is defined in CDDL [RFC8610] in `inclusion-v1.cddl`. That file is normative, together with
 the requirements in this document that CDDL cannot express. It refers to rules defined in
 `core.cddl`.
@@ -211,8 +211,8 @@ content hash of the subject, and that carries `inclusion/v1` with the encoding o
 `root`
 : The content hash of the root.
 
-A requester that would not use the subject without a proof SHOULD make `inclusion/v1` critical in
-the call, so that a responder that does not implement this extension responds with the
+A requester that would not use the subject without a proof SHOULD require `inclusion/v1` in the
+call, so that a responder that does not implement this extension responds with the
 failure reason `unsupported` ([CORE], Section 5.2) rather than with the subject alone.
 
 ### 4.2. Response

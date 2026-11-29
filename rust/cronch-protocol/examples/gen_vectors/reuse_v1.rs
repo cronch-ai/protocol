@@ -21,9 +21,9 @@ pub fn vectors() -> Json {
     let calls = [(cronch_protocol::budget::CALLS.to_string(), 0)]
         .into_iter()
         .collect();
-    Budget::new(calls, BTreeSet::new())
+    Budget::new(calls)
         .unwrap()
-        .attach(&mut with_budget, false);
+        .attach(&mut with_budget, false, &[]);
     let constructions: BTreeSet<_> = [
         add_comm(renamed_goal().content_hash()),
         Construction {

@@ -427,14 +427,18 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
     let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     // Namespaces `example-*` that no specification defines, so that their data is opaque to
     // every implementation.
-    with_ext.ext = BTreeMap::from([("example-a/v1".to_string(), vec![0xde, 0xad])]);
-    with_ext.critical = BTreeMap::from([
+    with_ext.ext = BTreeMap::from([
+        ("example-a/v1".to_string(), vec![0xde, 0xad]),
         (
             "deadline/v1".to_string(),
             cbor::encode(&m(vec![("timeout_ms", u(60_000))])),
         ),
         ("example-b/v1".to_string(), vec![0x01]),
     ]);
+    // Two required extensions, and a name that another namespace defines, in key order.
+    for r in ["example-b/v1", "deadline/v1", "example-c/v1:part"] {
+        with_ext.require(r);
+    }
     // An extension call and result of a namespace that no specification defines, so that their
     // fields are opaque to every implementation.
     let example = |kind: &str, fields: Vec<(&str, Value)>| {
@@ -497,7 +501,44 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
                 }),
             ),
         ),
-        ("extensions, two of them critical", with_ext),
+        (
+            "extensions, two of them required, and a required extension name",
+            with_ext,
+        ),
+        (
+            "response: unsupported, listing requirements not understood",
+            respond(
+                request,
+                Outcome::Failure(Failure::unsupported(&["example-b/v1", "example-c/v1:part"])),
+            ),
+        ),
+        (
+            "response: unsupported, without a detail",
+            respond(request, Outcome::Failure(Failure::unsupported(&[]))),
+        ),
+        (
+            "response: unsupported, requirements out of order, to discard",
+            unsupported_with(
+                request,
+                arr(vec![t("example-c/v1:part"), t("example-b/v1")]),
+            ),
+        ),
+        (
+            "response: unsupported, a requirement repeated, to discard",
+            unsupported_with(request, arr(vec![t("example-b/v1"), t("example-b/v1")])),
+        ),
+        (
+            "response: unsupported, an empty list, to discard",
+            unsupported_with(request, arr(vec![])),
+        ),
+        (
+            "response: unsupported, a detail that isn't a list, to discard",
+            unsupported_with(request, t("example-b/v1")),
+        ),
+        (
+            "response: unsupported, a detail that isn't a requirement, to discard",
+            unsupported_with(request, arr(vec![t("example-b")])),
+        ),
         ("an extension call", extension_call),
         (
             "an extension call with no fields",
@@ -526,6 +567,17 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
     ]
 }
 
+/// An `unsupported` failure whose detail is `detail`, whether or not it is a valid one.
+fn unsupported_with(request: Hash, detail: Value) -> Envelope {
+    respond(
+        request,
+        Outcome::Failure(Failure {
+            reason: Reason::Unsupported,
+            detail: Some(cbor::encode(&detail)),
+        }),
+    )
+}
+
 fn envelope_fields(payload: Value) -> Vec<(&'static str, Value)> {
     vec![
         ("type", t("envelope")),
@@ -533,7 +585,7 @@ fn envelope_fields(payload: Value) -> Vec<(&'static str, Value)> {
         ("nonce", b(&nonce())),
         ("payload", payload),
         ("ext", m(vec![])),
-        ("critical", m(vec![])),
+        ("required", arr(vec![])),
     ]
 }
 
@@ -578,9 +630,9 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             m(with(envelope_fields(fetch()), "nonce", b(&[0; 65]))),
         ),
         (
-            "without critical",
+            "without required",
             "invalid",
-            m(without(envelope_fields(fetch()), "critical")),
+            m(without(envelope_fields(fetch()), "required")),
         ),
         (
             "without ext",
@@ -593,48 +645,85 @@ fn invalid_envelopes() -> Vec<(&'static str, &'static str, Value)> {
             m(with(envelope_fields(fetch()), "sender", t("me"))),
         ),
         (
-            "a namespace in both ext and critical",
+            "required namespace not in ext",
             "invalid",
             m(with(
-                with(
-                    envelope_fields(fetch()),
-                    "ext",
-                    ext(vec![("budget/v1", b(b""))]),
-                ),
-                "critical",
-                ext(vec![("budget/v1", b(b""))]),
-            )),
-        ),
-        (
-            "critical as a list of namespaces",
-            "invalid",
-            m(with(
-                with(
-                    envelope_fields(fetch()),
-                    "ext",
-                    ext(vec![("budget/v1", b(b""))]),
-                ),
-                "critical",
+                envelope_fields(fetch()),
+                "required",
                 arr(vec![t("budget/v1")]),
             )),
         ),
         (
-            "critical namespace with capitals",
+            "required namespaces out of order",
             "invalid",
             m(with(
-                envelope_fields(fetch()),
-                "critical",
-                ext(vec![("Deadline/v1", b(b""))]),
+                with(
+                    envelope_fields(fetch()),
+                    "ext",
+                    ext(vec![("budget/v1", b(b"")), ("deadline/v1", b(b""))]),
+                ),
+                "required",
+                arr(vec![t("deadline/v1"), t("budget/v1")]),
             )),
         ),
         (
-            "critical data that is not a byte string",
+            "required names in bytewise but not key order",
             "invalid",
             m(with(
                 envelope_fields(fetch()),
-                "critical",
-                ext(vec![("deadline/v1", u(5))]),
+                "required",
+                arr(vec![t("ab/v1:long_name"), t("b/v1:x")]),
             )),
+        ),
+        (
+            "a requirement repeated",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "required",
+                arr(vec![t("budget/v1:calls"), t("budget/v1:calls")]),
+            )),
+        ),
+        (
+            "required as a map of extension data",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "required",
+                ext(vec![("budget/v1", b(b""))]),
+            )),
+        ),
+        (
+            "requirement with capitals",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "required",
+                arr(vec![t("budget/v1:Calls")]),
+            )),
+        ),
+        (
+            "requirement that is neither a namespace nor an extension name",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "required",
+                arr(vec![t("budget")]),
+            )),
+        ),
+        (
+            "requirement that is not text",
+            "invalid",
+            m(with(
+                envelope_fields(fetch()),
+                "required",
+                arr(vec![b(b"budget/v1")]),
+            )),
+        ),
+        (
+            "with critical, the former map of required extensions",
+            "invalid",
+            m(with(envelope_fields(fetch()), "critical", ext(vec![]))),
         ),
         (
             "ext namespace with capitals",
@@ -757,12 +846,24 @@ fn message_vectors() -> Json {
     for (name, envelope) in envelopes() {
         let bytes = envelope.encode();
         assert_eq!(Envelope::decode(&bytes).as_ref(), Ok(&envelope), "{name}");
-        out.push(json!({
+        let mut vector = json!({
             "name": name,
             "hex": hex(&bytes),
             "valid": true,
             "request_hash": envelope.request_hash().to_string(),
-        }));
+        });
+        if let Payload::Response(Response {
+            result: Outcome::Failure(f),
+            ..
+        }) = &envelope.payload
+        {
+            match f.not_understood() {
+                Some(Ok(names)) => vector["not_understood"] = json!(names),
+                Some(Err(_)) => vector["discard"] = json!(true),
+                None => {}
+            }
+        }
+        out.push(vector);
     }
     for (name, error, value) in invalid_envelopes() {
         let bytes = cbor::encode(&value);
@@ -771,7 +872,7 @@ fn message_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
     }
     json!({
-        "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise.",
+        "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise. A valid response whose result is an `unsupported` failure gives in `not_understood` the requirements its detail lists (none if it has no detail), or has `discard` true if its detail does not conform to Section 5.3, so that a requester MUST discard it (Section 6.3).",
         "vectors": out,
     })
 }

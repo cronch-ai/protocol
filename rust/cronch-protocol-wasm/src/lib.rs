@@ -1,7 +1,7 @@
 //! JavaScript bindings to `cronch-protocol`. The encoders decode their own output, so they only
 //! return bytes the decoders accept.
 
-use cronch_protocol::{Envelope, Error, Hash, Object};
+use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome};
 use js_sys::{Array, JsString, Reflect, TypeError, Uint8Array};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -72,6 +72,53 @@ pub fn request_hash(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
 ) -> Result<String> {
     Ok(Hash::of(&encode_envelope(envelope)?).to_string())
+}
+
+/// `envelope` with `requirement`, a namespace or an extension name, among its requirements, in
+/// order. A required namespace must also be in `ext`.
+#[wasm_bindgen(js_name = withRequirement, unchecked_return_type = "Envelope")]
+pub fn with_requirement(
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
+    requirement: &str,
+) -> Result<JsValue> {
+    let mut e = from_js::<Envelope>(&envelope)?;
+    e.require(requirement);
+    Envelope::decode(&e.encode()).map_err(rejection)?;
+    Ok(to_js(&e))
+}
+
+/// The `unsupported` failure for the requirements of `envelope` that a receiver does not
+/// understand: namespaces not in `implemented`, and extension names whose namespace is not in
+/// `implemented` or that are not in `understood`. `undefined` if it understands every one.
+#[wasm_bindgen(js_name = unsupportedRequirements, unchecked_return_type = "Outcome | undefined")]
+pub fn unsupported_requirements(
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
+    implemented: Vec<String>,
+    understood: Vec<String>,
+) -> Result<JsValue> {
+    let e = Envelope::decode(&from_js::<Envelope>(&envelope)?.encode()).map_err(rejection)?;
+    let implemented: Vec<&str> = implemented.iter().map(String::as_str).collect();
+    let missing = e.unsupported(&implemented, |r| understood.iter().any(|u| u == r));
+    Ok(match missing.is_empty() {
+        true => JsValue::UNDEFINED,
+        false => to_js(&Outcome::Failure(Failure::unsupported(&missing))),
+    })
+}
+
+/// The requirements an `unsupported` failure lists: empty if it has no detail. `undefined` for a
+/// result that is not an `unsupported` failure. Throws a `CronchError` if the detail is not a
+/// list of requirements in order, so that the requester discards the response.
+#[wasm_bindgen(js_name = notUnderstood, unchecked_return_type = "string[] | undefined")]
+pub fn not_understood(
+    #[wasm_bindgen(unchecked_param_type = "Outcome")] outcome: JsValue,
+) -> Result<JsValue> {
+    let Outcome::Failure(f) = from_js::<Outcome>(&outcome)? else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    match f.not_understood() {
+        None => Ok(JsValue::UNDEFINED),
+        Some(r) => Ok(to_js(&r.map_err(rejection)?)),
+    }
 }
 
 #[wasm_bindgen(js_name = hashOf, unchecked_return_type = "Hash")]

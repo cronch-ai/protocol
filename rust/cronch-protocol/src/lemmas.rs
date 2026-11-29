@@ -115,7 +115,7 @@ pub open spec fn listing(s: Set<Hash>) -> Seq<Hash> {
     choose|q: Seq<Hash>| sorted_by(q, hash_lt()) && q.to_set() == s
 }
 
-/// The one listing of `s` sorted by `lt`, as `ext` and `critical` list their namespaces.
+/// The one listing of `s` sorted by `lt`, as `ext` lists its namespaces.
 pub open spec fn listing_by<T>(s: Set<T>, lt: spec_fn(T, T) -> bool) -> Seq<T> {
     choose|q: Seq<T>| sorted_by(q, lt) && q.to_set() == s
 }

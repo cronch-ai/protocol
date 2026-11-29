@@ -72,7 +72,7 @@ envelope. A receiver that implements this extension MUST discard, without respon
 whose `jobs/v1` data violates the encoding profile or does not match `jobs-v1.cddl`, and MUST
 ignore `jobs/v1` in an envelope whose payload is not a `solve`, after checking its data.
 
-A requester SHOULD NOT make `jobs/v1` critical, since a responder that does not implement
+A requester SHOULD NOT require `jobs/v1`, since a responder that does not implement
 this extension can answer the call as the core specifies.
 
 ## 3. Jobs

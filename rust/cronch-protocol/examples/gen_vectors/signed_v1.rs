@@ -88,14 +88,14 @@ pub fn vectors() -> Json {
     addressed.nonce[15] ^= 0xff;
     signed::sign(&mut addressed, &secret(SECRET_1), Some(key_2), true);
 
-    let mut critical = call();
+    let mut required = call();
     Deadline::from_millis(60_000)
         .unwrap()
-        .attach(&mut critical, true);
-    signed::sign(&mut critical, &secret(SECRET_1), None, true);
+        .attach(&mut required, true);
+    signed::sign(&mut required, &secret(SECRET_1), None, true);
 
     let mut response = respond(
-        critical.request_hash(),
+        required.request_hash(),
         Outcome::Object(Object::Construction(add_comm(goal.content_hash()))),
     );
     signed::sign(&mut response, &secret(SECRET_2), Some(key_1), false);
@@ -103,19 +103,19 @@ pub fn vectors() -> Json {
     let valid = vec![
         ("a signed call", SECRET_1, None, plain.clone()),
         (
-            "a signed call, critical, with a critical deadline",
+            "a signed call, required, with a required deadline",
             SECRET_1,
             None,
-            critical,
+            required,
         ),
         (
-            "a signed call for an audience, critical",
+            "a signed call for an audience, required",
             SECRET_1,
             Some(key_2),
             addressed.clone(),
         ),
         (
-            "a signed response to the critical signed call, for its signer",
+            "a signed response to the required signed call, for its signer",
             SECRET_2,
             Some(key_1),
             response,
@@ -171,9 +171,9 @@ pub fn vectors() -> Json {
     unaddressed.replace_data(signed::NAMESPACE.to_string(), data.encode());
     let mut tampered = plain.clone();
     tampered.nonce[0] ^= 1;
-    let mut made_critical = plain.clone();
-    let data = made_critical.remove_extension(signed::NAMESPACE).unwrap();
-    made_critical.insert_extension(signed::NAMESPACE.to_string(), data, true);
+    let mut made_required = plain.clone();
+    let data = made_required.remove_extension(signed::NAMESPACE).unwrap();
+    made_required.insert_extension(signed::NAMESPACE.to_string(), data, true);
     let mut high_s = signature;
     high_s[32..].copy_from_slice(&plus_order(&signature[32..]));
     let neutral = {
@@ -196,7 +196,7 @@ pub fn vectors() -> Json {
         .unwrap();
     let bad_signatures = vec![
         ("the envelope changed after signing", tampered),
-        ("signed/v1 made critical after signing", made_critical),
+        ("signed/v1 made required after signing", made_required),
         ("the audience changed after signing", readdressed),
         ("the audience removed after signing", unaddressed),
         (

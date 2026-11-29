@@ -1,8 +1,9 @@
 ; Cronch Federation Protocol: Core, version 1.
 ;
 ; The structure of every core message and header. Requirements that CDDL cannot express (the
-; encoding profile, the order of `context`, `deps` and `holes`, that no namespace is a key of both
-; `ext` and `critical`, and the algorithm code and length of a hash) are specified in core.md.
+; encoding profile, the order of `context`, `deps`, `holes` and `required`, that each namespace in
+; `required` is a key of `ext`, and the algorithm code and length of a hash) are specified in
+; core.md.
 
 message = envelope
 
@@ -12,13 +13,17 @@ envelope = {
   "nonce": bstr .size (16..64),
   "payload": payload,
   "ext": extensions,
-  "critical": extensions,
+  "required": [* requirement],
 }
 
 payload = goal / construction / definition / call / response
 
-; Extension data, keyed by namespace: advisory in `ext`, critical in `critical`.
+; Extension data, keyed by namespace.
 extensions = { * namespace => bstr }
+
+; What a receiver must understand in order to act on the message: an extension, or a name that
+; one defines (core.md, Section 5.2).
+requirement = namespace / extension-name
 
 ; --- Objects (core.md, Section 4).
 
@@ -123,3 +128,7 @@ core-reason = "unsolved" / "unsupported" / "refused"
 ; example "deadline/v1:expired", or the type of a call or result, for example "reuse/v1:lookup".
 extension-name = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
 extension-reason = extension-name
+
+; The `detail` of an `unsupported` failure: the requirements the responder does not understand
+; (core.md, Section 5.3).
+unsupported-detail = [+ requirement]

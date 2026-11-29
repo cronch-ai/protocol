@@ -2,7 +2,7 @@
 //! and results that extensions define.
 //!
 //! Verified: `Envelope::encode` writes the encoding of `envelope_sv`, the envelope as a value, with
-//! `ext` and `critical` in key order whatever order the maps hold them in. `Envelope::decode`
+//! `ext` in key order whatever order the map holds it in. `Envelope::decode`
 //! accepts bytes only if they are the encoding of the envelope it returns, so decoding then
 //! encoding gives back the same bytes. The decoders never panic.
 
@@ -71,16 +71,14 @@ pub struct Envelope {
     #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
     pub nonce: Vec<u8>,
     pub payload: Payload,
-    /// Each advisory extension's data, by namespace: a receiver that does not implement one
-    /// ignores it.
+    /// Each extension's data, by namespace.
     #[cfg_attr(feature = "serde", serde(with = "crate::serialization::byte_map"))]
     #[cfg_attr(feature = "tsify", tsify(type = "Record<string, Uint8Array>"))]
     pub ext: BTreeMap<String, Vec<u8>>,
-    /// Each critical extension's data, by namespace: a receiver must implement every one to act
-    /// on the message. No namespace is in both maps.
-    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::byte_map"))]
-    #[cfg_attr(feature = "tsify", tsify(type = "Record<string, Uint8Array>"))]
-    pub critical: BTreeMap<String, Vec<u8>>,
+    /// The namespaces and extension names a receiver must understand to act on the message,
+    /// strictly ascending in key order (`wire::key_order`), each namespace a key of `ext`.
+    /// `require` keeps them so.
+    pub required: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -197,7 +195,7 @@ pub struct Failure {
 pub enum Reason {
     /// The node worked on the goal and has no construction to offer.
     Unsolved,
-    /// The node does not support the goal's language, or a critical extension.
+    /// The node does not support the goal's language, or does not understand a requirement.
     Unsupported,
     /// The node declines.
     Refused,
@@ -270,7 +268,7 @@ impl Envelope {
         let ghost ext_v = view_value(ev);
         let ext = match ev {
             Value::Map(entries) => {
-                let m = extensions(entries, &BTreeMap::new())?;
+                let m = extensions(entries)?;
                 proof {
                     assert(sorted_by(ext_v->Map_0, entry_lt()) ==> ext_v == ext_sv(
                         string_map_view(m@),
@@ -280,34 +278,23 @@ impl Envelope {
             },
             _ => return Err(Error::Invalid("`ext` isn't a map")),
         };
-        let cv = f.required("critical")?;
-        let ghost critical_v = view_value(cv);
-        let critical = match cv {
-            Value::Map(entries) => {
-                let m = extensions(entries, &ext)?;
-                proof {
-                    assert(sorted_by(critical_v->Map_0, entry_lt()) ==> critical_v == ext_sv(
-                        string_map_view(m@),
-                    ));
-                }
-                m
-            },
-            _ => return Err(Error::Invalid("`critical` isn't a map")),
-        };
+        let rv = f.required("required")?;
+        let ghost required_v = view_value(rv);
+        let required = requirements(wire::to_array(rv)?, &ext)?;
         f.finish()?;
-        let e = Envelope { nonce, payload, ext, critical };
+        let e = Envelope { nonce, payload, ext, required };
         proof {
             assert(orig.contains((utf8("version"), version_v)));
             assert forall|d: nat| #[trigger] wf(whole, d) implies whole == envelope_sv(e@) by {
-                lemma_envelope_value(orig, e@, payload_v, ext_v, critical_v, d);
+                lemma_envelope_value(orig, e@, payload_v, ext_v, required_v, d);
             }
         }
         Ok(e)
     }
 }
 
-/// Each extension's data, by namespace, none of which is a key of `other`.
-fn extensions(entries: Vec<(Vec<u8>, Value)>, other: &BTreeMap<String, Vec<u8>>) -> (r: Result<
+/// Each extension's data, by namespace.
+fn extensions(entries: Vec<(Vec<u8>, Value)>) -> (r: Result<
     BTreeMap<String, Vec<u8>>,
     Error,
 >)
@@ -363,9 +350,6 @@ fn extensions(entries: Vec<(Vec<u8>, Value)>, other: &BTreeMap<String, Vec<u8>>)
             assert(x == (ns@, view_value(data)));
         }
         let ns = namespace(Value::Text(ns))?;
-        if other.contains_key(&ns) {
-            return Err(Error::Invalid("a namespace in both `ext` and `critical`"));
-        }
         let data = wire::to_bytes(data)?;
         let ghost before = string_map_view(ext@);
         let ghost key = x.0;
@@ -423,6 +407,73 @@ fn extensions(entries: Vec<(Vec<u8>, Value)>, other: &BTreeMap<String, Vec<u8>>)
         }
     }
     Ok(ext)
+}
+
+/// The requirements: namespaces and extension names, strictly ascending in key order, each
+/// namespace a key of `ext`.
+fn requirements(items: Vec<Value>, ext: &BTreeMap<String, Vec<u8>>) -> (r: Result<
+    Vec<String>,
+    Error,
+>)
+    ensures
+        r matches Ok(q) ==> SValue::Array(view_items(items@)) == required_sv(strings(q@)),
+{
+    let ghost all = view_items(items@);
+    let ghost orig = items@;
+    let ghost n = items@.len() as int;
+    proof {
+        lemma_view_items_index(items@);
+    }
+    let mut items = wire::reversed(items);
+    let mut out: Vec<String> = Vec::new();
+    let ghost mut k: int = 0;
+    loop
+        invariant
+            0 <= k <= n,
+            all.len() == n,
+            orig.len() == n,
+            forall|j: int| 0 <= j < n ==> #[trigger] all[j] == view_value(orig[j]),
+            items@ == orig.subrange(k, n).reverse(),
+            out@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] all[j] == text_sv(out@[j]@),
+        ensures
+            k == n,
+        decreases n - k,
+    {
+        let item = match items.pop() {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(orig.subrange(k, n).len() == 0);
+                }
+                break;
+            },
+        };
+        proof {
+            assert(orig.subrange(k, n).reverse().last() == orig[k]);
+            assert(items@ =~= orig.subrange(k + 1, n).reverse());
+        }
+        let s = wire::to_text(item)?;
+        if wire::is_namespace(s.as_str().as_bytes()) {
+            if string_map_get(ext, s.as_str()).is_none() {
+                return Err(Error::Invalid("a required namespace not in `ext`"));
+            }
+        } else if !wire::is_extension_name(s.as_str().as_bytes()) {
+            return Err(Error::Invalid("a requirement neither a namespace nor an extension name"));
+        }
+        let m = out.len();
+        if m > 0 && !wire::key_lt(out[m - 1].as_str().as_bytes(), s.as_str().as_bytes()) {
+            return Err(Error::Invalid("requirements not in strictly ascending order"));
+        }
+        out.push(s);
+        proof {
+            k = k + 1;
+        }
+    }
+    proof {
+        assert(view_items(orig) =~= strings(out@).map_values(|c: Seq<char>| text_sv(c)));
+    }
+    Ok(out)
 }
 
 impl Payload {
@@ -676,7 +727,7 @@ proof fn lemma_message_keys()
         key_lt(utf8("type"), utf8("nonce")),
         key_lt(utf8("nonce"), utf8("payload")),
         key_lt(utf8("payload"), utf8("version")),
-        key_lt(utf8("version"), utf8("critical")),
+        key_lt(utf8("version"), utf8("required")),
         key_lt(utf8("goal"), utf8("type")),
         key_lt(utf8("hash"), utf8("type")),
         key_lt(utf8("type"), utf8("result")),
@@ -692,7 +743,7 @@ proof fn lemma_message_keys()
     reveal_strlit("nonce");
     reveal_strlit("payload");
     reveal_strlit("version");
-    reveal_strlit("critical");
+    reveal_strlit("required");
     reveal_strlit("goal");
     reveal_strlit("hash");
     reveal_strlit("result");
@@ -704,7 +755,7 @@ proof fn lemma_message_keys()
     assert(is_ascii("nonce"));
     assert(is_ascii("payload"));
     assert(is_ascii("version"));
-    assert(is_ascii("critical"));
+    assert(is_ascii("required"));
     assert(is_ascii("goal"));
     assert(is_ascii("hash"));
     assert(is_ascii("result"));
@@ -716,7 +767,7 @@ proof fn lemma_message_keys()
     assert(utf8("nonce") =~= seq![110u8, 111, 110, 99, 101]);
     assert(utf8("payload") =~= seq![112u8, 97, 121, 108, 111, 97, 100]);
     assert(utf8("version") =~= seq![118u8, 101, 114, 115, 105, 111, 110]);
-    assert(utf8("critical") =~= seq![99u8, 114, 105, 116, 105, 99, 97, 108]);
+    assert(utf8("required") =~= seq![114u8, 101, 113, 117, 105, 114, 101, 100]);
     assert(utf8("goal") =~= seq![103u8, 111, 97, 108]);
     assert(utf8("hash") =~= seq![104u8, 97, 115, 104]);
     assert(utf8("result") =~= seq![114u8, 101, 115, 117, 108, 116]);
@@ -727,7 +778,7 @@ proof fn lemma_message_keys()
     lemma_short_key_lt(utf8("type"), utf8("nonce"));
     lemma_short_key_lt(utf8("nonce"), utf8("payload"));
     lemma_short_key_lt(utf8("payload"), utf8("version"));
-    lemma_short_key_lt(utf8("version"), utf8("critical"));
+    lemma_short_key_lt(utf8("version"), utf8("required"));
     lemma_short_key_lt(utf8("goal"), utf8("type"));
     lemma_short_key_lt(utf8("hash"), utf8("type"));
     lemma_short_key_lt(utf8("type"), utf8("result"));
@@ -784,7 +835,7 @@ proof fn lemma_envelope_value(
     e: SEnvelope,
     payload_v: SValue,
     ext_v: SValue,
-    critical_v: SValue,
+    required_v: SValue,
     d: nat,
 )
     requires
@@ -795,20 +846,17 @@ proof fn lemma_envelope_value(
         orig.contains((utf8("nonce"), SValue::Bytes(e.nonce))),
         orig.contains((utf8("payload"), payload_v)),
         orig.contains((utf8("version"), SValue::Uint(VERSION as nat))),
-        orig.contains((utf8("critical"), critical_v)),
+        orig.contains((utf8("required"), required_v)),
         forall|d: nat| #[trigger] wf(payload_v, d) ==> payload_v == payload_sv(e.payload),
         ext_v is Map,
         sorted_by(ext_v->Map_0, entry_lt()) ==> ext_v == ext_sv(e.ext),
-        critical_v is Map,
-        sorted_by(critical_v->Map_0, entry_lt()) ==> critical_v == ext_sv(e.critical),
+        required_v == required_sv(e.required),
     ensures
         orig == envelope_entries(e),
 {
     lemma_entry_wf(orig, utf8("payload"), payload_v, d);
     lemma_entry_wf(orig, utf8("ext"), ext_v, d);
     lemma_wf_entries_sorted(ext_v->Map_0, (d - 2) as nat);
-    lemma_entry_wf(orig, utf8("critical"), critical_v, d);
-    lemma_wf_entries_sorted(critical_v->Map_0, (d - 2) as nat);
     lemma_envelope_keys(e);
     lemma_map_is(orig, envelope_entries(e), d);
 }
@@ -911,7 +959,7 @@ pub ghost struct SEnvelope {
     pub nonce: Seq<u8>,
     pub payload: SPayload,
     pub ext: Set<(Seq<u8>, Seq<u8>)>,
-    pub critical: Set<(Seq<u8>, Seq<u8>)>,
+    pub required: Seq<Seq<char>>,
 }
 
 pub ghost enum SPayload {
@@ -1031,7 +1079,7 @@ impl View for Envelope {
             nonce: self.nonce@,
             payload: self.payload@,
             ext: string_map_view(self.ext@),
-            critical: string_map_view(self.critical@),
+            required: strings(self.required@),
         }
     }
 }
@@ -1098,7 +1146,17 @@ pub open spec fn payload_sv(p: SPayload) -> SValue {
     }
 }
 
-/// `ext` or `critical`: each namespace's data, in key order.
+/// The text of each string.
+pub open spec fn strings(q: Seq<String>) -> Seq<Seq<char>> {
+    q.map_values(|s: String| s@)
+}
+
+/// `required`: an array of its requirements, in the order given.
+pub open spec fn required_sv(q: Seq<Seq<char>>) -> SValue {
+    SValue::Array(q.map_values(|c: Seq<char>| text_sv(c)))
+}
+
+/// `ext`: each namespace's data, in key order.
 pub open spec fn ext_sv(ext: Set<(Seq<u8>, Seq<u8>)>) -> SValue {
     SValue::Map(listing_by(ext_entries(ext), entry_lt()))
 }
@@ -1115,7 +1173,7 @@ pub open spec fn envelope_entries(e: SEnvelope) -> Seq<(Seq<u8>, SValue)> {
         (utf8("nonce"), SValue::Bytes(e.nonce)),
         (utf8("payload"), payload_sv(e.payload)),
         (utf8("version"), SValue::Uint(VERSION as nat)),
-        (utf8("critical"), ext_sv(e.critical)),
+        (utf8("required"), required_sv(e.required)),
     ]
 }
 
@@ -1291,7 +1349,7 @@ impl Payload {
     }
 }
 
-/// `ext` or `critical` as a map in key order.
+/// `ext` as a map in key order.
 fn ext_value(ext: &BTreeMap<String, Vec<u8>>) -> (v: Value)
     ensures
         view_value(v) == ext_sv(string_map_view(ext@)),
@@ -1342,6 +1400,30 @@ fn ext_value(ext: &BTreeMap<String, Vec<u8>>) -> (v: Value)
     Value::Map(sorted)
 }
 
+/// `required` as an array.
+fn required_value(required: &[String]) -> (v: Value)
+    ensures
+        view_value(v) == required_sv(strings(required@)),
+{
+    let mut items: Vec<Value> = Vec::new();
+    let mut i: usize = 0;
+    while i < required.len()
+        invariant
+            i <= required@.len(),
+            items@.len() == i,
+            forall|j: int| 0 <= j < i ==> view_value(#[trigger] items@[j]) == text_sv(required@[j]@),
+        decreases required@.len() - i,
+    {
+        items.push(wire::text(required[i].as_str()));
+        i = i + 1;
+    }
+    proof {
+        lemma_view_items_index(items@);
+        assert(view_items(items@) =~= strings(required@).map_values(|c: Seq<char>| text_sv(c)));
+    }
+    Value::Array(items)
+}
+
 impl Envelope {
     pub fn encode(&self) -> (out: Vec<u8>)
         ensures
@@ -1368,7 +1450,7 @@ impl Envelope {
         es.push(entry("nonce", wire::bytes(self.nonce.as_slice())));
         es.push(entry("payload", self.payload.to_value()));
         es.push(entry("version", Value::Uint(VERSION)));
-        es.push(entry("critical", ext_value(&self.critical)));
+        es.push(entry("required", required_value(self.required.as_slice())));
         proof {
             lemma_view_entries_index(es@);
             match envelope_sv(self@) {
@@ -1393,22 +1475,21 @@ pub enum Mismatch {
     OtherGoal,
     /// A fetched object whose content hash is not the one asked for.
     OtherObject,
+    /// An `unsupported` failure whose detail is not a list of requirements in key order.
+    Malformed,
 }
 
-/// The data an envelope carries for the namespace `ns`, as its UTF-8 bytes: in `ext`, or else in
-/// `critical`.
+/// The data an envelope carries in `ext` for the namespace `ns`, as its UTF-8 bytes.
 pub open spec fn extension_data(e: SEnvelope, ns: Seq<u8>) -> Option<Seq<u8>> {
     if exists|b: Seq<u8>| #[trigger] e.ext.contains((ns, b)) {
         Some(choose|b: Seq<u8>| #[trigger] e.ext.contains((ns, b)))
-    } else if exists|b: Seq<u8>| #[trigger] e.critical.contains((ns, b)) {
-        Some(choose|b: Seq<u8>| #[trigger] e.critical.contains((ns, b)))
     } else {
         None
     }
 }
 
 impl Envelope {
-    /// The data the extension `namespace` carries, advisory or critical.
+    /// The data the extension `namespace` carries.
     pub fn data(&self, namespace: &str) -> (r: Option<&Vec<u8>>)
         ensures
             match extension_data(self@, encode_utf8(namespace@)) {
@@ -1426,18 +1507,7 @@ impl Envelope {
                 }
                 Some(v)
             },
-            None => {
-                let r = string_map_get(&self.critical, namespace);
-                proof {
-                    assert(!exists|b: Seq<u8>| #[trigger] self@.ext.contains((ns, b)));
-                    if let Some(v) = r {
-                        assert(self@.critical.contains((ns, v@)));
-                        let c = choose|b: Seq<u8>| #[trigger] self@.critical.contains((ns, b));
-                        assert(self@.critical.contains((ns, c)));
-                    }
-                }
-                r
-            },
+            None => None,
         }
     }
 }
@@ -1534,54 +1604,144 @@ impl Envelope {
             nonce,
             payload,
             ext: BTreeMap::new(),
-            critical: BTreeMap::new(),
+            required: Vec::new(),
         }
     }
 
-    /// Whether the extension `namespace` is critical in this message.
-    pub fn is_critical(&self, namespace: &str) -> bool {
-        self.critical.contains_key(namespace)
+    /// Whether `requirement`, a namespace or an extension name, is one of the message's.
+    pub fn is_required(&self, requirement: &str) -> bool {
+        self.position(requirement).is_ok()
     }
 
-    /// Carries `data` for the extension `namespace`, critical if `critical`, in place of any it
-    /// carried.
-    pub fn insert_extension(&mut self, namespace: String, data: Vec<u8>, critical: bool) {
-        self.remove_extension(&namespace);
-        let into = if critical {
-            &mut self.critical
+    /// Adds `requirement`, a namespace or an extension name, to the message's requirements, in
+    /// order. A namespace must also be carried in `ext` for the message to be valid.
+    pub fn require(&mut self, requirement: &str) {
+        if let Err(i) = self.position(requirement) {
+            self.required.insert(i, requirement.into());
+        }
+    }
+
+    /// Removes `requirement` from the message's requirements.
+    pub fn unrequire(&mut self, requirement: &str) {
+        if let Ok(i) = self.position(requirement) {
+            self.required.remove(i);
+        }
+    }
+
+    fn position(&self, requirement: &str) -> Result<usize, usize> {
+        self.required
+            .binary_search_by(|r| wire::key_order(r.as_bytes(), requirement.as_bytes()))
+    }
+
+    /// Carries `data` for the extension `namespace`, in place of any it carried, and requires
+    /// the extension if `required`.
+    pub fn insert_extension(&mut self, namespace: String, data: Vec<u8>, required: bool) {
+        if required {
+            self.require(&namespace);
         } else {
-            &mut self.ext
-        };
-        into.insert(namespace, data);
+            self.unrequire(&namespace);
+        }
+        self.ext.insert(namespace, data);
     }
 
-    /// Replaces the data of the extension `namespace`, keeping it advisory or critical as it was;
-    /// advisory if the message did not carry it.
+    /// Replaces the data of the extension `namespace`, keeping it required or not as it was.
     pub fn replace_data(&mut self, namespace: String, data: Vec<u8>) {
-        let critical = self.is_critical(&namespace);
-        self.insert_extension(namespace, data, critical);
+        self.ext.insert(namespace, data);
     }
 
-    /// Stops carrying the extension `namespace`, and returns its data.
+    /// Stops carrying the extension `namespace`, and no longer requires it; returns its data.
     pub fn remove_extension(&mut self, namespace: &str) -> Option<Vec<u8>> {
-        self.ext
-            .remove(namespace)
-            .or_else(|| self.critical.remove(namespace))
+        self.unrequire(namespace);
+        self.ext.remove(namespace)
     }
 
-    /// Every extension the message carries, by namespace, advisory or critical.
+    /// Every extension the message carries, by namespace.
     pub fn extensions(&self) -> impl Iterator<Item = (&String, &Vec<u8>)> {
-        self.ext.iter().chain(self.critical.iter())
+        self.ext.iter()
     }
 
-    /// A critical extension that is not one of `implemented`: if there is one, the receiver
-    /// answers a call with `unsupported`, and discards anything else.
-    pub fn unsupported_critical<'a>(&'a self, implemented: &[&str]) -> Option<&'a str> {
-        self.critical
-            .keys()
+    /// The requirements that `understands` does not: if there are any, the receiver answers a
+    /// call with `Failure::unsupported` of them, and discards anything else.
+    pub fn not_understood(&self, understands: impl Fn(&str) -> bool) -> Vec<&str> {
+        self.required
+            .iter()
             .map(String::as_str)
-            .find(|ns| !implemented.contains(ns))
+            .filter(|r| !understands(r))
+            .collect()
     }
+
+    /// The requirements that are not namespaces in `implemented`, nor extension names whose
+    /// namespace is in `implemented` and that `understands` accepts.
+    pub fn unsupported<'a>(
+        &'a self,
+        implemented: &[&str],
+        understands: impl Fn(&str) -> bool,
+    ) -> Vec<&'a str> {
+        self.not_understood(|r| match r.split_once(':') {
+            None => implemented.contains(&r),
+            Some((ns, _)) => implemented.contains(&ns) && understands(r),
+        })
+    }
+}
+
+impl Failure {
+    /// `unsupported`, listing the requirements not understood, if there are any. They must be
+    /// in key order, as an envelope's `not_understood` gives them.
+    pub fn unsupported(not_understood: &[&str]) -> Failure {
+        let detail = (!not_understood.is_empty()).then(|| {
+            cbor::encode(&Value::Array(
+                not_understood
+                    .iter()
+                    .map(|r| Value::Text(r.as_bytes().to_vec()))
+                    .collect(),
+            ))
+        });
+        Failure {
+            reason: Reason::Unsupported,
+            detail,
+        }
+    }
+
+    /// The requirements an `unsupported` failure lists: none if it has no detail, and an error if
+    /// its detail is not a list of requirements in key order. `None` for any other reason.
+    pub fn not_understood(&self) -> Option<Result<Vec<String>, Error>> {
+        if self.reason != Reason::Unsupported {
+            return None;
+        }
+        let Some(detail) = &self.detail else {
+            return Some(Ok(Vec::new()));
+        };
+        Some(unsupported_detail(detail))
+    }
+}
+
+fn unsupported_detail(detail: &[u8]) -> Result<Vec<String>, Error> {
+    let Value::Array(items) = decode_value(detail)? else {
+        return Err(Error::Invalid(
+            "an `unsupported` detail that isn't an array",
+        ));
+    };
+    if items.is_empty() {
+        return Err(Error::Invalid("an empty `unsupported` detail"));
+    }
+    let mut out: Vec<String> = Vec::new();
+    for item in items {
+        let s = wire::to_text(item)?;
+        if !wire::is_namespace(s.as_bytes()) && !wire::is_extension_name(s.as_bytes()) {
+            return Err(Error::Invalid(
+                "a requirement neither a namespace nor an extension name",
+            ));
+        }
+        if let Some(prev) = out.last() {
+            if wire::key_order(prev.as_bytes(), s.as_bytes()) != core::cmp::Ordering::Less {
+                return Err(Error::Invalid(
+                    "requirements not in strictly ascending order",
+                ));
+            }
+        }
+        out.push(s);
+    }
+    Ok(out)
 }
 
 /// The result of `response`, if it is an answer `request` allows. What is accepted still has to
@@ -1596,7 +1756,11 @@ pub fn accept<'a>(request: &Envelope, response: &'a Response) -> Result<&'a Outc
         return Err(Mismatch::OtherRequest);
     }
     match (call, &response.result) {
-        (_, Outcome::Failure(_)) => {}
+        (_, Outcome::Failure(f)) => {
+            if let Some(Err(_)) = f.not_understood() {
+                return Err(Mismatch::Malformed);
+            }
+        }
         (_, Outcome::Extension(e)) => {
             let own = matches!(call, Call::Extension(c) if c.namespace() == e.namespace());
             if !own && request.data(e.namespace()).is_none() {

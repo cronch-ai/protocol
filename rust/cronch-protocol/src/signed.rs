@@ -166,7 +166,7 @@ impl fmt::Display for Discard {
 impl core::error::Error for Discard {}
 
 /// The bytes that a signature of `envelope` by `key`, for `audience`, covers. Any `signed/v1`
-/// data that `envelope` carries is replaced, advisory or critical as it was.
+/// data that `envelope` carries is replaced, and its requirements are kept as they are.
 pub fn signed_bytes(envelope: &Envelope, key: &PublicKey, audience: Option<&PublicKey>) -> Vec<u8> {
     let mut unsigned = envelope.clone();
     let data = cbor::encode(&wire::map(unsigned_entries(key, audience)));
@@ -185,8 +185,8 @@ pub fn required() -> Failure {
 }
 
 /// Whether `envelope` requires its receiver to verify its signature.
-pub fn is_critical(envelope: &Envelope) -> bool {
-    envelope.is_critical(NAMESPACE)
+pub fn is_required(envelope: &Envelope) -> bool {
+    envelope.is_required(NAMESPACE)
 }
 
 #[cfg(feature = "ed25519")]
@@ -212,17 +212,17 @@ mod crypto {
     }
 
     /// Signs `envelope` with `secret_key`, for `audience` if given, replacing any signature, and
-    /// returns the public key. The signature is critical if `critical`. The signed bytes include
-    /// whether it is, so this places it before signing.
+    /// returns the public key. The signature is required if `required`. The signed bytes include
+    /// whether it is, so this sets it before signing.
     pub fn sign(
         envelope: &mut Envelope,
         secret_key: &[u8; 32],
         audience: Option<PublicKey>,
-        critical: bool,
+        required: bool,
     ) -> PublicKey {
         let key = public_key(secret_key);
         let unsigned = cbor::encode(&wire::map(unsigned_entries(&key, audience.as_ref())));
-        envelope.insert_extension(NAMESPACE.to_string(), unsigned, critical);
+        envelope.insert_extension(NAMESPACE.to_string(), unsigned, required);
         let message = signed_bytes(envelope, &key, audience.as_ref());
         let signature = sign_bytes(secret_key, &message);
         let data = Signed {

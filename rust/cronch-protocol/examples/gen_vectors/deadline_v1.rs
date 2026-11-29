@@ -9,7 +9,7 @@ pub fn vectors() -> Json {
     let ms = |n: u64| Deadline::from_millis(n).unwrap();
     let valid = vec![
         ("a deadline of one minute", ms(60_000), false),
-        ("a critical deadline", ms(60_000), true),
+        ("a required deadline", ms(60_000), true),
         ("1 ms, the shortest", ms(1), false),
         ("2^64 - 1 ms, the longest", ms(u64::MAX), false),
     ];
@@ -42,9 +42,9 @@ pub fn vectors() -> Json {
         ("empty data", vec![]),
     ];
     let mut out = Vec::new();
-    for (name, deadline, critical) in valid {
+    for (name, deadline, required) in valid {
         let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
-        deadline.attach(&mut envelope, critical);
+        deadline.attach(&mut envelope, required);
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();
         assert_eq!(Deadline::of(&decoded), Ok(Some(deadline)), "{name}");

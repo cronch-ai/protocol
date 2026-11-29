@@ -267,29 +267,50 @@ def check_envelope(m):
         raise Invalid("version is not an integer")
     if version != 1:
         raise UnsupportedVersion(version)
-    fields(m, "envelope", ("version", "nonce", "payload", "ext", "critical"))
+    fields(m, "envelope", ("version", "nonce", "payload", "ext", "required"))
     check_bytes(m["nonce"])
     if not 16 <= len(m["nonce"]) <= 64:
         raise Invalid("nonce not 16 to 64 bytes long")
     check_payload(m["payload"])
-    for field in ("ext", "critical"):
-        if not isinstance(m[field], dict) or not all(is_namespace(k) for k in m[field]):
-            raise Invalid(f"{field} is not a map of namespaces")
-        for data in m[field].values():
-            check_bytes(data)
-    if any(k in m["ext"] for k in m["critical"]):
-        raise Invalid("a namespace in both ext and critical")
+    if not isinstance(m["ext"], dict) or not all(is_namespace(k) for k in m["ext"]):
+        raise Invalid("ext is not a map of namespaces")
+    for data in m["ext"].values():
+        check_bytes(data)
+    check_requirements(m["required"])
+    if any(is_namespace(r) and r not in m["ext"] for r in m["required"]):
+        raise Invalid("a required namespace not in ext")
+
+
+def check_requirements(items):
+    """A list of requirements, strictly ascending in the order of their encodings (Section 5.2)."""
+    if not isinstance(items, list):
+        raise Invalid("not a list of requirements")
+    if not all(is_namespace(r) or is_extension_name(r) for r in items):
+        raise Invalid("a requirement neither a namespace nor an extension name")
+    encoded = [encode(r) for r in items]
+    if any(not a < b for a, b in zip(encoded, encoded[1:])):
+        raise Invalid("requirements not in strictly ascending order")
+    return items
+
+
+def not_understood(failure):
+    """The requirements an `unsupported` failure lists (Section 5.3)."""
+    if "detail" not in failure:
+        return []
+    items = check_requirements(decode(failure["detail"]))
+    if not items:
+        raise Invalid("an empty unsupported detail")
+    return items
 
 
 def extension_data(envelope, namespace):
-    """The data of the extension `namespace`, advisory or critical, or None if it is absent."""
-    return envelope["ext"].get(namespace, envelope["critical"].get(namespace))
+    """The data of the extension `namespace`, or None if it is absent."""
+    return envelope["ext"].get(namespace)
 
 
 def with_extension_data(envelope, namespace, data):
-    """The envelope with the data of `namespace` replaced, in the map that holds it."""
-    field = "critical" if namespace in envelope["critical"] else "ext"
-    return {**envelope, field: {**envelope[field], namespace: data}}
+    """The envelope with the data of `namespace` replaced."""
+    return {**envelope, "ext": {**envelope["ext"], namespace: data}}
 
 
 # --- Headers
@@ -321,7 +342,7 @@ def check_deadline_data(data):
 
 # --- budget/v1
 
-BUDGET_REASONS = {"budget/v1:exhausted", "budget/v1:unknown_units"}
+BUDGET_REASONS = {"budget/v1:exhausted"}
 
 
 def check_amounts(m):
@@ -335,28 +356,12 @@ def check_amounts(m):
     return m
 
 
-def check_units(units):
-    if not isinstance(units, list) or not units:
-        raise Invalid("units are not a non-empty list")
-    if not all(is_extension_name(u) for u in units):
-        raise Invalid("not a unit")
-    encoded = [encode(u) for u in units]
-    if any(not a < b for a, b in zip(encoded, encoded[1:])):
-        raise Invalid("units not in strictly ascending order")
-    return units
-
-
 def check_budget_data(envelope):
     m = decode(extension_data(envelope, "budget/v1"))
-    if not isinstance(m, dict) or not {"limits"} <= set(m) <= {"limits", "critical"}:
-        raise Invalid("not a map of limits and, optionally, critical")
+    if not isinstance(m, dict) or set(m) != {"limits"}:
+        raise Invalid("not a map of exactly limits")
     limits = check_amounts(m["limits"])
-    critical = check_units(m["critical"]) if "critical" in m else []
-    if not set(critical) <= set(limits):
-        raise Invalid("a critical unit without a limit")
-    if critical and "budget/v1" not in envelope["critical"]:
-        raise Invalid("critical units in a budget that is not critical")
-    return limits, critical
+    return limits, [u for u in limits if u in envelope["required"]]
 
 
 def check_budget_failure(envelope):
@@ -366,15 +371,10 @@ def check_budget_failure(envelope):
     m = decode(result["detail"])
     if not isinstance(m, dict):
         raise Invalid("detail is not a map")
-    if result["reason"] == "budget/v1:exhausted":
-        if not {"unit"} <= set(m) <= {"unit", "spent"} or not is_extension_name(m["unit"]):
-            raise Invalid("not an exhausted detail")
-        if "spent" in m:
-            check_amounts(m["spent"])
-    else:
-        if set(m) != {"units"}:
-            raise Invalid("not an unknown-units detail")
-        check_units(m["units"])
+    if not {"unit"} <= set(m) <= {"unit", "spent"} or not is_extension_name(m["unit"]):
+        raise Invalid("not an exhausted detail")
+    if "spent" in m:
+        check_amounts(m["spent"])
 
 
 def check_budget(v):
@@ -385,8 +385,8 @@ def check_budget(v):
         return "not a valid envelope"
     try:
         if v["kind"] == "call":
-            limits, critical = check_budget_data(envelope)
-            if limits != v.get("limits") or set(critical) != set(v.get("critical")):
+            limits, required = check_budget_data(envelope)
+            if limits != v.get("limits") or set(required) != set(v.get("required_units")):
                 return "limits differ"
         else:
             payload = envelope["payload"]
@@ -821,8 +821,8 @@ def check_execution_message(envelope, receiver):
             check_bytes(part[key])
         if not 16 <= len(part["idempotency_key"]) <= 64:
             raise Invalid("idempotency key not 16 to 64 bytes long")
-        if "signed/v1" not in envelope["critical"]:
-            raise Invalid("a perform without signed/v1 in critical")
+        if "signed/v1" not in envelope["required"]:
+            raise Invalid("a perform that does not require signed/v1")
         if receiver is not None:
             check_signed(envelope, receiver)
     elif kind == "execution/v1:receipt":
@@ -1095,6 +1095,15 @@ def run(directory):
                 expect(text_form(multihash(h)) == v["hash"], name, "content hash differs")
             if "request_hash" in v:
                 expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
+            payload = value.get("payload", {}) if file == "messages.json" else {}
+            result = payload.get("result", {}) if payload.get("type") == "response" else {}
+            if result.get("type") == "failure" and result.get("reason") == "unsupported":
+                try:
+                    names, discard = not_understood(result), None
+                except Invalid:
+                    names, discard = None, True
+                expect(v.get("not_understood") == names, name, "not_understood differs")
+                expect(v.get("discard") == discard, name, "discard differs")
     for file, namespace, check in (
         ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(extension_data(e, "deadline/v1"))),
         ("signed-v1.json", "signed/v1", check_signed),

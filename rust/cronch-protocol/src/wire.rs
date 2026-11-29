@@ -40,7 +40,7 @@ use vstd::utf8::{
     encode_utf8_valid_utf8,
 };
 
-/// The order of map keys and of `critical`: shorter first, then bytewise.
+/// The order of map keys and of `required`: shorter first, then bytewise.
 pub(crate) fn key_order(a: &[u8], b: &[u8]) -> Ordering {
     a.len().cmp(&b.len()).then_with(|| a.cmp(b))
 }

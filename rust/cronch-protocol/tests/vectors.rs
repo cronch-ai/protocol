@@ -1,7 +1,7 @@
 //! Checks this crate against the conformance vectors in `vectors/`, every valid vector against
 //! `spec/core.cddl`, and its extension data against the extension's CDDL.
 
-use cronch_protocol::{cbor, Envelope, Error, Object};
+use cronch_protocol::{cbor, Envelope, Error, Object, Outcome, Payload, Response};
 use serde::Deserialize;
 use std::path::PathBuf;
 
@@ -38,6 +38,8 @@ struct Vector {
     hash: Option<String>,
     request_hash: Option<String>,
     error: Option<String>,
+    not_understood: Option<Vec<String>>,
+    discard: Option<bool>,
     #[cfg_attr(not(feature = "deadline"), allow(dead_code))]
     timeout_ms: Option<u64>,
     #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
@@ -269,6 +271,27 @@ fn messages() {
                     "doesn't match the CDDL: {}",
                     v.name
                 );
+                let failure = match &envelope.payload {
+                    Payload::Response(Response {
+                        result: Outcome::Failure(f),
+                        ..
+                    }) => Some(f),
+                    _ => None,
+                };
+                match failure.and_then(|f| f.not_understood()) {
+                    Some(Ok(names)) => {
+                        assert_eq!(v.not_understood, Some(names), "{}", v.name);
+                        assert_eq!(v.discard, None, "{}", v.name);
+                        if let Some(d) = &failure.unwrap().detail {
+                            assert!(conforms("unsupported-detail", d), "CDDL: {}", v.name);
+                        }
+                    }
+                    Some(Err(_)) => {
+                        assert_eq!(v.discard, Some(true), "{}", v.name);
+                        assert_eq!(v.not_understood, None, "{}", v.name);
+                    }
+                    None => assert!(v.not_understood.is_none() && v.discard.is_none()),
+                }
             }
             Err(e) => {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
@@ -376,7 +399,7 @@ struct BudgetVector {
     hex: String,
     valid: bool,
     limits: Option<std::collections::BTreeMap<String, u64>>,
-    critical: Option<std::collections::BTreeSet<String>>,
+    required_units: Option<Vec<String>>,
     reason: Option<String>,
     error: Option<String>,
 }
@@ -396,7 +419,7 @@ fn budget_conforms(rule: &str, bytes: &[u8]) -> bool {
 #[test]
 fn budget() {
     use cronch_protocol::budget::{self, Detail};
-    use cronch_protocol::{Budget, Outcome, Payload};
+    use cronch_protocol::Budget;
 
     let text = std::fs::read_to_string(root().join("vectors/budget-v1.json")).unwrap();
     for v in serde_json::from_str::<BudgetFile>(&text).unwrap().vectors {
@@ -409,9 +432,14 @@ fn budget() {
                     assert_eq!(b.encode(), data, "re-encoded differently: {}", v.name);
                     assert_eq!(Some(b.limits()), v.limits.as_ref(), "limits: {}", v.name);
                     assert_eq!(
-                        Some(b.critical()),
-                        v.critical.as_ref(),
-                        "critical: {}",
+                        Some(b.required_units(&envelope)),
+                        v.required_units
+                            .iter()
+                            .flatten()
+                            .map(String::as_str)
+                            .collect::<Vec<_>>()
+                            .into(),
+                        "required units: {}",
                         v.name
                     );
                 });
@@ -434,11 +462,7 @@ fn budget() {
                     );
                     assert_eq!(v.reason.as_deref(), Some(f.reason.as_str()), "{}", v.name);
                 });
-                let rule = match f.reason.as_str() {
-                    budget::EXHAUSTED => "exhausted",
-                    _ => "unknown-units",
-                };
-                (got, rule, f.detail.clone())
+                (got, "exhausted", f.detail.clone())
             }
             kind => panic!("unknown kind {kind}: {}", v.name),
         };
@@ -461,12 +485,6 @@ fn budget() {
                     "a unit with a capital",
                     "a unit that is a namespace",
                     "a qualified unit with no name",
-                    "a critical unit without a limit",
-                    "critical units out of order",
-                    "a critical unit repeated",
-                    "critical units in a budget that isn't critical",
-                    "unknown units, out of order",
-                    "unknown units, with a repeat",
                 ];
                 assert_eq!(
                     matches,
@@ -796,10 +814,10 @@ fn execution() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
                 if v.kind == "message" {
-                    // A perform's `critical` is beyond the CDDL, and the `cddl` crate does not
+                    // A perform's `required` is beyond the CDDL, and the `cddl` crate does not
                     // apply `.ne` to a byte string.
                     let beyond_cddl = [
-                        "a perform whose signature is not critical",
+                        "a perform whose signature is not required",
                         "an unsigned perform",
                         "a receipt with an empty attestation",
                     ];
