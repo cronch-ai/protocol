@@ -483,6 +483,7 @@ fn budget() {
                     "a bare unit",
                     "a hyphenated bare unit",
                     "a unit with a capital",
+                    "a currency code in capitals",
                     "a unit that is a namespace",
                     "a qualified unit with no name",
                 ];
