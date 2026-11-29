@@ -814,3 +814,91 @@ fn execution() {
         }
     }
 }
+
+#[cfg(feature = "lean4")]
+#[test]
+fn lean4() {
+    use cronch_protocol::lean4::{self, citation_name, hole_name};
+    use cronch_protocol::Hash;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct LeanFile {
+        vectors: Vec<LeanVector>,
+    }
+
+    #[derive(Deserialize)]
+    struct LeanVector {
+        name: String,
+        goal: String,
+        construction: Option<String>,
+        valid: bool,
+        hole_name: Option<String>,
+        citation_name: Option<String>,
+        objects: Option<Vec<String>>,
+        filling: Option<BTreeMap<String, String>>,
+        module: Option<String>,
+    }
+
+    let object = |hex: &str| {
+        let bytes = unhex(hex);
+        assert!(conforms("goal / construction", &bytes), "core CDDL: {hex}");
+        Object::decode(&bytes).unwrap()
+    };
+    let text = std::fs::read_to_string(root().join("vectors/lean4.json")).unwrap();
+    for v in serde_json::from_str::<LeanFile>(&text).unwrap().vectors {
+        let Object::Goal(goal) = object(&v.goal) else {
+            panic!("not a goal: {}", v.name)
+        };
+        let Some(c) = &v.construction else {
+            assert_eq!(lean4::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
+            if v.valid {
+                assert_eq!(
+                    Some(hole_name(&goal.content_hash())),
+                    v.hole_name,
+                    "{}",
+                    v.name
+                );
+            }
+            continue;
+        };
+        let Object::Construction(c) = object(c) else {
+            panic!("not a construction: {}", v.name)
+        };
+        assert_eq!(
+            lean4::check_construction(&c, &goal).is_ok(),
+            v.valid,
+            "{}",
+            v.name
+        );
+        if !v.valid {
+            continue;
+        }
+        assert_eq!(
+            Some(citation_name(&c.content_hash())),
+            v.citation_name,
+            "{}",
+            v.name
+        );
+        let mut objects: BTreeMap<Hash, Object> = v
+            .objects
+            .unwrap()
+            .iter()
+            .map(|hex| object(hex))
+            .map(|o| (o.content_hash(), o))
+            .collect();
+        objects.insert(goal.content_hash(), Object::Goal(goal));
+        let filling = v
+            .filling
+            .unwrap()
+            .iter()
+            .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
+            .collect();
+        assert_eq!(
+            lean4::module(&c, &objects, &filling).ok(),
+            v.module,
+            "module: {}",
+            v.name
+        );
+    }
+}

@@ -6,8 +6,8 @@ theorem provers, solvers, people, or platforms. They exchange **goals**, which s
 constructed, and **constructions**, which propose solutions and may leave obligations open as
 **holes**. A receiver checks every result with a checker of its own choosing.
 
-The specification is in `spec/`, starting with `spec/core.md`. Conformance vectors are in
-`vectors/`, and the reference implementation, a `no_std` Rust library, is in `rust/`. Parts of the
+The specification is in `spec/`, starting with `spec/core.md`, and the language definitions are in
+`spec/languages/`. Conformance vectors are in `vectors/`, and the reference implementation, a `no_std` Rust library, is in `rust/`. Parts of the
 implementation are formally verified with [Verus](https://github.com/verus-lang/verus).
 
 ## Building and Testing

@@ -3,7 +3,8 @@
 
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
-validation of objects and messages, headers and content hashes, the extension data, and Ed25519
+validation of objects and messages, headers and content hashes, the extension data, the rules
+of the Lean 4 language definition that bytes can show, and Ed25519
 (RFC 8032) with the strict verification signed/v1 requires.
 Every vector in this directory is checked against it.
 
@@ -1127,10 +1128,169 @@ def run(directory):
     return total, failures
 
 
+# --- The Lean 4 language definition (spec/languages/lean4.md)
+
+
+LEAN_REFERENCE = re.compile(rb"(?<=sha256_)")
+LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
+
+
+def lean_text(b):
+    try:
+        text = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("Lean text that is not UTF-8")
+    if text == "":
+        raise Invalid("empty Lean text")
+    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in "\t\n" for c in text):
+        raise Invalid("a control character in Lean text")
+    if text[0] in " \t\n" or text[-1] in " \t\n":
+        raise Invalid("Lean text that begins or ends with whitespace")
+    return text
+
+
+def content_hash(m):
+    return multihash(encode(header(m)))
+
+
+def lean_goal(m):
+    if not (m["spec_lang"].startswith("lean4@") and len(m["spec_lang"]) > len("lean4@")):
+        raise Invalid("a goal that is not in lean4")
+    lean_text(m["spec"])
+    if b"sha256_" in m["spec"]:
+        raise Invalid("a spec that refers to a construction or a hole")
+    if m["context"]:
+        raise Invalid("a lean4 goal with a context")
+
+
+def lean_references(term):
+    holes, citations = set(), set()
+    for match in LEAN_REFERENCE.finditer(term):
+        start = match.end()
+        digest = LEAN_DIGEST.match(term, start)
+        if digest is None:
+            raise Invalid("a reference without a digest")
+        whole = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        is_hole = term[: start - len(b"sha256_")].endswith(b"hole_")
+        (holes if is_hole else citations).add(whole)
+    return holes, citations
+
+
+def lean_construction(c, goal):
+    lean_goal(goal)
+    if c["goal"] != content_hash(goal):
+        raise Invalid("a construction for another goal")
+    lean_text(c["term"])
+    for hole in c["holes"]:
+        lean_goal(hole)
+        if hole["spec_lang"] != goal["spec_lang"]:
+            raise Invalid("a hole in another language")
+    holes, citations = lean_references(c["term"])
+    if holes != {content_hash(h) for h in c["holes"]}:
+        raise Invalid("references to holes that are not the construction's holes")
+    if citations != set(c["deps"]):
+        raise Invalid("citations that are not the construction's deps")
+
+
+def lean_hash(text):
+    return b"\x12\x20" + bytes.fromhex(text.removeprefix("sha256:"))
+
+
+def lean_name(prefix, h):
+    return prefix + h[2:].hex()
+
+
+def lean_module(c, goal, objects, filling):
+    """The module that composition forms, or None if composition fails."""
+    language = goal["spec_lang"]
+    declarations = {}  # name -> (needs, text)
+    todo = [(lean_name("sha256_", content_hash(c)), c, goal)]
+    try:
+        while todo:
+            name, construction, its_goal = todo.pop()
+            if name in declarations:
+                continue
+            lean_construction(construction, its_goal)
+            if its_goal["spec_lang"] != language:
+                return None
+            for dep in construction["deps"]:
+                cited = objects[dep]
+                todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
+            for hole in construction["holes"]:
+                h = content_hash(hole)
+                if h not in filling:
+                    return None
+                todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
+            holes, citations = lean_references(construction["term"])
+            needs = {lean_name("hole_sha256_", h) for h in holes}
+            needs |= {lean_name("sha256_", h) for h in citations}
+            spec, term = its_goal["spec"].decode(), construction["term"].decode()
+            text = f"theorem {name} : {spec} :=\n{term}\n\n"
+            declarations[name] = (needs, text)
+    except Invalid:
+        return None
+    module, placed = "", set()
+    while len(placed) < len(declarations):
+        ready = sorted(
+            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+        )
+        if not ready:
+            return None
+        module += declarations[ready[0]][1]
+        placed.add(ready[0])
+    return module
+
+
+def run_lean4(directory):
+    failures, vectors = [], json.loads((directory / "lean4.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"lean4.json: {v['name']}"
+        try:
+            goal = decode(bytes.fromhex(v["goal"]))
+            check_object(goal)
+            construction = None
+            if "construction" in v:
+                construction = decode(bytes.fromhex(v["construction"]))
+                check_object(construction)
+            try:
+                if construction is None:
+                    lean_goal(goal)
+                else:
+                    lean_construction(construction, goal)
+                valid = True
+            except Invalid:
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+                continue
+            if not valid:
+                continue
+            if construction is None:
+                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
+                    failures.append(f"{name}: hole name")
+                continue
+            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
+                failures.append(f"{name}: citation name")
+            objects = {}
+            for hex_object in v["objects"]:
+                o = decode(bytes.fromhex(hex_object))
+                check_object(o)
+                objects[content_hash(o)] = o
+            objects[content_hash(goal)] = goal
+            filling = {
+                lean_hash(g): lean_hash(c) for g, c in v["filling"].items()
+            }
+            if lean_module(construction, goal, objects, filling) != v["module"]:
+                failures.append(f"{name}: module")
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+    return len(vectors), failures
+
+
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
-    for run_extension in (run_budget, run_execution, run_inclusion, run_jobs, run_reuse):
+    for run_extension in (run_budget, run_execution, run_inclusion, run_jobs, run_lean4, run_reuse):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures
     for failure in failures:

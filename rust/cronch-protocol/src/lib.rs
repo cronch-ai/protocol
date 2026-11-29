@@ -30,6 +30,8 @@ pub mod header;
 pub mod inclusion;
 #[cfg(feature = "jobs")]
 pub mod jobs;
+#[cfg(feature = "lean4")]
+pub mod lean4;
 mod lemmas;
 pub mod message;
 pub mod object;

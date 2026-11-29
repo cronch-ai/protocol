@@ -8,6 +8,7 @@ mod deadline_v1;
 mod execution_v1;
 mod inclusion_v1;
 mod jobs_v1;
+mod lean4;
 mod reuse_v1;
 mod signed_v1;
 
@@ -793,5 +794,6 @@ fn main() {
     write(&dir, "signed-v1.json", signed_v1::vectors());
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());
     write(&dir, "jobs-v1.json", jobs_v1::vectors());
+    write(&dir, "lean4.json", lean4::vectors());
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
 }
