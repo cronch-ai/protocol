@@ -86,6 +86,10 @@ Extension, Namespace
 : An optional addition to the protocol, and the identifier under which it is carried
   (Section 5.2).
 
+Requirement
+: A namespace or extension name that a receiver must understand in order to act on a message
+  (Section 5.2).
+
 Checker
 : An implementation of a language's acceptance relation (Section 7).
 
@@ -329,11 +333,12 @@ envelope = {
   "nonce": bstr .size (16..64),
   "payload": payload,
   "ext": extensions,
-  "critical": extensions,
+  "required": [* requirement],
 }
 
 payload = goal / construction / definition / call / response
 extensions = { * namespace => bstr }
+requirement = namespace / extension-name
 ```
 
 Every message is an envelope.
@@ -352,9 +357,14 @@ Every message is an envelope.
   receiver MAY store an unsolicited object, for example to answer `fetch`, and MUST NOT respond
   to it.
 
-`ext`, `critical`
-: The extensions carried by the message, advisory and critical (Section 5.2). Both fields are
-  always present, and are empty if the message carries no extensions of that kind.
+`ext`
+: The data of the extensions carried by the message (Section 5.2). It is always present, and is
+  empty if the message carries no extension data.
+
+`required`
+: The message's requirements (Section 5.2): the namespaces and extension names that a receiver
+  must understand in order to act on the message. It is always present, and is empty if the
+  message has no requirements.
 
 Core messages are not authenticated. No requirement of the core depends on the identity of a
 sender, since correctness is established by local checking and responses are correlated by
@@ -362,24 +372,39 @@ request hash. Authentication is provided by the `signed/v1` extension.
 
 ### 5.2. Extensions
 
-`ext` and `critical` each map the **namespace** of an extension carried by the message to that
-extension's data, as bytes whose format the extension defines. An extension SHOULD encode its data
-in the profile of Section 2. A namespace consists of the extension's name and major version, for
-example `deadline/v1`, with the syntax given in `core.cddl`.
+`ext` maps the **namespace** of each extension carried by the message to that extension's
+**data**, as bytes whose format the extension defines. An extension SHOULD encode its data in the
+profile of Section 2. A namespace consists of the extension's name and major version, for example
+`deadline/v1`, with the syntax given in `core.cddl`. A message's **extensions** are the keys of
+`ext`.
 
-An extension is **critical** in a message if its data is in `critical`, and **advisory** if it is
-in `ext`. A namespace MUST NOT be a key of both. A message's **extensions** are the keys of the
-two together, and an extension's **data** is the value under its namespace in whichever of the
-two holds it.
+`required` lists the message's **requirements**, each a namespace or an extension name
+(Section 6.5), in strictly ascending order of their encodings, as map keys are ordered
+(Section 2.2), and therefore without repetition. A receiver **understands** a requirement if:
+
+- it is a namespace, and the receiver implements that extension; or
+- it is an extension name, and the receiver implements the extension whose namespace qualifies
+  it, and acts on the message as that extension defines for the name.
+
+Each extension defines which of its names may be requirements, and what acting on a message as it
+defines for each one means. For example, `budget/v1` defines a unit's name as a requirement that
+the receiver count that unit. A namespace that is a requirement MUST be a key of `ext`: requiring
+an extension that carries no data has no meaning. An extension is **required** in a message if
+its namespace is a requirement, and **advisory** if it is carried but not required.
 
 A receiver ignores any advisory extension it does not implement. A receiver that does not
-implement every critical extension:
+understand every requirement of a message:
 
-- MUST respond to a call with the failure reason `unsupported`, and MUST NOT otherwise act on the
-  call; and
+- MUST respond to a call with the failure reason `unsupported`, whose `detail` lists the
+  requirements it does not understand (Section 5.3), and MUST NOT otherwise act on the call; and
 - MUST discard a response or an unsolicited object.
 
 An extension may also define calls and results of its own.
+
+Note: `required` serves the purpose of the `crit` header parameter of JOSE ([RFC7515],
+Section 4.1.11) and COSE ([RFC9052], Section 3.1): it names what a receiver must understand,
+without changing where the data of what it names is carried. Since it may name a part of an
+extension, an extension that makes only some of its features mandatory needs no list of its own.
 
 ### 5.3. Failure
 
@@ -397,8 +422,9 @@ The core defines the following reasons:
 : The responder attempted the goal and has no construction to offer.
 
 `unsupported`
-: The responder does not support the goal's `spec_lang`, or one of the request's critical
-  extensions.
+: The responder does not support the goal's `spec_lang`, or does not understand one or more of
+  the call's requirements (Section 5.2) or the namespace of an extension call's `type`
+  (Section 6.5).
 
 `refused`
 : The responder declines the request.
@@ -406,6 +432,16 @@ The core defines the following reasons:
 An extension's reasons are qualified by its namespace, for example `deadline/v1:expired`. A
 receiver MUST treat a reason it does not recognize as `unsolved`. If present, `detail` contains
 data whose format the reason defines, and MUST NOT be empty.
+
+```cddl
+unsupported-detail = [+ requirement]
+```
+
+A failure with the reason `unsupported` carries a `detail` if, and only if, the responder does
+not understand one or more of the call's requirements, or the namespace of the call's `type`. The
+detail is then a single data item encoded in the profile of Section 2 that matches the rule
+`unsupported-detail`. It lists each such requirement, and each such namespace, once, in strictly
+ascending order of their encodings.
 
 ## 6. Calls
 
@@ -450,7 +486,10 @@ A requester MUST discard a response if:
 - its result is not permitted for that call (a `solve` permits a construction or a failure; a
   `fetch` permits an object, `not_found` or a failure; and any call permits the extension results
   of Section 6.5); or
-- its result is a construction whose `goal` is not the content hash of the goal in the `solve`.
+- its result is a construction whose `goal` is not the content hash of the goal in the `solve`;
+  or
+- its result is a failure with the reason `unsupported` whose `detail` does not conform to
+  Section 5.3.
 
 A requester MUST check any construction it accepts before relying on it.
 
@@ -478,8 +517,8 @@ does not match the extension's definition of it.
 
 A receiver that does not implement the extension whose namespace qualifies the `type` of a call
 MUST respond to the call with the failure reason `unsupported`, and MUST NOT otherwise act on it,
-as if that extension were critical (Section 5.2). An extension call is not required to carry data
-under its namespace in `ext` or `critical`.
+as if that namespace were one of the call's requirements (Section 5.2). An extension call is not
+required to carry data under its namespace in `ext`, nor to list its namespace in `required`.
 
 A call permits, in addition to the results of Section 6.3, an extension result whose namespace
 either qualifies the call's `type` or is one of the call's extensions, if that extension defines the
@@ -519,9 +558,10 @@ itself a checkable construction) or a trusted adapter, which each node may accep
 A receiver MUST discard, without responding, any message that does not conform to this document:
 a message that violates the encoding profile (Section 2), that does not match `core.cddl`, or that
 violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
-length of a hash, or a namespace that is a key of both `ext` and `critical`.
+length of a hash, the order of `required`, or a namespace in `required` that is not a key of
+`ext`.
 
-A receiver then applies the rules for critical extensions (Section 5.2) and for extension calls
+A receiver then applies the rules for requirements (Section 5.2) and for extension calls
 (Section 6.5), and processes the payload: a call according to Sections 6.1, 6.2 and 6.5, a
 response according to Section 6.3, and an unsolicited object according to Section 5.1.
 
@@ -601,3 +641,13 @@ and the invalid test vectors exercise each of its rules.
 [RFC8949]
 : Bormann, C. and P. Hoffman, "Concise Binary Object Representation (CBOR)", STD 94, RFC 8949,
   December 2020, <https://www.rfc-editor.org/info/rfc8949>.
+
+### 12.2. Informative References
+
+[RFC7515]
+: Jones, M., Bradley, J., and N. Sakimura, "JSON Web Signature (JWS)", RFC 7515, May 2015,
+  <https://www.rfc-editor.org/info/rfc7515>.
+
+[RFC9052]
+: Schaad, J., "CBOR Object Signing and Encryption (COSE): Structures and Process", STD 96,
+  RFC 9052, August 2022, <https://www.rfc-editor.org/info/rfc9052>.

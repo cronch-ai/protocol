@@ -55,11 +55,11 @@ impl Deadline {
             .transpose()
     }
 
-    /// Puts this deadline in `envelope`, and lists `deadline/v1` in `critical` if `critical`, so
+    /// Puts this deadline in `envelope`, and requires `deadline/v1` if `required`, so
     /// that a responder that does not implement it refuses the call. The deadline is advisory
     /// either way.
-    pub fn attach(&self, envelope: &mut Envelope, critical: bool) {
-        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), critical);
+    pub fn attach(&self, envelope: &mut Envelope, required: bool) {
+        envelope.insert_extension(NAMESPACE.to_string(), self.encode(), required);
     }
 }
 

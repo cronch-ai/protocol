@@ -73,8 +73,8 @@ public-key = bstr .size 32
 signature = bstr .size 64
 ```
 
-The data of the extension is the byte string under the key `signed/v1` in an envelope's `ext` or
-`critical` ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE],
+The data of the extension is the byte string under the key `signed/v1` in an envelope's `ext`
+([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE],
 Section 2, and MUST match the rule `signed` of `signed-v1.cddl`.
 
 `key`
@@ -105,7 +105,7 @@ first obtaining the key.
 Let D be the extension data (Section 2) without `signature`: a map of `key` and, if the signer
 names an audience, `audience`. Let E be the envelope to be signed, as it will be sent, except that
 the data of `signed/v1` is the encoding of D in the profile of [CORE], Section 2. E may contain
-any other extension, and `signed/v1` may be advisory or critical in it.
+any other extension, and `signed/v1` may be advisory or required in it.
 
 The **signed bytes** of E are the concatenation of:
 
@@ -116,7 +116,7 @@ The **signed bytes** of E are the concatenation of:
 
 Equivalently, given a signed envelope as received, a receiver obtains E by removing the entry
 `signature` from the map that `signed/v1` carries, and changing nothing else; in particular,
-`signed/v1` stays in whichever of `ext` and `critical` held it. E is a valid envelope, and the
+`required` is unchanged. E is a valid envelope, and the
 signature covers `key`, any `audience`, and every other byte of the message.
 
 Note: The prefix ensures that a signature made for this extension cannot be valid as a signature
@@ -124,8 +124,8 @@ for any other purpose, and conversely, provided that other uses of the key do no
 beginning with the same bytes. It cannot be mistaken for the start of an envelope, whose encoding
 begins with a map header.
 
-Note: Whether `signed/v1` is critical is covered by the signature, so that a third party cannot move
-it between `ext` and `critical` without invalidating the signature. Together with the uniqueness of
+Note: Whether `signed/v1` is required is covered by the signature, as is every other requirement,
+so that a third party cannot add or remove a requirement without invalidating the signature. Together with the uniqueness of
 strictly verified Ed25519 signatures (Section 5) and of encodings in the profile, this ensures that
 no party other than the signer can produce a second envelope, with a different encoding and
 therefore a different request hash, that carries a valid signature by the signer's key over the same
@@ -137,7 +137,7 @@ To sign an envelope, a signer:
 
 1. constructs the envelope E (Section 3), with every field and extension it is to carry, with
    its public key and any audience as the data D of `signed/v1`, and with `signed/v1`
-   critical if the signer requires that a receiver verify the signature (Section 6);
+   required if the signer requires that a receiver verify the signature (Section 6);
 2. computes the signed bytes of E (Section 3);
 3. computes the Ed25519 signature of the signed bytes with its private key, as specified in
    [RFC8032], Section 5.1.6; and
@@ -187,16 +187,16 @@ libraries. Condition 5 excludes public keys for which a single signature is vali
 messages, and, with conditions 2 to 4 and the cofactorless equation, ensures that a third party
 cannot transform a valid signature into another valid signature for the same message.
 
-## 6. Critical Use
+## 6. Required Use
 
-A signer that makes `signed/v1` critical requires that the message be acted on only by a
+A signer that requires `signed/v1` requires that the message be acted on only by a
 receiver that verifies its signature. A receiver that does not implement this extension responds
 to such a call with the reason `unsupported`, and discards any other such message ([CORE],
 Section 5.2).
 
-A signer SHOULD make `signed/v1` critical when the message has an effect, such as a charge
+A signer SHOULD require `signed/v1` when the message has an effect, such as a charge
 or a commitment, that the signer intends to be attributable to its key. A signer that names an
-audience SHOULD make `signed/v1` critical, since a receiver that does not implement this
+audience SHOULD require `signed/v1`, since a receiver that does not implement this
 extension does not check the audience.
 
 ## 7. Requiring Signatures
@@ -258,7 +258,8 @@ that deduplicates by request hash must remember the hashes it has seen for as lo
 the key.
 
 **Removal of signatures.** Any party that observes a signed message can remove its `signed/v1`
-data, from whichever of `ext` and `critical` holds it, and obtain a valid unsigned message.
+data from `ext`, and its namespace from `required` if it is there, and obtain a valid unsigned
+message.
 A receiver that requires authentication therefore requires signatures (Section 7), rather than
 verifying them only where they are present.
 

@@ -1,9 +1,9 @@
-use super::{arr, carrying, hex, lean_goal, m, mh, named, nonce, respond, t, u, unhex, Json};
+use super::{arr, carrying, hex, lean_goal, m, named, nonce, respond, t, u, unhex, Json};
 use cronch_protocol::budget::{self, Detail, Exhausted};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{Budget, Call, Envelope, Failure, Outcome, Payload, Reason};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 const CALLS: &str = budget::CALLS;
 const TOKENS: &str = "example-a/v1:tokens";
@@ -11,10 +11,6 @@ const CREDITS: &str = "example-b/v1:credits";
 
 fn limits(entries: &[(&str, u64)]) -> BTreeMap<String, u64> {
     entries.iter().map(|(k, v)| (k.to_string(), *v)).collect()
-}
-
-fn units(names: &[&str]) -> BTreeSet<String> {
-    names.iter().map(|s| s.to_string()).collect()
 }
 
 fn failing(reason: &str, detail: Option<Vec<u8>>) -> Envelope {
@@ -28,40 +24,37 @@ fn failing(reason: &str, detail: Option<Vec<u8>>) -> Envelope {
 }
 
 pub fn vectors() -> Json {
-    let budget = |entries: &[(&str, u64)], critical: &[&str]| {
-        Budget::new(limits(entries), units(critical)).unwrap()
-    };
-    let valid = vec![
-        ("a limit on calls", budget(&[(CALLS, 10)], &[]), false),
+    let budget = |entries: &[(&str, u64)]| Budget::new(limits(entries)).unwrap();
+    let valid: Vec<(&str, Budget, bool, &[&str])> = vec![
+        ("a limit on calls", budget(&[(CALLS, 10)]), false, &[]),
         (
             "units other extensions define",
-            budget(&[(CALLS, 10), (TOKENS, 200_000), (CREDITS, 40)], &[]),
+            budget(&[(CALLS, 10), (TOKENS, 200_000), (CREDITS, 40)]),
             false,
+            &[],
         ),
-        ("a critical budget", budget(&[(TOKENS, 1000)], &[]), true),
+        ("a required budget", budget(&[(TOKENS, 1000)]), true, &[]),
         (
-            "a critical unit",
-            budget(&[(CALLS, 3), (TOKENS, 1000)], &[TOKENS]),
-            true,
+            "a required unit",
+            budget(&[(CALLS, 3), (TOKENS, 1000)]),
+            false,
+            &[TOKENS],
         ),
         (
-            "critical units, in order",
-            budget(
-                &[(CALLS, 3), (TOKENS, 1000), (CREDITS, 40)],
-                &[CALLS, CREDITS],
-            ),
+            "required units, and a required budget",
+            budget(&[(CALLS, 3), (TOKENS, 1000), (CREDITS, 40)]),
             true,
+            &[CALLS, CREDITS],
         ),
-        ("a zero limit: no calls", budget(&[(CALLS, 0)], &[]), false),
+        ("a zero limit: no calls", budget(&[(CALLS, 0)]), false, &[]),
         (
             "2^64 - 1, the largest limit",
-            budget(&[(TOKENS, u64::MAX)], &[]),
+            budget(&[(TOKENS, u64::MAX)]),
             false,
+            &[],
         ),
     ];
     let data = |l: Value| cbor::encode(&m(vec![("limits", l)]));
-    let with_critical =
-        |l: Value, c: Vec<Value>| cbor::encode(&m(vec![("limits", l), ("critical", arr(c))]));
     let invalid: Vec<(&str, Vec<u8>, bool)> = vec![
         ("no limits", data(m(vec![])), false),
         ("without limits", cbor::encode(&m(vec![])), false),
@@ -93,32 +86,12 @@ pub fn vectors() -> Json {
             false,
         ),
         (
-            "an empty critical",
-            with_critical(m(vec![(CALLS, u(1))]), vec![]),
+            "critical units, which are now requirements",
+            cbor::encode(&m(vec![
+                ("limits", m(vec![(CALLS, u(1))])),
+                ("critical", arr(vec![t(CALLS)])),
+            ])),
             true,
-        ),
-        (
-            "a critical unit without a limit",
-            with_critical(m(vec![(CALLS, u(1))]), vec![t(TOKENS)]),
-            true,
-        ),
-        (
-            "critical units out of order",
-            with_critical(
-                m(vec![(CALLS, u(1)), (TOKENS, u(1))]),
-                vec![t(TOKENS), t(CALLS)],
-            ),
-            true,
-        ),
-        (
-            "a critical unit repeated",
-            with_critical(m(vec![(CALLS, u(1))]), vec![t(CALLS), t(CALLS)]),
-            true,
-        ),
-        (
-            "critical units in a budget that isn't critical",
-            with_critical(m(vec![(CALLS, u(1))]), vec![t(CALLS)]),
-            false,
         ),
         (
             "an undefined key",
@@ -142,9 +115,9 @@ pub fn vectors() -> Json {
         ("empty data", vec![], false),
     ];
     let mut out = Vec::new();
-    for (name, budget, critical) in valid {
+    for (name, budget, required, units) in valid {
         let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
-        budget.attach(&mut envelope, critical);
+        budget.attach(&mut envelope, required, units);
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();
         assert_eq!(Budget::of(&decoded), Ok(Some(budget.clone())), "{name}");
@@ -154,14 +127,13 @@ pub fn vectors() -> Json {
             "hex": hex(&bytes),
             "valid": true,
             "limits": budget.limits(),
-            "critical": budget.critical(),
+            "required_units": budget.required_units(&decoded),
         }));
     }
-    for (name, data, critical) in invalid {
+    for (name, data, required) in invalid {
         let mut envelope = carrying(budget::NAMESPACE, data);
-        if critical {
-            let data = envelope.remove_extension(budget::NAMESPACE).unwrap();
-            envelope.insert_extension(budget::NAMESPACE.to_string(), data, true);
+        if required {
+            envelope.require(budget::NAMESPACE);
         }
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).expect(name);
@@ -183,19 +155,9 @@ pub fn vectors() -> Json {
             "exhausted, with spent",
             exhausted(CALLS, Some(&[(CALLS, 10), (TOKENS, 5_000)])),
         ),
-        (
-            "unknown units, in order",
-            Detail::UnknownUnits(units(&[CALLS, TOKENS, CREDITS])),
-        ),
     ];
-    let unit_list = |items: Vec<Value>| Some(cbor::encode(&m(vec![("units", arr(items))])));
     let invalid_details: Vec<(&str, &str, Option<Vec<u8>>)> = vec![
         ("exhausted, without a detail", budget::EXHAUSTED, None),
-        (
-            "unknown units, without a detail",
-            budget::UNKNOWN_UNITS,
-            None,
-        ),
         (
             "exhausted, with a text detail",
             budget::EXHAUSTED,
@@ -218,26 +180,6 @@ pub fn vectors() -> Json {
             "exhausted, with an undefined key",
             budget::EXHAUSTED,
             Some(cbor::encode(&m(vec![("unit", t(CALLS)), ("limit", u(1))]))),
-        ),
-        (
-            "unknown units, none",
-            budget::UNKNOWN_UNITS,
-            unit_list(vec![]),
-        ),
-        (
-            "unknown units, out of order",
-            budget::UNKNOWN_UNITS,
-            unit_list(vec![t(TOKENS), t(CALLS)]),
-        ),
-        (
-            "unknown units, with a repeat",
-            budget::UNKNOWN_UNITS,
-            unit_list(vec![t(CALLS), t(CALLS)]),
-        ),
-        (
-            "unknown units, a hash among them",
-            budget::UNKNOWN_UNITS,
-            unit_list(vec![mh(&named(CALLS))]),
         ),
     ];
     for (name, detail) in valid_details {
@@ -265,7 +207,7 @@ pub fn vectors() -> Json {
         }));
     }
     json!({
-        "description": "The budget/v1 extension. Every vector is a valid envelope under the core. A vector of kind `call` carries budget/v1 data in `ext`: for a valid vector, the data decodes, re-encodes to the same bytes, and states the limits `limits` and the critical units `critical`. A vector of kind `failure` is a response whose result is a failure with one of the extension's reasons: for a valid vector, the `detail` decodes, matches the rule that `reason` names, and re-encodes to the same bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid`. A budget with critical units is invalid in an envelope whose `critical` does not list budget/v1.",
+        "description": "The budget/v1 extension. Every vector is a valid envelope under the core. A vector of kind `call` carries budget/v1 data in `ext`: for a valid vector, the data decodes, re-encodes to the same bytes, and states the limits `limits`, and `required_units` lists the units of the budget that the envelope's `required` lists. A vector of kind `failure` is a response whose result is a failure with the extension's reason: for a valid vector, the `detail` decodes, matches the rule that `reason` names, and re-encodes to the same bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid`.",
         "vectors": out,
     })
 }

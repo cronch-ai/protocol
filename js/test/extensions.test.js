@@ -18,7 +18,7 @@ const envelope = (payload, fields = {}) => ({
   nonce,
   payload,
   ext: {},
-  critical: {},
+  required: [],
   ...fields,
 });
 
@@ -33,25 +33,28 @@ function thrown(f) {
   assert.fail("nothing thrown");
 }
 
-test("a deadline round-trips, and is critical only when asked", () => {
+test("a deadline round-trips, and is required only when asked", () => {
   assert.equal(cronch.deadlineOf(solve), undefined);
   const advisory = cronch.withDeadline(solve, 30_000n, false);
   assert.equal(cronch.deadlineOf(advisory), 30_000n);
-  assert.deepEqual(advisory.critical, {});
+  assert.deepEqual(advisory.required, []);
   assert.deepEqual(Object.keys(advisory.ext), ["deadline/v1"]);
-  assert.deepEqual(Object.keys(cronch.withDeadline(solve, 1n, true).critical), ["deadline/v1"]);
+  assert.deepEqual(cronch.withDeadline(solve, 1n, true).required, ["deadline/v1"]);
   assert.equal(thrown(() => cronch.withDeadline(solve, 0n, false)).name, "TypeError");
 });
 
-test("a budget round-trips, and names the critical units nobody counts", () => {
-  const budget = { limits: { "budget/v1:calls": 3n, "x/v1:usd": 5n }, critical: ["x/v1:usd"] };
-  const sent = cronch.withBudget(solve, budget, false);
+test("a budget round-trips, and names the required units nobody counts", () => {
+  const budget = { limits: { "budget/v1:calls": 3n, "x/v1:usd": 5n } };
+  const sent = cronch.withBudget(solve, budget, false, ["x/v1:usd"]);
   assert.deepEqual(cronch.budgetOf(sent), budget);
-  assert.deepEqual(Object.keys(sent.critical), ["budget/v1"]);
-  assert.equal(cronch.budgetUnknownUnits(sent, ["x/v1:usd"]), undefined);
-  const unknown = cronch.budgetUnknownUnits(sent, []);
-  assert.equal(unknown.reason, "budget/v1:unknown_units");
-  assert.ok(unknown.detail instanceof Uint8Array);
+  assert.deepEqual(sent.required, ["x/v1:usd"]);
+  assert.deepEqual(cronch.budgetRequiredUnits(sent), ["x/v1:usd"]);
+  const implemented = ["budget/v1", "x/v1"];
+  assert.equal(cronch.unsupportedRequirements(sent, implemented, ["x/v1:usd"]), undefined);
+  const unknown = cronch.unsupportedRequirements(sent, ["budget/v1"], []);
+  assert.equal(unknown.reason, "unsupported");
+  assert.deepEqual(cronch.notUnderstood(unknown), ["x/v1:usd"]);
+  assert.equal(thrown(() => cronch.withBudget(solve, budget, false, ["y/v1:eur"])).name, "TypeError");
   assert.equal(cronch.budgetExhausted("budget/v1:calls", undefined).reason, "budget/v1:exhausted");
 });
 
@@ -99,7 +102,7 @@ test("a signed envelope verifies, for its audience only", () => {
 
   assert.equal(cronch.verifyEnvelope(solve, [node]), undefined);
   const signed = cronch.signEnvelope(solve, secret, node, true);
-  assert.deepEqual(Object.keys(signed.critical), ["signed/v1"]);
+  assert.deepEqual(signed.required, ["signed/v1"]);
   assert.equal(cronch.signedOf(signed).key, key);
   assert.equal(cronch.signedOf(signed).audience, node);
   assert.equal(cronch.verifyEnvelope(signed, [node]), key);

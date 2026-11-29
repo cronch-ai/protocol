@@ -227,8 +227,8 @@ impl Receipt {
 pub fn check(envelope: &Envelope) -> Result<(), Error> {
     match &envelope.payload {
         Payload::Call(call) => {
-            if Perform::of(call)?.is_some() && !signed::is_critical(envelope) {
-                return Err(Error::Invalid("a perform without signed/v1 in `critical`"));
+            if Perform::of(call)?.is_some() && !signed::is_required(envelope) {
+                return Err(Error::Invalid("a perform that does not require signed/v1"));
             }
             Ok(())
         }

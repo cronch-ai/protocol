@@ -280,30 +280,65 @@ fn budgets() {
     use cronch_protocol::Budget;
     use std::collections::BTreeMap;
     let limits = |e: &[(&str, u64)]| e.iter().map(|(k, v)| (k.to_string(), *v)).collect();
-    let units = |e: &[&str]| e.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-    assert!(Budget::new(BTreeMap::new(), units(&[])).is_none());
-    assert!(Budget::new(limits(&[("calls", 1)]), units(&[])).is_none());
-    assert!(Budget::new(limits(&[(budget::CALLS, 1)]), units(&["x/v1:credits"])).is_none());
-    let critical = units(&["x/v1:credits"]);
-    let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)]), critical).unwrap();
+    assert!(Budget::new(BTreeMap::new()).is_none());
+    assert!(Budget::new(limits(&[("calls", 1)])).is_none());
+    let b = Budget::new(limits(&[(budget::CALLS, 3), ("x/v1:credits", 9)])).unwrap();
     assert_eq!(Budget::decode(&b.encode()), Ok(b.clone()));
     assert_eq!(b.limits().get(budget::CALLS), Some(&3));
-    assert_eq!(b.unknown_units(&[budget::CALLS, "x/v1:credits"]), None);
-    assert_eq!(
-        b.unknown_units(&[budget::CALLS]),
-        Some(Detail::UnknownUnits(units(&["x/v1:credits"])))
-    );
 
     let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
-    b.attach(&mut call, false);
-    assert!(call.is_critical(budget::NAMESPACE));
-    assert_eq!(Budget::of(&call), Ok(Some(b)));
-    let data = call.remove_extension(budget::NAMESPACE).unwrap();
-    call.insert_extension(budget::NAMESPACE.to_string(), data, false);
-    assert!(Budget::of(&call).is_err());
+    b.attach(&mut call, false, &["x/v1:credits"]);
+    assert!(!call.is_required(budget::NAMESPACE));
+    assert_eq!(b.required_units(&call), vec!["x/v1:credits"]);
+    assert_eq!(Budget::of(&call), Ok(Some(b.clone())));
+    let unsupported = call.unsupported(&[budget::NAMESPACE], |r| r == budget::CALLS);
+    assert_eq!(unsupported, vec!["x/v1:credits"]);
+    assert!(Envelope::decode(&call.encode()).is_ok());
 
-    let failure = Detail::UnknownUnits(units(&["x/v1:tokens", budget::CALLS]));
+    let failure = Detail::Exhausted(budget::Exhausted {
+        unit: budget::CALLS.into(),
+        spent: None,
+    });
     let outcome = Outcome::Failure(failure.failure());
     assert_eq!(Detail::of(&outcome), Ok(Some(failure)));
     assert_eq!(Detail::of(&Outcome::NotFound), Ok(None));
+}
+
+#[test]
+fn requirements() {
+    use cronch_protocol::{Failure, Reason};
+    let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    call.insert_extension("deadline/v1".into(), vec![0xa0], true);
+    for r in ["ab/v1:long_name", "b/v1:x", "b/v1:x"] {
+        call.require(r);
+    }
+    assert_eq!(call.required, ["b/v1:x", "deadline/v1", "ab/v1:long_name"]);
+    assert_eq!(Envelope::decode(&call.encode()), Ok(call.clone()));
+    let missing = call.unsupported(&["deadline/v1", "b/v1"], |r| r == "b/v1:x");
+    assert_eq!(missing, ["ab/v1:long_name"]);
+    let failure = Failure::unsupported(&missing);
+    assert_eq!(
+        failure.not_understood(),
+        Some(Ok(vec!["ab/v1:long_name".into()]))
+    );
+    assert!(accept(&call, &respond(&call, Outcome::Failure(failure))).is_ok());
+    let unordered = Failure {
+        reason: Reason::Unsupported,
+        detail: Some(cbor::encode(&Value::Array(vec![
+            Value::Text(b"b/v1:y".to_vec()),
+            Value::Text(b"b/v1:x".to_vec()),
+        ]))),
+    };
+    assert_eq!(
+        accept(&call, &respond(&call, Outcome::Failure(unordered))),
+        Err(Mismatch::Malformed)
+    );
+
+    call.remove_extension("deadline/v1");
+    assert!(!call.is_required("deadline/v1"));
+
+    // A required namespace must be carried.
+    let mut bare = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    bare.require("deadline/v1");
+    assert!(Envelope::decode(&bare.encode()).is_err());
 }

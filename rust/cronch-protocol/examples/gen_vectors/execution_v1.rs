@@ -18,13 +18,13 @@ fn executor_key() -> PublicKey {
     signed::public_key(&secret(EXECUTOR))
 }
 
-fn signed_call(call: Call, critical: bool) -> Envelope {
+fn signed_call(call: Call, required: bool) -> Envelope {
     let mut envelope = Envelope::new(nonce(), Payload::Call(call));
     signed::sign(
         &mut envelope,
         &secret(REQUESTER),
         Some(executor_key()),
-        critical,
+        required,
     );
     envelope
 }
@@ -128,7 +128,7 @@ pub fn vectors() -> Json {
 
     let invalid: Vec<(&str, Envelope)> = vec![
         (
-            "a perform whose signature is not critical",
+            "a perform whose signature is not required",
             signed_call(perform_with(perform_fields()), false),
         ),
         (

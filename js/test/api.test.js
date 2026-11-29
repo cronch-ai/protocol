@@ -27,7 +27,7 @@ function solve(fields = {}) {
     nonce,
     payload: { type: "solve", goal },
     ext: {},
-    critical: {},
+    required: [],
     ...fields,
   };
 }
@@ -61,12 +61,14 @@ test("sets are sorted and repeats dropped when encoding", () => {
 
 test("an envelope round-trips through its structure", () => {
   const envelope = solve({
-    ext: { "b/v1": utf8("x") },
-    critical: { "deadline/v1": utf8("y"), "a/v1": utf8("z") },
+    ext: { "b/v1": utf8("x"), "deadline/v1": utf8("y"), "a/v1": utf8("z") },
+    required: ["a/v1", "c/v1:part", "deadline/v1"],
   });
   const bytes = cronch.encodeEnvelope(envelope);
   const decoded = cronch.decodeEnvelope(bytes);
   assert.deepEqual(decoded, envelope);
+  const required = cronch.withRequirement(cronch.withRequirement(envelope, "b/v1"), "b/v1");
+  assert.deepEqual(required.required, ["a/v1", "b/v1", "c/v1:part", "deadline/v1"]);
   assert.equal(cronch.requestHash(decoded), cronch.hashOf(bytes));
 
   const response = {
@@ -123,7 +125,9 @@ test("an extension's call and result round-trip, their fields opaque", () => {
 test("encoding refuses what the protocol does not allow", () => {
   for (const envelope of [
     solve({ nonce: new Uint8Array(15) }),
-    solve({ ext: { "a/v1": utf8("x") }, critical: { "a/v1": utf8("y") } }),
+    solve({ required: ["a/v1"] }),
+    solve({ ext: { "a/v1": utf8("x"), "b/v1": utf8("y") }, required: ["b/v1", "a/v1"] }),
+    solve({ required: ["a/v1:x", "a/v1:x"] }),
     solve({ ext: { "not a namespace": utf8("x") } }),
     {
       ...solve(),

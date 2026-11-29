@@ -117,10 +117,10 @@ failure (Section 6).
 : 16 to 64 bytes that identify the operation to the executor (Section 5). A requester SHOULD use 16
   or more bytes from a cryptographically secure random number generator.
 
-The envelope of a `perform` MUST carry `signed/v1` [SIGNED], and `signed/v1` MUST be critical in it.
+The envelope of a `perform` MUST carry `signed/v1` [SIGNED], and `signed/v1` MUST be required in it.
 A receiver that implements this extension MUST discard, without responding, a message whose call or
 result has a `type` qualified by `execution/v1` and does not match the rules of this document, and a
-`perform` in whose envelope `signed/v1` is not critical. It verifies the signature as [SIGNED],
+`perform` in whose envelope `signed/v1` is not required. It verifies the signature as [SIGNED],
 Section 5, requires.
 
 A requester SHOULD send `perform` only to an executor that the principal has chosen, and SHOULD

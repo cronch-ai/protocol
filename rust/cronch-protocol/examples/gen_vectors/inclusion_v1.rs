@@ -398,7 +398,7 @@ fn inclusion_message_vectors(tree: &Tree) -> Vec<Json> {
     assert_eq!(inclusion::included(&fetch, &answer), Ok(true));
     let messages: Vec<(&str, Envelope, Option<&Object>, Option<&str>)> = vec![
         (
-            "fetch carrying a critical request",
+            "fetch carrying a required request",
             fetch.clone(),
             None,
             None,

@@ -50,7 +50,7 @@ use crate::header::{
 use crate::lemmas::*;
 use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload};
 #[cfg(verus_only)]
-use crate::message::{extension_data, SCall, SEnvelope, SOutcome, SPayload};
+use crate::message::{extension_data, strings, SCall, SEnvelope, SOutcome, SPayload};
 use crate::object::{decode_value, entry, Object};
 #[cfg(verus_only)]
 use crate::object::{
@@ -1039,6 +1039,8 @@ fn links(items: Vec<Value>) -> (r: Result<Vec<Link>, Error>)
     Ok(out)
 }
 
+// In a solver of its own: in the module's shared one it is unstable.
+#[verifier::spinoff_prover]
 fn link(value: Value) -> (r: Result<Link, Error>)
     ensures
         r matches Ok(l) ==> forall|d: nat| #[trigger]
@@ -1337,33 +1339,33 @@ pub fn subject(envelope: &Envelope) -> (r: Option<Header>)
 }
 
 impl Request {
-    /// A `fetch` for `subject` carrying this request, marked critical.
+    /// A `fetch` for `subject` carrying this request, which it requires.
     pub fn fetch(&self, nonce: Vec<u8>, subject: Hash) -> (e: Envelope)
         ensures
             e@ == (SEnvelope {
                 nonce: nonce@,
                 payload: SPayload::Call(SCall::Fetch(subject)),
-                ext: Set::empty(),
-                critical: set![(encode_utf8(NAMESPACE@), enc(request_sv(self.root)))],
+                ext: set![(encode_utf8(NAMESPACE@), enc(request_sv(self.root)))],
+                required: seq![NAMESPACE@],
             }),
             spec_check(e@) == Checked::Request(self.root),
     {
         broadcast use vstd::std_specs::btree::group_btree_axioms;
 
-        let ext: BTreeMap<String, Vec<u8>> = BTreeMap::new();
-        let mut critical: BTreeMap<String, Vec<u8>> = BTreeMap::new();
+        let mut ext: BTreeMap<String, Vec<u8>> = BTreeMap::new();
         proof {
             assert(string_map_view(ext@) =~= Set::empty());
-            assert(string_map_view(critical@) =~= Set::empty());
         }
-        string_map_insert(&mut critical, NAMESPACE.to_owned(), self.encode());
-        let e = Envelope { nonce, payload: Payload::Call(Call::Fetch(subject)), ext, critical };
+        string_map_insert(&mut ext, NAMESPACE.to_owned(), self.encode());
+        let mut required: Vec<String> = Vec::new();
+        required.push(NAMESPACE.to_owned());
+        let e = Envelope { nonce, payload: Payload::Call(Call::Fetch(subject)), ext, required };
         proof {
             let ns = encode_utf8(NAMESPACE@);
             let b = enc(request_sv(self.root));
-            assert(string_map_view(e.critical@) =~= set![(ns, b)]);
-            assert(e@.critical.contains((ns, b)));
-            assert(!exists|x: Seq<u8>| #[trigger] e@.ext.contains((ns, x)));
+            assert(string_map_view(e.ext@) =~= set![(ns, b)]);
+            assert(e@.ext.contains((ns, b)));
+            assert(strings(e.required@) =~= seq![NAMESPACE@]);
             assert(extension_data(e@, ns) == Some(b));
             assert forall|root: Hash| b == #[trigger] enc(request_sv(root)) implies root == self.root by {
                 lemma_request_injective(root, self.root);

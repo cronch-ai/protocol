@@ -1,12 +1,11 @@
 ; Cronch Federation Protocol: the budget/v1 extension.
 ;
-; The data carried under "budget/v1" in an envelope's `ext`, and the details of the extension's
-; failure reasons, each encoded in the encoding profile of core.md. The rule `extension-name` is
+; The data carried under "budget/v1" in an envelope's `ext`, and the detail of the extension's
+; failure reason, each encoded in the encoding profile of core.md. The rule `extension-name` is
 ; that of core.cddl. Requirements that CDDL cannot express are specified in budget-v1.md.
 
 budget = {
   "limits": amounts,
-  ? "critical": [+ unit],
 }
 
 amounts = { + unit => amount }
@@ -18,8 +17,4 @@ unit = extension-name
 exhausted = {
   "unit": unit,
   ? "spent": amounts,
-}
-
-unknown-units = {
-  "units": [+ unit],
 }

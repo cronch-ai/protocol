@@ -54,7 +54,7 @@ it itself.
   the code with a durable link (for example `https://www.rfc-editor.org/rfc/rfc8032#section-5.1.7`),
   or a limit of a tool. Each is one plain sentence, written once in the codebase.
 - **Rules live in the API.** Where a type or a constructor can hold a rule, it holds it, so that
-  correct use needs no instructions. `signed::sign` sets `critical` itself, for example.
+  correct use needs no instructions. `signed::sign` sets `required` itself, for example.
 - **References are durable.** A comment points at stable URLs and names, never at the section
   numbers of `spec/`, which change as the spec does.
 - **Discovery is by search.** A README or module doc says what its subject is, and leaves its
