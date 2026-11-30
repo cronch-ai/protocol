@@ -49,8 +49,8 @@ justify a revocation. Those are a node's policy (Section 7).
 
 `revocation-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
-document that CDDL cannot express. It refers to the rules `hash`, `failure` and `extension-name` of `core.cddl`, and
-the rules `public-key` and `signature` of `signed-v1.cddl`.
+document that CDDL cannot express. It refers to the rules `hash`, `failure` and `extension-name` of
+`core.cddl`, and the rules `public-key` and `signature` of `signed-v1.cddl`.
 
 ### 1.2. Conventions
 
