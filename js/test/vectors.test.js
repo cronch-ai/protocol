@@ -105,6 +105,14 @@ test("verus.json", () => {
           v.citation_name,
           v.name,
         );
+        if (v.module !== undefined) {
+          const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+          if (v.module === null) {
+            rejection(() => cronch.verusDefinitionModule(definition, objects));
+          } else {
+            assert.equal(cronch.verusDefinitionModule(definition, objects), v.module, v.name);
+          }
+        }
       } else {
         rejection(() => cronch.verusCheckDefinition(definition));
       }

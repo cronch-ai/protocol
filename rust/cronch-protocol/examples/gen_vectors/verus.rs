@@ -85,6 +85,29 @@ fn definition_vector(name: &str, d: &Definition) -> Json {
     v
 }
 
+/// A vector of a valid definition, with the definitions it cites and the declarations of its own
+/// module, or `None` for a composition that fails.
+fn definition_module_vector(
+    name: &str,
+    d: &Definition,
+    cited: Vec<Definition>,
+    declarations: Option<Vec<String>>,
+) -> Json {
+    let mut v = definition_vector(name, d);
+    assert_eq!(v["valid"], json!(true), "{name}");
+    let objects: Vec<Object> = cited.into_iter().map(Object::Definition).collect();
+    let by_hash: BTreeMap<Hash, Object> = objects
+        .iter()
+        .map(|o| (o.content_hash(), o.clone()))
+        .collect();
+    let formed = verus::definition_module(d, &by_hash).ok();
+    let expected = declarations.map(|ds| String::from(MODULE_START) + &ds.concat() + MODULE_END);
+    assert_eq!(formed, expected, "{name}");
+    v["objects"] = json!(objects.into_iter().map(encoded).collect::<Vec<_>>());
+    v["module"] = json!(formed);
+    v
+}
+
 fn construction_vector(
     name: &str,
     goal: &Goal,
@@ -266,8 +289,27 @@ pub fn vectors() -> Json {
             "a spec_lang of another language",
             &goal_in("lean4@4.35.0", inc_spec.as_bytes(), &[]),
         ),
-        definition_vector("a definition", &double),
-        definition_vector("a definition that cites a definition", &quad),
+        definition_module_vector(
+            "a definition",
+            &double,
+            vec![],
+            Some(vec![definition(&dn, double_body)]),
+        ),
+        definition_module_vector(
+            "a definition that cites a definition",
+            &quad,
+            vec![double.clone()],
+            Some(vec![
+                definition(&dn, double_body),
+                definition(&qn, &quad_body),
+            ]),
+        ),
+        definition_module_vector(
+            "a definition whose cited definition is missing",
+            &quad,
+            vec![],
+            None,
+        ),
         definition_vector(
             "a definition that cites a definition not in its context",
             &def(&quad_body, &[]),
@@ -727,7 +769,7 @@ pub fn vectors() -> Json {
     ));
 
     json!({
-        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
         "vectors": out,
     })
 }
