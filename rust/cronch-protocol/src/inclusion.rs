@@ -17,8 +17,8 @@
 //! - `check` returns what inclusion-v1 makes of a message's data (`spec_check`): nothing, the
 //!   request of a `fetch`, or a proof valid for the message's subject with its root; any other data
 //!   is discarded. `Request::fetch` builds a `fetch` that `check` reads back as its request.
-//! - `included` decides as `spec_included` says, for a response that `message::accept` has
-//!   matched to its request. `message::accept` itself is not verified.
+//! - `included` discards a response that `message::accept` discards (`spec_accept`), and
+//!   otherwise decides as `spec_included` says.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
@@ -50,7 +50,7 @@ use crate::header::{
 use crate::lemmas::*;
 use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload};
 #[cfg(verus_only)]
-use crate::message::{extension_data, strings, SCall, SEnvelope, SOutcome, SPayload};
+use crate::message::{extension_data, spec_accept, strings, SCall, SEnvelope, SOutcome, SPayload};
 use crate::object::{decode_value, entry, Object};
 #[cfg(verus_only)]
 use crate::object::{
@@ -1447,7 +1447,7 @@ fn proves(request: &Envelope, response: &Envelope) -> (r: Result<bool, Discard>)
     ensures
         match spec_included(request@, response@) {
             Some(b) => r == Ok::<bool, Discard>(b),
-            None => r is Err,
+            None => r matches Err(Discard::Invalid(_)) || r matches Err(Discard::Unproven(_)),
         },
         (spec_check(request@) matches Checked::Request(asked) && spec_check(response@) matches Checked::Proof(
             _,
@@ -1470,15 +1470,32 @@ fn proves(request: &Envelope, response: &Envelope) -> (r: Result<bool, Discard>)
     }
 }
 
-} // verus!
-
 /// Whether `response` proves that its object is part of the root `request` asked about.
 /// `Ok(false)` if either message has no `inclusion/v1` data; `Err` if the requester must
 /// discard the response.
-pub fn included(request: &Envelope, response: &Envelope) -> Result<bool, Discard> {
-    let Payload::Response(r) = &response.payload else {
-        return Err(Discard::Mismatch(Mismatch::WrongKind));
+pub fn included(request: &Envelope, response: &Envelope) -> (r: Result<bool, Discard>)
+    ensures
+        match response@.payload {
+            SPayload::Response(x) => match spec_accept(request@, x) {
+                Some(m) => r == Err::<bool, Discard>(Discard::Mismatch(m)),
+                None => match spec_included(request@, response@) {
+                    Some(b) => r == Ok::<bool, Discard>(b),
+                    None => r matches Err(Discard::Invalid(_)) || r matches Err(
+                        Discard::Unproven(_),
+                    ),
+                },
+            },
+            _ => r == Err::<bool, Discard>(Discard::Mismatch(Mismatch::WrongKind)),
+        },
+{
+    let r = match &response.payload {
+        Payload::Response(r) => r,
+        _ => return Err(Discard::Mismatch(Mismatch::WrongKind)),
     };
-    message::accept(request, r).map_err(Discard::Mismatch)?;
+    if let Err(m) = message::accept(request, r) {
+        return Err(Discard::Mismatch(m));
+    }
     proves(request, response)
 }
+
+} // verus!

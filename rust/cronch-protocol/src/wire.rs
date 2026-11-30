@@ -1200,16 +1200,112 @@ pub fn reversed<T>(mut items: Vec<T>) -> (r: Vec<T>)
     out
 }
 
+/// A lowercase letter or a digit.
+pub open spec fn name_char(c: u8) -> bool {
+    (b'a' <= c && c <= b'z') || (b'0' <= c && c <= b'9')
+}
+
+/// `[a-z0-9]+(<separator>[a-z0-9]+)*`: lowercase letters and digits, in runs joined by single
+/// separators.
+pub open spec fn spec_name(s: Seq<u8>, separator: u8) -> bool {
+    &&& s.len() > 0
+    &&& name_char(s[0])
+    &&& forall|i: int|
+        0 <= i < s.len() ==> name_char(#[trigger] s[i]) || (s[i] == separator && i + 1 < s.len()
+            && name_char(s[i + 1]))
+}
+
+/// `[1-9][0-9]*`: a positive decimal number without leading zeros.
+pub open spec fn spec_version(s: Seq<u8>) -> bool {
+    &&& s.len() > 0
+    &&& b'1' <= s[0] <= b'9'
+    &&& forall|i: int| 0 <= i < s.len() ==> b'0' <= #[trigger] s[i] <= b'9'
+}
+
+/// `s` is a namespace whose name ends at `i`, before `/v` and its version.
+pub open spec fn namespace_at(s: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i
+    &&& i + 2 <= s.len()
+    &&& s[i] == b'/'
+    &&& s[i + 1] == b'v'
+    &&& spec_name(s.take(i), b'-')
+    &&& spec_version(s.skip(i + 2))
+}
+
+/// The `namespace` of `core.cddl`: `[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*`.
+pub open spec fn spec_namespace(s: Seq<u8>) -> bool {
+    exists|i: int| #[trigger] namespace_at(s, i)
+}
+
+/// `s` is an extension name whose namespace ends at the colon at `i`.
+pub open spec fn extension_name_at(s: Seq<u8>, i: int) -> bool {
+    &&& 0 <= i < s.len()
+    &&& s[i] == b':'
+    &&& spec_namespace(s.take(i))
+    &&& spec_name(s.skip(i + 1), b'_')
+}
+
+/// The `extension-name` of `core.cddl`: a namespace, a colon, and `[a-z0-9]+(_[a-z0-9]+)*`.
+pub open spec fn spec_extension_name(s: Seq<u8>) -> bool {
+    exists|i: int| #[trigger] extension_name_at(s, i)
+}
+
+/// The `requirement` of `core.cddl`: a namespace or an extension name.
+pub open spec fn spec_requirement(s: Seq<u8>) -> bool {
+    spec_namespace(s) || spec_extension_name(s)
+}
+
+/// A namespace has one `/v`, the last: its version is digits.
+proof fn lemma_namespace_at_unique(s: Seq<u8>, i: int, j: int)
+    requires
+        namespace_at(s, j),
+        0 <= i,
+        i + 2 <= s.len(),
+        s[i] == b'/',
+        s[i + 1] == b'v',
+    ensures
+        i <= j,
+{
+    if i > j + 1 {
+        assert(s.skip(j + 2)[i - (j + 2)] == s[i]);
+    }
+}
+
+/// A namespace has no colon, so an extension name's namespace ends at its first.
+proof fn lemma_namespace_no_colon(s: Seq<u8>, k: int)
+    requires
+        spec_namespace(s),
+        0 <= k < s.len(),
+    ensures
+        s[k] != b':',
+{
+    let i = choose|i: int| #[trigger] namespace_at(s, i);
+    if k < i {
+        assert(s.take(i)[k] == s[k]);
+    } else if k > i + 1 {
+        assert(s.skip(i + 2)[k - (i + 2)] == s[k]);
+    }
+}
+
 /// An extension's namespace: its name and major version, such as `deadline/v1`.
-pub fn is_namespace(s: &[u8]) -> bool {
+pub fn is_namespace(s: &[u8]) -> (r: bool)
+    ensures
+        r == spec_namespace(s@),
+{
+    proof {
+        assert(s@.take(s@.len() as int) =~= s@);
+    }
     is_namespace_in(s, s.len())
 }
 
 /// Whether `s[..n]` is a namespace: a name, and a version after the last `/v`.
-fn is_namespace_in(s: &[u8], n: usize) -> bool
+fn is_namespace_in(s: &[u8], n: usize) -> (r: bool)
     requires
         n <= s.len(),
+    ensures
+        r == spec_namespace(s@.take(n as int)),
 {
+    let ghost t = s@.take(n as int);
     if n < 2 {
         return false;
     }
@@ -1217,12 +1313,35 @@ fn is_namespace_in(s: &[u8], n: usize) -> bool
     loop
         invariant
             i + 2 <= n <= s.len(),
+            t == s@.take(n as int),
+            forall|j: int| i < j && j + 2 <= n ==> !(#[trigger] t[j] == b'/' && t[j + 1] == b'v'),
         decreases i,
     {
         if s[i] == b'/' && s[i + 1] == b'v' {
-            return is_name(s, 0, i, b'-') && is_version(s, i + 2, n);
+            proof {
+                assert(t.take(i as int) =~= s@.subrange(0, i as int));
+                assert(t.skip(i + 2) =~= s@.subrange(i + 2, n as int));
+                assert forall|j: int| namespace_at(t, j) implies j == i by {
+                    lemma_namespace_at_unique(t, i as int, j);
+                    assert(t[j] == b'/' && t[j + 1] == b'v');
+                }
+            }
+            let r = is_name(s, 0, i, b'-') && is_version(s, i + 2, n);
+            proof {
+                if r {
+                    assert(namespace_at(t, i as int));
+                }
+            }
+            return r;
         }
         if i == 0 {
+            proof {
+                assert forall|j: int| !namespace_at(t, j) by {
+                    if namespace_at(t, j) {
+                        assert(t[j] == b'/' && t[j + 1] == b'v');
+                    }
+                }
+            }
             return false;
         }
         i = i - 1;
@@ -1231,15 +1350,32 @@ fn is_namespace_in(s: &[u8], n: usize) -> bool
 
 /// A name an extension defines, qualified by its namespace: a failure reason such as
 /// `deadline/v1:expired`, or the type of a call or result such as `reuse/v1:lookup`.
-pub fn is_extension_name(s: &[u8]) -> bool {
+pub fn is_extension_name(s: &[u8]) -> (r: bool)
+    ensures
+        r == spec_extension_name(s@),
+{
     let mut i: usize = 0;
     while i < s.len()
         invariant
             i <= s.len(),
+            forall|j: int| 0 <= j < i ==> #[trigger] s@[j] != b':',
         decreases s.len() - i,
     {
         if s[i] == b':' {
-            return is_namespace_in(s, i) && is_name(s, i + 1, s.len(), b'_');
+            let r = is_namespace_in(s, i) && is_name(s, i + 1, s.len(), b'_');
+            proof {
+                assert(s@.skip(i + 1) =~= s@.subrange(i + 1, s@.len() as int));
+                assert forall|j: int| extension_name_at(s@, j) implies j == i by {
+                    if j > i {
+                        assert(s@.take(j)[i as int] == s@[i as int]);
+                        lemma_namespace_no_colon(s@.take(j), i as int);
+                    }
+                }
+                if r {
+                    assert(extension_name_at(s@, i as int));
+                }
+            }
+            return r;
         }
         i = i + 1;
     }
@@ -1247,39 +1383,80 @@ pub fn is_extension_name(s: &[u8]) -> bool {
 }
 
 /// Lowercase letters and digits in `s[a..b]`, in runs joined by single separators.
-fn is_name(s: &[u8], a: usize, b: usize, separator: u8) -> bool
+fn is_name(s: &[u8], a: usize, b: usize, separator: u8) -> (r: bool)
     requires
         a <= b <= s.len(),
+        !name_char(separator),
+    ensures
+        r == spec_name(s@.subrange(a as int, b as int), separator),
 {
+    let ghost t = s@.subrange(a as int, b as int);
     // Whether the last byte seen was a separator, or there was none.
     let mut after_separator = true;
     let mut i = a;
     while i < b
         invariant
             a <= i <= b <= s.len(),
+            t == s@.subrange(a as int, b as int),
+            !name_char(separator),
+            after_separator == (i == a || s@[i - 1] == separator),
+            i > a ==> name_char(s@[a as int]),
+            forall|k: int| a <= k < i ==> name_char(#[trigger] s@[k]) || s@[k] == separator,
+            forall|k: int| a <= k && k + 1 < i && #[trigger] s@[k] == separator ==> name_char(s@[k + 1]),
         decreases b - i,
     {
         let c = s[i];
         if c == separator {
             if after_separator {
+                proof {
+                    if i > a {
+                        let k = i - 1 - a;
+                        assert(t[k] == s@[i - 1]);
+                        assert(t[k + 1] == s@[i as int]);
+                        assert(!(name_char(t[k]) || (t[k] == separator && k + 1 < t.len()
+                            && name_char(t[k + 1]))));
+                    } else {
+                        assert(t[0] == s@[i as int]);
+                    }
+                }
                 return false;
             }
             after_separator = true;
         } else if (b'a' <= c && c <= b'z') || (b'0' <= c && c <= b'9') {
             after_separator = false;
         } else {
+            proof {
+                assert(t[i - a] == s@[i as int]);
+            }
             return false;
         }
         i = i + 1;
+    }
+    proof {
+        if !after_separator {
+            assert forall|k: int| 0 <= k < t.len() implies name_char(#[trigger] t[k]) || (t[k]
+                == separator && k + 1 < t.len() && name_char(t[k + 1])) by {
+                assert(t[k] == s@[a + k]);
+                if k + 1 < t.len() {
+                    assert(t[k + 1] == s@[a + k + 1]);
+                }
+            }
+            assert(t[0] == s@[a as int]);
+        } else if b > a {
+            assert(t[b - 1 - a] == s@[b - 1]);
+        }
     }
     !after_separator
 }
 
 /// A positive decimal number without leading zeros, in `s[a..b]`.
-fn is_version(s: &[u8], a: usize, b: usize) -> bool
+fn is_version(s: &[u8], a: usize, b: usize) -> (r: bool)
     requires
         a <= b <= s.len(),
+    ensures
+        r == spec_version(s@.subrange(a as int, b as int)),
 {
+    let ghost t = s@.subrange(a as int, b as int);
     if a == b || s[a] < b'1' || s[a] > b'9' {
         return false;
     }
@@ -1287,12 +1464,22 @@ fn is_version(s: &[u8], a: usize, b: usize) -> bool
     while i < b
         invariant
             a <= i <= b <= s.len(),
+            t == s@.subrange(a as int, b as int),
+            forall|k: int| a <= k < i ==> b'0' <= #[trigger] s@[k] <= b'9',
         decreases b - i,
     {
         if s[i] < b'0' || s[i] > b'9' {
+            proof {
+                assert(t[i - a] == s@[i as int]);
+            }
             return false;
         }
         i = i + 1;
+    }
+    proof {
+        assert forall|k: int| 0 <= k < t.len() implies b'0' <= #[trigger] t[k] <= b'9' by {
+            assert(t[k] == s@[a + k]);
+        }
     }
     true
 }

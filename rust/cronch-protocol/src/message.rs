@@ -4,7 +4,8 @@
 //! Verified: `Envelope::encode` writes the encoding of `envelope_sv`, the envelope as a value, with
 //! `ext` in key order whatever order the map holds it in. `Envelope::decode`
 //! accepts bytes only if they are the encoding of the envelope it returns, so decoding then
-//! encoding gives back the same bytes. The decoders never panic.
+//! encoding gives back the same bytes. The decoders never panic. `accept` discards exactly the
+//! responses that `spec_accept`, the correlation rules of the core, says a requester discards.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
@@ -21,6 +22,8 @@ use crate::cbor::spec::SValue;
 #[cfg(verus_only)]
 use crate::cbor::spec::*;
 #[cfg(verus_only)]
+use crate::cbor::theorems::theorem_injective;
+#[cfg(verus_only)]
 use crate::cbor::value::*;
 use crate::cbor::{self, Value};
 use crate::error::Error;
@@ -29,7 +32,7 @@ use crate::hash::Hash;
 use crate::lemmas::*;
 use crate::object::{decode_value, entry, Goal, Object, SGoal, SObject};
 #[cfg(verus_only)]
-use crate::object::{goal_sv, lemma_wf_entries_index, object_sv};
+use crate::object::{goal_hash, goal_sv, header_entries_of, lemma_wf_entries_index, object_sv};
 #[cfg(verus_only)]
 use crate::trusted::{spec_sha256, string_map_view};
 use crate::trusted::{string_map_entries, string_map_get, string_map_insert};
@@ -37,7 +40,8 @@ use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
     entry_lt, first, hash_sv, key_before, lemma_entries_determined, lemma_entry_lt_strict,
-    lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted, text_sv, utf8,
+    lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted, spec_requirement,
+    text_sv, utf8,
 };
 use alloc::collections::BTreeMap;
 use alloc::string::String;
@@ -46,7 +50,10 @@ use vstd::prelude::*;
 #[cfg(verus_only)]
 use vstd::string::is_ascii;
 #[cfg(verus_only)]
-use vstd::utf8::encode_utf8;
+use vstd::utf8::{
+    encode_utf8, encode_utf8_decode_utf8, encode_utf8_valid_utf8, is_char_boundary,
+    length_of_first_scalar, pop_first_scalar, valid_utf8,
+};
 
 verus! {
 
@@ -1512,6 +1519,405 @@ impl Envelope {
     }
 }
 
+// ---------------------------------------------------------------------------------------
+// Accepting a response
+
+/// The namespace that qualifies an extension's `type`: the bytes before its first colon.
+pub open spec fn qualifier(kind: Seq<u8>) -> Seq<u8> {
+    if exists|i: int| #[trigger] first_colon(kind, i) {
+        kind.take(choose|i: int| #[trigger] first_colon(kind, i))
+    } else {
+        kind
+    }
+}
+
+pub open spec fn first_colon(s: Seq<u8>, i: int) -> bool {
+    0 <= i < s.len() && s[i] == b':' && forall|j: int| 0 <= j < i ==> s[j] != b':'
+}
+
+/// UTF-8 encodes no character but an ASCII one with an ASCII byte, so one begins there.
+proof fn lemma_ascii_char_boundary(bytes: Seq<u8>, k: int)
+    requires
+        valid_utf8(bytes),
+        0 <= k < bytes.len(),
+        bytes[k] < 0x80,
+    ensures
+        is_char_boundary(bytes, k),
+    decreases bytes.len(),
+{
+    if k > 0 {
+        let n = length_of_first_scalar(bytes);
+        assert(k >= n);
+        let rest = pop_first_scalar(bytes);
+        assert(rest[k - n] == bytes[k]);
+        lemma_ascii_char_boundary(rest, k - n);
+    }
+}
+
+impl Extension {
+    /// The namespace of the `type`, such as `reuse/v1` for `reuse/v1:lookup`.
+    pub fn namespace(&self) -> (ns: &str)
+        ensures
+            encode_utf8(ns@) == qualifier(encode_utf8(self@.kind)),
+    {
+        let kind = self.kind.as_str();
+        let bytes = kind.as_bytes();
+        let mut i: usize = 0;
+        while i < bytes.len()
+            invariant
+                i <= bytes.len(),
+                bytes@ == encode_utf8(kind@),
+                kind@ == self@.kind,
+                forall|j: int| 0 <= j < i ==> #[trigger] bytes@[j] != b':',
+            decreases bytes.len() - i,
+        {
+            if bytes[i] == b':' {
+                proof {
+                    encode_utf8_valid_utf8(kind@);
+                    lemma_ascii_char_boundary(bytes@, i as int);
+                    assert(first_colon(bytes@, i as int));
+                    let c = choose|c: int| #[trigger] first_colon(bytes@, c);
+                    assert(c == i) by {
+                        if c < i {
+                            assert(bytes@[c] != b':');
+                        } else if c > i {
+                            assert(bytes@[i as int] != b':');
+                        }
+                    }
+                }
+                return kind.split_at(i).0;
+            }
+            i = i + 1;
+        }
+        proof {
+            assert forall|c: int| !#[trigger] first_colon(bytes@, c) by {
+                if first_colon(bytes@, c) {
+                    assert(bytes@[c] != b':');
+                }
+            }
+        }
+        kind
+    }
+}
+
+impl Reason {
+    fn is_unsupported(&self) -> (r: bool)
+        ensures
+            r == (self@ == "unsupported"@),
+    {
+        proof {
+            reveal_strlit("unsupported");
+            reveal_strlit("unsolved");
+            reveal_strlit("refused");
+            assert("unsolved"@.len() != "unsupported"@.len());
+            assert("refused"@.len() != "unsupported"@.len());
+        }
+        match self {
+            Reason::Unsupported => true,
+            Reason::Extension(s) => wire::str_eq(s.as_str(), "unsupported"),
+            _ => false,
+        }
+    }
+}
+
+/// The requirements an `unsupported` failure lists: at least one, each a namespace or an
+/// extension name, strictly ascending in key order.
+pub open spec fn unsupported_list(q: Seq<Seq<char>>) -> bool {
+    &&& q.len() > 0
+    &&& forall|i: int| 0 <= i < q.len() ==> spec_requirement(encode_utf8(#[trigger] q[i]))
+    &&& forall|i: int|
+        0 < i < q.len() ==> key_lt(encode_utf8(q[i - 1]), encode_utf8(#[trigger] q[i]))
+}
+
+/// `detail` is the `unsupported-detail` that lists `q`: a single data item in the core's profile.
+pub open spec fn detail_lists(detail: Seq<u8>, q: Seq<Seq<char>>) -> bool {
+    &&& unsupported_list(q)
+    &&& wf(required_sv(q), MAX_DEPTH as nat)
+    &&& enc(required_sv(q)) == detail
+}
+
+pub open spec fn spec_unsupported_detail(detail: Seq<u8>) -> bool {
+    exists|q: Seq<Seq<char>>| #[trigger] detail_lists(detail, q)
+}
+
+impl Failure {
+    /// The requirements an `unsupported` failure lists: none if it has no detail, and an error if
+    /// its detail is not a list of requirements in key order. `None` for any other reason.
+    pub fn not_understood(&self) -> (r: Option<Result<Vec<String>, Error>>)
+        ensures
+            self@.reason != "unsupported"@ ==> r is None,
+            self@.reason == "unsupported"@ ==> match self@.detail {
+                None => r matches Some(Ok(q)) && q@.len() == 0,
+                Some(d) => {
+                    &&& r matches Some(x)
+                    &&& (x is Ok <==> spec_unsupported_detail(d))
+                    &&& (x matches Ok(q) ==> detail_lists(d, strings(q@)))
+                },
+            },
+    {
+        if !self.reason.is_unsupported() {
+            return None;
+        }
+        match &self.detail {
+            None => Some(Ok(Vec::new())),
+            Some(detail) => Some(unsupported_detail(detail.as_slice())),
+        }
+    }
+}
+
+fn unsupported_detail(detail: &[u8]) -> (r: Result<Vec<String>, Error>)
+    ensures
+        r is Ok <==> spec_unsupported_detail(detail@),
+        r matches Ok(q) ==> detail_lists(detail@, strings(q@)),
+{
+    let ghost conforming = spec_unsupported_detail(detail@);
+    let ghost q0 = choose|q: Seq<Seq<char>>| #[trigger] detail_lists(detail@, q);
+    let value = match decode_value(detail) {
+        Ok(v) => v,
+        Err(err) => {
+            proof {
+                if conforming {
+                    assert(detail_lists(detail@, q0));
+                    assert(enc(required_sv(q0)) == detail@);
+                }
+            }
+            return Err(err);
+        },
+    };
+    let ghost v = view_value(value);
+    proof {
+        if conforming {
+            assert(detail_lists(detail@, q0));
+            theorem_injective(v, required_sv(q0));
+        }
+    }
+    let items = match value {
+        Value::Array(items) => items,
+        _ => {
+            return Err(Error::Invalid("an `unsupported` detail that isn't an array"));
+        },
+    };
+    let ghost orig = items@;
+    let ghost all = view_items(items@);
+    let ghost n = items@.len() as int;
+    proof {
+        lemma_view_items_index(items@);
+        if conforming {
+            assert(all =~= q0.map_values(|c: Seq<char>| text_sv(c)));
+        }
+    }
+    if items.is_empty() {
+        return Err(Error::Invalid("an empty `unsupported` detail"));
+    }
+    let mut items = wire::reversed(items);
+    let mut out: Vec<String> = Vec::new();
+    let ghost mut k: int = 0;
+    loop
+        invariant
+            0 <= k <= n,
+            n > 0,
+            all.len() == n,
+            orig.len() == n,
+            v == SValue::Array(all),
+            wf(v, MAX_DEPTH as nat),
+            enc(v) == detail@,
+            forall|j: int| 0 <= j < n ==> #[trigger] all[j] == view_value(orig[j]),
+            items@ == orig.subrange(k, n).reverse(),
+            out@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] all[j] == text_sv(out@[j]@),
+            forall|j: int| 0 <= j < k ==> spec_requirement(encode_utf8(#[trigger] out@[j]@)),
+            forall|j: int|
+                0 < j < k ==> key_lt(encode_utf8(out@[j - 1]@), encode_utf8(#[trigger] out@[j]@)),
+            conforming == spec_unsupported_detail(detail@),
+            conforming ==> v == required_sv(q0) && q0.len() == n && detail_lists(detail@, q0),
+            conforming ==> forall|j: int| 0 <= j < n ==> #[trigger] all[j] == text_sv(q0[j]),
+            conforming ==> forall|j: int| 0 <= j < k ==> #[trigger] out@[j]@ == q0[j],
+        ensures
+            k == n,
+        decreases n - k,
+    {
+        let item = match items.pop() {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(orig.subrange(k, n).len() == 0);
+                }
+                break;
+            },
+        };
+        proof {
+            assert(orig.subrange(k, n).reverse().last() == orig[k]);
+            assert(items@ =~= orig.subrange(k + 1, n).reverse());
+            if conforming {
+                assert(all[k] == text_sv(q0[k]));
+                assert(view_value(item) == text_sv(q0[k]));
+            }
+        }
+        let s = wire::to_text(item)?;
+        proof {
+            if conforming {
+                assert(s@ == q0[k]);
+            }
+        }
+        if !wire::is_namespace(s.as_str().as_bytes()) && !wire::is_extension_name(
+            s.as_str().as_bytes(),
+        ) {
+            proof {
+                if conforming {
+                    assert(spec_requirement(encode_utf8(q0[k])));
+                }
+            }
+            return Err(Error::Invalid("a requirement neither a namespace nor an extension name"));
+        }
+        let m = out.len();
+        if m > 0 && !wire::key_lt(out[m - 1].as_str().as_bytes(), s.as_str().as_bytes()) {
+            proof {
+                if conforming {
+                    assert(out@[m - 1]@ == q0[k - 1]);
+                    assert(key_lt(encode_utf8(q0[k - 1]), encode_utf8(q0[k])));
+                }
+            }
+            return Err(Error::Invalid("requirements not in strictly ascending order"));
+        }
+        out.push(s);
+        proof {
+            k = k + 1;
+        }
+    }
+    proof {
+        assert(view_items(orig) =~= strings(out@).map_values(|c: Seq<char>| text_sv(c)));
+        assert(detail_lists(detail@, strings(out@)));
+    }
+    Ok(out)
+}
+
+/// The request hash of a call: the digest of its envelope's encoding.
+pub open spec fn request_digest(e: SEnvelope) -> Seq<u8> {
+    spec_sha256(enc(envelope_sv(e)))@
+}
+
+pub open spec fn object_digest(o: SObject) -> Seq<u8> {
+    spec_sha256(enc(SValue::Map(header_entries_of(o))))@
+}
+
+/// Why a requester discards `response` to `request`, if it does, as the core specifies: a
+/// response to something other than the call, a result the call does not permit, a construction
+/// for another goal or an object other than the one fetched, or a malformed `unsupported`
+/// failure. An extension result is permitted if its namespace qualifies the call's `type` or is
+/// one of the call's extensions.
+pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<Mismatch> {
+    match request.payload {
+        SPayload::Call(call) => if response.request@ != request_digest(request) {
+            Some(Mismatch::OtherRequest)
+        } else {
+            match response.result {
+                SOutcome::Failure(f) => match f.detail {
+                    Some(d) => if f.reason == "unsupported"@ && !spec_unsupported_detail(d) {
+                        Some(Mismatch::Malformed)
+                    } else {
+                        None
+                    },
+                    None => None,
+                },
+                SOutcome::Extension(x) => {
+                    let ns = qualifier(encode_utf8(x.kind));
+                    if (call matches SCall::Extension(c) && qualifier(encode_utf8(c.kind)) == ns)
+                        || extension_data(request, ns) is Some {
+                        None
+                    } else {
+                        Some(Mismatch::WrongKind)
+                    }
+                },
+                SOutcome::Object(o) => match (call, o) {
+                    (SCall::Solve(g), SObject::Construction(c)) => if c.goal@ == goal_hash(g) {
+                        None
+                    } else {
+                        Some(Mismatch::OtherGoal)
+                    },
+                    (SCall::Fetch(h), _) => if object_digest(o) == h@ {
+                        None
+                    } else {
+                        Some(Mismatch::OtherObject)
+                    },
+                    _ => Some(Mismatch::WrongKind),
+                },
+                SOutcome::NotFound => if call is Fetch {
+                    None
+                } else {
+                    Some(Mismatch::WrongKind)
+                },
+            }
+        },
+        _ => Some(Mismatch::NotACall),
+    }
+}
+
+/// The result of `response`, if it is an answer `request` allows. What is accepted still has to
+/// be checked before anyone relies on it. An extension result is accepted if its namespace is
+/// the call's own or is in the call's `ext`; the extension then checks that it defines that
+/// result for that call.
+pub fn accept<'a>(request: &Envelope, response: &'a Response) -> (r: Result<&'a Outcome, Mismatch>)
+    ensures
+        match spec_accept(request@, SResponse { request: response.request, result: response.result@ }) {
+            None => r matches Ok(o) && o == &response.result,
+            Some(m) => r == Err::<&Outcome, Mismatch>(m),
+        },
+{
+    let call = match &request.payload {
+        Payload::Call(call) => call,
+        _ => return Err(Mismatch::NotACall),
+    };
+    if !response.request.eq(&request.request_hash()) {
+        return Err(Mismatch::OtherRequest);
+    }
+    match &response.result {
+        Outcome::Failure(f) => {
+            if let Some(Err(_)) = f.not_understood() {
+                return Err(Mismatch::Malformed);
+            }
+        },
+        Outcome::Extension(e) => {
+            let ns = e.namespace();
+            let own = match call {
+                Call::Extension(c) => {
+                    let own = c.namespace();
+                    proof {
+                        encode_utf8_decode_utf8(own@);
+                        encode_utf8_decode_utf8(ns@);
+                    }
+                    wire::str_eq(own, ns)
+                },
+                _ => false,
+            };
+            if !own && request.data(ns).is_none() {
+                return Err(Mismatch::WrongKind);
+            }
+        },
+        Outcome::Object(o) => match call {
+            Call::Solve(goal) => match o {
+                Object::Construction(c) => {
+                    if !c.goal.eq(&goal.content_hash()) {
+                        return Err(Mismatch::OtherGoal);
+                    }
+                },
+                _ => return Err(Mismatch::WrongKind),
+            },
+            Call::Fetch(hash) => {
+                if !o.content_hash().eq(hash) {
+                    return Err(Mismatch::OtherObject);
+                }
+            },
+            Call::Extension(_) => return Err(Mismatch::WrongKind),
+        },
+        Outcome::NotFound => match call {
+            Call::Fetch(_) => {},
+            _ => return Err(Mismatch::WrongKind),
+        },
+    }
+    Ok(&response.result)
+}
+
+
 } // verus!
 
 impl Clone for Extension {
@@ -1549,12 +1955,6 @@ impl Extension {
     /// The `type`, such as `reuse/v1:lookup`.
     pub fn kind(&self) -> &str {
         &self.kind
-    }
-
-    pub fn namespace(&self) -> &str {
-        self.kind
-            .split_once(':')
-            .map_or(self.kind.as_str(), |(ns, _)| ns)
     }
 
     /// Every field but `type`, in key order.
@@ -1711,84 +2111,4 @@ impl Failure {
             detail,
         }
     }
-
-    /// The requirements an `unsupported` failure lists: none if it has no detail, and an error if
-    /// its detail is not a list of requirements in key order. `None` for any other reason.
-    pub fn not_understood(&self) -> Option<Result<Vec<String>, Error>> {
-        if self.reason != Reason::Unsupported {
-            return None;
-        }
-        let Some(detail) = &self.detail else {
-            return Some(Ok(Vec::new()));
-        };
-        Some(unsupported_detail(detail))
-    }
-}
-
-fn unsupported_detail(detail: &[u8]) -> Result<Vec<String>, Error> {
-    let Value::Array(items) = decode_value(detail)? else {
-        return Err(Error::Invalid(
-            "an `unsupported` detail that isn't an array",
-        ));
-    };
-    if items.is_empty() {
-        return Err(Error::Invalid("an empty `unsupported` detail"));
-    }
-    let mut out: Vec<String> = Vec::new();
-    for item in items {
-        let s = wire::to_text(item)?;
-        if !wire::is_namespace(s.as_bytes()) && !wire::is_extension_name(s.as_bytes()) {
-            return Err(Error::Invalid(
-                "a requirement neither a namespace nor an extension name",
-            ));
-        }
-        if let Some(prev) = out.last() {
-            if wire::key_order(prev.as_bytes(), s.as_bytes()) != core::cmp::Ordering::Less {
-                return Err(Error::Invalid(
-                    "requirements not in strictly ascending order",
-                ));
-            }
-        }
-        out.push(s);
-    }
-    Ok(out)
-}
-
-/// The result of `response`, if it is an answer `request` allows. What is accepted still has to
-/// be checked before anyone relies on it. An extension result is accepted if its namespace is
-/// the call's own or is in the call's `ext`; the extension then checks that it defines that
-/// result for that call.
-pub fn accept<'a>(request: &Envelope, response: &'a Response) -> Result<&'a Outcome, Mismatch> {
-    let Payload::Call(call) = &request.payload else {
-        return Err(Mismatch::NotACall);
-    };
-    if response.request != request.request_hash() {
-        return Err(Mismatch::OtherRequest);
-    }
-    match (call, &response.result) {
-        (_, Outcome::Failure(f)) => {
-            if let Some(Err(_)) = f.not_understood() {
-                return Err(Mismatch::Malformed);
-            }
-        }
-        (_, Outcome::Extension(e)) => {
-            let own = matches!(call, Call::Extension(c) if c.namespace() == e.namespace());
-            if !own && request.data(e.namespace()).is_none() {
-                return Err(Mismatch::WrongKind);
-            }
-        }
-        (Call::Solve(goal), Outcome::Object(Object::Construction(c))) => {
-            if c.goal != goal.content_hash() {
-                return Err(Mismatch::OtherGoal);
-            }
-        }
-        (Call::Fetch(hash), Outcome::Object(o)) => {
-            if o.content_hash() != *hash {
-                return Err(Mismatch::OtherObject);
-            }
-        }
-        (Call::Fetch(_), Outcome::NotFound) => {}
-        _ => return Err(Mismatch::WrongKind),
-    }
-    Ok(&response.result)
 }

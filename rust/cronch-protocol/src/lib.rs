@@ -12,8 +12,9 @@
 //! well-formed objects are verified to have distinct headers, and so distinct content hashes,
 //! unless SHA-256 has a collision. Headers round-trip, the header of an object hashes to the
 //! object's content hash, and distinct well-formed headers have distinct content hashes unless
-//! SHA-256 has a collision. The `inclusion` extension's proofs are verified to be accepted exactly
-//! when they are valid. See [`object`], [`header`] and [`message`].
+//! SHA-256 has a collision. A requester is verified to discard exactly the responses the core says
+//! it discards. The `inclusion` extension's proofs are verified to be accepted exactly when they
+//! are valid. See [`object`], [`header`] and [`message`].
 
 #![no_std]
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
