@@ -373,7 +373,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cddl",
  "curve25519-dalek",
@@ -389,7 +389,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol-wasm"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "cronch-protocol",
  "js-sys",
