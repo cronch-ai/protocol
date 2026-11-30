@@ -3,8 +3,9 @@
 ; Revocations, the data carried under "revocation/v1" in an envelope's `ext`, and the calls and
 ; results that revocation-v1.md defines, each encoded in the profile of core.md, Section 2. The
 ; rules `hash`, `failure` and `extension-name` are those of core.cddl, and `public-key` and
-; `signature` those of signed-v1.cddl. Requirements that CDDL cannot express (the signed bytes, the Merkle tree, the
-; checkpoint's text and the verification of proofs) are specified in revocation-v1.md.
+; `signature` those of signed-v1.cddl. Requirements that CDDL cannot express (the signed bytes,
+; the Merkle tree, the checkpoint's text and the verification of proofs) are specified in
+; revocation-v1.md.
 
 revocation = {
   "type": "revocation",
