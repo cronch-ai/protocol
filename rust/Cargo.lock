@@ -423,7 +423,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cddl",
  "chacha20poly1305",
@@ -440,7 +440,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol-wasm"
-version = "0.6.0"
+version = "0.7.0"
 dependencies = [
  "cronch-protocol",
  "js-sys",
