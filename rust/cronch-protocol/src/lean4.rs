@@ -5,6 +5,7 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
+pub use crate::names::{citation_name, hole_name, references, References};
 use crate::object::{Construction, Goal, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::{String, ToString};
@@ -14,9 +15,6 @@ pub const PREFIX: &str = "lean4@";
 
 /// The axioms that an accepted construction may assume.
 pub const AXIOMS: [&str; 3] = ["propext", "Quot.sound", "Classical.choice"];
-
-const CITATION: &[u8] = b"sha256_";
-const HOLE: &[u8] = b"hole_";
 
 pub fn is_lean4(spec_lang: &str) -> bool {
     spec_lang.len() > PREFIX.len() && spec_lang.starts_with(PREFIX)
@@ -41,84 +39,6 @@ pub fn check_text(text: &[u8]) -> Result<(), Error> {
         ));
     }
     Ok(())
-}
-
-fn digest_hex(hash: &Hash) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    hash.digest()
-        .iter()
-        .flat_map(|byte| {
-            [
-                DIGITS[usize::from(byte >> 4)],
-                DIGITS[usize::from(byte & 0xf)],
-            ]
-        })
-        .map(char::from)
-        .collect()
-}
-
-/// The name by which a term cites the construction with this content hash.
-pub fn citation_name(construction: &Hash) -> String {
-    let mut name = String::from("sha256_");
-    name.push_str(&digest_hex(construction));
-    name
-}
-
-/// The name by which a term refers to the hole whose goal has this content hash.
-pub fn hole_name(goal: &Hash) -> String {
-    let mut name = String::from("hole_sha256_");
-    name.push_str(&digest_hex(goal));
-    name
-}
-
-/// The digests that a term refers to: its holes' goals, and the constructions it cites.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct References {
-    pub holes: BTreeSet<Hash>,
-    pub citations: BTreeSet<Hash>,
-}
-
-pub fn references(term: &[u8]) -> Result<References, Error> {
-    let mut found = References::default();
-    let mut at = 0;
-    while let Some(offset) = find(&term[at..], CITATION) {
-        let start = at + offset;
-        let digits = start + CITATION.len();
-        let digest = term
-            .get(digits..digits + 64)
-            .and_then(parse_digest)
-            .ok_or(Error::Invalid(
-                "a reference that isn't followed by a digest",
-            ))?;
-        let hash = Hash::from_digest(digest);
-        if term[..start].ends_with(HOLE) {
-            found.holes.insert(hash);
-        } else {
-            found.citations.insert(hash);
-        }
-        at = digits;
-    }
-    Ok(found)
-}
-
-fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
-    haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn parse_digest(hex: &[u8]) -> Option<[u8; 32]> {
-    let nibble = |c: &u8| match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        _ => None,
-    };
-    let mut digest = [0u8; 32];
-    if hex.len() != 2 * digest.len() {
-        return None;
-    }
-    for (byte, [high, low]) in digest.iter_mut().zip(hex.as_chunks::<2>().0) {
-        *byte = nibble(high)? << 4 | nibble(low)?;
-    }
-    Some(digest)
 }
 
 pub fn check_goal(goal: &Goal) -> Result<(), Error> {

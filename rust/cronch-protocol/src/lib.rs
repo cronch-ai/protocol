@@ -42,6 +42,8 @@ pub mod jobs;
 pub mod lean4;
 mod lemmas;
 pub mod message;
+#[cfg(any(feature = "lean4", feature = "verus"))]
+mod names;
 pub mod object;
 #[cfg(feature = "reuse")]
 pub mod reuse;
@@ -50,6 +52,8 @@ mod serialization;
 #[cfg(feature = "signed")]
 pub mod signed;
 mod trusted;
+#[cfg(feature = "verus")]
+pub mod verus;
 mod wire;
 
 #[cfg(feature = "budget")]

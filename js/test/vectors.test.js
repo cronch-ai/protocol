@@ -94,6 +94,52 @@ test("lean4.json", () => {
   }
 });
 
+test("verus.json", () => {
+  for (const v of load("verus.json")) {
+    if (v.definition !== undefined) {
+      const definition = cronch.decodeObject(unhex(v.definition));
+      if (v.valid) {
+        cronch.verusCheckDefinition(definition);
+        assert.equal(
+          cronch.verusCitationName(cronch.contentHash(definition)),
+          v.citation_name,
+          v.name,
+        );
+      } else {
+        rejection(() => cronch.verusCheckDefinition(definition));
+      }
+      continue;
+    }
+    const goal = cronch.decodeObject(unhex(v.goal));
+    if (v.construction === undefined) {
+      if (v.valid) {
+        cronch.verusCheckGoal(goal);
+        assert.equal(cronch.verusHoleName(cronch.contentHash(goal)), v.hole_name, v.name);
+      } else {
+        rejection(() => cronch.verusCheckGoal(goal));
+      }
+      continue;
+    }
+    const construction = cronch.decodeObject(unhex(v.construction));
+    if (!v.valid) {
+      rejection(() => cronch.verusCheckConstruction(construction, goal));
+      continue;
+    }
+    cronch.verusCheckConstruction(construction, goal);
+    assert.equal(
+      cronch.verusCitationName(cronch.contentHash(construction)),
+      v.citation_name,
+      v.name,
+    );
+    const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
+    if (v.module === null) {
+      rejection(() => cronch.verusModule(construction, objects, v.filling));
+    } else {
+      assert.equal(cronch.verusModule(construction, objects, v.filling), v.module, v.name);
+    }
+  }
+});
+
 test("lean4-identity.json", () => {
   for (const v of load("lean4-identity.json")) {
     // The export, as lean4export writes it, with the declaration whose type it is.
