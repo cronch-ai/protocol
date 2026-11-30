@@ -977,6 +977,19 @@ fn verus() {
                     v.name
                 );
             }
+            if let Some(cited) = &v.objects {
+                let objects: BTreeMap<Hash, Object> = cited
+                    .iter()
+                    .map(|hex| object(hex))
+                    .map(|o| (o.content_hash(), o))
+                    .collect();
+                assert_eq!(
+                    verus::definition_module(&d, &objects).ok(),
+                    v.module,
+                    "module: {}",
+                    v.name
+                );
+            }
             continue;
         }
         let Object::Goal(goal) = object(v.goal.as_deref().unwrap()) else {

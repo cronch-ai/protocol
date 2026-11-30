@@ -1,5 +1,5 @@
 {
-  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
   "vectors": [
     {
       "goal": "a464737065635854666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c203130302c0a20202020656e73757265730a202020202020202072203d3d2078202b20312c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
@@ -130,13 +130,27 @@
     {
       "citation_name": "sha256_be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b",
       "definition": "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
+      "module": "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\nspec fn sha256_be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b(n: nat) -> nat {\n    n * 2\n}\n\n}\n",
       "name": "a definition",
+      "objects": [],
       "valid": true
     },
     {
       "citation_name": "sha256_4fdabee1f628d74e34aa5b59a054eddc7c417c2048faa9e8c9c1e3944721b48d",
       "definition": "a464626f647958b27370656320666e286e3a206e617429202d3e206e6174207b0a202020207368613235365f62653966613733666131383062323031653363343539393333323033323539343162333762396461653535383361643430303762303135653435643935363562287368613235365f62653966613733666131383062323031653363343539393333323033323539343162333762396461653535383361643430303762303135653435643935363562286e29290a7d64747970656a646566696e6974696f6e67636f6e746578748158221220be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b69737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
+      "module": "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\nspec fn sha256_be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b(n: nat) -> nat {\n    n * 2\n}\n\nspec fn sha256_4fdabee1f628d74e34aa5b59a054eddc7c417c2048faa9e8c9c1e3944721b48d(n: nat) -> nat {\n    sha256_be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b(sha256_be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b(n))\n}\n\n}\n",
       "name": "a definition that cites a definition",
+      "objects": [
+        "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
+      ],
+      "valid": true
+    },
+    {
+      "citation_name": "sha256_4fdabee1f628d74e34aa5b59a054eddc7c417c2048faa9e8c9c1e3944721b48d",
+      "definition": "a464626f647958b27370656320666e286e3a206e617429202d3e206e6174207b0a202020207368613235365f62653966613733666131383062323031653363343539393333323033323539343162333762396461653535383361643430303762303135653435643935363562287368613235365f62653966613733666131383062323031653363343539393333323033323539343162333762396461653535383361643430303762303135653435643935363562286e29290a7d64747970656a646566696e6974696f6e67636f6e746578748158221220be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b69737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
+      "module": null,
+      "name": "a definition whose cited definition is missing",
+      "objects": [],
       "valid": true
     },
     {

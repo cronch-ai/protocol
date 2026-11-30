@@ -250,6 +250,11 @@ Note: A program and the lemmas about it compose naturally. A lemma's goal can st
 of a definition, and a program's term can call the lemma, a cited construction or a hole, which
 Verus verifies against the callee's contract and never its body.
 
+A definition `D` has a module of its own, formed in the same way with `D` in place of `C`: its
+inputs are `D` and the definitions it cites, which are those in the `context` of `D`, and those
+in the `context` of a cited definition, recursively. Its declarations are those of item 1, for
+`D` and for each definition it cites. Composition fails for it as it does for a construction.
+
 ## 5. Acceptance
 
 A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang` is
@@ -263,6 +268,11 @@ A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang
 
 A partial construction, together with a filling, satisfies its goal if and only if the same
 conditions hold for the module that composition forms with that filling.
+
+A well-formed definition `D` is **verified** if and only if the same conditions hold for its own
+module (Section 4). A construction whose module includes a definition that is not verified does
+not satisfy its goal, since Verus reports the definition's errors in that module too. A node MAY
+therefore refuse to store or serve a definition that is not verified.
 
 Note: Verus checks the termination of every function by default: a recursive function, or a
 loop, needs a `decreases` clause, and the attribute that turns this off is excluded (Section 3.1).

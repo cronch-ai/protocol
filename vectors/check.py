@@ -1969,22 +1969,44 @@ def verus_module(c, goal, objects, filling):
             spec, term = its_goal["spec"].decode(), construction["term"].decode()
             text = f"{verus_named(spec, name)}\n{term}\n\n"
             declarations[name] = (verus_needs(its_goal["spec"], construction["term"]), text)
-        while definitions:
-            h = definitions.pop()
-            name = lean_name("sha256_", h)
-            if name in declarations:
-                continue
-            d = objects[h]
-            if "body" not in d or "term" in d:
-                return None
-            verus_definition(d)
-            if d["spec_lang"] != language:
-                return None
-            definitions += d["context"]
-            text = f"{verus_named(d['body'].decode(), name)}\n\n"
-            declarations[name] = (verus_needs(d["body"]), text)
+        verus_declare_definitions(declarations, definitions, objects, language)
     except (Invalid, KeyError):
         return None
+    return verus_place(declarations)
+
+
+def verus_definition_module(d, objects):
+    """A definition's own module, or None if composition fails."""
+    declarations = {}
+    try:
+        verus_declare_definitions(
+            declarations, [content_hash(d)], {**objects, content_hash(d): d}, d["spec_lang"]
+        )
+    except (Invalid, KeyError):
+        return None
+    return verus_place(declarations)
+
+
+def verus_declare_definitions(declarations, definitions, objects, language):
+    """Declares each definition in `definitions` and those they cite, recursively."""
+    while definitions:
+        h = definitions.pop()
+        name = lean_name("sha256_", h)
+        if name in declarations:
+            continue
+        d = objects[h]
+        if "body" not in d or "term" in d:
+            raise Invalid("a definition that names a construction")
+        verus_definition(d)
+        if d["spec_lang"] != language:
+            raise Invalid("a definition in another language")
+        definitions += d["context"]
+        text = f"{verus_named(d['body'].decode(), name)}\n\n"
+        declarations[name] = (verus_needs(d["body"]), text)
+
+
+def verus_place(declarations):
+    """The module of `declarations`, each placed once its needs are, or None for a cycle."""
     module, placed = VERUS_START, set()
     while len(placed) < len(declarations):
         ready = sorted(
@@ -2014,6 +2036,14 @@ def run_verus(directory):
                     failures.append(f"{name}: valid is {valid}")
                 elif valid and lean_name("sha256_", content_hash(d)) != v["citation_name"]:
                     failures.append(f"{name}: citation name")
+                elif "module" in v:
+                    objects = {}
+                    for hex_object in v["objects"]:
+                        o = decode(bytes.fromhex(hex_object))
+                        check_object(o)
+                        objects[content_hash(o)] = o
+                    if verus_definition_module(d, objects) != v["module"]:
+                        failures.append(f"{name}: module")
                 continue
             goal = decode(bytes.fromhex(v["goal"]))
             check_object(goal)

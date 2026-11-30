@@ -252,10 +252,6 @@ pub fn module(
         Some(Object::Construction(c)) => Ok(c.clone()),
         _ => Err(Error::Invalid("a construction that is missing")),
     };
-    let definition_at = |h: &Hash| match objects.get(h) {
-        Some(Object::Definition(d)) => Ok(d.clone()),
-        _ => Err(Error::Invalid("a definition that is missing")),
-    };
     let root_goal = goal_of(construction)?;
     let language = &root_goal.spec_lang;
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
@@ -288,19 +284,55 @@ pub fn module(
         }
         declarations.insert(name.clone(), function(name, &goal, &c)?);
     }
+    declare_definitions(&mut declarations, definitions, objects, language)?;
+    place(&declarations)
+}
+
+/// The module that composition forms for `definition` alone: `objects` holds the definitions it
+/// cites, by content hash.
+pub fn definition_module(
+    definition: &Definition,
+    objects: &BTreeMap<Hash, Object>,
+) -> Result<String, Error> {
+    check_definition(definition)?;
+    let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
+    let name = citation_name(&definition.content_hash());
+    declarations.insert(name.clone(), self::definition(name, definition)?);
+    declare_definitions(
+        &mut declarations,
+        definition.context.iter().copied().collect(),
+        objects,
+        &definition.spec_lang,
+    )?;
+    place(&declarations)
+}
+
+fn declare_definitions(
+    declarations: &mut BTreeMap<String, Declaration>,
+    mut definitions: Vec<Hash>,
+    objects: &BTreeMap<Hash, Object>,
+    language: &str,
+) -> Result<(), Error> {
     while let Some(h) = definitions.pop() {
         let name = citation_name(&h);
         if declarations.contains_key(&name) {
             continue;
         }
-        let d = definition_at(&h)?;
-        check_definition(&d)?;
-        if &d.spec_lang != language {
+        let d = match objects.get(&h) {
+            Some(Object::Definition(d)) => d,
+            _ => return Err(Error::Invalid("a definition that is missing")),
+        };
+        check_definition(d)?;
+        if d.spec_lang != language {
             return Err(Error::Invalid("a definition in another language"));
         }
         definitions.extend(d.context.iter().copied());
-        declarations.insert(name.clone(), definition(name, &d)?);
+        declarations.insert(name.clone(), definition(name, d)?);
     }
+    Ok(())
+}
+
+fn place(declarations: &BTreeMap<String, Declaration>) -> Result<String, Error> {
     let mut placed: BTreeSet<String> = BTreeSet::new();
     let mut out = String::from(MODULE_START);
     while placed.len() < declarations.len() {

@@ -92,3 +92,17 @@ pub fn module(
         .collect::<Result<BTreeMap<_, _>>>()?;
     verus::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
 }
+
+/// The module that composition forms for `definition` alone, from `objects` (the definitions it
+/// cites). Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = verusDefinitionModule)]
+pub fn definition_module(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+) -> Result<String> {
+    let objects = objects
+        .iter()
+        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    verus::definition_module(&self::definition(&definition)?, &objects).map_err(rejection)
+}
