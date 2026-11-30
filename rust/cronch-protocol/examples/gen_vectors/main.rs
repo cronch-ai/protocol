@@ -14,6 +14,7 @@ mod lean4;
 mod lean4_identity;
 mod reuse_v1;
 mod signed_v1;
+mod verus;
 
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::hash::MULTIHASH_LEN;
@@ -911,4 +912,5 @@ fn main() {
     write(&dir, "lean4.json", lean4::vectors());
     write(&dir, "lean4-identity.json", lean4_identity::vectors());
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
+    write(&dir, "verus.json", verus::vectors());
 }

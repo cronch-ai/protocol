@@ -1840,6 +1840,220 @@ def run_lean4_identity(directory):
     return len(vectors), failures
 
 
+# --- The Verus language definition (spec/languages/verus.md)
+
+
+VERUS_EXCLUDED = {
+    "admit", "asm", "assume", "assume_specification", "env", "extern", "global_asm", "include",
+    "include_bytes", "include_str", "macro_rules", "mod", "naked_asm", "option_env", "unsafe",
+    "verus",
+}
+VERUS_KEYWORDS = ("fn", "proof fn", "spec fn")
+VERUS_START = (
+    "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\n"
+)
+
+
+def verus_text(b):
+    try:
+        text = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("Verus text that is not UTF-8")
+    if text == "":
+        raise Invalid("empty Verus text")
+    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in "\t\n" for c in text):
+        raise Invalid("a control character in Verus text")
+    if text[0] in " \t\n" or text[-1] in " \t\n":
+        raise Invalid("Verus text that begins or ends with whitespace")
+    if "#" in text:
+        raise Invalid("Verus text with #")
+    if VERUS_EXCLUDED & set(re.findall(r"[A-Za-z0-9_]+", text)):
+        raise Invalid("Verus text with an excluded word")
+    return text
+
+
+def verus_keyword(text):
+    """The keyword that `text` begins with, directly followed by `(`, or None."""
+    return next((k for k in VERUS_KEYWORDS if text.startswith(k + "(")), None)
+
+
+def verus_language(m):
+    if not (m["spec_lang"].startswith("verus@") and len(m["spec_lang"]) > len("verus@")):
+        raise Invalid("an object that is not in verus")
+
+
+def verus_cites_only(text, context):
+    holes, citations = lean_references(text)
+    if holes:
+        raise Invalid("a spec or body that refers to a hole")
+    if citations != set(context):
+        raise Invalid("citations that are not the context")
+
+
+def verus_goal(m):
+    verus_language(m)
+    text = verus_text(m["spec"])
+    if verus_keyword(text) not in ("fn", "proof fn"):
+        raise Invalid("a spec that does not begin with fn( or proof fn(")
+    verus_cites_only(m["spec"], m["context"])
+
+
+def verus_definition(m):
+    verus_language(m)
+    text = verus_text(m["body"])
+    if verus_keyword(text) != "spec fn":
+        raise Invalid("a body that does not begin with spec fn(")
+    verus_cites_only(m["body"], m["context"])
+
+
+def verus_construction(c, goal):
+    verus_goal(goal)
+    if c["goal"] != content_hash(goal):
+        raise Invalid("a construction for another goal")
+    term = verus_text(c["term"])
+    if not (term.startswith("{") and term.endswith("}")):
+        raise Invalid("a term that is not a block")
+    for hole in c["holes"]:
+        verus_goal(hole)
+        if hole["spec_lang"] != goal["spec_lang"]:
+            raise Invalid("a hole in another language")
+    holes, citations = lean_references(c["term"])
+    if holes != {content_hash(h) for h in c["holes"]}:
+        raise Invalid("references to holes that are not the construction's holes")
+    if not set(c["deps"]) <= citations:
+        raise Invalid("deps that the term does not cite")
+    if not citations <= set(c["deps"]) | set(goal["context"]):
+        raise Invalid("a citation in neither deps nor the goal's context")
+
+
+def verus_named(text, name):
+    keyword = verus_keyword(text)
+    return f"{keyword} {name}{text[len(keyword):]}"
+
+
+def verus_needs(*texts):
+    needs = set()
+    for text in texts:
+        holes, citations = lean_references(text)
+        needs |= {lean_name("hole_sha256_", h) for h in holes}
+        needs |= {lean_name("sha256_", h) for h in citations}
+    return needs
+
+
+def verus_module(c, goal, objects, filling):
+    """The module that composition forms, or None if composition fails."""
+    language = goal["spec_lang"]
+    declarations = {}  # name -> (needs, text)
+    functions = [(lean_name("sha256_", content_hash(c)), c, goal)]
+    definitions = []
+    try:
+        while functions:
+            name, construction, its_goal = functions.pop()
+            if name in declarations:
+                continue
+            verus_construction(construction, its_goal)
+            if its_goal["spec_lang"] != language:
+                return None
+            for dep in construction["deps"]:
+                cited = objects[dep]
+                if "term" not in cited:
+                    return None
+                functions.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
+            definitions += its_goal["context"]
+            for hole in construction["holes"]:
+                h = content_hash(hole)
+                if h not in filling:
+                    return None
+                definitions += hole["context"]
+                functions.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
+            spec, term = its_goal["spec"].decode(), construction["term"].decode()
+            text = f"{verus_named(spec, name)}\n{term}\n\n"
+            declarations[name] = (verus_needs(its_goal["spec"], construction["term"]), text)
+        while definitions:
+            h = definitions.pop()
+            name = lean_name("sha256_", h)
+            if name in declarations:
+                continue
+            d = objects[h]
+            if "body" not in d or "term" in d:
+                return None
+            verus_definition(d)
+            if d["spec_lang"] != language:
+                return None
+            definitions += d["context"]
+            text = f"{verus_named(d['body'].decode(), name)}\n\n"
+            declarations[name] = (verus_needs(d["body"]), text)
+    except (Invalid, KeyError):
+        return None
+    module, placed = VERUS_START, set()
+    while len(placed) < len(declarations):
+        ready = sorted(
+            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+        )
+        if not ready:
+            return None
+        module += declarations[ready[0]][1]
+        placed.add(ready[0])
+    return module + "}\n"
+
+
+def run_verus(directory):
+    failures, vectors = [], json.loads((directory / "verus.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"verus.json: {v['name']}"
+        try:
+            if "definition" in v:
+                d = decode(bytes.fromhex(v["definition"]))
+                check_object(d)
+                try:
+                    verus_definition(d)
+                    valid = True
+                except Invalid:
+                    valid = False
+                if valid != v["valid"]:
+                    failures.append(f"{name}: valid is {valid}")
+                elif valid and lean_name("sha256_", content_hash(d)) != v["citation_name"]:
+                    failures.append(f"{name}: citation name")
+                continue
+            goal = decode(bytes.fromhex(v["goal"]))
+            check_object(goal)
+            construction = None
+            if "construction" in v:
+                construction = decode(bytes.fromhex(v["construction"]))
+                check_object(construction)
+            try:
+                if construction is None:
+                    verus_goal(goal)
+                else:
+                    verus_construction(construction, goal)
+                valid = True
+            except Invalid:
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+                continue
+            if not valid:
+                continue
+            if construction is None:
+                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
+                    failures.append(f"{name}: hole name")
+                continue
+            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
+                failures.append(f"{name}: citation name")
+            objects = {}
+            for hex_object in v["objects"]:
+                o = decode(bytes.fromhex(hex_object))
+                check_object(o)
+                objects[content_hash(o)] = o
+            objects[content_hash(goal)] = goal
+            filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
+            if verus_module(construction, goal, objects, filling) != v["module"]:
+                failures.append(f"{name}: module")
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+    return len(vectors), failures
+
+
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
@@ -1853,6 +2067,7 @@ def main():
         run_lean4,
         run_lean4_identity,
         run_reuse,
+        run_verus,
     ):
         extension_total, extension_failures = run_extension(directory)
         total, failures = total + extension_total, failures + extension_failures

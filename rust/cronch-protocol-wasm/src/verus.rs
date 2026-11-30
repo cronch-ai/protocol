@@ -1,0 +1,94 @@
+//! The Verus language definition (spec/languages/verus.md): the rules that bytes can show, names,
+//! and composition.
+
+use super::{from_js, rejection, type_error, valid_object, Result};
+use cronch_protocol::verus;
+use cronch_protocol::{Construction, Definition, Goal, Hash, Object};
+use std::collections::BTreeMap;
+use wasm_bindgen::prelude::*;
+
+fn goal(value: &JsValue) -> Result<Goal> {
+    match valid_object(value)? {
+        Object::Goal(g) => Ok(g),
+        _ => Err(type_error("not a goal")),
+    }
+}
+
+fn construction(value: &JsValue) -> Result<Construction> {
+    match valid_object(value)? {
+        Object::Construction(c) => Ok(c),
+        _ => Err(type_error("not a construction")),
+    }
+}
+
+fn definition(value: &JsValue) -> Result<Definition> {
+    match valid_object(value)? {
+        Object::Definition(d) => Ok(d),
+        _ => Err(type_error("not a definition")),
+    }
+}
+
+fn hash(text: &str) -> Result<Hash> {
+    text.parse().map_err(|e| type_error(&format!("{e}")))
+}
+
+/// Throws a `CronchError` unless `goal` is well-formed in `verus`.
+#[wasm_bindgen(js_name = verusCheckGoal)]
+pub fn check_goal(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+) -> Result<()> {
+    verus::check_goal(&self::goal(&goal)?).map_err(rejection)
+}
+
+/// Throws a `CronchError` unless `definition` is well-formed in `verus`.
+#[wasm_bindgen(js_name = verusCheckDefinition)]
+pub fn check_definition(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
+) -> Result<()> {
+    verus::check_definition(&self::definition(&definition)?).map_err(rejection)
+}
+
+/// Throws a `CronchError` unless `construction` is well-formed as a construction for `goal`.
+#[wasm_bindgen(js_name = verusCheckConstruction)]
+pub fn check_construction(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+) -> Result<()> {
+    verus::check_construction(&self::construction(&construction)?, &self::goal(&goal)?)
+        .map_err(rejection)
+}
+
+/// The name by which Verus text cites the construction or definition with this content hash.
+#[wasm_bindgen(js_name = verusCitationName)]
+pub fn citation_name(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] object: &str,
+) -> Result<String> {
+    Ok(verus::citation_name(&hash(object)?))
+}
+
+/// The name by which a term refers to the hole whose goal has this content hash.
+#[wasm_bindgen(js_name = verusHoleName)]
+pub fn hole_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
+    Ok(verus::hole_name(&hash(goal)?))
+}
+
+/// The module that composition forms for `construction`, from `objects` (the cited
+/// constructions and definitions, and the goal of each construction) and `filling` (the content
+/// hash of the construction that fills each hole, by its goal's content hash). Throws a
+/// `CronchError` if composition fails.
+#[wasm_bindgen(js_name = verusModule)]
+pub fn module(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+) -> Result<String> {
+    let objects = objects
+        .iter()
+        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    let filling = from_js::<BTreeMap<String, String>>(&filling)?
+        .iter()
+        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    verus::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
+}

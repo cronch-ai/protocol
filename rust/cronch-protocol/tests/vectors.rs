@@ -926,6 +926,115 @@ fn lean4() {
     }
 }
 
+#[cfg(feature = "verus")]
+#[test]
+fn verus() {
+    use cronch_protocol::verus::{self, citation_name, hole_name};
+    use cronch_protocol::Hash;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct VerusFile {
+        vectors: Vec<VerusVector>,
+    }
+
+    #[derive(Deserialize)]
+    struct VerusVector {
+        name: String,
+        goal: Option<String>,
+        definition: Option<String>,
+        construction: Option<String>,
+        valid: bool,
+        hole_name: Option<String>,
+        citation_name: Option<String>,
+        objects: Option<Vec<String>>,
+        filling: Option<BTreeMap<String, String>>,
+        module: Option<String>,
+    }
+
+    let object = |hex: &str| {
+        let bytes = unhex(hex);
+        assert!(
+            conforms("goal / construction / definition", &bytes),
+            "core CDDL: {hex}"
+        );
+        Object::decode(&bytes).unwrap()
+    };
+    let text = std::fs::read_to_string(root().join("vectors/verus.json")).unwrap();
+    let vectors = serde_json::from_str::<VerusFile>(&text).unwrap().vectors;
+    assert!(vectors.iter().any(|v| v.module.is_some()));
+    for v in vectors {
+        if let Some(d) = &v.definition {
+            let Object::Definition(d) = object(d) else {
+                panic!("not a definition: {}", v.name)
+            };
+            assert_eq!(verus::check_definition(&d).is_ok(), v.valid, "{}", v.name);
+            if v.valid {
+                assert_eq!(
+                    Some(citation_name(&d.content_hash())),
+                    v.citation_name,
+                    "{}",
+                    v.name
+                );
+            }
+            continue;
+        }
+        let Object::Goal(goal) = object(v.goal.as_deref().unwrap()) else {
+            panic!("not a goal: {}", v.name)
+        };
+        let Some(c) = &v.construction else {
+            assert_eq!(verus::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
+            if v.valid {
+                assert_eq!(
+                    Some(hole_name(&goal.content_hash())),
+                    v.hole_name,
+                    "{}",
+                    v.name
+                );
+            }
+            continue;
+        };
+        let Object::Construction(c) = object(c) else {
+            panic!("not a construction: {}", v.name)
+        };
+        assert_eq!(
+            verus::check_construction(&c, &goal).is_ok(),
+            v.valid,
+            "{}",
+            v.name
+        );
+        if !v.valid {
+            continue;
+        }
+        assert_eq!(
+            Some(citation_name(&c.content_hash())),
+            v.citation_name,
+            "{}",
+            v.name
+        );
+        let mut objects: BTreeMap<Hash, Object> = v
+            .objects
+            .unwrap()
+            .iter()
+            .map(|hex| object(hex))
+            .map(|o| (o.content_hash(), o))
+            .collect();
+        objects.insert(goal.content_hash(), Object::Goal(goal));
+        let filling = v
+            .filling
+            .unwrap()
+            .iter()
+            .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
+            .collect();
+        assert_eq!(
+            verus::module(&c, &objects, &filling).ok(),
+            v.module,
+            "module: {}",
+            v.name
+        );
+    }
+}
+
 #[cfg(feature = "http")]
 #[derive(Deserialize)]
 struct DescriptorFile {
