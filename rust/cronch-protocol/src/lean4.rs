@@ -126,13 +126,14 @@ pub fn check_goal(goal: &Goal) -> Result<(), Error> {
         return Err(Error::Invalid("a goal that isn't in lean4"));
     }
     check_text(&goal.spec)?;
-    if find(&goal.spec, CITATION).is_some() {
-        return Err(Error::Invalid(
-            "a spec that refers to a construction or a hole",
-        ));
+    let refs = references(&goal.spec)?;
+    if !refs.holes.is_empty() {
+        return Err(Error::Invalid("a spec that refers to a hole"));
     }
-    if !goal.context.is_empty() {
-        return Err(Error::Invalid("a lean4 goal with a context"));
+    if refs.citations != goal.context {
+        return Err(Error::Invalid(
+            "a spec whose citations aren't its goal's context",
+        ));
     }
     Ok(())
 }
@@ -173,7 +174,7 @@ struct Declaration {
 
 fn declaration(
     name: String,
-    spec: &[u8],
+    goal: &Goal,
     construction: &Construction,
 ) -> Result<Declaration, Error> {
     let refs = references(&construction.term)?;
@@ -181,12 +182,18 @@ fn declaration(
         .holes
         .iter()
         .map(hole_name)
-        .chain(refs.citations.iter().map(citation_name))
+        .chain(
+            refs.citations
+                .iter()
+                .chain(&goal.context)
+                .map(citation_name),
+        )
         .collect();
+    let spec = &goal.spec;
     let text = |bytes: &[u8]| {
         String::from_utf8(bytes.to_vec()).map_err(|_| Error::Invalid("Lean text that isn't UTF-8"))
     };
-    let mut out = String::from("theorem ");
+    let mut out = String::from("def ");
     out.push_str(&name);
     out.push_str(" : ");
     out.push_str(&text(spec)?);
@@ -231,7 +238,7 @@ pub fn module(
         if goal.spec_lang != root_goal.spec_lang {
             return Err(Error::Invalid("a construction in another language"));
         }
-        for dep in &c.deps {
+        for dep in c.deps.iter().chain(&goal.context) {
             let cited = construction_at(dep)?;
             let cited_goal = goal_of(&cited)?;
             pending.push((citation_name(dep), cited, cited_goal));
@@ -242,7 +249,7 @@ pub fn module(
                 .ok_or(Error::Invalid("a hole the filling doesn't fill"))?;
             pending.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()));
         }
-        declarations.insert(name.clone(), declaration(name, &goal.spec, &c)?);
+        declarations.insert(name.clone(), declaration(name, &goal, &c)?);
     }
     let mut placed: BTreeSet<String> = BTreeSet::new();
     let mut out = String::new();
