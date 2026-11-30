@@ -1,0 +1,83 @@
+; Cronch Federation Protocol: the revocation/v1 extension.
+;
+; Revocations, the data carried under "revocation/v1" in an envelope's `ext`, and the calls and
+; results that revocation-v1.md defines, each encoded in the profile of core.md, Section 2. The
+; rules `hash` and `failure` are those of core.cddl, and `public-key` and `signature` those of
+; signed-v1.cddl. Requirements that CDDL cannot express (the signed bytes, the Merkle tree, the
+; checkpoint's text and the verification of proofs) are specified in revocation-v1.md.
+
+revocation = {
+  "type": "revocation",
+  "revoked": hash,
+  "reason": tstr .size (1..1024),
+  "issuer": public-key,
+  "signature": signature,
+}
+
+; Hashes of the Merkle tree of RFC 9162, Section 2.1, with SHA-256:
+; https://www.rfc-editor.org/rfc/rfc9162#section-2.1
+proof = [* digest]
+digest = bstr .size 32
+
+; A signed note whose text is a C2SP checkpoint: https://c2sp.org/tlog-checkpoint
+checkpoint = tstr
+
+latest = {
+  "type": "revocation/v1:latest",
+  "log": tstr,
+}
+
+checkpoint-result = {
+  "type": "revocation/v1:checkpoint",
+  "checkpoint": checkpoint,
+}
+
+entries = {
+  "type": "revocation/v1:entries",
+  "log": tstr,
+  "start": uint,
+  "end": uint,
+}
+
+entries-result = {
+  "type": "revocation/v1:entries",
+  "entries": [* bstr],
+}
+
+inclusion = {
+  "type": "revocation/v1:inclusion",
+  "log": tstr,
+  "index": uint,
+  "size": uint,
+}
+
+inclusion-result = {
+  "type": "revocation/v1:inclusion",
+  "entry": bstr,
+  "proof": proof,
+}
+
+consistency = {
+  "type": "revocation/v1:consistency",
+  "log": tstr,
+  "first": uint,
+  "second": uint,
+}
+
+consistency-result = {
+  "type": "revocation/v1:consistency",
+  "proof": proof,
+}
+
+revocation-data = {
+  ? "checkpoints": [+ checkpoint],
+  ? "evidence": [+ evidence],
+}
+
+evidence = {
+  "log": tstr,
+  "index": uint,
+  "size": uint,
+  "entry": bstr,
+  "proof": proof,
+}
