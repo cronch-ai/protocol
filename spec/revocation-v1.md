@@ -236,7 +236,8 @@ construction, which is not tainted.
 
 Note: A content hash, once revoked, stays revoked. An object identical to a revoked object has the
 same content hash, and is revoked too. An issuer that revoked an object in error cannot reinstate
-it, and a node that wants the object back must rely on a different object.
+it. A node that wants the object back must rely on a different object, or disregard the entry
+(Section 7).
 
 ## 5. Logs
 
@@ -451,6 +452,23 @@ A node MAY honor only some issuers of a log: for example, only revocations whose
 policy lists for the log. Such a node treats the other entries as if they were not valid
 revocations. An operator of a log SHOULD publish which issuers it accepts entries from, and SHOULD
 append only valid revocations from them.
+
+A node MAY also disregard particular entries of a log it honors, each identified by the log's
+origin and the entry's index, and treats each as if it were not a valid revocation. A node that
+does so SHOULD publish the entries it disregards with the logs it honors, so that requesters can
+see where its view of taint differs from the logs'. This is how a node recovers from a revocation
+it judges mistaken: the log stays append-only, and every other node's view is unchanged.
+
+Note: An issuer cannot undo a revocation, since a log is append-only and a revocation carries no
+time (Section 3.1). A mistaken revocation of a construction is cheap to recover from: its goal is
+not tainted (Section 4), so a requester can solve the goal again and receive a construction with a
+different content hash. A mistaken revocation of a goal or a definition is costly: every object
+whose reference closure includes it is tainted, and an identical object is revoked too, so it must
+be stated again with different bytes and everything built on it rebuilt, unless the nodes that
+matter disregard the entry. An issuer SHOULD therefore revoke the narrowest object that suffices:
+a construction rather than its goal, and a goal or definition only when the object itself, not a
+construction of it, is at fault. Grounds (Section 3.4) let a node decide, without trusting the
+issuer, whether to disregard an entry.
 
 Note: Honoring logs combines by union. A node that honors two logs treats an object as tainted if
 either log revokes any object in its reference closure, so adding a log can only taint more
