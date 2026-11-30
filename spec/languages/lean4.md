@@ -6,13 +6,15 @@
 ## Abstract
 
 This document defines `lean4`, the language definition ([CORE], Section 7) under which goals are
-propositions of Lean 4 and constructions are their proofs. A specification and a term are Lean
-source. A construction names each construction it cites, and each of its holes, by a name derived
-from the content hash, so that a node without Lean can read both from the term's bytes.
-Composition declares each of them as a theorem before the construction's own, and acceptance is
-Lean's: the module so formed elaborates, the kernel accepts it, and it assumes no axiom beyond
-Lean's three. Goals whose statements Lean elaborates to the same type share an identity hash, by
-which `reuse/v1` finds constructions for equivalent goals.
+types of Lean 4 and constructions are their terms: a goal that is a proposition is constructed by a
+proof, and a goal that is a type of data, such as a function type with properties, by a program. A
+specification and a term are Lean source. A goal names each construction it cites, and a
+construction each construction it cites and each of its holes, by a name derived from the content
+hash, so that a node without Lean can read them from the bytes. Composition declares each of them as
+a definition before the construction's own, and acceptance is Lean's: the module so formed
+elaborates, the kernel accepts it, and it assumes no axiom beyond Lean's three. Goals whose
+statements Lean elaborates to the same type share an identity hash, by which `reuse/v1` finds
+constructions for equivalent goals.
 
 ## Status of This Document
 
@@ -26,7 +28,7 @@ incompatible revisions before version 1 of the core is finalized.
 This document specifies the three things that [CORE], Section 7, requires of a language
 definition: the encoding of specifications and terms (Section 3), composition (Section 4) and
 acceptance (Section 5). It also defines an identity function for `reuse/v1` (Section 6). It
-defines no definitions: a goal's `context` is empty (Section 3.2).
+defines no definitions: a goal's `context` names constructions only (Section 3.2).
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.1).
@@ -46,6 +48,9 @@ This document uses the terms defined in [CORE], Section 1.3, and the following:
 
 Lean text
 : A string of bytes that meets the requirements of Section 3.1.
+
+Program
+: A construction for a goal whose `spec` is a type of data rather than a proposition.
 
 Name
 : The Lean identifier by which a term refers to a hole or to a cited construction (Section 3.4).
@@ -92,19 +97,28 @@ two content hashes.
 
 ### 3.2. Goals
 
-A goal's `spec` is the Lean text of a single term whose type is a proposition: the statement of a
-theorem, as it is written after the colon in `theorem t : <spec> := …`. It MUST NOT contain the
-bytes `sha256_`, since a goal cannot yet refer to a construction or to a hole. Its `context` MUST
-be empty.
+A goal's `spec` is the Lean text of a single type, as it is written after the colon in
+`def t : <spec> := …`: a proposition, such as the statement of a theorem, or a type of data, such
+as `{ f : List Nat → List Nat // ∀ l, (f l).length = l.length }`.
+
+A `spec` may cite constructions, by the names of Section 3.4, and MUST NOT refer to a hole. The
+digests of its citations (Section 3.5) MUST be exactly those of the hashes in the goal's
+`context`. A goal thereby states a property of a construction, or asks for the value of a program
+at an input:
+
+```
+{ y : Nat // y = sha256_<digest> 41 }
+```
 
 Note: A later version of this document may define definitions, such as a library of Lean modules
-that a goal imports, and allow a goal's `context` to name them. A goal with an empty `context`
-keeps its meaning under that version.
+that a goal imports, and allow a goal's `context` to name them. A goal whose `context` names only
+constructions keeps its meaning under that version.
 
 ### 3.3. Constructions
 
-A construction's `term` is the Lean text of a single term: the proof, as it is written after
-`:=` in `theorem t : <spec> := <term>`. It may be a tactic block, such as `by simp`.
+A construction's `term` is the Lean text of a single term of its goal's type, as it is written
+after `:=` in `def t : <spec> := <term>`: a proof, or a program. It may be a tactic block, such as
+`by simp`.
 
 Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be
 a well-formed goal. The term's references (Section 3.5) MUST name exactly the holes in `holes`
@@ -131,8 +145,8 @@ a citation.
 
 ### 3.5. References
 
-The references of a term are found in its bytes, with no Lean toolchain. Each occurrence of the
-bytes `sha256_` in the term is a reference:
+The references of a term or a `spec` are found in its bytes, with no Lean toolchain. Each occurrence
+of the bytes `sha256_` in it is a reference:
 
 - a reference to a hole if the five bytes before it are `hole_`, and
 - a citation otherwise.
@@ -156,23 +170,24 @@ cited constructions (below), the goal of each construction, and a **filling**: a
 construction to each goal that is a hole of a construction in the composition. A filling assigns
 one construction to each goal, which fills every hole with that goal ([CORE], Section 4.2).
 
-The **cited** constructions are those in the `deps` of `C`, of a construction in the filling, or,
-recursively, of a cited construction. The module has one **declaration** for each of the
-following, where `<digest>` is a digest (Section 3.4) and a line feed follows `:=`:
+The **cited** constructions are those in the `deps` of `C`, of a construction in the filling, or of
+a cited construction, and those in the `context` of the goal of any of these constructions or of a
+hole, recursively. The module has one **declaration** for each of the following, where `<digest>` is
+a digest (Section 3.4) and a line feed follows `:=`:
 
-1. for `C` and for each cited construction, `theorem sha256_<digest> : <spec> :=` and the
+1. for `C` and for each cited construction, `def sha256_<digest> : <spec> :=` and the
    construction's term, where `<digest>` is that of the construction's content hash and `<spec>`
    is the `spec` of its goal;
 2. for each goal that is a hole of `C`, of a construction in the filling or of a cited
-   construction, `theorem hole_sha256_<digest> : <spec> :=` and the term of the construction
-   that the filling assigns to it, where `<digest>` is that of the goal's content hash and
-   `<spec>` is the goal's `spec`.
+   construction, `def hole_sha256_<digest> : <spec> :=` and the term of the construction that
+   the filling assigns to it, where `<digest>` is that of the goal's content hash and `<spec>` is
+   the goal's `spec`.
 
-A declaration **declares** its name, and **needs** the names of its term's references
-(Section 3.5). The module is the declarations, each followed by two line feeds, in the following
-order: of the declarations not yet placed whose needs have all been placed, the next is the one
-whose name is least in bytewise order. Since every other declaration is needed by `C`'s,
-directly or not, `C`'s is last.
+A declaration **declares** its name, and **needs** the names of its term's references and of its
+`<spec>`'s citations (Section 3.5). The module is the declarations, each followed by two line feeds,
+in the following order: of the declarations not yet placed whose needs have all been placed, the
+next is the one whose name is least in bytewise order. Since every other declaration is needed by
+`C`'s, directly or not, `C`'s is last.
 
 Composition fails if:
 
@@ -187,7 +202,16 @@ not contain, or `holes` contains a goal the term does not refer to. Such a const
 well-formed (Section 3.5), so its composition fails on the first condition.
 
 Note: A complete construction that cites only complete constructions needs no filling. Its module
-is the theorems it cites, recursively, followed by its own.
+is the definitions it cites, recursively, followed by its own.
+
+Note: Every declaration is a `def`, whether its type is a proposition or not, since a `theorem`
+must be a proposition and composition does not elaborate the `spec` to find out. Lean's
+`linter.defProp` reports a warning for a `def` whose type is a proposition. It is not an error,
+and does not affect acceptance.
+
+Note: A program and the proofs of its properties are best composed as separate constructions: the
+program, and a goal that cites it for each property. A function that a term defines with
+`let rec` cannot be unfolded by a proof within the same term.
 
 ## 5. Acceptance
 
@@ -197,7 +221,7 @@ A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang
 1. the release `<version>` of Lean 4, elaborating `M` as a file with no `import` command, so that
    it imports only Lean's prelude, and with every option at its default value, reports no error;
 2. Lean's parser reads `M` as exactly its declarations, one command each, with each `<spec>` the
-   type of its theorem and each term its value. No spec or term may end its declaration and begin
+   type of its definition and each term its value. No spec or term may end its declaration and begin
    another command;
 3. the kernel of that release accepts every declaration of `M`; and
 4. the constant `sha256_<digest>` of `C`'s declaration depends on no axiom other than `propext`,
@@ -208,7 +232,19 @@ conditions hold for the module that composition forms with that filling.
 
 Note: Condition 4 excludes `sorryAx`, any axiom that a term or a cited construction declares, and
 `Lean.ofReduceBool`, on which `native_decide` rests. Condition 2 means that a construction is one
-theorem, and cannot add a command such as `axiom` or `set_option` to the module.
+definition, and cannot add a command such as `axiom` or `set_option` to the module, nor mark it
+`partial`, `unsafe`, `noncomputable` or `@[implemented_by]`.
+
+Note: Lean compiles a `def` whose type is not a proposition, and reports an error if it cannot,
+for example because the term uses `Classical.choice` to produce data. A program that is accepted
+can therefore be run. Its acceptance does not depend on the compiler's correctness, since the
+kernel checks it, but a node that runs it compiled trusts the compiler too.
+
+Note: A goal that asks for the value of a program at an input (Section 3.2) is checked by the
+kernel's own evaluation, for example with the term `⟨42, rfl⟩` or `⟨42, by decide +kernel⟩`.
+Programs defined by structural recursion reduce in the kernel. Those defined by well-founded
+recursion may not, if their recursion passes through proofs that do not reduce; `List.mergeSort`
+of the prelude is one.
 
 A node MAY bound the time, memory and size of elaboration, and MAY reject a construction that
 exceeds its bounds, even though the construction satisfies its goal. A node MUST NOT accept a
@@ -225,23 +261,32 @@ explicit or not. Four notational definitions are also unfolded (Section 6.2).
 ### 6.1. The Elaborated Type
 
 The **elaborated type** of a well-formed goal whose `spec_lang` is `lean4@<version>` is the type
-`T`, and the list of universe parameters `P`, of the theorem `sha256_identity` that the release
-`<version>` of Lean 4 adds to its environment when it elaborates the module
+`T`, and the list of universe parameters `P`, of the definition `sha256_identity` that the
+release `<version>` of Lean 4 adds to its environment when it elaborates the module formed of the
+declarations of the goal's cited constructions, followed by
 
 ```
-theorem sha256_identity : <spec> := sorry
+def sha256_identity : <spec> := sorry
 ```
 
-as Section 5 elaborates a module: as a file with no `import` command, and with every option at
-its default value. `T` is a closed expression of Lean's kernel, with no metavariable and no free
-variable, and `P` names, in order, each universe parameter that `T` mentions.
+The cited constructions of a goal are those in its `context` and, recursively, the constructions
+that they cite, and their declarations are in the form and order of Section 4. A goal with an empty
+`context` has none. Elaboration is as Section 5 elaborates a module: as a file with no `import`
+command, and with every option at its default value. `T` is a closed expression of Lean's kernel,
+with no metavariable and no free variable, and `P` names, in order, each universe parameter that `T`
+mentions.
 
 A goal has no elaborated type if elaboration reports an error, for example because the `spec` is
-not a type. Such a goal has no identity key, and its identity hash is its content hash
-([REUSE], Section 2.2).
+not a type, or if a cited construction is partial. Such a goal has no identity key, and its
+identity hash is its content hash ([REUSE], Section 2.2).
 
-Note: The name `sha256_identity` cannot occur in a `spec`, which may not contain the bytes
-`sha256_` (Section 3.2). `sorry` does not change the theorem's type.
+Note: The name `sha256_identity` cannot occur in a well-formed `spec`, in which the bytes
+`sha256_` begin a citation and are followed by a digest (Section 3.5). `sorry` does not change the
+definition's type.
+
+Note: A goal that cites a construction has a `T` that refers to it by its name, which contains its
+content hash. Goals that cite different constructions therefore have different identity hashes,
+even if the constructions are equal as Lean values.
 
 ### 6.2. Keys
 

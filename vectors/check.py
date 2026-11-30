@@ -1510,10 +1510,11 @@ def lean_goal(m):
     if not (m["spec_lang"].startswith("lean4@") and len(m["spec_lang"]) > len("lean4@")):
         raise Invalid("a goal that is not in lean4")
     lean_text(m["spec"])
-    if b"sha256_" in m["spec"]:
-        raise Invalid("a spec that refers to a construction or a hole")
-    if m["context"]:
-        raise Invalid("a lean4 goal with a context")
+    holes, citations = lean_references(m["spec"])
+    if holes:
+        raise Invalid("a spec that refers to a hole")
+    if citations != set(m["context"]):
+        raise Invalid("citations that are not the goal's context")
 
 
 def lean_references(term):
@@ -1566,7 +1567,7 @@ def lean_module(c, goal, objects, filling):
             lean_construction(construction, its_goal)
             if its_goal["spec_lang"] != language:
                 return None
-            for dep in construction["deps"]:
+            for dep in construction["deps"] + its_goal["context"]:
                 cited = objects[dep]
                 todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
             for hole in construction["holes"]:
@@ -1576,11 +1577,11 @@ def lean_module(c, goal, objects, filling):
                 todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
             holes, citations = lean_references(construction["term"])
             needs = {lean_name("hole_sha256_", h) for h in holes}
-            needs |= {lean_name("sha256_", h) for h in citations}
+            needs |= {lean_name("sha256_", h) for h in citations | set(its_goal["context"])}
             spec, term = its_goal["spec"].decode(), construction["term"].decode()
-            text = f"theorem {name} : {spec} :=\n{term}\n\n"
+            text = f"def {name} : {spec} :=\n{term}\n\n"
             declarations[name] = (needs, text)
-    except Invalid:
+    except (Invalid, KeyError):
         return None
     module, placed = "", set()
     while len(placed) < len(declarations):

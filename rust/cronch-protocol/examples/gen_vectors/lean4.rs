@@ -95,7 +95,7 @@ fn construction_vector(
 }
 
 fn decl(name: &str, spec: &str, term: &str) -> String {
-    format!("theorem {name} : {spec} :=\n{term}\n\n")
+    format!("def {name} : {spec} :=\n{term}\n\n")
 }
 
 pub fn vectors() -> Json {
@@ -123,7 +123,7 @@ pub fn vectors() -> Json {
         goal_vector("a spec with NUL", &hole("True\u{0}")),
         goal_vector("a spec that isn't UTF-8", &goal_in(LEAN, b"True \xff")),
         goal_vector(
-            "a spec that names a construction",
+            "a spec that cites a construction not in its context",
             &hole(&format!(
                 "{} = {}",
                 citation_name(&g.content_hash()),
@@ -131,11 +131,15 @@ pub fn vectors() -> Json {
             )),
         ),
         goal_vector(
-            "a goal with a context",
+            "a context with a construction the spec doesn't cite",
             &Goal {
                 context: [g.content_hash()].into_iter().collect(),
                 ..hole("True")
             },
+        ),
+        goal_vector(
+            "a spec that refers to a hole",
+            &hole(&format!("{} = 0", hole_name(&g.content_hash()))),
         ),
         goal_vector("a spec_lang with no version", &goal_in("lean4@", b"True")),
     ];
@@ -230,6 +234,94 @@ pub fn vectors() -> Json {
                     + &decl(&citation_name(&sketch.content_hash()), g_spec, &sketch_term),
             ),
         },
+    ));
+
+    // A program, a goal that cites it, and a program whose proof is a hole that cites it.
+    let program_spec = "Nat \u{2192} Nat";
+    let program_goal = hole(program_spec);
+    let program = construction(&program_goal, "fun n => n + 1", vec![], vec![]);
+    let pn = citation_name(&program.content_hash());
+    let citing_goal = |spec: &str| Goal {
+        context: [program.content_hash()].into_iter().collect(),
+        ..hole(spec)
+    };
+    out.push(goal_vector(
+        "a goal that cites a construction",
+        &citing_goal(&format!("{{ y : Nat // y = {pn} 41 }}")),
+    ));
+    out.push(construction_vector(
+        "a program",
+        &program_goal,
+        &program,
+        Composition {
+            objects: vec![],
+            filling: vec![],
+            module: Some(decl(&pn, program_spec, "fun n => n + 1")),
+        },
+    ));
+    let value_spec = format!("{{ y : Nat // y = {pn} 41 }}");
+    let value_goal = citing_goal(&value_spec);
+    let value = construction(&value_goal, "\u{27e8}42, rfl\u{27e9}", vec![], vec![]);
+    out.push(construction_vector(
+        "a value of a cited program",
+        &value_goal,
+        &value,
+        Composition {
+            objects: vec![
+                Object::Construction(program.clone()),
+                Object::Goal(program_goal.clone()),
+            ],
+            filling: vec![],
+            module: Some(
+                decl(&pn, program_spec, "fun n => n + 1")
+                    + &decl(
+                        &citation_name(&value.content_hash()),
+                        &value_spec,
+                        "\u{27e8}42, rfl\u{27e9}",
+                    ),
+            ),
+        },
+    ));
+    let bound_spec = format!("\u{2200} n, n < {pn} n");
+    let bound = citing_goal(&bound_spec);
+    let bn_hole = hole_name(&bound.content_hash());
+    let specified_spec = "{ f : Nat \u{2192} Nat // \u{2200} n, n < f n }";
+    let specified_goal = hole(specified_spec);
+    let specified_term = format!("\u{27e8}{pn}, {bn_hole}\u{27e9}");
+    let specified = construction(
+        &specified_goal,
+        &specified_term,
+        vec![bound.clone()],
+        vec![program.content_hash()],
+    );
+    let bound_proof = construction(&bound, "fun n => Nat.lt_succ_self n", vec![], vec![]);
+    out.push(construction_vector(
+        "a program whose proof is a hole that cites it",
+        &specified_goal,
+        &specified,
+        Composition {
+            objects: vec![
+                Object::Construction(program.clone()),
+                Object::Goal(program_goal.clone()),
+                Object::Construction(bound_proof.clone()),
+            ],
+            filling: vec![(bound.content_hash(), bound_proof.content_hash())],
+            module: Some(
+                decl(&pn, program_spec, "fun n => n + 1")
+                    + &decl(&bn_hole, &bound_spec, "fun n => Nat.lt_succ_self n")
+                    + &decl(
+                        &citation_name(&specified.content_hash()),
+                        specified_spec,
+                        &specified_term,
+                    ),
+            ),
+        },
+    ));
+    out.push(construction_vector(
+        "a value of a cited program that is missing",
+        &value_goal,
+        &value,
+        none(),
     ));
 
     // Compositions that fail.
