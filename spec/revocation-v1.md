@@ -49,7 +49,7 @@ justify a revocation. Those are a node's policy (Section 7).
 
 `revocation-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
-document that CDDL cannot express. It refers to the rules `hash` and `failure` of `core.cddl`, and
+document that CDDL cannot express. It refers to the rules `hash`, `failure` and `extension-name` of `core.cddl`, and
 the rules `public-key` and `signature` of `signed-v1.cddl`.
 
 ### 1.2. Conventions
@@ -122,8 +122,14 @@ revocation = {
   "type": "revocation",
   "revoked": hash,
   "reason": tstr .size (1..1024),
+  ? "grounds": grounds,
   "issuer": public-key,
   "signature": signature,
+}
+
+grounds = {
+  "name": extension-name,
+  "evidence": [+ hash],
 }
 ```
 
@@ -134,6 +140,11 @@ revocation = {
 `reason`
 : A statement of why the object is revoked, in UTF-8 [RFC3629], for people. It has no meaning to
   the protocol.
+
+`grounds`
+: Optional. A claim that the revocation can be checked, rather than taken on the issuer's word
+  (Section 3.4): `name` names the kind of claim, and `evidence` lists the content hashes of the
+  objects that demonstrate it.
 
 `issuer`
 : The issuer's Ed25519 public key, in the encoding of [RFC8032], Section 5.1.5, as in [SIGNED].
@@ -170,6 +181,35 @@ signed bytes, with the verification of [RFC8032], Section 5.1.7, in the strict f
 [SIGNED], Section 5, requires. A node MUST ignore an entry that is not a valid revocation, but it
 MUST NOT treat the log as invalid for that reason alone: the entry is part of the log's Merkle
 tree, and proofs over the tree remain valid (Section 5).
+
+### 3.4. Grounds
+
+Most reasons to revoke an object are judgments that only the issuer can vouch for: a key was
+compromised, a checker has a defect that no one has yet exploited, or a program does harm. Some
+can be demonstrated with objects, so that a node can confirm the revocation itself. `grounds`
+carries such a demonstration.
+
+`name` is an extension name ([CORE], Section 5.2), qualified by the namespace of the extension that
+defines it. Its definition MUST say which objects `evidence` lists, and how a node checks, from
+those objects, the revoked object and objects that the [CORE] calls retrieve, that the claim holds.
+This document defines one name:
+
+`revocation/v1:rejected`
+: `evidence` is the content hash of a construction in the reference closure of the revoked
+  object. The claim is that a checker for the `spec_lang` of the construction's goal rejects the
+  construction ([CORE], Section 6.3). A node checks it by obtaining the construction, its goal and
+  the objects it refers to, and checking the construction as [CORE], Section 6.3, requires.
+
+Grounds do not affect whether a revocation is valid (Section 3.3), or what it taints (Section 4).
+They inform a node's policy (Section 7): a node MAY honor a revocation whose grounds it has checked
+and found to hold even if it does not otherwise honor the issuer, and MAY treat a revocation whose
+grounds it has checked and found not to hold as if it were not a valid revocation. A node that does
+not recognize `name`, or has not checked the grounds, treats the revocation as if it had none.
+
+Note: A language document or another extension can define further names, for example a
+demonstration that a language's checker accepts a construction of a goal and of its negation,
+which shows every construction it accepts to be suspect. A new name needs no new version of this
+extension.
 
 ## 4. Taint
 
@@ -461,6 +501,11 @@ the content hashes in the result's reference closure.
 **Taint is not validity.** A tainted object may be perfectly valid, and an untainted one may not
 be. A requester MUST check every construction as [CORE], Section 6.3, requires, whatever its
 taint.
+
+**Grounds are a claim.** A revocation's `grounds` is the issuer's claim, which its signature does
+not make true. A node that relies on grounds to honor a revocation MUST check them itself. A check
+of `revocation/v1:rejected` is as reliable as the checker that performs it: a checker that rejects
+a construction through a defect of its own can make grounds appear to hold.
 
 **Reasons are untrusted text.** A node that shows `reason` to a person SHOULD treat it as
 untrusted input.
