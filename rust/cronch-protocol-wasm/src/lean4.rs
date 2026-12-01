@@ -1,11 +1,12 @@
-//! The Lean 4 language definition (spec/languages/lean4.md): the rules that bytes can show,
-//! names, and composition.
+//! The Lean 4 language definition (spec/languages/lean4.md): well-formedness, names, source and
+//! kernel composition, identity, and translation of a lean4export export into kernel form.
 
-use super::{from_js, rejection, set, type_error, valid_object, Result};
-use cronch_protocol::lean4::{self, ElaboratedType, Expr, Level, Name, NamePart};
+use super::{from_js, rejection, set, to_js, type_error, valid_object, Result};
+use cronch_protocol::lean4::kernel::Ref;
+use cronch_protocol::lean4::translate::{self, Export};
+use cronch_protocol::lean4::{self, Name, NamePart};
 use cronch_protocol::{Construction, Goal, Hash, Object};
-use js_sys::Uint8Array;
-use serde_json::{Map, Value as Json};
+use js_sys::{Array, Uint8Array};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 
@@ -14,6 +15,19 @@ const TYPES: &'static str = r#"
 export interface Lean4Identity {
   identity: Hash;
   identityKey: Uint8Array;
+}
+
+export type Lean4Ref =
+  | ["def", Hash]
+  | ["member", Hash, number]
+  | ["lemma", Hash]
+  | ["value", Hash]
+  | ["hole", Hash];
+
+export interface Lean4Translation {
+  objects: CronchObject[];
+  refs: Record<string, Lean4Ref>;
+  untranslated: string[];
 }
 "#;
 
@@ -35,6 +49,75 @@ fn hash(text: &str) -> Result<Hash> {
     text.parse().map_err(|e| type_error(&format!("{e}")))
 }
 
+fn objects(values: &[JsValue]) -> Result<BTreeMap<Hash, Object>> {
+    values
+        .iter()
+        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
+        .collect()
+}
+
+fn filling(value: &JsValue) -> Result<BTreeMap<Hash, Hash>> {
+    from_js::<BTreeMap<String, String>>(value)?
+        .iter()
+        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
+        .collect()
+}
+
+fn dotted(n: &Name) -> String {
+    n.iter()
+        .map(|p| match p {
+            NamePart::Str(s) => s.clone(),
+            NamePart::Num(i) => i.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+fn name(text: &str) -> Name {
+    text.split('.')
+        .map(|p| match p.parse::<u64>() {
+            Ok(i) => NamePart::Num(i),
+            Err(_) => NamePart::Str(p.into()),
+        })
+        .collect()
+}
+
+fn ref_js(r: &Ref) -> JsValue {
+    let h = |h: &Hash| JsValue::from(h.to_string());
+    let items: Vec<JsValue> = match r {
+        Ref::Def(x) => vec!["def".into(), h(x)],
+        Ref::Member(x, i) => vec!["member".into(), h(x), (*i as f64).into()],
+        Ref::Lemma(x) => vec!["lemma".into(), h(x)],
+        Ref::Value(x) => vec!["value".into(), h(x)],
+        Ref::Hole(x) => vec!["hole".into(), h(x)],
+        Ref::Own(i) => vec!["self".into(), (*i as f64).into()],
+    };
+    items.into_iter().collect::<Array>().into()
+}
+
+fn ref_from_js(value: &JsValue) -> Result<Ref> {
+    let items: Vec<serde_json::Value> = from_js(value)?;
+    let h = |v: Option<&serde_json::Value>| -> Result<Hash> {
+        hash(
+            v.and_then(|v| v.as_str())
+                .ok_or_else(|| type_error("a reference without its hash"))?,
+        )
+    };
+    Ok(match items.first().and_then(|k| k.as_str()) {
+        Some("def") => Ref::Def(h(items.get(1))?),
+        Some("member") => Ref::Member(
+            h(items.get(1))?,
+            items
+                .get(2)
+                .and_then(|i| i.as_u64())
+                .ok_or_else(|| type_error("a member without its position"))?,
+        ),
+        Some("lemma") => Ref::Lemma(h(items.get(1))?),
+        Some("value") => Ref::Value(h(items.get(1))?),
+        _ => return Err(type_error("a reference that isn't one of lean4's")),
+    })
+}
+
 /// Throws a `CronchError` unless `goal` is well-formed in `lean4`.
 #[wasm_bindgen(js_name = lean4CheckGoal)]
 pub fn check_goal(
@@ -53,7 +136,18 @@ pub fn check_construction(
         .map_err(rejection)
 }
 
-/// The name by which a term cites the construction with this content hash.
+/// Throws a `CronchError` unless `definition` is well-formed in `lean4`.
+#[wasm_bindgen(js_name = lean4CheckDefinition)]
+pub fn check_definition(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
+) -> Result<()> {
+    match valid_object(&definition)? {
+        Object::Definition(d) => lean4::check_definition(&d).map_err(rejection),
+        _ => Err(type_error("not a definition")),
+    }
+}
+
+/// The name by which a source-form term cites the construction with this content hash.
 #[wasm_bindgen(js_name = lean4CitationName)]
 pub fn citation_name(
     #[wasm_bindgen(unchecked_param_type = "Hash")] construction: &str,
@@ -61,13 +155,13 @@ pub fn citation_name(
     Ok(lean4::citation_name(&hash(construction)?))
 }
 
-/// The name by which a term refers to the hole whose goal has this content hash.
+/// The name by which a source-form term refers to the hole whose goal has this content hash.
 #[wasm_bindgen(js_name = lean4HoleName)]
 pub fn hole_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
     Ok(lean4::hole_name(&hash(goal)?))
 }
 
-/// The module that composition forms for `construction`, from `objects` (the cited
+/// The module that source composition forms for `construction`, from `objects` (the cited
 /// constructions and the goal of each construction) and `filling` (the content hash of the
 /// construction that fills each hole, by its goal's content hash). Throws a `CronchError` if
 /// composition fails.
@@ -77,178 +171,137 @@ pub fn module(
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
 ) -> Result<String> {
-    let objects = objects
-        .iter()
-        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let filling = from_js::<BTreeMap<String, String>>(&filling)?
-        .iter()
-        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    lean4::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
+    lean4::source::module(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map_err(rejection)
 }
 
-/// The identity hash and identity key of a goal in `specLang` whose elaborated type is the type of
-/// the declaration `declName` in `exportNdjson`, an export in the format of lean4export
-/// (<https://github.com/leanprover/lean4export>). Throws a `TypeError` if the export is not in
-/// that format, has no such declaration, or its type refers to an entry it doesn't have.
-#[wasm_bindgen(js_name = lean4Identity, unchecked_return_type = "Lean4Identity")]
-pub fn identity(spec_lang: &str, export_ndjson: &str, decl_name: &str) -> Result<JsValue> {
-    let t = elaborated_type(export_ndjson, decl_name).map_err(|e| type_error(&e))?;
-    let key = lean4::identity_key(spec_lang, &t)
-        .ok_or_else(|| type_error("a type that refers to an entry it doesn't have"))?;
+/// The export that kernel composition forms for `construction`, for `release` to check, from
+/// `objects` (every object it reaches) and `filling`. Throws a `CronchError` if composition
+/// fails.
+#[wasm_bindgen(js_name = lean4Export)]
+pub fn export(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+    release: &str,
+) -> Result<String> {
+    lean4::export(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+        release,
+    )
+    .map_err(rejection)
+}
+
+/// The axioms that composing `construction` involves beyond the version's own: a construction
+/// is accepted only if there are none.
+#[wasm_bindgen(js_name = lean4Axioms, unchecked_return_type = "Hash[]")]
+pub fn axioms(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+) -> Result<JsValue> {
+    let found = lean4::axioms(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map_err(rejection)?;
+    Ok(found
+        .iter()
+        .map(|h| JsValue::from(h.to_string()))
+        .collect::<Array>()
+        .into())
+}
+
+fn identity_js(key: Vec<u8>) -> JsValue {
     let out = js_sys::Object::new();
     set(&out, "identity", &Hash::of(&key).to_string().into());
     set(&out, "identityKey", &Uint8Array::from(&key[..]).into());
+    out.into()
+}
+
+/// The identity hash and identity key of a kernel-form goal. Throws a `TypeError` if `goal` is
+/// not a well-formed kernel-form goal.
+#[wasm_bindgen(js_name = lean4Identity, unchecked_return_type = "Lean4Identity")]
+pub fn identity(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+) -> Result<JsValue> {
+    let key = lean4::identity_key(&self::goal(&goal)?)
+        .ok_or_else(|| type_error("not a well-formed kernel-form goal"))?;
+    Ok(identity_js(key))
+}
+
+/// Translates `exportNdjson`, an export of lean4export
+/// (<https://github.com/leanprover/lean4export>), into kernel-form objects in `specLang`. The
+/// constants of `fixed`, by name, are already objects with these references, and are not
+/// translated again.
+#[wasm_bindgen(js_name = lean4Translate, unchecked_return_type = "Lean4Translation")]
+pub fn translate_export(
+    spec_lang: &str,
+    export_ndjson: &str,
+    #[wasm_bindgen(unchecked_param_type = "Record<string, Lean4Ref>")] fixed: JsValue,
+) -> Result<JsValue> {
+    let v = lean4::version(spec_lang).ok_or_else(|| type_error("not a version of lean4"))?;
+    let x = Export::parse(export_ndjson).map_err(rejection)?;
+    let fixed = fixed_refs(&fixed)?;
+    let t = translate::translate_with(&x, spec_lang, v.builtins, &fixed).map_err(rejection)?;
+    let out = js_sys::Object::new();
+    let objects: Array = t.objects.values().map(to_js).collect();
+    set(&out, "objects", &objects.into());
+    let refs = js_sys::Object::new();
+    for (n, r) in &t.refs {
+        set(&refs, &dotted(n), &ref_js(r));
+    }
+    set(&out, "refs", &refs.into());
+    let untranslated: Array = t
+        .untranslated
+        .iter()
+        .map(|n| JsValue::from(dotted(n)))
+        .collect();
+    set(&out, "untranslated", &untranslated.into());
     Ok(out.into())
 }
 
-type Parsed<T> = std::result::Result<T, String>;
-
-fn elaborated_type(export: &str, decl_name: &str) -> Parsed<ElaboratedType> {
-    let mut names: BTreeMap<u64, Name> = BTreeMap::from([(0, Vec::new())]);
-    let mut levels: BTreeMap<u64, usize> = BTreeMap::from([(0, 0)]);
-    let mut exprs: BTreeMap<u64, usize> = BTreeMap::new();
-    let mut t = ElaboratedType {
-        level_params: Vec::new(),
-        levels: vec![Level::Zero],
-        exprs: Vec::new(),
-    };
-    let mut declarations = Vec::new();
-    for line in export.lines().filter(|l| !l.trim().is_empty()) {
-        let line: Json =
-            serde_json::from_str(line).map_err(|e| format!("a line that isn't JSON: {e}"))?;
-        let object = line.as_object().ok_or("a line that isn't an object")?;
-        if let Some(n) = object.get("in") {
-            let (pre, part) = match (object.get("str"), object.get("num")) {
-                (Some(s), _) => (
-                    id(&s["pre"])?,
-                    NamePart::Str(
-                        s["str"]
-                            .as_str()
-                            .ok_or("a name part that isn't text")?
-                            .into(),
-                    ),
-                ),
-                (_, Some(n)) => (id(&n["pre"])?, NamePart::Num(id(&n["i"])?)),
-                _ => return Err("a name of neither kind".into()),
-            };
-            let mut name = entry(&names, pre)?.clone();
-            name.push(part);
-            names.insert(id(n)?, name);
-        } else if let Some(l) = object.get("il") {
-            let at = |v: &Json| -> Parsed<usize> { entry(&levels, id(v)?).copied() };
-            let level = match (object.get("succ"), object.get("max"), object.get("imax")) {
-                (Some(s), _, _) => Level::Succ(at(s)?),
-                (_, Some(m), _) => Level::Max(at(&m[0])?, at(&m[1])?),
-                (_, _, Some(m)) => Level::IMax(at(&m[0])?, at(&m[1])?),
-                _ => {
-                    let p = object.get("param").ok_or("a level of no kind")?;
-                    Level::Param(entry(&names, id(p)?)?.clone())
-                }
-            };
-            levels.insert(id(l)?, t.levels.len());
-            t.levels.push(level);
-        } else if let Some(e) = object.get("ie") {
-            let expr = expression(object, &names, &levels, &exprs)?;
-            exprs.insert(id(e)?, t.exprs.len());
-            t.exprs.push(expr);
-        } else {
-            declarations.push(line);
-        }
+fn fixed_refs(value: &JsValue) -> Result<BTreeMap<Name, Ref>> {
+    if value.is_undefined() || value.is_null() {
+        return Ok(BTreeMap::new());
     }
-    let wanted: Vec<&str> = decl_name.split('.').collect();
-    let (root, params) = declarations
+    let entries = js_sys::Object::entries(value.unchecked_ref());
+    entries
         .iter()
-        .find_map(|d| declaration(d, &names, &wanted))
-        .ok_or_else(|| format!("no declaration named {decl_name}"))?;
-    let root = *entry(&exprs, root)?;
-    t.level_params = params
-        .iter()
-        .map(|p| entry(&names, *p).cloned())
-        .collect::<Parsed<_>>()?;
-    t.exprs.truncate(root + 1);
-    Ok(t)
+        .map(|e| {
+            let pair: Array = e.unchecked_into();
+            let n = pair
+                .get(0)
+                .as_string()
+                .ok_or_else(|| type_error("a name"))?;
+            Ok((name(&n), ref_from_js(&pair.get(1))?))
+        })
+        .collect()
 }
 
-fn id(v: &Json) -> Parsed<u64> {
-    v.as_u64()
-        .ok_or_else(|| format!("{v} where an index belongs"))
-}
-
-fn entry<T>(map: &BTreeMap<u64, T>, i: u64) -> Parsed<&T> {
-    map.get(&i)
-        .ok_or_else(|| format!("a reference to {i}, which comes later or not at all"))
-}
-
-fn expression(
-    line: &Map<String, Json>,
-    names: &BTreeMap<u64, Name>,
-    levels: &BTreeMap<u64, usize>,
-    exprs: &BTreeMap<u64, usize>,
-) -> Parsed<Expr> {
-    let (kind, v) = line
-        .iter()
-        .find(|(k, _)| *k != "ie")
-        .ok_or("an expression of no kind")?;
-    let at = |v: &Json| -> Parsed<usize> { entry(exprs, id(v)?).copied() };
-    let text =
-        |v: &Json| -> Parsed<String> { Ok(v.as_str().ok_or("a literal that isn't text")?.into()) };
-    Ok(match kind.as_str() {
-        "bvar" => Expr::BVar(id(v)?),
-        "sort" => Expr::Sort(*entry(levels, id(v)?)?),
-        "const" => Expr::Const(
-            entry(names, id(&v["name"])?)?.clone(),
-            v["us"]
-                .as_array()
-                .ok_or("a constant without levels")?
-                .iter()
-                .map(|u| entry(levels, id(u)?).copied())
-                .collect::<Parsed<_>>()?,
-        ),
-        "app" => Expr::App(at(&v["fn"])?, at(&v["arg"])?),
-        "lam" => Expr::Lam(at(&v["type"])?, at(&v["body"])?),
-        "forallE" => Expr::ForallE(at(&v["type"])?, at(&v["body"])?),
-        "letE" => Expr::LetE(at(&v["type"])?, at(&v["value"])?, at(&v["body"])?),
-        "natVal" => Expr::Nat(text(v)?),
-        "strVal" => Expr::Str(text(v)?),
-        "mdata" => Expr::MData(at(&v["expr"])?),
-        "proj" => Expr::Proj(
-            entry(names, id(&v["typeName"])?)?.clone(),
-            id(&v["idx"])?,
-            at(&v["struct"])?,
-        ),
-        other => return Err(format!("an expression of kind {other}")),
-    })
-}
-
-/// The type and universe parameters of the declaration named `wanted` within `item`, at any
-/// depth: an object with a `name`, a `type` and `levelParams`.
-fn declaration(
-    item: &Json,
-    names: &BTreeMap<u64, Name>,
-    wanted: &[&str],
-) -> Option<(u64, Vec<u64>)> {
-    match item {
-        Json::Object(o) => {
-            if let (Some(n), Some(t), Some(Json::Array(ps))) =
-                (o.get("name"), o.get("type"), o.get("levelParams"))
-            {
-                let named = n.as_u64().and_then(|n| names.get(&n)).is_some_and(|n| {
-                    n.len() == wanted.len()
-                        && n.iter().zip(wanted).all(|(part, w)| match part {
-                            NamePart::Str(s) => s == w,
-                            NamePart::Num(i) => i.to_string() == *w,
-                        })
-                });
-                if named {
-                    let params = ps.iter().map(Json::as_u64).collect::<Option<_>>()?;
-                    return Some((t.as_u64()?, params));
-                }
-            }
-            o.values().find_map(|v| declaration(v, names, wanted))
-        }
-        Json::Array(a) => a.iter().find_map(|v| declaration(v, names, wanted)),
-        _ => None,
-    }
+/// The identity hash and identity key of a source-form goal in `specLang`, whose elaborated type
+/// is the type of `declName` in `exportNdjson`. `fixed` gives the references of the cited
+/// constructions' constants (`["value", hash]`), as `lean4Translate` takes it.
+#[wasm_bindgen(js_name = lean4IdentityOfType, unchecked_return_type = "Lean4Identity")]
+pub fn identity_of_type(
+    spec_lang: &str,
+    export_ndjson: &str,
+    decl_name: &str,
+    #[wasm_bindgen(unchecked_param_type = "Record<string, Lean4Ref>")] fixed: JsValue,
+) -> Result<JsValue> {
+    let v = lean4::version(spec_lang).ok_or_else(|| type_error("not a version of lean4"))?;
+    let x = Export::parse(export_ndjson).map_err(rejection)?;
+    let fixed = fixed_refs(&fixed)?;
+    let t = translate::translate_with(&x, spec_lang, v.builtins, &fixed).map_err(rejection)?;
+    let ty = translate::declared_type(&x, &t, v.builtins, &name(decl_name)).map_err(rejection)?;
+    let key = lean4::identity_key_of(spec_lang, &ty)
+        .ok_or_else(|| type_error("a type with no identity key"))?;
+    Ok(identity_js(key))
 }

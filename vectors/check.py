@@ -1932,166 +1932,6 @@ def run(directory):
     return total, failures
 
 
-# --- The Lean 4 language definition (spec/languages/lean4.md)
-
-
-LEAN_REFERENCE = re.compile(rb"(?<=sha256_)")
-LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
-
-
-def lean_text(b):
-    try:
-        text = b.decode("utf-8")
-    except UnicodeDecodeError:
-        raise Invalid("Lean text that is not UTF-8")
-    if text == "":
-        raise Invalid("empty Lean text")
-    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in "\t\n" for c in text):
-        raise Invalid("a control character in Lean text")
-    if text[0] in " \t\n" or text[-1] in " \t\n":
-        raise Invalid("Lean text that begins or ends with whitespace")
-    return text
-
-
-def content_hash(m):
-    return multihash(encode(header(m)))
-
-
-def lean_goal(m):
-    if not (m["spec_lang"].startswith("lean4@") and len(m["spec_lang"]) > len("lean4@")):
-        raise Invalid("a goal that is not in lean4")
-    lean_text(m["spec"])
-    holes, citations = lean_references(m["spec"])
-    if holes:
-        raise Invalid("a spec that refers to a hole")
-    if citations != set(m["context"]):
-        raise Invalid("citations that are not the goal's context")
-
-
-def lean_references(term):
-    holes, citations = set(), set()
-    for match in LEAN_REFERENCE.finditer(term):
-        start = match.end()
-        digest = LEAN_DIGEST.match(term, start)
-        if digest is None:
-            raise Invalid("a reference without a digest")
-        whole = b"\x12\x20" + bytes.fromhex(digest.group().decode())
-        is_hole = term[: start - len(b"sha256_")].endswith(b"hole_")
-        (holes if is_hole else citations).add(whole)
-    return holes, citations
-
-
-def lean_construction(c, goal):
-    lean_goal(goal)
-    if c["goal"] != content_hash(goal):
-        raise Invalid("a construction for another goal")
-    lean_text(c["term"])
-    for hole in c["holes"]:
-        lean_goal(hole)
-        if hole["spec_lang"] != goal["spec_lang"]:
-            raise Invalid("a hole in another language")
-    holes, citations = lean_references(c["term"])
-    if holes != {content_hash(h) for h in c["holes"]}:
-        raise Invalid("references to holes that are not the construction's holes")
-    if citations != set(c["deps"]):
-        raise Invalid("citations that are not the construction's deps")
-
-
-def lean_hash(text):
-    return b"\x12\x20" + bytes.fromhex(text.removeprefix("sha256:"))
-
-
-def lean_name(prefix, h):
-    return prefix + h[2:].hex()
-
-
-def lean_module(c, goal, objects, filling):
-    """The module that composition forms, or None if composition fails."""
-    language = goal["spec_lang"]
-    declarations = {}  # name -> (needs, text)
-    todo = [(lean_name("sha256_", content_hash(c)), c, goal)]
-    try:
-        while todo:
-            name, construction, its_goal = todo.pop()
-            if name in declarations:
-                continue
-            lean_construction(construction, its_goal)
-            if its_goal["spec_lang"] != language:
-                return None
-            for dep in construction["deps"] + its_goal["context"]:
-                cited = objects[dep]
-                todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
-            for hole in construction["holes"]:
-                h = content_hash(hole)
-                if h not in filling:
-                    return None
-                todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
-            holes, citations = lean_references(construction["term"])
-            needs = {lean_name("hole_sha256_", h) for h in holes}
-            needs |= {lean_name("sha256_", h) for h in citations | set(its_goal["context"])}
-            spec, term = its_goal["spec"].decode(), construction["term"].decode()
-            text = f"def {name} : {spec} :=\n{term}\n\n"
-            declarations[name] = (needs, text)
-    except (Invalid, KeyError):
-        return None
-    module, placed = "", set()
-    while len(placed) < len(declarations):
-        ready = sorted(
-            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
-        )
-        if not ready:
-            return None
-        module += declarations[ready[0]][1]
-        placed.add(ready[0])
-    return module
-
-
-def run_lean4(directory):
-    failures, vectors = [], json.loads((directory / "lean4.json").read_text())["vectors"]
-    for v in vectors:
-        name = f"lean4.json: {v['name']}"
-        try:
-            goal = decode(bytes.fromhex(v["goal"]))
-            check_object(goal)
-            construction = None
-            if "construction" in v:
-                construction = decode(bytes.fromhex(v["construction"]))
-                check_object(construction)
-            try:
-                if construction is None:
-                    lean_goal(goal)
-                else:
-                    lean_construction(construction, goal)
-                valid = True
-            except Invalid:
-                valid = False
-            if valid != v["valid"]:
-                failures.append(f"{name}: valid is {valid}")
-                continue
-            if not valid:
-                continue
-            if construction is None:
-                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
-                    failures.append(f"{name}: hole name")
-                continue
-            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
-                failures.append(f"{name}: citation name")
-            objects = {}
-            for hex_object in v["objects"]:
-                o = decode(bytes.fromhex(hex_object))
-                check_object(o)
-                objects[content_hash(o)] = o
-            objects[content_hash(goal)] = goal
-            filling = {
-                lean_hash(g): lean_hash(c) for g, c in v["filling"].items()
-            }
-            if lean_module(construction, goal, objects, filling) != v["module"]:
-                failures.append(f"{name}: module")
-        except Invalid as e:
-            failures.append(f"{name}: {e}")
-    return len(vectors), failures
-
-
 # --- The HTTP transport
 
 
@@ -2148,139 +1988,1250 @@ def run_http(directory):
     return len(vectors), failures
 
 
-# --- The identity function of lean4 (spec/languages/lean4.md, Section 6)
+# --- The Lean 4 language definition (spec/languages/lean4.md)
 
 
-def lean_identity_key(spec_lang, export, root, params):
-    """The identity key of the elaborated type that `export` states, with `root` as its type."""
-    names, levels, exprs = {0: []}, {0: ("zero", None)}, {}
-    for line in export:
-        if "in" in line:
-            if "str" in line:
-                names[line["in"]] = names[line["str"]["pre"]] + [line["str"]["str"]]
+LEAN_REFERENCE = re.compile(rb"(?<=sha256_)")
+LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
+LEAN_RELEASES = {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"}
+
+
+def lean_builtins():
+    """The built-in table of version 1, read from the spec's Appendix A: (name, role, reference)."""
+    spec = (pathlib.Path(__file__).parent / "../spec/languages/lean4.md").read_text()
+    table = spec[spec.index("## Appendix A."):]
+    rows = []
+    for m in re.finditer(r"^\| `([^`]+)` \| (\w+) \| `\[(.*)\]` \|$", table, re.M):
+        parts = [p.strip().strip('"') for p in m.group(3).split(",")]
+        ref = [parts[0], bytes.fromhex(parts[1])] + [int(p) for p in parts[2:]]
+        rows.append((m.group(1), m.group(2), ref))
+    return rows
+
+
+LEAN_BUILTINS = lean_builtins()
+
+
+def lean_version(spec_lang):
+    if not isinstance(spec_lang, str) or not spec_lang.startswith("lean4@"):
+        raise Invalid("a spec_lang that is not lean4's")
+    if spec_lang != "lean4@1":
+        raise Invalid("a version this implementation does not know")
+
+
+def lean_text(text):
+    if text == "":
+        raise Invalid("empty Lean text")
+    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in "\t\n" for c in text):
+        raise Invalid("a control character in Lean text")
+    if text[0] in " \t\n" or text[-1] in " \t\n":
+        raise Invalid("Lean text that begins or ends with whitespace")
+    return text
+
+
+def content_hash(m):
+    return multihash(encode(header(m)))
+
+
+def lean_references(term):
+    holes, citations = set(), set()
+    for match in LEAN_REFERENCE.finditer(term):
+        start = match.end()
+        digest = LEAN_DIGEST.match(term, start)
+        if digest is None:
+            raise Invalid("a reference without a digest")
+        whole = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        is_hole = term[: start - len(b"sha256_")].endswith(b"hole_")
+        (holes if is_hole else citations).add(whole)
+    return holes, citations
+
+
+def lean_read(b):
+    """A source form as ("source", release, text), or a checked kernel form as ("kernel", map)."""
+    if form(b) is None:
+        raise Invalid("a lean4 item that is not a typed form")
+    value = decode(b)
+    if value["type"] == "lean4/source":
+        if set(value) != {"type", "release", "text"}:
+            raise Invalid("a source form without exactly its keys")
+        if not isinstance(value["release"], str) or not isinstance(value["text"], str):
+            raise Invalid("a source form whose fields are not text")
+        if value["release"] not in LEAN_RELEASES:
+            raise Invalid("a release the version does not list")
+        return ("source", value["release"], lean_text(value["text"]))
+    lean_kernel(value)
+    return ("kernel", value)
+
+
+LEAN_KEYS = {
+    "lean4/expr": (),
+    "lean4/def": ("ty", "value", "hints"),
+    "lean4/opaque": ("ty", "value"),
+    "lean4/axiom": ("ty",),
+    "lean4/inductive": ("params", "types", "recs"),
+    "lean4/quot": ("consts",),
+}
+
+
+def lean_exact(m, keys):
+    if not isinstance(m, dict) or set(m) != set(keys):
+        raise Invalid("a map without exactly the keys of its kind")
+    for k in keys:
+        if k not in ("type", "levels", "exprs", "types", "recs", "consts", "ctors", "rules", "ctor", "hints"):
+            if not isinstance(m[k], int):
+                raise Invalid(f"{k} that is not an unsigned integer")
+
+
+def lean_ref(r):
+    shapes = {"def": 1, "member": 2, "self": 1, "lemma": 1, "value": 1, "hole": 1}
+    if not (isinstance(r, list) and r and r[0] in shapes and len(r) == shapes[r[0]] + 1):
+        raise Invalid("a reference that is not lean4's")
+    if r[0] == "self":
+        if not isinstance(r[1], int):
+            raise Invalid("a position that is not an integer")
+    else:
+        if not (isinstance(r[1], bytes) and len(r[1]) == 34 and r[1][:2] == b"\x12\x20"):
+            raise Invalid("a hash that is not one")
+        if r[0] == "member" and not isinstance(r[2], int):
+            raise Invalid("a position that is not an integer")
+
+
+def lean_parts(k):
+    """(universe parameters, roots) of each part, in order."""
+    t = k["type"]
+    if t == "lean4/expr":
+        return [(k["uparams"], [len(k["exprs"]) - 1])]
+    if t in ("lean4/def", "lean4/opaque"):
+        return [(k["uparams"], [k["ty"], k["value"]])]
+    if t == "lean4/axiom":
+        return [(k["uparams"], [k["ty"]])]
+    if t == "lean4/quot":
+        return [(c["uparams"], [c["ty"]]) for c in k["consts"]]
+    roots = [ty["ty"] for ty in k["types"]] + [c["ty"] for ty in k["types"] for c in ty["ctors"]]
+    return [(k["uparams"], roots)] + [
+        (r["uparams"], [r["ty"]] + [rule["rhs"] for rule in r["rules"]]) for r in k["recs"]
+    ]
+
+
+def lean_members(k):
+    if k["type"] == "lean4/inductive":
+        n = len(k["types"]) + sum(len(t["ctors"]) for t in k["types"])
+        return [k["uparams"]] * n + [r["uparams"] for r in k["recs"]]
+    if k["type"] == "lean4/quot":
+        return [c["uparams"] for c in k["consts"]]
+    return []
+
+
+def lean_refs(k):
+    out = [rule["ctor"] for r in k.get("recs", []) for rule in r["rules"]]
+    return out + [n[1] for n in k["exprs"] if n[0] in ("const", "proj")]
+
+
+def lean_hashes(k):
+    return {r[1] for r in lean_refs(k) if r[0] != "self"}
+
+
+def lean_reach(k, roots):
+    levels, exprs = [False] * len(k["levels"]), [False] * len(k["exprs"])
+    for r in roots:
+        exprs[r] = True
+    for i in reversed(range(len(exprs))):
+        if exprs[i]:
+            n = k["exprs"][i]
+            if n[0] == "sort":
+                levels[n[1]] = True
+            elif n[0] == "const":
+                for l in n[2]:
+                    levels[l] = True
+            elif n[0] in ("app", "lam", "forall", "let"):
+                for j in n[1:]:
+                    exprs[j] = True
+            elif n[0] == "proj":
+                exprs[n[3]] = True
+    for i in reversed(range(len(levels))):
+        if levels[i] and k["levels"][i][0] in ("succ", "max", "imax"):
+            for j in k["levels"][i][1:]:
+                levels[j] = True
+    return levels, exprs
+
+
+def lean_canonical(k, roots):
+    """The canonical table of the nodes that `roots` reach (Section 4.1)."""
+    levels, level_at, exprs, expr_at = [], {}, [], {}
+    level_memo, expr_memo = {}, {}
+
+    def add(table, at, node):
+        key = encode(node)
+        if key not in at:
+            at[key] = len(table)
+            table.append(node)
+        return at[key]
+
+    def level(i):
+        stack = [(i, False)]
+        while stack:
+            j, done = stack.pop()
+            if j in level_memo:
+                continue
+            n = k["levels"][j]
+            kids = n[1:] if n[0] in ("succ", "max", "imax") else []
+            if not done:
+                stack.append((j, True))
+                stack.extend((c, False) for c in reversed(kids))
+                continue
+            node = [n[0]] + [level_memo[c] for c in kids] if kids else list(n)
+            level_memo[j] = add(levels, level_at, node)
+
+    for root in roots:
+        stack = [(root, False)]
+        while stack:
+            j, done = stack.pop()
+            if j in expr_memo:
+                continue
+            n = k["exprs"][j]
+            kids = {"app": n[1:], "lam": n[1:], "forall": n[1:], "let": n[1:], "proj": n[3:]}.get(n[0], [])
+            if not done:
+                if n[0] == "sort":
+                    level(n[1])
+                elif n[0] == "const":
+                    for l in n[2]:
+                        level(l)
+                stack.append((j, True))
+                stack.extend((c, False) for c in reversed(kids))
+                continue
+            if n[0] == "sort":
+                node = ["sort", level_memo[n[1]]]
+            elif n[0] == "const":
+                node = ["const", n[1], [level_memo[l] for l in n[2]]]
+            elif n[0] == "proj":
+                node = ["proj", n[1], n[2], expr_memo[n[3]]]
+            elif kids:
+                node = [n[0]] + [expr_memo[c] for c in kids]
             else:
-                names[line["in"]] = names[line["num"]["pre"]] + [line["num"]["i"]]
-        elif "il" in line:
-            kind = next(k for k in line if k != "il")
-            levels[line["il"]] = (kind, line[kind])
-        elif "ie" in line:
-            kind = next(k for k in line if k != "ie")
-            exprs[line["ie"]] = (kind, line[kind])
-    position = {tuple(names[p]): i for i, p in enumerate(params)}
-    level_keys, keys = {}, {}
+                node = list(n)
+            expr_memo[j] = add(exprs, expr_at, node)
+    return levels, exprs
+
+
+def lean_kernel(k):
+    """Checks a kernel form (Section 4.5, rules 1 and 2 as far as the form shows them)."""
+    kind = k.get("type")
+    if kind not in LEAN_KEYS:
+        raise Invalid("a typed form that is not lean4's")
+    lean_exact(k, ("type", "uparams", "levels", "exprs") + LEAN_KEYS[kind])
+    if not isinstance(k["levels"], list) or not isinstance(k["exprs"], list):
+        raise Invalid("a table that is not two lists")
+    for i, n in enumerate(k["levels"]):
+        ok = isinstance(n, list) and n and (
+            n == ["zero"]
+            or (n[0] == "succ" and len(n) == 2 and isinstance(n[1], int) and n[1] < i)
+            or (n[0] in ("max", "imax") and len(n) == 3 and all(isinstance(x, int) and x < i for x in n[1:]))
+            or (n[0] == "param" and len(n) == 2 and isinstance(n[1], int))
+        )
+        if not ok:
+            raise Invalid("a level node that is not lean4's")
+    nl = len(k["levels"])
+    for i, n in enumerate(k["exprs"]):
+        if not (isinstance(n, list) and n and isinstance(n[0], str)):
+            raise Invalid("an expression node that is not lean4's")
+        earlier = lambda xs: all(isinstance(x, int) and x < i for x in xs)
+        shape = {
+            "bvar": lambda: len(n) == 2 and isinstance(n[1], int),
+            "sort": lambda: len(n) == 2 and isinstance(n[1], int) and n[1] < nl,
+            "const": lambda: len(n) == 3 and lean_ref(n[1]) is None and isinstance(n[2], list)
+            and all(isinstance(l, int) and l < nl for l in n[2]),
+            "app": lambda: len(n) == 3 and earlier(n[1:]),
+            "lam": lambda: len(n) == 3 and earlier(n[1:]),
+            "forall": lambda: len(n) == 3 and earlier(n[1:]),
+            "let": lambda: len(n) == 4 and earlier(n[1:]),
+            "nat": lambda: len(n) == 2 and isinstance(n[1], str) and re.fullmatch(r"0|[1-9][0-9]*", n[1]) is not None,
+            "str": lambda: len(n) == 2 and isinstance(n[1], str),
+            "proj": lambda: len(n) == 4 and lean_ref(n[1]) is None and isinstance(n[2], int) and earlier(n[3:]),
+        }.get(n[0])
+        if shape is None or not shape():
+            raise Invalid("an expression node that is not lean4's")
+    if kind == "lean4/expr" and not k["exprs"]:
+        raise Invalid("an empty expression")
+    if kind == "lean4/def":
+        h = k["hints"]
+        if not (isinstance(h, int) or h in ("opaque", "abbrev")):
+            raise Invalid("a hint that is none of Lean's")
+    if kind == "lean4/inductive":
+        if not isinstance(k["types"], list) or not k["types"] or not isinstance(k["recs"], list):
+            raise Invalid("an inductive block without types")
+        for t in k["types"]:
+            lean_exact(t, ("ty", "indices", "rec", "reflexive", "nested", "ctors"))
+            if t["rec"] not in (0, 1) or t["reflexive"] not in (0, 1) or not isinstance(t["ctors"], list):
+                raise Invalid("a flag that is neither 0 nor 1")
+            for c in t["ctors"]:
+                lean_exact(c, ("ty", "fields"))
+        ntypes = len(k["types"])
+        nctors = sum(len(t["ctors"]) for t in k["types"])
+        for r in k["recs"]:
+            lean_exact(r, ("uparams", "ty", "indices", "motives", "minors", "k", "rules"))
+            if r["k"] not in (0, 1):
+                raise Invalid("a flag that is neither 0 nor 1")
+            if r["uparams"] not in (k["uparams"], k["uparams"] + 1):
+                raise Invalid("a recursor with the wrong universe parameters")
+            for rule in r["rules"]:
+                lean_exact(rule, ("ctor", "fields", "rhs"))
+                lean_ref(rule["ctor"])
+                if rule["ctor"][0] == "self" and not ntypes <= rule["ctor"][1] < ntypes + nctors:
+                    raise Invalid("a rule whose ctor is not a constructor")
+    if kind == "lean4/quot":
+        if not isinstance(k["consts"], list):
+            raise Invalid("consts that are not a list")
+        for c in k["consts"]:
+            lean_exact(c, ("uparams", "ty"))
+        if k["uparams"] != 0 or [c["uparams"] for c in k["consts"]] != [1, 1, 2, 1]:
+            raise Invalid("Quot constants that are not Lean's")
+    members = lean_members(k)
+    for n in k["exprs"]:
+        if n[0] in ("const", "proj") and n[1][0] == "self":
+            if n[1][1] >= len(members):
+                raise Invalid("a position its definition does not have")
+            if n[0] == "const" and members[n[1][1]] != len(n[2]):
+                raise Invalid("a constant of its own with the wrong levels")
+    for uparams, roots in lean_parts(k):
+        if any(not isinstance(r, int) or r >= len(k["exprs"]) for r in roots):
+            raise Invalid("a root that is not an expression")
+        live, _ = lean_reach(k, roots)
+        for n, on in zip(k["levels"], live):
+            if on and n[0] == "param" and n[1] >= uparams:
+                raise Invalid("a universe parameter it does not have")
+    roots = [r for _, rs in lean_parts(k) for r in rs]
+    if lean_canonical(k, roots) != (k["levels"], k["exprs"]):
+        raise Invalid("a table that is not canonical")
+
+
+def lean_goal(m):
+    lean_version(m["spec_lang"])
+    spec = lean_read(m["spec"])
+    if spec[0] == "source":
+        holes, citations = lean_references(spec[2].encode())
+        if holes:
+            raise Invalid("a spec that refers to a hole")
+        if citations != set(m["context"]):
+            raise Invalid("citations that are not the goal's context")
+        return spec
+    k = spec[1]
+    if k["type"] != "lean4/expr":
+        raise Invalid("a spec that is not an expression")
+    if any(r[0] in ("hole", "self") for r in lean_refs(k)):
+        raise Invalid("a spec that refers to a hole or a position")
+    if lean_hashes(k) != set(m["context"]):
+        raise Invalid("references that are not the goal's context")
+    return spec
+
+
+def lean_construction(c, goal):
+    spec = lean_goal(goal)
+    if c["goal"] != content_hash(goal):
+        raise Invalid("a construction for another goal")
+    for hole in c["holes"]:
+        if hole["spec_lang"] != goal["spec_lang"]:
+            raise Invalid("a hole in another language")
+        lean_goal(hole)
+    holes = {content_hash(h) for h in c["holes"]}
+    term = lean_read(c["term"])
+    if term[0] == "source":
+        if spec[0] != "source":
+            raise Invalid("a source term for a kernel goal")
+        if any(lean_read(h["spec"])[0] != "source" for h in c["holes"]):
+            raise Invalid("a kernel hole in a source term")
+        hole_refs, citations = lean_references(term[2].encode())
+        if hole_refs != holes:
+            raise Invalid("references to holes that are not the construction's holes")
+        if citations != set(c["deps"]):
+            raise Invalid("citations that are not the construction's deps")
+        return
+    k = term[1]
+    if k["type"] != "lean4/expr":
+        raise Invalid("a term that is not an expression")
+    if spec[0] == "kernel" and spec[1]["uparams"] != k["uparams"]:
+        raise Invalid("a term with other universe parameters")
+    refs = lean_refs(k)
+    if any(r[0] == "self" for r in refs):
+        raise Invalid("a term that refers to a position")
+    if {r[1] for r in refs if r[0] == "hole"} != holes:
+        raise Invalid("references to holes that are not the construction's holes")
+    if {r[1] for r in refs if r[0] != "hole"} != set(c["deps"]):
+        raise Invalid("references that are not the construction's deps")
+    if any(lean_read(h["spec"])[0] == "source" for h in c["holes"]):
+        raise Invalid("a source hole in a kernel term")
+
+
+def lean_definition(d):
+    lean_version(d["spec_lang"])
+    body = lean_read(d["body"])
+    if body[0] != "kernel" or body[1]["type"] == "lean4/expr":
+        raise Invalid("a body that is not a kernel definition")
+    if any(r[0] == "hole" for r in lean_refs(body[1])):
+        raise Invalid("a definition that refers to a hole")
+    if lean_hashes(body[1]) != set(d["context"]):
+        raise Invalid("references that are not the definition's context")
+
+
+def lean_hash(text):
+    return b"\x12\x20" + bytes.fromhex(text.removeprefix("sha256:"))
+
+
+def lean_name(prefix, h):
+    return prefix + h[2:].hex()
+
+
+def lean_module(c, objects, filling):
+    """The module that source composition forms, or None if composition fails."""
+    try:
+        goal = objects[c["goal"]]
+        language, release = goal["spec_lang"], lean_read(goal["spec"])[1]
+    except (Invalid, KeyError, IndexError):
+        return None
+    declarations = {}  # name -> (needs, text)
+    todo = [(lean_name("sha256_", content_hash(c)), c, goal)]
+    try:
+        while todo:
+            name, construction, its_goal = todo.pop()
+            if name in declarations:
+                continue
+            lean_construction(construction, its_goal)
+            if its_goal["spec_lang"] != language:
+                return None
+            spec, term = lean_read(its_goal["spec"]), lean_read(construction["term"])
+            if spec[0] != "source" or term[0] != "source" or {spec[1], term[1]} != {release}:
+                return None
+            for dep in construction["deps"] + its_goal["context"]:
+                cited = objects[dep]
+                todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
+            for hole in construction["holes"]:
+                h = content_hash(hole)
+                if h not in filling:
+                    return None
+                todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
+            holes, citations = lean_references(term[2].encode())
+            needs = {lean_name("hole_sha256_", h) for h in holes}
+            needs |= {lean_name("sha256_", h) for h in citations | set(its_goal["context"])}
+            declarations[name] = (needs, f"def {name} : {spec[2]} :=\n{term[2]}\n\n")
+    except (Invalid, KeyError):
+        return None
+    module, placed = "", set()
+    while len(placed) < len(declarations):
+        ready = sorted(
+            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+        )
+        if not ready:
+            return None
+        module += declarations[ready[0]][1]
+        placed.add(ready[0])
+    return module
+
+
+# --- lean4 translation (Section 9)
+
+
+def lean_parse_export(text):
+    names, levels, exprs, decls = {0: ()}, {0: ("zero",)}, {}, []
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        d = json.loads(line)
+        if "in" in d:
+            if "str" in d:
+                names[d["in"]] = names[d["str"]["pre"]] + (d["str"]["str"],)
+            else:
+                names[d["in"]] = names[d["num"]["pre"]] + (d["num"]["i"],)
+        elif "il" in d:
+            kind = next(k for k in d if k != "il")
+            levels[d["il"]] = (kind, *d[kind]) if kind in ("max", "imax") else (kind, d[kind])
+        elif "ie" in d:
+            kind = next(k for k in d if k != "ie")
+            exprs[d["ie"]] = (kind, d[kind])
+        elif "meta" not in d:
+            decls.append(d)
+    return names, levels, exprs, decls
+
+
+class LeanMissing(Exception):
+    """A constant with no translation."""
+
+
+class LeanTable:
+    """Builds a canonical table from an export's expressions, a part at a time."""
+
+    def __init__(self, ex, resolve):
+        self.names, self.xlevels, self.xexprs = ex[0], ex[1], ex[2]
+        self.resolve = resolve
+        self.levels, self.level_at, self.exprs, self.expr_at = [], {}, [], {}
+        self.part([])
+
+    def part(self, uparams):
+        self.uparams = [self.names[u] for u in uparams]
+        self.level_memo, self.expr_memo = {}, {}
+
+    def add(self, table, at, node):
+        key = encode(node)
+        if key not in at:
+            at[key] = len(table)
+            table.append(node)
+        return at[key]
+
+    def level(self, k):
+        if k not in self.level_memo:
+            l = self.xlevels[k]
+            if l[0] == "zero":
+                node = ["zero"]
+            elif l[0] == "succ":
+                node = ["succ", self.level(l[1])]
+            elif l[0] in ("max", "imax"):
+                a = self.level(l[1])
+                node = [l[0], a, self.level(l[2])]
+            else:
+                node = ["param", self.uparams.index(self.names[l[1]])]
+            self.level_memo[k] = self.add(self.levels, self.level_at, node)
+        return self.level_memo[k]
+
+    def expr(self, root):
+        stack = [(root, False)]
+        while stack:
+            k, done = stack.pop()
+            if k in self.expr_memo:
+                continue
+            kind, v = self.xexprs[k]
+            kids = {
+                "app": ("fn", "arg"), "lam": ("type", "body"), "forallE": ("type", "body"),
+                "letE": ("type", "value", "body"), "proj": ("struct",), "mdata": ("expr",),
+            }.get(kind, ())
+            if not done:
+                stack.append((k, True))
+                stack.extend((v[c], False) for c in reversed(kids))
+                continue
+            at = lambda c: self.expr_memo[v[c]]
+            if kind == "mdata":
+                self.expr_memo[k] = at("expr")
+                continue
+            if kind == "bvar":
+                node = ["bvar", v]
+            elif kind == "sort":
+                node = ["sort", self.level(v)]
+            elif kind == "const":
+                r = self.resolve(self.names[v["name"]])
+                node = ["const", r, [self.level(u) for u in v["us"]]]
+            elif kind == "app":
+                node = ["app", at("fn"), at("arg")]
+            elif kind in ("lam", "forallE"):
+                node = ["lam" if kind == "lam" else "forall", at("type"), at("body")]
+            elif kind == "letE":
+                node = ["let", at("type"), at("value"), at("body")]
+            elif kind == "natVal":
+                node = ["nat", v]
+            elif kind == "strVal":
+                node = ["str", v]
+            elif kind == "proj":
+                node = ["proj", self.resolve(self.names[v["typeName"]]), v["idx"], at("struct")]
+            else:
+                raise Invalid(f"an expression of kind {kind}")
+            self.expr_memo[k] = self.add(self.exprs, self.expr_at, node)
+        return self.expr_memo[root]
+
+    def form(self, kind, uparams, **rest):
+        return {"type": kind, "uparams": uparams, "levels": self.levels, "exprs": self.exprs, **rest}
+
+
+def lean_definition_object(body):
+    return {"type": "definition", "spec_lang": "lean4@1", "body": encode(body),
+            "context": sorted(lean_hashes(body))}
+
+
+def lean_translate(ex, fixed=None):
+    """Translates an export: (objects by content hash, references by name, untranslated names)."""
+    names, _, exprs, decls = ex
+    builtins = {tuple(n.split(".")): ref for n, _, ref in LEAN_BUILTINS}
+    refs = dict(fixed or {})
+    objects, untranslated = {}, set()
+
+    def resolver(own, in_definition):
+        def resolve(n):
+            if n in own:
+                return ["self", own[n]]
+            if n in builtins:
+                return builtins[n]
+            if n not in refs:
+                raise LeanMissing()
+            r = refs[n]
+            return ["value", r[1]] if r[0] == "lemma" and in_definition else r
+        return resolve
+
+    def decl_names(d):
+        kind, v = next(iter(d.items()))
+        if kind == "inductive":
+            return [x["name"] for x in v["types"] + v["ctors"] + v["recs"]]
+        return [v["name"]]
+
+    def decl_roots(d):
+        kind, v = next(iter(d.items()))
+        if kind == "inductive":
+            return ([x["type"] for x in v["types"] + v["ctors"] + v["recs"]]
+                    + [rule["rhs"] for r in v["recs"] for rule in r["rules"]])
+        return [v["type"]] + ([v["value"]] if "value" in v else [])
+
+    def uses(roots):
+        seen, out, stack = set(), set(), list(roots)
+        while stack:
+            e = stack.pop()
+            if e in seen:
+                continue
+            seen.add(e)
+            kind, v = exprs[e]
+            if kind == "const":
+                out.add(names[v["name"]])
+            elif kind == "proj":
+                out.add(names[v["typeName"]])
+                stack.append(v["struct"])
+            elif kind == "app":
+                stack += [v["fn"], v["arg"]]
+            elif kind in ("lam", "forallE"):
+                stack += [v["type"], v["body"]]
+            elif kind == "letE":
+                stack += [v["type"], v["value"], v["body"]]
+            elif kind == "mdata":
+                stack.append(v["expr"])
+        return out
+
+    quots = [d for d in decls if "quot" in d]
+    groups = [[d] for d in decls if "quot" not in d] + ([quots] if quots else [])
+    owner = {names[n]: i for i, g in enumerate(groups) for d in g for n in decl_names(d)}
+    needs = []
+    for i, g in enumerate(groups):
+        used = set()
+        for d in g:
+            used |= uses(decl_roots(d))
+            if "inductive" in d:
+                used |= {names[rule["ctor"]] for r in d["inductive"]["recs"] for rule in r["rules"]}
+        needs.append({owner[n] for n in used if n in owner and owner[n] != i})
+    order, state = [], {}
+    for start in range(len(groups)):
+        stack = [(start, iter(sorted(needs[start])))]
+        if state.get(start):
+            continue
+        state[start] = 1
+        while stack:
+            g, rest = stack[-1]
+            nxt = next(rest, None)
+            if nxt is None:
+                stack.pop()
+                state[g] = 2
+                order.append(g)
+            elif not state.get(nxt):
+                state[nxt] = 1
+                stack.append((nxt, iter(sorted(needs[nxt]))))
+            elif state[nxt] == 1:
+                raise Invalid("declarations that use one another in a cycle")
+
+    def rec_rank(rn, types):
+        for i, t in enumerate(types):
+            if names[rn] == names[t["name"]] + ("rec",):
+                return (0, i)
+        last = names[rn][-1]
+        if isinstance(last, str) and re.fullmatch(r"rec_[0-9]+", last):
+            return (1, int(last[4:]))
+        raise Invalid("a recursor named as Lean's kernel does not name them")
+
+    for gi in order:
+        g = groups[gi]
+        if any(names[n] in refs for d in g for n in decl_names(d)):
+            continue
+        kind, v = next(iter(g[0].items()))
+        if v.get("isUnsafe") is True or v.get("safety", "safe") != "safe":
+            untranslated |= {names[n] for d in g for n in decl_names(d)}
+            continue
+        try:
+            if kind == "thm":
+                ups = len(v["levelParams"])
+                t = LeanTable(ex, resolver({}, False))
+                t.part(v["levelParams"])
+                t.expr(v["type"])
+                spec = t.form("lean4/expr", ups)
+                t = LeanTable(ex, resolver({}, False))
+                t.part(v["levelParams"])
+                t.expr(v["value"])
+                term = t.form("lean4/expr", ups)
+                goal = {"type": "goal", "spec_lang": "lean4@1", "spec": encode(spec),
+                        "context": sorted(lean_hashes(spec))}
+                c = {"type": "construction", "goal": content_hash(goal), "term": encode(term),
+                     "holes": [], "deps": sorted(lean_hashes(term))}
+                made = {content_hash(goal): goal, content_hash(c): c}
+                new_refs = {names[v["name"]]: ["lemma", content_hash(c)]}
+            elif kind in ("def", "opaque", "axiom"):
+                t = LeanTable(ex, resolver({}, True))
+                t.part(v["levelParams"])
+                rest = {"ty": t.expr(v["type"])}
+                if kind != "axiom":
+                    rest["value"] = t.expr(v["value"])
+                if kind == "def":
+                    h = v["hints"]
+                    rest["hints"] = h["regular"] if isinstance(h, dict) else h
+                d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest))
+                made = {content_hash(d): d}
+                new_refs = {names[v["name"]]: ["def", content_hash(d)]}
+            elif kind == "quot":
+                order_of = {"type": 0, "ctor": 1, "lift": 2, "ind": 3}
+                qs = sorted((d["quot"] for d in g), key=lambda q: order_of[q["kind"]])
+                own = {names[q["name"]]: i for i, q in enumerate(qs)}
+                t = LeanTable(ex, resolver(own, True))
+                consts = []
+                for q in qs:
+                    t.part(q["levelParams"])
+                    consts.append({"uparams": len(q["levelParams"]), "ty": t.expr(q["type"])})
+                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts))
+                made = {content_hash(d): d}
+                new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
+            elif kind == "inductive":
+                types = v["types"]
+                recs = sorted(v["recs"], key=lambda r: rec_rank(r["name"], types))
+                ctor_of = {c["name"]: c for c in v["ctors"]}
+                members = [t["name"] for t in types] + [c for t in types for c in t["ctors"]]
+                members += [r["name"] for r in recs]
+                own = {names[m]: i for i, m in enumerate(members)}
+                t = LeanTable(ex, resolver(own, True))
+                t.part(types[0]["levelParams"])
+                out_types = [{"ty": t.expr(ty["type"]), "indices": ty["numIndices"],
+                              "rec": int(ty["isRec"]), "reflexive": int(ty["isReflexive"]),
+                              "nested": ty["numNested"], "ctors": []} for ty in types]
+                for ty, out in zip(types, out_types):
+                    for c in ty["ctors"]:
+                        out["ctors"].append({"ty": t.expr(ctor_of[c]["type"]), "fields": ctor_of[c]["numFields"]})
+                out_recs = []
+                for r in recs:
+                    t.part(r["levelParams"])
+                    ty = t.expr(r["type"])
+                    rules = []
+                    for rule in r["rules"]:
+                        ctor = t.resolve(names[rule["ctor"]])
+                        rules.append({"ctor": ctor, "fields": rule["nfields"], "rhs": t.expr(rule["rhs"])})
+                    out_recs.append({"uparams": len(r["levelParams"]), "ty": ty, "indices": r["numIndices"],
+                                     "motives": r["numMotives"], "minors": r["numMinors"], "k": int(r["k"]),
+                                     "rules": rules})
+                d = lean_definition_object(t.form("lean4/inductive", len(types[0]["levelParams"]),
+                                                  params=types[0]["numParams"], types=out_types, recs=out_recs))
+                made = {content_hash(d): d}
+                new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
+            else:
+                raise Invalid(f"a declaration of kind {kind}")
+        except LeanMissing:
+            untranslated |= {names[n] for d in g for n in decl_names(d)}
+            continue
+        objects.update(made)
+        refs.update(new_refs)
+    return objects, refs, untranslated
+
+
+def lean_declared_type(ex, refs, name):
+    """The type of the declaration `name`, as a `lean4/expr` with theorems as lemmas."""
+    names, _, _, decls = ex
+    builtins = {tuple(n.split(".")): ref for n, _, ref in LEAN_BUILTINS}
+    for d in decls:
+        kind, v = next(iter(d.items()))
+        if kind != "inductive" and names[v["name"]] == name:
+            def resolve(n):
+                if n in builtins:
+                    return builtins[n]
+                return refs[n]
+            t = LeanTable(ex, resolve)
+            t.part(v["levelParams"])
+            t.expr(v["type"])
+            return t.form("lean4/expr", len(v["levelParams"]))
+    raise Invalid("an export without the declaration")
+
+
+# --- lean4 kernel composition (Sections 6.2 and 6.3)
+
+
+def lean_json(v):
+    """JSON as Lean's writer writes it."""
+    if v is True:
+        return "true"
+    if v is False:
+        return "false"
+    if isinstance(v, int):
+        return str(v)
+    if isinstance(v, str):
+        out = '"'
+        for c in v:
+            if c == '"':
+                out += '\\"'
+            elif c == "\\":
+                out += "\\\\"
+            elif c == "\n":
+                out += "\\n"
+            elif c == "\r":
+                out += "\\r"
+            elif ord(c) < 0x20:
+                out += "\\u%04x" % ord(c)
+            else:
+                out += c
+        return out + '"'
+    if isinstance(v, list):
+        return "[" + ",".join(lean_json(x) for x in v) + "]"
+    return "{" + ",".join(lean_json(k) + ":" + lean_json(v[k]) for k in sorted(v)) + "}"
+
+
+def lean_involve(c, objects, filling):
+    """How each object is involved: hash -> (mode, first form, second form or None)."""
+    objects = {**objects, content_hash(c): c}
+    language = objects[c["goal"]]["spec_lang"]
+    builtin = {n: ref for n, _, ref in LEAN_BUILTINS}
+    rank = {"def": 0, "lemma": 1, "value": 2, "hole": 3, "root": 4}
+    involved = {}
+    stack = [(content_hash(c), "root", None)]
+
+    def kernel(o, key):
+        lang = objects[o["goal"]]["spec_lang"] if o["type"] == "construction" else o["spec_lang"]
+        if lang != language:
+            raise Invalid("an object in another language")
+        f = lean_read(o[key])
+        if f[0] != "kernel":
+            raise Invalid("a source object in kernel composition")
+        return f[1]
+
+    while stack:
+        h, mode, hole = stack.pop()
+        if h in involved:
+            prev = involved[h][0]
+            if (prev == "def") != (mode == "def") or "root" in (prev, mode) and prev != mode:
+                if not (prev == "root" and mode != "def"):
+                    raise Invalid("a reference to an object of the wrong kind")
+            if rank[prev] >= rank[mode]:
+                continue
+        o = objects[h]
+        if mode == "def":
+            if o["type"] != "definition":
+                raise Invalid("a reference to an object of the wrong kind")
+            lean_definition(o)
+            forms = (kernel(o, "body"), None)
+        else:
+            if o["type"] != "construction":
+                raise Invalid("a reference to an object of the wrong kind")
+            goal = objects[o["goal"]]
+            lean_construction(o, goal)
+            if hole is not None and o["goal"] != hole:
+                raise Invalid("a filling for another goal")
+            spec = kernel(goal, "spec")
+            term = None if mode == "lemma" else kernel(o, "term")
+            forms = (spec, term)
+        involved[h] = (mode, hole, forms)
+        for k in forms:
+            if k is None:
+                continue
+            kinds = {n[0] for n in k["exprs"]}
+            for lit, ns in (("nat", ["Nat"]), ("str", ["String.ofList", "Char.ofNat"])):
+                if lit in kinds:
+                    stack += [(builtin[n][1], "def", None) for n in ns]
+            for r in lean_refs(k):
+                if r[0] in ("def", "member"):
+                    stack.append((r[1], "def", None))
+                elif r[0] in ("lemma", "value"):
+                    stack.append((r[1], r[0], None))
+                elif r[0] == "hole":
+                    stack.append((filling[r[1]], "hole", r[1]))
+    for mode, _, forms in involved.values():
+        for k in forms:
+            for r in lean_refs(k) if k else []:
+                if r[0] in ("def", "member"):
+                    target = involved[r[1]]
+                    t = target[2][0]["type"]
+                    if target[0] != "def":
+                        raise Invalid("a reference to an object of the wrong kind")
+                    if r[0] == "def" and t not in ("lean4/def", "lean4/opaque", "lean4/axiom"):
+                        raise Invalid("a reference to an object of the wrong kind")
+                    if r[0] == "member" and (t not in ("lean4/inductive", "lean4/quot")
+                                             or r[2] >= len(lean_members(target[2][0]))):
+                        raise Invalid("a reference to an object of the wrong kind")
+                if r[0] in ("lemma", "value") and involved[r[1]][0] == "def":
+                    raise Invalid("a reference to an object of the wrong kind")
+    return involved
+
+
+def lean_axioms(c, objects, filling):
+    involved = lean_involve(c, objects, filling)
+    allowed = {ref[1] for _, role, ref in LEAN_BUILTINS if role == "axiom"}
+    return sorted(h for h, (mode, _, forms) in involved.items()
+                  if mode == "def" and forms[0]["type"] == "lean4/axiom" and h not in allowed)
+
+
+def lean_member_suffix(k, i):
+    if k["type"] == "lean4/quot":
+        return (i,)
+    types = k["types"]
+    if i < len(types):
+        return (i,)
+    i -= len(types)
+    for t, ty in enumerate(types):
+        if i < len(ty["ctors"]):
+            return (t, i)
+        i -= len(ty["ctors"])
+    return (i, "rec") if i < len(types) else (0, "rec_%d" % (i - len(types) + 1))
+
+
+def lean_text_of(name):
+    return ".".join(str(p) for p in name)
+
+
+def lean_export(c, objects, filling, release):
+    """The export that kernel composition forms, or None if composition fails."""
+    try:
+        involved = lean_involve(c, objects, filling)
+    except (Invalid, KeyError):
+        return None
+    root = content_hash(c)
+    builtin_names = {}
+    for n, _, ref in LEAN_BUILTINS:
+        builtin_names.setdefault(encode(ref), tuple(n.split(".")))
+
+    def constant(h, i=None):
+        ref = ["def", h] if i is None else ["member", h, i]
+        if encode(ref) in builtin_names:
+            return builtin_names[encode(ref)]
+        mode, hole, forms = involved[h]
+        if mode == "hole":
+            return (lean_name("hole_sha256_", hole),)
+        base = (lean_name("sha256_", h),)
+        return base if i is None else base + lean_member_suffix(forms[0], i)
+
+    def ref_name(r, own):
+        if r[0] == "self":
+            return constant(own, r[1])
+        if r[0] == "member":
+            return constant(r[1], r[2])
+        if r[0] == "hole":
+            return (lean_name("hole_sha256_", r[1]),)
+        return constant(r[1])
+
+    def needs_of(k, roots, own):
+        _, live = lean_reach(k, roots)
+        out = set()
+        for n, on in zip(k["exprs"], live):
+            if on and n[0] in ("const", "proj"):
+                out.add(ref_name(n[1], own))
+            elif on and n[0] == "nat":
+                out.add(("Nat",))
+            elif on and n[0] == "str":
+                out |= {("String", "ofList"), ("Char", "ofNat")}
+        return out
+
+    decls = []  # (hash, names, needs, quot position or None)
+    for h, (mode, _, forms) in involved.items():
+        k = forms[0]
+        if mode == "def" and k["type"] == "lean4/quot":
+            for i, q in enumerate(k["consts"]):
+                n = constant(h, i)
+                decls.append((h, [n], needs_of(k, [q["ty"]], h) - {n}, i))
+            continue
+        if mode == "def" and k["type"] == "lean4/inductive":
+            names = [constant(h, i) for i in range(len(lean_members(k)))]
+        else:
+            names = [constant(h)]
+        needs = set()
+        for f in forms:
+            if f is not None:
+                needs |= needs_of(f, [r for _, rs in lean_parts(f) for r in rs], h)
+                needs |= {ref_name(r, h) for r in lean_refs(f)}
+        if k["type"] == "lean4/inductive" and mode == "def":
+            needs -= set(names)
+        decls.append((h, names, needs, None))
+    provided = {n for d in decls for n in d[1]}
+    if any(not d[2] <= provided for d in decls):
+        return None
+    root_name = constant(root)
+    placed, order = set(), []
+    while len(order) < len(decls):
+        ready = [d for d in decls if d not in order and d[2] <= placed and (d[1][0] != root_name or len(order) == len(decls) - 1)]
+        if not ready:
+            return None
+        d = min(ready, key=lambda d: lean_text_of(d[1][0]).encode())
+        order.append(d)
+        placed |= set(d[1])
+
+    lines, name_ids, level_ids, expr_ids = [], {(): 0}, {}, {}
+
+    def name(n):
+        if n not in name_ids:
+            pre = name(n[:-1])
+            k = len(name_ids)
+            if isinstance(n[-1], int):
+                lines.append({"in": k, "num": {"i": n[-1], "pre": pre}})
+            else:
+                lines.append({"in": k, "str": {"pre": pre, "str": n[-1]}})
+            name_ids[n] = k
+        return name_ids[n]
+
+    def item(ids, body, numbered_from, key):
+        if json.dumps(body, sort_keys=True) not in ids:
+            k = len(ids) + numbered_from
+            ids[json.dumps(body, sort_keys=True)] = k
+            lines.append({**body, key: k})
+        return ids[json.dumps(body, sort_keys=True)]
+
+    def part(k, roots, uparams, own):
+        ups = [name(u) for u in uparams]
+        live_levels, live_exprs = lean_reach(k, roots)
+        lv, ex = {}, {}
+        for i, n in enumerate(k["levels"]):
+            if not live_levels[i]:
+                continue
+            if n[0] == "zero":
+                lv[i] = 0
+            elif n[0] == "succ":
+                lv[i] = item(level_ids, {"succ": lv[n[1]]}, 1, "il")
+            elif n[0] in ("max", "imax"):
+                lv[i] = item(level_ids, {n[0]: [lv[n[1]], lv[n[2]]]}, 1, "il")
+            else:
+                lv[i] = item(level_ids, {"param": ups[n[1]]}, 1, "il")
+        for i, n in enumerate(k["exprs"]):
+            if not live_exprs[i]:
+                continue
+            binder = lambda: {"binderInfo": "default", "name": name(("x",))}
+            if n[0] == "bvar":
+                body = {"bvar": n[1]}
+            elif n[0] == "sort":
+                body = {"sort": lv[n[1]]}
+            elif n[0] == "const":
+                body = {"const": {"name": name(ref_name(n[1], own)), "us": [lv[l] for l in n[2]]}}
+            elif n[0] == "app":
+                body = {"app": {"arg": ex[n[2]], "fn": ex[n[1]]}}
+            elif n[0] in ("lam", "forall"):
+                body = {"lam" if n[0] == "lam" else "forallE": {**binder(), "body": ex[n[2]], "type": ex[n[1]]}}
+            elif n[0] == "let":
+                body = {"letE": {"body": ex[n[3]], "name": name(("x",)), "nondep": False,
+                                 "type": ex[n[1]], "value": ex[n[2]]}}
+            elif n[0] == "nat":
+                body = {"natVal": n[1]}
+            elif n[0] == "str":
+                body = {"strVal": n[1]}
+            else:
+                body = {"proj": {"idx": n[2], "struct": ex[n[3]], "typeName": name(ref_name(n[1], own))}}
+            ex[i] = item(expr_ids, body, 0, "ie")
+        return ex
+
+    def u(n):
+        return [("u_%d" % i,) for i in range(n)]
+
+    decl_lines = []
+    for h, names, _, quot in order:
+        mode, _, forms = involved[h]
+        k = forms[0]
+        ids = [name(n) for n in names]
+        c = ids[0]
+        if mode != "def":
+            ups = u(k["uparams"])
+            ty = part(k, [len(k["exprs"]) - 1], ups, h)[len(k["exprs"]) - 1]
+            lp = [name(x) for x in ups]
+            if forms[1] is None:
+                decl_lines.append({"axiom": {"isUnsafe": False, "levelParams": lp, "name": c, "type": ty}})
+            else:
+                t = forms[1]
+                v = part(t, [len(t["exprs"]) - 1], ups, h)[len(t["exprs"]) - 1]
+                decl_lines.append({"def": {"all": [c], "hints": {"regular": 0}, "levelParams": lp, "name": c,
+                                           "safety": "safe", "type": ty, "value": v}})
+            continue
+        ups = u(k["uparams"])
+        if k["type"] in ("lean4/def", "lean4/opaque", "lean4/axiom"):
+            roots = [k["ty"]] + ([k["value"]] if "value" in k else [])
+            ex = part(k, roots, ups, h)
+            lp = [name(x) for x in ups]
+            if k["type"] == "lean4/axiom":
+                line = {"axiom": {"isUnsafe": False, "levelParams": lp, "name": c, "type": ex[k["ty"]]}}
+            elif k["type"] == "lean4/opaque":
+                line = {"opaque": {"all": [c], "isUnsafe": False, "levelParams": lp, "name": c,
+                                   "type": ex[k["ty"]], "value": ex[k["value"]]}}
+            else:
+                hints = {"regular": k["hints"]} if isinstance(k["hints"], int) else k["hints"]
+                line = {"def": {"all": [c], "hints": hints, "levelParams": lp, "name": c, "safety": "safe",
+                                "type": ex[k["ty"]], "value": ex[k["value"]]}}
+        elif k["type"] == "lean4/quot":
+            q = k["consts"][quot]
+            ups = [("u",), ("v",)][: q["uparams"]]
+            ex = part(k, [q["ty"]], ups, h)
+            line = {"quot": {"kind": ["type", "ctor", "lift", "ind"][quot],
+                             "levelParams": [name(x) for x in ups], "name": c, "type": ex[q["ty"]]}}
+        else:
+            types, params = k["types"], k["params"]
+            roots = [t["ty"] for t in types] + [x["ty"] for t in types for x in t["ctors"]]
+            ex = part(k, roots, ups, h)
+            lp = [name(x) for x in ups]
+            all_types = ids[: len(types)]
+            out_types, out_ctors, at = [], [], len(types)
+            for ti, t in enumerate(types):
+                cids = ids[at: at + len(t["ctors"])]
+                for j, x in enumerate(t["ctors"]):
+                    out_ctors.append({"cidx": j, "induct": ids[ti], "isUnsafe": False, "levelParams": lp,
+                                      "name": cids[j], "numFields": x["fields"], "numParams": params,
+                                      "type": ex[x["ty"]]})
+                out_types.append({"all": all_types, "ctors": cids, "isRec": bool(t["rec"]),
+                                  "isReflexive": bool(t["reflexive"]), "isUnsafe": False, "levelParams": lp,
+                                  "name": ids[ti], "numIndices": t["indices"], "numNested": t["nested"],
+                                  "numParams": params, "type": ex[t["ty"]]})
+                at += len(t["ctors"])
+            out_recs = []
+            for ri, r in enumerate(k["recs"]):
+                rups = ([("u",)] if r["uparams"] > k["uparams"] else []) + ups
+                rex = part(k, [r["ty"]] + [x["rhs"] for x in r["rules"]], rups, h)
+                rules = [{"ctor": name(ref_name(x["ctor"], h)), "nfields": x["fields"], "rhs": rex[x["rhs"]]}
+                         for x in r["rules"]]
+                out_recs.append({"all": all_types, "isUnsafe": False, "k": bool(r["k"]),
+                                 "levelParams": [name(x) for x in rups], "name": ids[at + ri],
+                                 "numIndices": r["indices"], "numMinors": r["minors"], "numMotives": r["motives"],
+                                 "numParams": params, "rules": rules, "type": rex[r["ty"]]})
+            line = {"inductive": {"ctors": out_ctors, "recs": out_recs, "types": out_types}}
+        decl_lines.append(line)
+    meta = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"}, "format": {"version": "3.1.0"},
+                     "lean": {"githash": LEAN_RELEASES[release], "version": release}}}
+    return "".join(lean_json(l) + "\n" for l in [meta] + lines + decl_lines)
+
+
+def lean_ref_text(r):
+    return [r[0], text_form(r[1])] + r[2:]
+
+
+def run_lean4(directory):
+    failures = []
+    file = json.loads((directory / "lean4.json").read_text())
+    vectors, compositions, translations = file["vectors"], file["compositions"], file["translations"]
+    for v in vectors:
+        name = f"lean4.json: {v['name']}"
+        try:
+            objects = {k: decode(bytes.fromhex(v[k])) for k in ("goal", "construction", "definition") if k in v}
+            for o in objects.values():
+                check_object(o)
+            try:
+                if "definition" in objects:
+                    lean_definition(objects["definition"])
+                elif "construction" in objects:
+                    lean_construction(objects["construction"], objects["goal"])
+                else:
+                    lean_goal(objects["goal"])
+                valid = True
+            except (Invalid, KeyError):
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+            elif valid and "construction" in objects:
+                if lean_name("sha256_", content_hash(objects["construction"])) != v["citation_name"]:
+                    failures.append(f"{name}: citation name")
+            elif valid and "goal" in objects:
+                if lean_name("hole_sha256_", content_hash(objects["goal"])) != v["hole_name"]:
+                    failures.append(f"{name}: hole name")
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+    pool = {}
+    for t in translations:
+        name = f"lean4.json: the translation of {t['export']}"
+        ex = lean_parse_export((directory / t["export"]).read_text())
+        objects, refs, untranslated = lean_translate(ex)
+        pool[t["export"]] = objects
+        if sorted(text_form(h) for h in objects) != t["objects"]:
+            failures.append(f"{name}: objects")
+        if {lean_text_of(n): lean_ref_text(r) for n, r in refs.items()} != t["refs"]:
+            failures.append(f"{name}: refs")
+        if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
+            failures.append(f"{name}: untranslated")
+    builtins = pool.get("lean4/builtins.ndjson", {})
+    for n, _, ref in LEAN_BUILTINS:
+        if ref[1] not in builtins:
+            failures.append(f"lean4.json: the built-in {n} is not the translation of its declaration")
+    for v in compositions:
+        name = f"lean4.json: {v['name']}"
+        c = decode(bytes.fromhex(v["construction"]))
+        objects = {}
+        for t in v["translations"]:
+            objects.update(pool[t])
+        for hex_object in v["objects"]:
+            o = decode(bytes.fromhex(hex_object))
+            objects[content_hash(o)] = o
+        filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
+        if "release" not in v:
+            if lean_module(c, objects, filling) != v["module"]:
+                failures.append(f"{name}: module")
+            continue
+        export = lean_export(c, objects, filling, v["release"])
+        if export != v["export"]:
+            failures.append(f"{name}: export")
+        elif export is not None:
+            if [text_form(h) for h in lean_axioms(c, objects, filling)] != v["axioms"]:
+                failures.append(f"{name}: axioms")
+    return len(vectors) + len(compositions) + len(translations), failures
+
+
+# --- The identity function of lean4 (spec/languages/lean4.md, Section 8)
+
+
+def lean_identity_key(spec_lang, k):
+    """The identity key of a goal in `spec_lang` that states the `lean4/expr` `k`."""
+    builtin = {n: ref for n, _, ref in LEAN_BUILTINS}
 
     def digest(array):
         return hashlib.sha256(encode(array)).digest()
 
-    def level(i):
-        if i not in level_keys:
-            kind, v = levels[i]
-            if kind == "zero":
-                level_keys[i] = digest(["zero"])
-            elif kind == "succ":
-                level_keys[i] = digest(["succ", level(v)])
-            elif kind in ("max", "imax"):
-                level_keys[i] = digest([kind, level(v[0]), level(v[1])])
-            else:
-                level_keys[i] = digest(["param", position[tuple(names[v])]])
-        return level_keys[i]
+    def ref_key(r):
+        if r[0] in ("def", "lemma", "value"):
+            return r[1]
+        if r[0] == "member":
+            return [r[1], r[2]]
+        raise Invalid("a reference with no key")
 
-    def const_key(name, us):
-        return digest(["const", name, [level(u) for u in us]])
-
-    false = const_key(["False"], [])
-
-    def head(i):
-        """The expression `i` is, through any metadata, and its arguments if it is applied."""
-        args = []
-        while exprs[i][0] in ("app", "mdata"):
-            kind, v = exprs[i]
-            if kind == "app":
-                args.insert(0, v["arg"])
-                i = v["fn"]
-            else:
-                i = v["expr"]
-        kind, v = exprs[i]
-        f = ("const", names[v["name"]], v["us"]) if kind == "const" else ("expr", i)
-        return f, args
-
-    def application(f, args):
-        """The key of `f`, a constant or an expression that is not applied, applied to `args`."""
-        if f[0] == "const":
-            name, us = f[1], f[2]
-            if name == ["Not"] and not us and len(args) == 1:
-                return digest(["forall", key(args[0]), false])
-            if name == ["Ne"] and len(us) == 1 and len(args) == 3:
-                return digest(["forall", application(("const", ["Eq"], us), args), false])
-            if name == ["GT", "gt"] and len(us) == 1 and len(args) == 4:
-                return application(("const", ["LT", "lt"], us), args[:2] + [args[3], args[2]])
-            if name == ["GE", "ge"] and len(us) == 1 and len(args) == 4:
-                return application(("const", ["LE", "le"], us), args[:2] + [args[3], args[2]])
-        if not args:
-            return const_key(f[1], f[2]) if f[0] == "const" else key(f[1])
-        return digest(["app", application(f, args[:-1]), key(args[-1])])
-
-    def key(i):
-        if i in keys:
-            return keys[i]
-        kind, v = exprs[i]
-        if kind in ("app", "mdata", "const"):
-            k = application(*head(i))
-        elif kind == "bvar":
-            k = digest(["bvar", v])
-        elif kind == "sort":
-            k = digest(["sort", level(v)])
-        elif kind == "forallE":
-            k = digest(["forall", key(v["type"]), key(v["body"])])
-        elif kind == "lam":
-            k = digest(["lam", key(v["type"]), key(v["body"])])
-        elif kind == "letE":
-            k = digest(["let", key(v["type"]), key(v["value"]), key(v["body"])])
-        elif kind == "natVal":
-            k = digest(["nat", str(int(v))])
-        elif kind == "strVal":
-            k = digest(["str", v])
-        elif kind == "proj":
-            k = digest(["proj", names[v["typeName"]], v["idx"], key(v["struct"])])
+    levels = []
+    for n in k["levels"]:
+        if n[0] in ("succ", "max", "imax"):
+            levels.append(digest([n[0]] + [levels[i] for i in n[1:]]))
         else:
-            raise Invalid(f"an expression of kind {kind}")
-        keys[i] = k
-        return k
+            levels.append(digest(list(n)))
 
-    def children(i):
-        kind, v = exprs[i]
-        if kind == "app":
-            return [v["fn"], v["arg"]]
-        if kind == "mdata":
-            return [v["expr"]]
-        if kind in ("forallE", "lam"):
-            return [v["type"], v["body"]]
-        if kind == "letE":
-            return [v["type"], v["value"], v["body"]]
-        if kind == "proj":
-            return [v["struct"]]
-        return []
+    def const(r, us):
+        return digest(["const", ref_key(r), list(us)])
 
-    # Only the expressions `root` reaches are keyed. Each refers only to earlier ones, so taking
-    # them in order bounds the recursion.
-    reached, stack = set(), [root]
-    while stack:
-        i = stack.pop()
-        if i not in reached:
-            reached.add(i)
-            stack.extend(children(i))
-    for i in sorted(reached):
-        key(i)
-    return encode(["lean4/identity", spec_lang, key(root)])
+    false = const(builtin["False"], [])
+    exprs = []
+    for i, n in enumerate(k["exprs"]):
+        if n[0] == "app":
+            args, head = [], i
+            while k["exprs"][head][0] == "app":
+                args.insert(0, exprs[k["exprs"][head][2]])
+                head = k["exprs"][head][1]
+            h = k["exprs"][head]
+            us = [levels[l] for l in h[2]] if h[0] == "const" else None
+            is_ = lambda b, nl, arity: h[0] == "const" and h[1] == builtin[b] and len(us) == nl and len(args) == arity
+            applied = lambda f, xs: f if not xs else digest(["app", applied(f, xs[:-1]), xs[-1]])
+            if is_("Not", 0, 1):
+                key = digest(["forall", args[0], false])
+            elif is_("Ne", 1, 3):
+                key = digest(["forall", applied(const(builtin["Eq"], us), args), false])
+            elif is_("GT.gt", 1, 4):
+                key = applied(const(builtin["LT.lt"], us), args[:2] + [args[3], args[2]])
+            elif is_("GE.ge", 1, 4):
+                key = applied(const(builtin["LE.le"], us), args[:2] + [args[3], args[2]])
+            else:
+                key = digest(["app", exprs[n[1]], exprs[n[2]]])
+        elif n[0] == "sort":
+            key = digest(["sort", levels[n[1]]])
+        elif n[0] == "const":
+            key = const(n[1], [levels[l] for l in n[2]])
+        elif n[0] in ("lam", "forall", "let"):
+            key = digest([n[0]] + [exprs[j] for j in n[1:]])
+        elif n[0] == "proj":
+            key = digest(["proj", ref_key(n[1]), n[2], exprs[n[3]]])
+        else:
+            key = digest(list(n))
+        exprs.append(key)
+    return encode(["lean4/identity", spec_lang, k["uparams"], exprs[-1]])
 
 
 def run_lean4_identity(directory):
     failures, file = [], "lean4-identity.json"
-    vectors = json.loads((directory / file).read_text())["vectors"]
-    for v in vectors:
+    data = json.loads((directory / file).read_text())
+    for v in data["vectors"]:
         name = f"{file}: {v['name']}"
         try:
-            k = lean_identity_key(v["spec_lang"], v["export"], v["type"], v["level_params"])
+            goal = decode(bytes.fromhex(v["goal"]))
+            spec = lean_goal(goal)
+            k = lean_identity_key(goal["spec_lang"], spec[1])
         except (Invalid, KeyError) as e:
             failures.append(f"{name}: {e!r}")
             continue
@@ -2288,7 +3239,17 @@ def run_lean4_identity(directory):
             failures.append(f"{name}: identity key differs")
         if text_form(multihash(k)) != v["identity"]:
             failures.append(f"{name}: identity hash differs")
-    return len(vectors), failures
+    for v in data["sources"]:
+        name = f"{file}: {v['name']}"
+        ex = lean_parse_export((directory / v["export"]).read_text())
+        fixed = {tuple(n.split(".")): [r[0], lean_hash(r[1])] for n, r in v["fixed"].items()}
+        _, refs, _ = lean_translate(ex, fixed)
+        k = lean_identity_key("lean4@1", lean_declared_type(ex, refs, ("sha256_identity",)))
+        if k.hex() != v["identity_key"]:
+            failures.append(f"{name}: identity key differs")
+        if text_form(multihash(k)) != v["identity"]:
+            failures.append(f"{name}: identity hash differs")
+    return len(data["vectors"]) + len(data["sources"]), failures
 
 
 # --- The Verus language definition (spec/languages/verus.md)

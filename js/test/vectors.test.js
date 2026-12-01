@@ -63,8 +63,16 @@ test("messages.json", () => {
 });
 
 test("lean4.json", () => {
-  for (const v of load("lean4.json")) {
-    const goal = cronch.decodeObject(unhex(v.goal));
+  const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4.json"), "utf8"));
+  const decode = (o) => cronch.decodeObject(unhex(o));
+  for (const v of file.vectors) {
+    if (v.definition !== undefined) {
+      const definition = decode(v.definition);
+      if (v.valid) cronch.lean4CheckDefinition(definition);
+      else rejection(() => cronch.lean4CheckDefinition(definition));
+      continue;
+    }
+    const goal = decode(v.goal);
     if (v.construction === undefined) {
       if (v.valid) {
         cronch.lean4CheckGoal(goal);
@@ -74,7 +82,7 @@ test("lean4.json", () => {
       }
       continue;
     }
-    const construction = cronch.decodeObject(unhex(v.construction));
+    const construction = decode(v.construction);
     if (!v.valid) {
       rejection(() => cronch.lean4CheckConstruction(construction, goal));
       continue;
@@ -85,12 +93,34 @@ test("lean4.json", () => {
       v.citation_name,
       v.name,
     );
-    const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
-    if (v.module === null) {
-      rejection(() => cronch.lean4Module(construction, objects, v.filling));
-    } else {
-      assert.equal(cronch.lean4Module(construction, objects, v.filling), v.module, v.name);
+  }
+  const pool = {};
+  for (const t of file.translations) {
+    const ndjson = fs.readFileSync(path.join(dir, t.export), "utf8");
+    const made = cronch.lean4Translate(t.spec_lang, ndjson, {});
+    const hashes = made.objects.map((o) => cronch.contentHash(o)).sort();
+    assert.deepEqual(hashes, t.objects, t.export);
+    assert.deepEqual(made.refs, t.refs, t.export);
+    assert.deepEqual(made.untranslated, t.untranslated, t.export);
+    pool[t.export] = made.objects;
+  }
+  for (const v of file.compositions) {
+    const construction = decode(v.construction);
+    const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
+    if (v.release === undefined) {
+      if (v.module === null) {
+        rejection(() => cronch.lean4Module(construction, objects, v.filling));
+      } else {
+        assert.equal(cronch.lean4Module(construction, objects, v.filling), v.module, v.name);
+      }
+      continue;
     }
+    if (v.export === null) {
+      rejection(() => cronch.lean4Export(construction, objects, v.filling, v.release));
+      continue;
+    }
+    assert.equal(cronch.lean4Export(construction, objects, v.filling, v.release), v.export, v.name);
+    assert.deepEqual(cronch.lean4Axioms(construction, objects, v.filling), v.axioms, v.name);
   }
 });
 
@@ -149,14 +179,17 @@ test("verus.json", () => {
 });
 
 test("lean4-identity.json", () => {
-  for (const v of load("lean4-identity.json")) {
-    // The export, as lean4export writes it, with the declaration whose type it is.
-    const name = { in: 1000000, str: { pre: 0, str: "sha256_identity" } };
-    const decl = { thm: { name: 1000000, levelParams: v.level_params, type: v.type, value: v.type } };
-    const ndjson = [...v.export, name, decl].map((l) => JSON.stringify(l)).join("\n");
-    const got = cronch.lean4Identity(v.spec_lang, ndjson, "sha256_identity");
+  const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4-identity.json"), "utf8"));
+  for (const v of file.vectors) {
+    const got = cronch.lean4Identity(cronch.decodeObject(unhex(v.goal)));
     assert.equal(hex(got.identityKey), v.identity_key, v.name);
     assert.equal(got.identity, v.identity, v.name);
-    assert.throws(() => cronch.lean4Identity(v.spec_lang, ndjson, "other"), TypeError, v.name);
+  }
+  for (const v of file.sources) {
+    const ndjson = fs.readFileSync(path.join(dir, v.export), "utf8");
+    const got = cronch.lean4IdentityOfType("lean4@1", ndjson, "sha256_identity", v.fixed);
+    assert.equal(hex(got.identityKey), v.identity_key, v.name);
+    assert.equal(got.identity, v.identity, v.name);
+    assert.throws(() => cronch.lean4IdentityOfType("lean4@1", ndjson, "other", v.fixed), v.name);
   }
 });
