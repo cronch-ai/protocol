@@ -1,40 +1,13 @@
 ; Cronch Federation Protocol: the effects/v1 extension.
 ;
-; The typed forms of the effects@1 language, the call and result of a run, the entries of a run's
-; transcript, and the operations of the federation signature, each encoded in the encoding profile
-; of core.md. The rules `hash`, `spec-lang`, `goal`, `construction` and `failure` are those of
-; core.cddl; `unit` and `amount` are those of budget-v1.cddl; `receipt`, `public-key` and
-; `signature` are those of execution-v1.cddl. Requirements that CDDL cannot express are specified
-; in effects-v1.md.
-
-effects-signature = {
-  "type": "effects/signature",
-  "cddl": tstr,
-  "operations": { + operation-name => operation },
-}
+; The call and result of a run, the entries of a run's transcript, and the arguments and responses
+; of the operations of the federation signature, each encoded in the encoding profile of core.md.
+; The rule `operation-name` repeats that of languages/effects.md. The rules `hash`, `goal`,
+; `construction` and `failure` are those of core.cddl; `unit` and `amount` are those of
+; budget-v1.cddl; `receipt`, `public-key` and `signature` are those of execution-v1.cddl.
+; Requirements that CDDL cannot express are specified in effects-v1.md.
 
 operation-name = tstr .regexp "[a-z][a-z0-9_]*"
-
-operation = {
-  "args": rule-name,
-  "response": rule-name,
-  "safety": "safe" / "idempotent" / "unsafe",
-  ? "units": [+ unit],
-}
-
-rule-name = tstr .regexp "[A-Za-z][A-Za-z0-9-]*"
-
-effects-goal = {
-  "type": "effects/goal",
-  "host": spec-lang,
-  "uses": [+ use],
-  "ensures": bstr,
-}
-
-use = {
-  "signature": hash,
-  "operations": [+ operation-name],
-}
 
 run = {
   "type": "effects/v1:run",
