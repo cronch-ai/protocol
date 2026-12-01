@@ -1,6 +1,6 @@
 [package]
 name = "cronch-protocol"
-version = "0.8.0"
+version = "0.9.0"
 description = "Reference implementation of the Cronch federation protocol's core: canonical CBOR, content hashes and the core objects"
 edition.workspace = true
 license.workspace = true
