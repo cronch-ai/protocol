@@ -122,6 +122,15 @@ test("lean4.json", () => {
     assert.equal(cronch.lean4Export(construction, objects, v.filling, v.release), v.export, v.name);
     assert.deepEqual(cronch.lean4Axioms(construction, objects, v.filling), v.axioms, v.name);
   }
+  for (const v of file.definitions) {
+    const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
+    if (v.export === null) {
+      rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release));
+      continue;
+    }
+    assert.equal(cronch.lean4ExportDefinition(v.definition, objects, v.release), v.export, v.name);
+    assert.deepEqual(cronch.lean4DefinitionAxioms(v.definition, objects), v.axioms, v.name);
+  }
 });
 
 test("verus.json", () => {

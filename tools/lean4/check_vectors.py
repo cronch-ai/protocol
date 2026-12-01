@@ -1,10 +1,11 @@
-"""Checks the `accepted` verdict of every kernel composition in vectors/lean4.json with Lean's
+"""Checks the `accepted` verdict of every kernel composition and definition in vectors/lean4.json with Lean's
 kernel, through Check.lean. Needs the release's `lean` on the PATH: python3 check_vectors.py"""
 
 import json, pathlib, subprocess, sys, tempfile
 
 here = pathlib.Path(__file__).resolve().parent
-vectors = json.loads((here / "../../vectors/lean4.json").read_text())["compositions"]
+file = json.loads((here / "../../vectors/lean4.json").read_text())
+vectors = file["compositions"] + file["definitions"]
 failures = 0
 with tempfile.TemporaryDirectory() as tmp:
     for v in vectors:

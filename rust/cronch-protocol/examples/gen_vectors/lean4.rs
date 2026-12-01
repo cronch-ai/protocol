@@ -332,11 +332,46 @@ fn kernel_of(bytes: &[u8]) -> Kernel {
 }
 
 /// The exports that Lean accepted, by vector name, as `tools/lean4/Check.lean` reports.
-const REJECTED_BY_LEAN: [&str; 1] = ["a construction whose term doesn't have its goal's type"];
+const REJECTED_BY_LEAN: [&str; 2] = [
+    "a construction whose term doesn't have its goal's type",
+    "a definition whose value doesn't have its type",
+];
+
+fn definition_vector_of(
+    name: &str,
+    d: Hash,
+    objects: Vec<Object>,
+    translations: Vec<&str>,
+    pool: &BTreeMap<&str, Translation>,
+) -> Json {
+    let mut all: BTreeMap<Hash, Object> = BTreeMap::new();
+    for t in &translations {
+        all.extend(pool[t].objects.clone());
+    }
+    for o in &objects {
+        all.insert(o.content_hash(), o.clone());
+    }
+    let export = lean4::export_definition(&d, &all, RELEASE).ok();
+    let mut v = json!({
+        "name": name,
+        "definition": d.to_string(),
+        "objects": objects.iter().map(encoded).collect::<Vec<_>>(),
+        "translations": translations,
+        "release": RELEASE,
+        "export": export,
+    });
+    if export.is_some() {
+        let axioms = lean4::definition_axioms(&d, &all).unwrap();
+        v["axioms"] = json!(axioms.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        v["accepted"] = json!(!REJECTED_BY_LEAN.contains(&name));
+    }
+    v
+}
 
 pub fn vectors(dir: &Path) -> Json {
     let mut out = Vec::new();
     let mut compositions = Vec::new();
+    let mut definitions = Vec::new();
     let mut pool: BTreeMap<&str, Translation> = BTreeMap::new();
     pool.insert(
         "lean4/builtins.ndjson",
@@ -1137,6 +1172,76 @@ pub fn vectors(dir: &Path) -> Json {
         }
     };
     let cheat_d = kdefinition(&cheat);
+    for n in ["Nat.add", "List", "Quot", "String.ofList", "propext"] {
+        definitions.push(definition_vector_of(
+            &format!("the built-in {n}"),
+            named(&pool["lean4/builtins.ndjson"], n).hash().unwrap(),
+            vec![],
+            vec!["lean4/builtins.ndjson"],
+            &pool,
+        ));
+    }
+    definitions.push(definition_vector_of(
+        "a definition over the built-ins",
+        double_d.content_hash(),
+        vec![Object::Definition(double_d.clone())],
+        vec!["lean4/builtins.ndjson"],
+        &pool,
+    ));
+    definitions.push(definition_vector_of(
+        "an axiom of its own",
+        cheat_d.content_hash(),
+        vec![Object::Definition(cheat_d.clone())],
+        vec!["lean4/builtins.ndjson"],
+        &pool,
+    ));
+    let ill_typed = {
+        let k = Kernel {
+            table: {
+                let mut b = TableBuilder::default();
+                term(&mut b, &T::Forall(Box::new(c("Nat")), Box::new(c("Nat"))));
+                term(&mut b, &c("Nat"));
+                b.finish(0)
+            },
+            item: Item::Axiom { ty: 0 },
+        };
+        let ty = k
+            .table
+            .exprs
+            .iter()
+            .position(|e| matches!(e, Expr::Forall(..)))
+            .unwrap();
+        let value = k
+            .table
+            .exprs
+            .iter()
+            .position(|e| matches!(e, Expr::Const(..)))
+            .unwrap();
+        let k = Kernel {
+            item: Item::Def {
+                ty,
+                value,
+                hints: Hints::Regular(1),
+            },
+            ..k
+        };
+        k.check().unwrap();
+        kdefinition(&k)
+    };
+    definitions.push(definition_vector_of(
+        "a definition whose value doesn't have its type",
+        ill_typed.content_hash(),
+        vec![Object::Definition(ill_typed)],
+        vec!["lean4/builtins.ndjson"],
+        &pool,
+    ));
+    definitions.push(definition_vector_of(
+        "a definition that refers to one that is missing",
+        double_d.content_hash(),
+        vec![Object::Definition(double_d.clone())],
+        vec![],
+        &pool,
+    ));
     let false_goal = kgoal(&expr(&eq_nat(nat("2"), nat("3")), 0));
     let by_axiom = kconstruction(
         &false_goal,
@@ -1283,9 +1388,10 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `hole_name` is the name by which a source-form term refers to it as a hole; for a valid construction, `citation_name` is the name by which a source-form term cites it. In `compositions`, composition is given `construction`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps each hole's content hash to the content hash of the construction that fills it. Source composition MUST form exactly `module`, and kernel composition, for the release `release`, exactly `export`, or fail if it is null. `axioms` are the axioms involved beyond the built-in table's, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `hole_name` is the name by which a source-form term refers to it as a hole; for a valid construction, `citation_name` is the name by which a source-form term cites it. In `compositions`, composition is given `construction`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps each hole's content hash to the content hash of the construction that fills it. Source composition MUST form exactly `module`, and kernel composition, for the release `release`, exactly `export`, or fail if it is null. `axioms` are the axioms involved beyond the built-in table's, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
+        "definitions": definitions,
         "translations": translations,
     })
 }
