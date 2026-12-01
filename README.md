@@ -1,16 +1,42 @@
-# Cronch Federation Protocol
+# Cronch federation protocol
 
-The Cronch federation protocol allows a party to request work toward a goal from another party,
-and to verify the results independently. Participants, called **nodes**, may be language models,
-theorem provers, solvers, people, or platforms. They exchange **goals**, which state what is to be
-constructed, and **constructions**, which propose solutions and may leave obligations open as
-**holes**. A receiver checks every result with a checker of its own choosing.
+Ask anyone for a proof, and check the answer yourself.
 
-The specification is in `spec/`, starting with `spec/core.md`. The language definitions are in
-`spec/languages/`, and the transports, such as HTTP, in `spec/transports/`. Conformance vectors are in `vectors/`, and the reference implementation, a `no_std` Rust library, is in `rust/`. Parts of the
-implementation are formally verified with [Verus](https://github.com/verus-lang/verus).
+The Cronch federation protocol lets one party, a **node**, ask another for work toward a **goal**:
+a statement to prove or a program to construct, in a language such as Lean or Verus. Nodes may be
+language models, theorem provers, solvers, people, or whole platforms. The answer comes back as a
+**construction**, which may leave smaller obligations open as **holes** for others to fill. Nothing
+is taken on the sender's word: the receiver checks every result with a checker of its own choosing.
 
-## Building and Testing
+## What you get
+
+- **Results you don't have to trust.** Any node can answer, because no answer is accepted until
+  your own checker accepts it.
+- **Work that is never repeated.** Every goal and construction is named by a hash of its content,
+  so a proof made once can be found, fetched, and reused by anyone, and new work builds on old.
+- **Big problems, shared out.** A construction can leave holes, so a goal splits into smaller ones
+  that different nodes solve, and the pieces fit back together by hash.
+- **A small core that grows.** The core is two calls, `solve` and `fetch`, over canonical CBOR.
+  Budgets, deadlines, signatures, reuse, and revocation are optional extensions that a node can
+  ignore without breaking anything.
+
+```mermaid
+flowchart LR
+  requester[Requester] -->|"solve(goal)"| responder["Responder<br/>(model, prover, person, platform)"]
+  responder -->|"construction, with holes"| requester
+  responder -.->|"solve(hole)"| other[Other nodes]
+  requester -->|"fetch(hash)"| any[Any node]
+  requester --> checker["Your own checker<br/>(Lean, Verus)"]
+  checker -->|accepted| result[Checked result]
+```
+
+## What's here
+
+The specification, starting at `spec/core.md`, is the protocol, and an independent team can
+implement it from that alone. Language-neutral test vectors in `vectors/` are the conformance
+suite. The reference implementation is a `no_std` Rust library, parts of it formally verified
+with [Verus](https://github.com/verus-lang/verus), and it also ships as a WebAssembly package for
+JavaScript.
 
 ```sh
 cd rust
@@ -21,5 +47,5 @@ PATH="$(../scripts/install-verus.sh):$PATH" cargo verus verify -p cronch-protoco
 
 ## License
 
-The specification (`spec/`) is licensed under [CC BY 4.0](LICENSE-SPEC). All other material,
+The specification (`spec/`) is licensed under [CC BY 4.0](LICENSE-SPEC). Everything else,
 including the code and the test vectors, is licensed under the [Apache License 2.0](LICENSE).
