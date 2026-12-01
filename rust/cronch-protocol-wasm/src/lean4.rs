@@ -219,6 +219,35 @@ pub fn axioms(
         .into())
 }
 
+/// The export that kernel composition forms for the kernel-form definition with content hash
+/// `definition`, for `release` to check, from `objects` (every object it reaches). No declaration
+/// is placed last. Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = lean4ExportDefinition)]
+pub fn export_definition(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] definition: &str,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    release: &str,
+) -> Result<String> {
+    lean4::export_definition(&hash(definition)?, &self::objects(&objects)?, release)
+        .map_err(rejection)
+}
+
+/// The axioms that composing the definition with content hash `definition` involves beyond the
+/// version's own, the definition itself included: a definition is accepted only if there are none.
+#[wasm_bindgen(js_name = lean4DefinitionAxioms, unchecked_return_type = "Hash[]")]
+pub fn definition_axioms(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] definition: &str,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+) -> Result<JsValue> {
+    let found = lean4::definition_axioms(&hash(definition)?, &self::objects(&objects)?)
+        .map_err(rejection)?;
+    Ok(found
+        .iter()
+        .map(|h| JsValue::from(h.to_string()))
+        .collect::<Array>()
+        .into())
+}
+
 fn identity_js(key: Vec<u8>) -> JsValue {
     let out = js_sys::Object::new();
     set(&out, "identity", &Hash::of(&key).to_string().into());

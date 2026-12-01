@@ -2774,14 +2774,21 @@ def lean_json(v):
     return "{" + ",".join(lean_json(k) + ":" + lean_json(v[k]) for k in sorted(v)) + "}"
 
 
-def lean_involve(c, objects, filling):
-    """How each object is involved: hash -> (mode, first form, second form or None)."""
-    objects = {**objects, content_hash(c): c}
-    language = objects[c["goal"]]["spec_lang"]
+def lean_involve(c, objects, filling, definition=None):
+    """How each object is involved: hash -> (mode, first form, second form or None). The export is
+    rooted at the construction `c`, or at the definition with hash `definition` if `c` is None."""
+    if c is None:
+        if objects.get(definition, {}).get("type") != "definition":
+            raise Invalid("a definition that is missing")
+        language = objects[definition]["spec_lang"]
+        stack = [(definition, "def", None)]
+    else:
+        objects = {**objects, content_hash(c): c}
+        language = objects[c["goal"]]["spec_lang"]
+        stack = [(content_hash(c), "root", None)]
     builtin = {n: ref for n, _, ref in LEAN_BUILTINS}
     rank = {"def": 0, "lemma": 1, "value": 2, "hole": 3, "root": 4}
     involved = {}
-    stack = [(content_hash(c), "root", None)]
 
     def kernel(o, key):
         lang = objects[o["goal"]]["spec_lang"] if o["type"] == "construction" else o["spec_lang"]
@@ -2850,8 +2857,8 @@ def lean_involve(c, objects, filling):
     return involved
 
 
-def lean_axioms(c, objects, filling):
-    involved = lean_involve(c, objects, filling)
+def lean_axioms(c, objects, filling, definition=None):
+    involved = lean_involve(c, objects, filling, definition)
     allowed = {ref[1] for _, role, ref in LEAN_BUILTINS if role == "axiom"}
     return sorted(h for h, (mode, _, forms) in involved.items()
                   if mode == "def" and forms[0]["type"] == "lean4/axiom" and h not in allowed)
@@ -2875,13 +2882,15 @@ def lean_text_of(name):
     return ".".join(str(p) for p in name)
 
 
-def lean_export(c, objects, filling, release):
-    """The export that kernel composition forms, or None if composition fails."""
+def lean_export(c, objects, filling, release, definition=None):
+    """The export that kernel composition forms, or None if composition fails. It is rooted at the
+    construction `c`, or at the definition with hash `definition` (with no declaration placed last)
+    if `c` is None."""
     try:
-        involved = lean_involve(c, objects, filling)
+        involved = lean_involve(c, objects, filling, definition)
     except (Invalid, KeyError):
         return None
-    root = content_hash(c)
+    root = None if c is None else content_hash(c)
     builtin_names = {}
     for n, _, ref in LEAN_BUILTINS:
         builtin_names.setdefault(encode(ref), tuple(n.split(".")))
@@ -2940,7 +2949,7 @@ def lean_export(c, objects, filling, release):
     provided = {n for d in decls for n in d[1]}
     if any(not d[2] <= provided for d in decls):
         return None
-    root_name = constant(root)
+    root_name = None if root is None else constant(root)
     placed, order = set(), []
     while len(order) < len(decls):
         ready = [d for d in decls if d not in order and d[2] <= placed and (d[1][0] != root_name or len(order) == len(decls) - 1)]
@@ -3095,6 +3104,7 @@ def run_lean4(directory):
     failures = []
     file = json.loads((directory / "lean4.json").read_text())
     vectors, compositions, translations = file["vectors"], file["compositions"], file["translations"]
+    definitions = file["definitions"]
     for v in vectors:
         name = f"lean4.json: {v['name']}"
         try:
@@ -3157,7 +3167,22 @@ def run_lean4(directory):
         elif export is not None:
             if [text_form(h) for h in lean_axioms(c, objects, filling)] != v["axioms"]:
                 failures.append(f"{name}: axioms")
-    return len(vectors) + len(compositions) + len(translations), failures
+    for v in definitions:
+        name = f"lean4.json: {v['name']}"
+        objects = {}
+        for t in v["translations"]:
+            objects.update(pool[t])
+        for hex_object in v["objects"]:
+            o = decode(bytes.fromhex(hex_object))
+            objects[content_hash(o)] = o
+        d = lean_hash(v["definition"])
+        export = lean_export(None, objects, {}, v["release"], d)
+        if export != v["export"]:
+            failures.append(f"{name}: export")
+        elif export is not None:
+            if [text_form(h) for h in lean_axioms(None, objects, {}, d)] != v["axioms"]:
+                failures.append(f"{name}: axioms")
+    return len(vectors) + len(compositions) + len(translations) + len(definitions), failures
 
 
 # --- The identity function of lean4 (spec/languages/lean4.md, Section 8)

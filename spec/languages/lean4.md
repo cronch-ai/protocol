@@ -444,7 +444,9 @@ another goal or lacks one for a hole, or if the needs form a cycle.
 ### 6.2. Kernel Composition
 
 Kernel composition forms an export from a kernel-form construction `C`, the objects that it
-reaches, and a filling. Each object involved contributes **declarations**:
+reaches, and a filling. It also forms an export from a kernel-form definition `D` and the objects
+that it reaches, as below with `D` in place of `C`, involved as a definition. Each object involved
+contributes **declarations**:
 
 | Object                                            | Declarations                                                    |
 | ------------------------------------------------- | --------------------------------------------------------------- |
@@ -492,7 +494,8 @@ recursors of nested occurrences are `rec_1`, `rec_2` and so on after the first t
 
 The declarations are **ordered**: of those not yet placed whose needs have all been placed, the
 next is the one whose first name is least, comparing the texts of names (each component, a
-numeric one in decimal, joined by `.`) in bytewise order. The definition of `C` is placed last. A
+numeric one in decimal, joined by `.`) in bytewise order. The definition of `C` is placed last;
+in an export of `D`, no declaration is placed last. A
 declaration **needs** the names of the constants that its expressions and its recursors' rules
 name, other than its own, and of the built-ins that its literals involve. An inductive block is
 one declaration, whose names are those of its members in order, and each `Quot` constant is a
@@ -652,6 +655,24 @@ A kernel-form construction `C` satisfies a source-form goal `G` if and only if i
 kernel-form goal `K` whose `spec` is the elaborated type of `G` (Section 8.1), with the `context`
 that Section 4.5 requires. A source-form construction satisfies only a source-form goal
 (Section 3.4).
+
+### 7.4. Kernel Definitions
+
+A well-formed kernel-form definition `D` is accepted ([CORE], Section 4) if and only if, for the
+export `X` that kernel composition forms for `D`:
+
+1. Lean's kernel, at a release that the version lists, accepts every declaration of `X`, added in
+   the order of `X`, and generates for each inductive block exactly the constructors and
+   recursors that `X` declares for it; and
+2. no `lean4/axiom` definition is involved in the composition, `D` included, other than the three
+   axioms of the built-in table.
+
+As with a construction, a lemma that `D` reaches enters `X` as an axiom of its goal's type, and
+`D` is complete in its lemmas once each of them satisfies its own goal.
+
+Note: Condition 2 means that a definition of a new axiom is never accepted, just as a
+construction that involves one is never accepted (Section 7.2). The definitions of the built-in
+table are accepted with the version, as their exports show.
 
 ## 8. Identity
 

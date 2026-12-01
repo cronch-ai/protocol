@@ -246,7 +246,58 @@ pub fn export(
     let r = v
         .release(release)
         .ok_or(Error::Invalid("a release that the version doesn't list"))?;
-    compose::export(construction, objects, filling, r, v.builtins)
+    compose::export(
+        compose::Root::Construction(construction),
+        objects,
+        filling,
+        r,
+        v.builtins,
+    )
+}
+
+/// The export of the kernel-form definition with content hash `definition`, for `release` to
+/// check, from `objects`, which holds it and every object it reaches.
+pub fn export_definition(
+    definition: &Hash,
+    objects: &BTreeMap<Hash, Object>,
+    release: &str,
+) -> Result<String, Error> {
+    let v = known(definition_lang(definition, objects)?)?;
+    let r = v
+        .release(release)
+        .ok_or(Error::Invalid("a release that the version doesn't list"))?;
+    compose::export(
+        compose::Root::Definition(*definition),
+        objects,
+        &BTreeMap::new(),
+        r,
+        v.builtins,
+    )
+}
+
+/// The axioms among the definitions that an export of `definition` involves, itself included,
+/// other than the version's: empty if the definition may be accepted.
+pub fn definition_axioms(
+    definition: &Hash,
+    objects: &BTreeMap<Hash, Object>,
+) -> Result<BTreeSet<Hash>, Error> {
+    let v = known(definition_lang(definition, objects)?)?;
+    compose::axioms(
+        compose::Root::Definition(*definition),
+        objects,
+        &BTreeMap::new(),
+        v.builtins,
+    )
+}
+
+fn definition_lang<'a>(
+    definition: &Hash,
+    objects: &'a BTreeMap<Hash, Object>,
+) -> Result<&'a str, Error> {
+    match objects.get(definition) {
+        Some(Object::Definition(d)) => Ok(&d.spec_lang),
+        _ => Err(Error::Invalid("a definition that is missing")),
+    }
 }
 
 /// The axioms among the definitions that an export of `construction` involves, other than the
@@ -260,5 +311,10 @@ pub fn axioms(
         Some(Object::Goal(g)) => &g.spec_lang,
         _ => return Err(Error::Invalid("a construction whose goal is missing")),
     };
-    compose::axioms(construction, objects, filling, known(spec_lang)?.builtins)
+    compose::axioms(
+        compose::Root::Construction(construction),
+        objects,
+        filling,
+        known(spec_lang)?.builtins,
+    )
 }

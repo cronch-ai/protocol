@@ -884,7 +884,19 @@ fn lean4() {
     struct LeanFile {
         vectors: Vec<LeanVector>,
         compositions: Vec<LeanComposition>,
+        definitions: Vec<LeanDefinition>,
         translations: Vec<LeanTranslation>,
+    }
+
+    #[derive(Deserialize)]
+    struct LeanDefinition {
+        name: String,
+        definition: String,
+        objects: Vec<String>,
+        translations: Vec<String>,
+        release: String,
+        export: Option<String>,
+        axioms: Option<Vec<String>>,
     }
 
     #[derive(Deserialize)]
@@ -1030,6 +1042,26 @@ fn lean4() {
         assert_eq!(export, v.export, "export: {}", v.name);
         if export.is_some() {
             let axioms: Vec<String> = lean4::axioms(&c, &objects, &filling)
+                .unwrap()
+                .iter()
+                .map(|h| h.to_string())
+                .collect();
+            assert_eq!(Some(axioms), v.axioms, "axioms: {}", v.name);
+        }
+    }
+    for v in file.definitions {
+        let d: Hash = v.definition.parse().unwrap();
+        let mut objects: BTreeMap<Hash, Object> = BTreeMap::new();
+        for t in &v.translations {
+            objects.extend(pool[t].objects.clone());
+        }
+        for o in v.objects.iter().map(|hex| object(hex)) {
+            objects.insert(o.content_hash(), o);
+        }
+        let export = lean4::export_definition(&d, &objects, &v.release).ok();
+        assert_eq!(export, v.export, "export: {}", v.name);
+        if export.is_some() {
+            let axioms: Vec<String> = lean4::definition_axioms(&d, &objects)
                 .unwrap()
                 .iter()
                 .map(|h| h.to_string())

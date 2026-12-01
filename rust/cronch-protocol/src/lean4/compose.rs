@@ -132,18 +132,41 @@ const LITERALS: [(bool, &[&str]); 2] =
 
 /// The objects involved in composing `construction`, how each is involved, and its forms: a
 /// definition's body, or a construction's goal and, unless it is a lemma, its term.
+/// What a composition is of: a construction, or the definition with a content hash.
+#[derive(Clone, Copy)]
+pub enum Root<'a> {
+    Construction(&'a Construction),
+    Definition(Hash),
+}
+
+impl Root<'_> {
+    fn hash(&self) -> Hash {
+        match self {
+            Root::Construction(c) => c.content_hash(),
+            Root::Definition(h) => *h,
+        }
+    }
+}
+
 fn involve(
-    construction: &Construction,
+    root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     builtins: &[Builtin],
 ) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
-    let root = construction.content_hash();
     let mut all = objects.clone();
-    all.insert(root, Object::Construction(construction.clone()));
-    let spec_lang = match all.get(&construction.goal) {
-        Some(Object::Goal(g)) => g.spec_lang.clone(),
-        _ => return Err(Error::Invalid("a construction whose goal is missing")),
+    let (spec_lang, start) = match root {
+        Root::Construction(c) => {
+            all.insert(c.content_hash(), Object::Construction(c.clone()));
+            match all.get(&c.goal) {
+                Some(Object::Goal(g)) => (g.spec_lang.clone(), Mode::Root),
+                _ => return Err(Error::Invalid("a construction whose goal is missing")),
+            }
+        }
+        Root::Definition(h) => match all.get(&h) {
+            Some(Object::Definition(d)) => (d.spec_lang.clone(), Mode::Def),
+            _ => return Err(Error::Invalid("a definition that is missing")),
+        },
     };
     let store = Objects {
         objects: &all,
@@ -151,7 +174,7 @@ fn involve(
     };
     let mut modes: BTreeMap<Hash, Mode> = BTreeMap::new();
     let mut forms: Forms = BTreeMap::new();
-    let mut stack: Vec<(Hash, Mode)> = vec![(root, Mode::Root)];
+    let mut stack: Vec<(Hash, Mode)> = vec![(root.hash(), start)];
     while let Some((h, mode)) = stack.pop() {
         if let Some(p) = modes.get(&h).copied() {
             if rank(p) >= rank(mode) && (p == Mode::Def) == (mode == Mode::Def) {
@@ -220,14 +243,14 @@ fn involve(
     Ok((modes, forms))
 }
 
-/// The axioms involved in composing `construction` that aren't the built-in table's.
+/// The axioms involved in composing `root` that aren't the built-in table's.
 pub fn axioms(
-    construction: &Construction,
+    root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     builtins: &[Builtin],
 ) -> Result<BTreeSet<Hash>, Error> {
-    let (modes, forms) = involve(construction, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling, builtins)?;
     Ok(modes
         .iter()
         .filter(|(h, m)| {
@@ -241,18 +264,21 @@ pub fn axioms(
         .collect())
 }
 
-/// The export of a kernel-form construction `construction`, from `objects`, which holds every
-/// object it reaches, and `filling`, which gives the content hash of the construction that
+/// The export of `root`, a kernel-form construction or definition, from `objects`, which holds
+/// every object it reaches, and `filling`, which gives the content hash of the construction that
 /// fills each hole, by its goal's content hash. `release` is the release that checks it.
 pub fn export(
-    construction: &Construction,
+    root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &Release,
     builtins: &[Builtin],
 ) -> Result<String, Error> {
-    let root = construction.content_hash();
-    let (modes, forms) = involve(construction, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let last = match root {
+        Root::Construction(c) => Some(c.content_hash()),
+        Root::Definition(_) => None,
+    };
     let mut builtin_names: BTreeMap<Ref, Name> = BTreeMap::new();
     for b in builtins {
         builtin_names
@@ -360,7 +386,8 @@ pub fn export(
             needs,
         });
     }
-    let order = order(&decls, &constant_name(&root, None)?)?;
+    let last = last.map(|h| constant_name(&h, None)).transpose()?;
+    let order = order(&decls, last.as_ref())?;
 
     // Lines.
     let mut w = Writer::default();
@@ -443,7 +470,7 @@ fn member_suffix(k: &Kernel, position: u64) -> Option<Vec<NamePart>> {
 
 /// The order of the declarations: of those whose needs are placed, the least first name first,
 /// and the root's last.
-fn order(decls: &[Decl], root: &Name) -> Result<Vec<usize>, Error> {
+fn order(decls: &[Decl], root: Option<&Name>) -> Result<Vec<usize>, Error> {
     let mut provider: BTreeMap<&Name, usize> = BTreeMap::new();
     for (i, d) in decls.iter().enumerate() {
         for n in &d.names {
@@ -464,7 +491,7 @@ fn order(decls: &[Decl], root: &Name) -> Result<Vec<usize>, Error> {
         }
     }
     let key = |i: usize| (decls[i].names.first().map(name_text).unwrap_or_default(), i);
-    let root_index = decls.iter().position(|d| d.names.first() == Some(root));
+    let root_index = root.and_then(|root| decls.iter().position(|d| d.names.first() == Some(root)));
     let mut ready: BTreeSet<(String, usize)> = (0..decls.len())
         .filter(|i| waiting[*i] == 0 && Some(*i) != root_index)
         .map(key)
