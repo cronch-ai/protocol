@@ -191,7 +191,10 @@ pub fn is_required(envelope: &Envelope) -> bool {
 
 #[cfg(feature = "ed25519")]
 pub use crypto::{public_key, sign, verify};
-#[cfg(all(feature = "ed25519", any(feature = "exchange", feature = "execution")))]
+#[cfg(all(
+    feature = "ed25519",
+    any(feature = "exchange", feature = "execution", feature = "revocation")
+))]
 pub(crate) use crypto::{sign_bytes, verify_bytes};
 
 #[cfg(feature = "ed25519")]

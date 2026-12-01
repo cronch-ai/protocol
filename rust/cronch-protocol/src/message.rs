@@ -1966,7 +1966,8 @@ impl Extension {
         feature = "exchange",
         feature = "execution",
         feature = "jobs",
-        feature = "reuse"
+        feature = "reuse",
+        feature = "revocation"
     ))]
     pub(crate) fn known(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
         let mut fields: Vec<(Vec<u8>, Value)> = fields
@@ -1984,7 +1985,8 @@ impl Extension {
         feature = "exchange",
         feature = "execution",
         feature = "jobs",
-        feature = "reuse"
+        feature = "reuse",
+        feature = "revocation"
     ))]
     pub(crate) fn reader(&self) -> Fields {
         Fields::untyped(

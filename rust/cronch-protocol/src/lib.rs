@@ -47,6 +47,8 @@ mod names;
 pub mod object;
 #[cfg(feature = "reuse")]
 pub mod reuse;
+#[cfg(feature = "revocation")]
+pub mod revocation;
 #[cfg(feature = "serde")]
 mod serialization;
 #[cfg(feature = "signed")]
