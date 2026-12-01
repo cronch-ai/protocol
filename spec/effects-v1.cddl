@@ -1,0 +1,124 @@
+; Cronch Federation Protocol: the effects/v1 extension.
+;
+; The typed forms of the effects@1 language, the call and result of a run, the entries of a run's
+; transcript, and the operations of the federation signature, each encoded in the encoding profile
+; of core.md. The rules `hash`, `spec-lang`, `goal`, `construction` and `failure` are those of
+; core.cddl; `unit` and `amount` are those of budget-v1.cddl; `receipt`, `public-key` and
+; `signature` are those of execution-v1.cddl. Requirements that CDDL cannot express are specified
+; in effects-v1.md.
+
+effects-signature = {
+  "type": "effects/signature",
+  "cddl": tstr,
+  "operations": { + operation-name => operation },
+}
+
+operation-name = tstr .regexp "[a-z][a-z0-9_]*"
+
+operation = {
+  "args": rule-name,
+  "response": rule-name,
+  "safety": "safe" / "idempotent" / "unsafe",
+  ? "units": [+ unit],
+}
+
+rule-name = tstr .regexp "[A-Za-z][A-Za-z0-9-]*"
+
+effects-goal = {
+  "type": "effects/goal",
+  "host": spec-lang,
+  "uses": [+ use],
+  "ensures": bstr,
+}
+
+use = {
+  "signature": hash,
+  "operations": [+ operation-name],
+}
+
+run = {
+  "type": "effects/v1:run",
+  "program": hash,
+  "input": any,
+  "grant": grant,
+}
+
+grant = [* permission]
+
+permission = {
+  "signature": hash,
+  "operations": [+ operation-name],
+  ? "executor": public-key,
+  ? "capability": bstr,
+}
+
+outcome = {
+  "type": "effects/v1:outcome",
+  "request": hash,
+  "program": hash,
+  "end": end,
+  "transcript": tree-head,
+  "spent": spent,
+  "runner": public-key,
+  "signature": signature,
+}
+
+end = { "result": any } / { "stopped": failure }
+
+spent = { * unit => amount }
+
+tree-head = {
+  "size": uint,
+  "root": bstr .size 32,
+}
+
+entry = started / requested / answered / halted / stopped
+
+started = {
+  "type": "effects/v1:started",
+  "run": hash,
+  "program": hash,
+  "input": any,
+}
+
+requested = {
+  "type": "effects/v1:requested",
+  "use": uint,
+  "operation": operation-name,
+  "args": any,
+}
+
+answered = {
+  "type": "effects/v1:answered",
+  "response": any,
+  ? "receipt": receipt,
+}
+
+halted = {
+  "type": "effects/v1:halted",
+  "result": any,
+}
+
+stopped = {
+  "type": "effects/v1:stopped",
+  "reason": failure,
+}
+
+limited = { "goal": goal, ? "limits": spent }
+
+propose-args = limited
+propose-response = construction / failure
+
+delegate-args = limited
+delegate-response = construction / failure
+
+run-args = {
+  "program": hash,
+  "input": any,
+  "grant": grant,
+  ? "limits": spent,
+}
+run-response = outcome / failure
+
+remaining-args = {}
+remaining-response = spent
