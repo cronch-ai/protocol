@@ -389,6 +389,32 @@ pub fn vectors() -> Json {
             ]),
         },
     ));
+    let helper_spec = "proof fn(n: nat)\n    ensures\n        n + n == n * 2,";
+    let helper_goal = goal(helper_spec, &[]);
+    let helper_term = format!("{{\n    assert({dn}(n) == n + n);\n}}");
+    let helper = construction(
+        &helper_goal,
+        &helper_term,
+        vec![],
+        vec![double.content_hash()],
+    );
+    out.push(construction_vector(
+        "a lemma that uses a definition its contract doesn't mention",
+        &helper_goal,
+        &helper,
+        Composition {
+            objects: vec![Object::Definition(double.clone())],
+            filling: vec![],
+            declarations: Some(vec![
+                definition(&dn, double_body),
+                function(
+                    &citation_name(&helper.content_hash()),
+                    helper_spec,
+                    &helper_term,
+                ),
+            ]),
+        },
+    ));
     let doubler_name = citation_name(&doubler.content_hash());
     let quad_term = format!("{{\n    let y = {doubler_name}(x);\n    {doubler_name}(y)\n}}");
     let quadrupler = construction(&quad_goal, &quad_term, vec![], vec![doubler.content_hash()]);
@@ -565,24 +591,6 @@ pub fn vectors() -> Json {
                 Object::Construction(inc.clone()),
                 Object::Goal(inc_goal.clone()),
             ],
-            filling: vec![],
-            declarations: None,
-        },
-    ));
-    // A construction whose deps name a definition where it needs a construction.
-    let calls_def_term = format!("{{\n    {dn}(x)\n}}");
-    let calls_def = construction(
-        &inc_goal,
-        &calls_def_term,
-        vec![],
-        vec![double.content_hash()],
-    );
-    out.push(construction_vector(
-        "deps that name a definition",
-        &inc_goal,
-        &calls_def,
-        Composition {
-            objects: vec![Object::Definition(double.clone())],
             filling: vec![],
             declarations: None,
         },

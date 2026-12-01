@@ -13,6 +13,8 @@ An implementation MUST:
 - for each valid vector in `objects.json`, compute the header given in `header` (hexadecimal) and
   the content hash given in `hash` (text representation);
 - for each valid vector in `messages.json`, compute the request hash given in `request_hash`;
+- for each vector in `forms.json`, tell text from a typed form (Section 7.1), and give the name
+  of each valid typed form as `form`;
 - reject each invalid vector. Invalid vectors in `objects.json` and `messages.json` are
   well-formed in the encoding profile but violate another requirement. For invalid messages,
   `error` is `unsupported_version` if the only defect is the protocol version, and `invalid`

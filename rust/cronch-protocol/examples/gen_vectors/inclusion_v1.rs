@@ -109,7 +109,18 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
         root,
     } = tree;
     let mut out = Vec::new();
+    let Object::Construction(uses_definition) = root.clone() else {
+        unreachable!()
+    };
+    let uses_definition = Object::Construction(Construction {
+        deps: [definition.content_hash()].into_iter().collect(),
+        ..uses_definition
+    });
     let valid: Vec<(&str, Vec<&Object>)> = vec![
+        (
+            "a definition among the dependencies",
+            vec![&uses_definition, definition],
+        ),
         ("a hole of a construction", vec![partial, hole]),
         ("the goal of a construction", vec![partial, partial_goal]),
         ("a definition in a goal's context", vec![hole, definition]),

@@ -179,6 +179,7 @@ pub open spec fn admits(field: Field, child: SHeader) -> bool {
         (Field::Goal, SHeader::Goal { .. }) => true,
         (Field::Holes, SHeader::Goal { .. }) => true,
         (Field::Deps, SHeader::Construction { .. }) => true,
+        (Field::Deps, SHeader::Definition { .. }) => true,
         _ => false,
     }
 }
@@ -527,6 +528,7 @@ impl Field {
             (Field::Goal, Header::Goal { .. }) => true,
             (Field::Holes, Header::Goal { .. }) => true,
             (Field::Deps, Header::Construction { .. }) => true,
+            (Field::Deps, Header::Definition { .. }) => true,
             _ => false,
         }
     }

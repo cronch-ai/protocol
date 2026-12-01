@@ -150,7 +150,7 @@ kinds of object to whose content hashes the field may refer, as [CORE], Section 
 | goal         | `context` | A definition or a construction.  |
 | construction | `goal`    | A goal.                          |
 | construction | `holes`   | A goal.                          |
-| construction | `deps`    | A construction.                  |
+| construction | `deps`    | A construction or a definition.  |
 | definition   | `context` | A definition or a construction.  |
 
 ### 3.3. Verification

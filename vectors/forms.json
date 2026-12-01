@@ -1,0 +1,65 @@
+{
+  "description": "Forms (spec/core.md, Section 7.1): the bytes of a `spec`, `term` or `body`. A valid vector is text, with `form` null, or a typed form, with `form` the text of its `type`. An invalid vector begins with a byte from 0xa0 to 0xbf but isn't a single item of the encoding profile that is a map whose `type` is a text string, and MUST be rejected.",
+  "vectors": [
+    {
+      "form": null,
+      "hex": "e288802028612062203a204e6174292c2061202b2062203d2062202b2061",
+      "name": "Lean text",
+      "valid": true
+    },
+    {
+      "form": null,
+      "hex": "8078",
+      "name": "text that begins with an array's initial byte",
+      "valid": true
+    },
+    {
+      "form": null,
+      "hex": "",
+      "name": "an empty string",
+      "valid": true
+    },
+    {
+      "form": "lean4/expr",
+      "hex": "a264657870720064747970656a6c65616e342f65787072",
+      "name": "a typed form",
+      "valid": true
+    },
+    {
+      "form": "verus/kernel",
+      "hex": "a164747970656c76657275732f6b65726e656c",
+      "name": "a typed form with only its type",
+      "valid": true
+    },
+    {
+      "hex": "a1646578707200",
+      "name": "a typed form without a type",
+      "valid": false
+    },
+    {
+      "hex": "a164747970654a6c65616e342f65787072",
+      "name": "a typed form whose type is a byte string",
+      "valid": false
+    },
+    {
+      "hex": "a264657870720064747970656a6c65616e342f6578707200",
+      "name": "a typed form with a trailing byte",
+      "valid": false
+    },
+    {
+      "hex": "a264747970656a6c65616e342f65787072646578707200",
+      "name": "a typed form with its keys out of order",
+      "valid": false
+    },
+    {
+      "hex": "a264657870720064747970656a6c65616e342f657870",
+      "name": "a truncated typed form",
+      "valid": false
+    },
+    {
+      "hex": "bf",
+      "name": "a lone map head",
+      "valid": false
+    }
+  ]
+}

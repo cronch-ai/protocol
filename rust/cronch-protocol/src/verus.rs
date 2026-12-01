@@ -270,6 +270,10 @@ pub fn module(
             return Err(Error::Invalid("a construction in another language"));
         }
         for dep in c.deps.iter() {
+            if let Some(Object::Definition(_)) = objects.get(dep) {
+                definitions.push(*dep);
+                continue;
+            }
             let cited = construction_at(dep)?;
             let cited_goal = goal_of(&cited)?;
             functions.push((citation_name(dep), cited, cited_goal));

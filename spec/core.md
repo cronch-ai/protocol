@@ -96,6 +96,10 @@ Requirement
 Checker
 : An implementation of a language's acceptance relation (Section 7).
 
+Form
+: One of the encodings that a language defines for its specifications, terms or definitions
+  (Section 7.1).
+
 ### 1.4. Design Goals
 
 Note: The following goals informed this design and are not themselves requirements.
@@ -250,7 +254,7 @@ A goal states what is to be constructed.
   constitutes a valid construction.
 
 `spec`
-: The specification, in the encoding defined by the language.
+: The specification, in one of the forms defined by the language (Section 7.1).
 
 `context`
 : The content hashes of the definitions and constructions on which the specification depends.
@@ -277,7 +281,7 @@ A construction is a proposed solution to a goal, which may be partial.
 : The content hash of the goal that the construction claims to satisfy.
 
 `term`
-: The proposed term, in the encoding defined by the goal's language.
+: The proposed term, in one of the forms defined by the goal's language (Section 7.1).
 
 `holes`
 : The obligations that the construction leaves open, each expressed as a goal. The term refers
@@ -286,8 +290,8 @@ A construction is a proposed solution to a goal, which may be partial.
   is empty is **complete**.
 
 `deps`
-: The content hashes of the constructions that this construction uses. The hashes MUST appear in
-  strictly ascending bytewise order.
+: The content hashes of the constructions and definitions that this construction's term uses. The
+  hashes MUST appear in strictly ascending bytewise order.
 
 Partial work, delegation and decomposition are all expressed through holes: the holes of a
 partial construction may be the subject of further `solve` calls. Once every hole has a
@@ -323,7 +327,13 @@ definition = {
 A definition is an object that a goal may refer to without requesting its construction, such as a
 type, a function or an effect signature. Its kind is determined by its `spec_lang`. Definitions
 are immutable; a revised definition is a new definition. The fields `spec_lang` and `context` are
-as defined for a goal, and `body` is the definition in the encoding defined by its language.
+as defined for a goal, and `body` is the definition in one of the forms defined by its language
+(Section 7.1).
+
+A definition is well-formed only if its language's checker accepts it. A node SHOULD check a
+definition before it stores it, or computes from it anything that a goal or a construction relies
+on, such as an identity hash, and MUST NOT treat a goal or a construction that relies on a definition
+its checker refuses as well-formed.
 
 ## 5. Messages
 
@@ -534,7 +544,8 @@ a `response`, and it may carry extensions.
 
 The `spec_lang` of a goal identifies a language definition. A language definition MUST specify:
 
-1. **Encoding:** the representation of specifications, terms and definitions as bytes.
+1. **Encoding:** the representation of specifications, terms and definitions as bytes, in one or
+   more forms (Section 7.1).
 2. **Acceptance:** the conditions under which a complete term satisfies a goal. A checker
    implements this relation; each node chooses which checkers it trusts.
 3. **Composition:** the substitution, at each reference in a construction's term to a hole's
@@ -555,7 +566,30 @@ example `lean4.md`, the definition of `lean4@<version>`.
 
 A construction in one language does not satisfy a goal in another. A translation between
 languages may itself be expressed as a construction, which is either certified (its correctness is
-itself a checkable construction) or a trusted adapter, which each node may accept or reject.
+itself a checkable construction) or a trusted adapter, which each node may accept or reject. The
+same holds for a translation between two forms of one language, such as the elaboration of a
+source form into a form that a checker reads directly: a node that relies on another node's
+translation trusts that node.
+
+### 7.1. Forms
+
+A language MAY define more than one **form** for its specifications, terms and definitions. A
+`spec`, `term` or `body` is in exactly one form, which is either:
+
+- the language's **text**, which MUST NOT begin with a byte from `0xa0` to `0xbf`; or
+- a **typed form**: a single data item in the profile of Section 2, which is a map containing the
+  key `"type"`, whose value is a text string that names the form.
+
+The bytes `0xa0` to `0xbf` begin a CBOR map ([RFC8949], Section 3.1), and are continuation bytes
+in UTF-8 ([RFC3629], Section 3), which never begin a UTF-8 string. A node can therefore tell the
+two apart, and read the name of a typed form, without knowing the language.
+
+A language that defines no typed form defines only text. The name of a typed form SHOULD have the
+form `<language>/<name>`. Forms of one language share its `spec_lang`: a construction in one form
+may satisfy a goal stated in another, as the language's acceptance relation determines.
+
+Note: A typed form is a map, as every object is (Section 2.3), so that a new form, or a new
+version of one, is a new value of `"type"` and needs no change to any header.
 
 ## 8. Message Processing
 
