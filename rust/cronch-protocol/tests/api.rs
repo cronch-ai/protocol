@@ -411,53 +411,49 @@ fn descriptors() {
 
 #[cfg(feature = "lean4")]
 #[test]
-fn lean4_identity() {
-    use cronch_protocol::lean4::{identity, identity_key, ElaboratedType, Expr, Level, NamePart};
-    let name = |s: &str| vec![NamePart::Str(s.into())];
-    // `∀ (α : Sort u), α → α`, the identity on `Sort u`.
-    let id = |param: &str| ElaboratedType {
-        level_params: vec![name(param)],
-        levels: vec![Level::Zero, Level::Param(name("u"))],
-        exprs: vec![
-            Expr::Sort(1),
-            Expr::BVar(0),
-            Expr::BVar(1),
-            Expr::ForallE(1, 2),
-            Expr::ForallE(0, 3),
-        ],
+fn lean4_kernel_forms() {
+    use cronch_protocol::lean4::kernel::{Expr, Item, Kernel, Level, Table};
+    use cronch_protocol::lean4::{self, identity_key_of};
+    // `∀ (α : Sort u), α → α`, the identity on `Sort u`, as its canonical table.
+    let id = Kernel {
+        table: Table {
+            uparams: 1,
+            levels: vec![Level::Param(0)],
+            exprs: vec![
+                Expr::Sort(0),
+                Expr::BVar(0),
+                Expr::BVar(1),
+                Expr::Forall(1, 2),
+                Expr::Forall(0, 3),
+            ],
+        },
+        item: Item::Expr,
     };
-    let lang = "lean4@4.35.0";
-    let key = identity_key(lang, &id("u")).unwrap();
-    assert_eq!(identity(lang, &id("u")), Some(Hash::of(&key)));
-    assert_ne!(identity(lang, &id("u")), identity("lean4@4.36.0", &id("u")));
+    assert_eq!(id.check(), Ok(()));
+    assert_eq!(
+        lean4::read(&id.encode()),
+        Ok(lean4::Form::Kernel(id.clone()))
+    );
+    let key = identity_key_of("lean4@1", &id).unwrap();
+    assert_ne!(identity_key_of("lean4@2", &id), Some(key));
     // A universe parameter the type doesn't have.
-    assert_eq!(identity_key(lang, &id("v")), None);
+    let mut fewer = id.clone();
+    fewer.table.uparams = 0;
+    assert!(fewer.check().is_err());
+    assert_eq!(identity_key_of("lean4@1", &fewer), None);
     // An expression that refers to one after it.
-    let mut forward = id("u");
-    forward.exprs[0] = Expr::ForallE(1, 4);
-    assert_eq!(identity_key(lang, &forward), None);
-    // A level that refers to one after it.
-    let mut level = id("u");
-    level.levels[1] = Level::Succ(2);
-    level.levels.push(Level::Zero);
-    assert_eq!(identity_key(lang, &level), None);
-    // Entries the type doesn't reach are not part of its key, even ones that refer forward.
-    let mut unreached = id("u");
-    unreached.levels[0] = Level::Succ(1);
-    unreached.exprs = vec![
-        Expr::App(5, 5),
-        Expr::Sort(1),
-        Expr::BVar(0),
-        Expr::BVar(1),
-        Expr::ForallE(2, 3),
-        Expr::ForallE(1, 4),
-    ];
-    assert_eq!(identity_key(lang, &unreached), Some(key.clone()));
+    let mut forward = id.clone();
+    forward.table.exprs[0] = Expr::Forall(1, 4);
+    assert!(forward.check().is_err());
+    // A node the type doesn't reach.
+    let mut unreached = id.clone();
+    unreached.table.exprs.insert(0, Expr::BVar(7));
+    assert!(unreached.check().is_err());
     // No expression at all.
-    let empty = ElaboratedType {
-        level_params: vec![],
-        levels: vec![],
-        exprs: vec![],
+    let empty = Kernel {
+        table: Table::default(),
+        item: Item::Expr,
     };
-    assert_eq!(identity_key(lang, &empty), None);
+    assert!(empty.check().is_err());
+    assert_eq!(identity_key_of("lean4@1", &empty), None);
 }

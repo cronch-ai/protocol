@@ -841,6 +841,39 @@ fn execution() {
 }
 
 #[cfg(feature = "lean4")]
+fn lean4_translation(file: &str) -> cronch_protocol::lean4::translate::Translation {
+    use cronch_protocol::lean4::{self, translate};
+    let text = std::fs::read_to_string(root().join("vectors").join(file)).unwrap();
+    let x = translate::Export::parse(&text).unwrap();
+    translate::translate(&x, "lean4@1", lean4::version("lean4@1").unwrap().builtins).unwrap()
+}
+
+#[cfg(feature = "lean4")]
+fn lean4_ref(r: &cronch_protocol::lean4::kernel::Ref) -> serde_json::Value {
+    use cronch_protocol::lean4::kernel::Ref;
+    match r {
+        Ref::Def(h) => serde_json::json!(["def", h.to_string()]),
+        Ref::Member(h, i) => serde_json::json!(["member", h.to_string(), i]),
+        Ref::Own(i) => serde_json::json!(["self", i]),
+        Ref::Lemma(h) => serde_json::json!(["lemma", h.to_string()]),
+        Ref::Value(h) => serde_json::json!(["value", h.to_string()]),
+        Ref::Hole(h) => serde_json::json!(["hole", h.to_string()]),
+    }
+}
+
+#[cfg(feature = "lean4")]
+fn lean4_dotted(n: &cronch_protocol::lean4::Name) -> String {
+    use cronch_protocol::lean4::NamePart;
+    n.iter()
+        .map(|p| match p {
+            NamePart::Str(s) => s.clone(),
+            NamePart::Num(i) => i.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(".")
+}
+
+#[cfg(feature = "lean4")]
 #[test]
 fn lean4() {
     use cronch_protocol::lean4::{self, citation_name, hole_name};
@@ -850,29 +883,61 @@ fn lean4() {
     #[derive(Deserialize)]
     struct LeanFile {
         vectors: Vec<LeanVector>,
+        compositions: Vec<LeanComposition>,
+        translations: Vec<LeanTranslation>,
     }
 
     #[derive(Deserialize)]
     struct LeanVector {
         name: String,
-        goal: String,
+        goal: Option<String>,
         construction: Option<String>,
+        definition: Option<String>,
         valid: bool,
         hole_name: Option<String>,
         citation_name: Option<String>,
-        objects: Option<Vec<String>>,
-        filling: Option<BTreeMap<String, String>>,
+    }
+
+    #[derive(Deserialize)]
+    struct LeanComposition {
+        name: String,
+        construction: String,
+        objects: Vec<String>,
+        translations: Vec<String>,
+        filling: BTreeMap<String, String>,
         module: Option<String>,
+        release: Option<String>,
+        export: Option<String>,
+        axioms: Option<Vec<String>>,
+    }
+
+    #[derive(Deserialize)]
+    struct LeanTranslation {
+        export: String,
+        objects: Vec<String>,
+        refs: BTreeMap<String, serde_json::Value>,
+        untranslated: Vec<String>,
     }
 
     let object = |hex: &str| {
         let bytes = unhex(hex);
-        assert!(conforms("goal / construction", &bytes), "core CDDL: {hex}");
+        assert!(
+            conforms("goal / construction / definition", &bytes),
+            "core CDDL: {hex}"
+        );
         Object::decode(&bytes).unwrap()
     };
     let text = std::fs::read_to_string(root().join("vectors/lean4.json")).unwrap();
-    for v in serde_json::from_str::<LeanFile>(&text).unwrap().vectors {
-        let Object::Goal(goal) = object(&v.goal) else {
+    let file = serde_json::from_str::<LeanFile>(&text).unwrap();
+    for v in file.vectors {
+        if let Some(d) = &v.definition {
+            let Object::Definition(d) = object(d) else {
+                panic!("not a definition: {}", v.name)
+            };
+            assert_eq!(lean4::check_definition(&d).is_ok(), v.valid, "{}", v.name);
+            continue;
+        }
+        let Object::Goal(goal) = object(v.goal.as_ref().unwrap()) else {
             panic!("not a goal: {}", v.name)
         };
         let Some(c) = &v.construction else {
@@ -896,35 +961,81 @@ fn lean4() {
             "{}",
             v.name
         );
-        if !v.valid {
-            continue;
+        if v.valid {
+            assert_eq!(
+                Some(citation_name(&c.content_hash())),
+                v.citation_name,
+                "{}",
+                v.name
+            );
         }
-        assert_eq!(
-            Some(citation_name(&c.content_hash())),
-            v.citation_name,
-            "{}",
-            v.name
-        );
-        let mut objects: BTreeMap<Hash, Object> = v
-            .objects
-            .unwrap()
+    }
+
+    let mut pool = BTreeMap::new();
+    for t in &file.translations {
+        let made = lean4_translation(&t.export);
+        let hashes: Vec<String> = made.objects.keys().map(|h| h.to_string()).collect();
+        assert_eq!(hashes, t.objects, "objects: {}", t.export);
+        let refs: BTreeMap<String, serde_json::Value> = made
+            .refs
             .iter()
-            .map(|hex| object(hex))
-            .map(|o| (o.content_hash(), o))
+            .map(|(n, r)| (lean4_dotted(n), lean4_ref(r)))
             .collect();
-        objects.insert(goal.content_hash(), Object::Goal(goal));
-        let filling = v
+        assert_eq!(refs, t.refs, "refs: {}", t.export);
+        let untranslated: Vec<String> = made.untranslated.iter().map(lean4_dotted).collect();
+        assert_eq!(untranslated, t.untranslated, "untranslated: {}", t.export);
+        pool.insert(t.export.clone(), made);
+    }
+    let builtins = &pool["lean4/builtins.ndjson"];
+    for b in lean4::version("lean4@1").unwrap().builtins {
+        let name: lean4::Name = b
+            .name
+            .split('.')
+            .map(|p| lean4::NamePart::Str(p.into()))
+            .collect();
+        assert_eq!(
+            builtins.refs.get(&name),
+            Some(&b.reference),
+            "the built-in {}",
+            b.name
+        );
+    }
+
+    for v in file.compositions {
+        let Object::Construction(c) = object(&v.construction) else {
+            panic!("not a construction: {}", v.name)
+        };
+        let mut objects: BTreeMap<Hash, Object> = BTreeMap::new();
+        for t in &v.translations {
+            objects.extend(pool[t].objects.clone());
+        }
+        for o in v.objects.iter().map(|hex| object(hex)) {
+            objects.insert(o.content_hash(), o);
+        }
+        let filling: BTreeMap<Hash, Hash> = v
             .filling
-            .unwrap()
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        assert_eq!(
-            lean4::module(&c, &objects, &filling).ok(),
-            v.module,
-            "module: {}",
-            v.name
-        );
+        let Some(release) = v.release else {
+            assert_eq!(
+                lean4::source::module(&c, &objects, &filling).ok(),
+                v.module,
+                "module: {}",
+                v.name
+            );
+            continue;
+        };
+        let export = lean4::export(&c, &objects, &filling, &release).ok();
+        assert_eq!(export, v.export, "export: {}", v.name);
+        if export.is_some() {
+            let axioms: Vec<String> = lean4::axioms(&c, &objects, &filling)
+                .unwrap()
+                .iter()
+                .map(|h| h.to_string())
+                .collect();
+            assert_eq!(Some(axioms), v.axioms, "axioms: {}", v.name);
+        }
     }
 }
 
@@ -1112,122 +1223,73 @@ fn http_descriptors() {
     }
 }
 
-/// The elaborated type that an export of lean4export states, with `root` as its type.
-#[cfg(feature = "lean4")]
-fn elaborated_type(
-    lines: &[serde_json::Value],
-    root: u64,
-    params: &[u64],
-) -> cronch_protocol::lean4::ElaboratedType {
-    use cronch_protocol::lean4::{ElaboratedType, Expr, Level, Name, NamePart};
-    use serde_json::Value as Json;
-    use std::collections::BTreeMap;
-
-    let mut names: BTreeMap<u64, Name> = BTreeMap::from([(0, Vec::new())]);
-    let mut levels: BTreeMap<u64, usize> = BTreeMap::from([(0, 0)]);
-    let mut exprs: BTreeMap<u64, usize> = BTreeMap::new();
-    let mut t = ElaboratedType {
-        level_params: Vec::new(),
-        levels: vec![Level::Zero],
-        exprs: Vec::new(),
-    };
-    let id = |v: &Json| v.as_u64().unwrap();
-    for line in lines {
-        if let Some(n) = line.get("in") {
-            let (pre, part) = match (line.get("str"), line.get("num")) {
-                (Some(s), _) => (
-                    id(&s["pre"]),
-                    NamePart::Str(s["str"].as_str().unwrap().into()),
-                ),
-                (_, Some(n)) => (id(&n["pre"]), NamePart::Num(id(&n["i"]))),
-                _ => panic!("a name of neither kind"),
-            };
-            let mut name = names[&pre].clone();
-            name.push(part);
-            names.insert(id(n), name);
-        } else if let Some(l) = line.get("il") {
-            let at = |v: &Json| levels[&id(v)];
-            let level = match (line.get("succ"), line.get("max"), line.get("imax")) {
-                (Some(s), _, _) => Level::Succ(at(s)),
-                (_, Some(m), _) => Level::Max(at(&m[0]), at(&m[1])),
-                (_, _, Some(m)) => Level::IMax(at(&m[0]), at(&m[1])),
-                _ => Level::Param(names[&id(&line["param"])].clone()),
-            };
-            levels.insert(id(l), t.levels.len());
-            t.levels.push(level);
-        } else if let Some(e) = line.get("ie") {
-            let at = |v: &Json| exprs[&id(v)];
-            let (kind, v) = line
-                .as_object()
-                .unwrap()
-                .iter()
-                .find(|(k, _)| *k != "ie")
-                .unwrap();
-            let expr = match kind.as_str() {
-                "bvar" => Expr::BVar(id(v)),
-                "sort" => Expr::Sort(levels[&id(v)]),
-                "const" => Expr::Const(
-                    names[&id(&v["name"])].clone(),
-                    v["us"]
-                        .as_array()
-                        .unwrap()
-                        .iter()
-                        .map(|u| levels[&id(u)])
-                        .collect(),
-                ),
-                "app" => Expr::App(at(&v["fn"]), at(&v["arg"])),
-                "lam" => Expr::Lam(at(&v["type"]), at(&v["body"])),
-                "forallE" => Expr::ForallE(at(&v["type"]), at(&v["body"])),
-                "letE" => Expr::LetE(at(&v["type"]), at(&v["value"]), at(&v["body"])),
-                "natVal" => Expr::Nat(v.as_str().unwrap().into()),
-                "strVal" => Expr::Str(v.as_str().unwrap().into()),
-                "mdata" => Expr::MData(at(&v["expr"])),
-                "proj" => Expr::Proj(
-                    names[&id(&v["typeName"])].clone(),
-                    id(&v["idx"]),
-                    at(&v["struct"]),
-                ),
-                other => panic!("an expression of kind {other}"),
-            };
-            exprs.insert(id(e), t.exprs.len());
-            t.exprs.push(expr);
-        }
-    }
-    t.level_params = params.iter().map(|p| names[p].clone()).collect();
-    t.exprs.truncate(exprs[&root] + 1);
-    t
-}
-
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4_identity() {
-    use cronch_protocol::lean4;
+    use cronch_protocol::lean4::{self, kernel::Ref, translate, Name, NamePart};
+    use std::collections::BTreeMap;
 
     #[derive(Deserialize)]
     struct IdentityFile {
         vectors: Vec<IdentityVector>,
+        sources: Vec<SourceVector>,
     }
     #[derive(Deserialize)]
     struct IdentityVector {
         name: String,
-        spec_lang: String,
-        export: Vec<serde_json::Value>,
-        #[serde(rename = "type")]
-        root: u64,
-        level_params: Vec<u64>,
+        goal: String,
+        identity_key: String,
+        identity: String,
+    }
+    #[derive(Deserialize)]
+    struct SourceVector {
+        name: String,
+        export: String,
+        fixed: BTreeMap<String, (String, String)>,
         identity_key: String,
         identity: String,
     }
     let text = std::fs::read_to_string(root().join("vectors/lean4-identity.json")).unwrap();
-    let vectors = serde_json::from_str::<IdentityFile>(&text).unwrap().vectors;
-    assert!(!vectors.is_empty());
-    for v in vectors {
-        let t = elaborated_type(&v.export, v.root, &v.level_params);
-        let key = lean4::identity_key(&v.spec_lang, &t).expect(&v.name);
+    let file = serde_json::from_str::<IdentityFile>(&text).unwrap();
+    assert!(!file.vectors.is_empty());
+    for v in file.vectors {
+        let Object::Goal(g) = Object::decode(&unhex(&v.goal)).unwrap() else {
+            panic!("not a goal: {}", v.name)
+        };
+        let key = lean4::identity_key(&g).expect(&v.name);
         assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
-        let hash = lean4::identity(&v.spec_lang, &t).unwrap();
-        assert_eq!(hash.to_string(), v.identity, "identity: {}", v.name);
-        assert_eq!(hash, cronch_protocol::Hash::of(&key), "{}", v.name);
+        assert_eq!(
+            lean4::identity(&g).unwrap().to_string(),
+            v.identity,
+            "identity: {}",
+            v.name
+        );
+    }
+    let name = |s: &str| -> Name { s.split('.').map(|p| NamePart::Str(p.into())).collect() };
+    let builtins = lean4::version("lean4@1").unwrap().builtins;
+    for v in file.sources {
+        let x = translate::Export::parse(
+            &std::fs::read_to_string(root().join("vectors").join(&v.export)).unwrap(),
+        )
+        .unwrap();
+        let fixed: BTreeMap<Name, Ref> = v
+            .fixed
+            .iter()
+            .map(|(n, (kind, h))| {
+                assert_eq!(kind, "value");
+                (name(n), Ref::Value(h.parse().unwrap()))
+            })
+            .collect();
+        let t = translate::translate_with(&x, "lean4@1", builtins, &fixed).unwrap();
+        let ty = translate::declared_type(&x, &t, builtins, &name("sha256_identity")).unwrap();
+        let key = lean4::identity_key_of("lean4@1", &ty).expect(&v.name);
+        assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
+        assert_eq!(
+            cronch_protocol::Hash::of(&key).to_string(),
+            v.identity,
+            "identity: {}",
+            v.name
+        );
     }
 }
 

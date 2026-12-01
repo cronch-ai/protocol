@@ -912,8 +912,8 @@ fn main() {
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());
     write(&dir, "jobs-v1.json", jobs_v1::vectors());
     write(&dir, "http.json", http::vectors());
-    write(&dir, "lean4.json", lean4::vectors());
-    write(&dir, "lean4-identity.json", lean4_identity::vectors());
+    write(&dir, "lean4.json", lean4::vectors(&dir));
+    write(&dir, "lean4-identity.json", lean4_identity::vectors(&dir));
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
     write(&dir, "revocation-v1.json", revocation_v1::vectors());
     write(&dir, "verus.json", verus::vectors());
