@@ -4,7 +4,7 @@
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
 validation of objects and messages, headers and content hashes, the extension data, the HTTP
-transport's node descriptors, the rules of the Lean 4 language definition that bytes can show,
+transport's node descriptors, Merkle trees and checkpoints (RFC 9162, C2SP), the rules of the Lean 4 language definition that bytes can show,
 Ed25519 (RFC 8032) with the strict verification signed/v1 requires, and ChaCha20-Poly1305
 (RFC 8439).
 Every vector in this directory is checked against it.
@@ -613,6 +613,437 @@ def run_jobs(directory):
                 failures.append(f"{name}: re-encodes to different bytes")
             if text_form(multihash(b)) != v["request_hash"]:
                 failures.append(f"{name}: request hash differs")
+    return len(vectors), failures
+
+
+# --- revocation/v1
+
+REVOCATION_PREFIX = b"cronch/revocation/v1\x00"
+REVOCATION_CALLS = {
+    "revocation/v1:latest": (),
+    "revocation/v1:entries": ("start", "end"),
+    "revocation/v1:inclusion": ("index", "size"),
+    "revocation/v1:consistency": ("first", "second"),
+}
+REVOCATION_RESULTS = {
+    "revocation/v1:checkpoint": ("checkpoint",),
+    "revocation/v1:entries": ("entries",),
+    "revocation/v1:inclusion": ("entry", "proof"),
+    "revocation/v1:consistency": ("proof",),
+}
+
+
+def valid_revocation(b):
+    """The revocation that the entry `b` is, if it is a valid one (Section 3.3), else None."""
+    try:
+        m = decode(b)
+        fields(m, "revocation", ("revoked", "reason", "issuer", "signature"), ("grounds",))
+        check_hash(m["revoked"])
+        reason = m["reason"]
+        if not (isinstance(reason, str) and 1 <= len(reason.encode("utf-8")) <= 1024):
+            return None
+        if "grounds" in m:
+            g = m["grounds"]
+            if not (isinstance(g, dict) and set(g) == {"name", "evidence"}):
+                return None
+            if not is_extension_name(g["name"]) or not isinstance(g["evidence"], list):
+                return None
+            if not g["evidence"]:
+                return None
+            for h in g["evidence"]:
+                check_hash(h)
+        for field, size in (("issuer", 32), ("signature", 64)):
+            if not (isinstance(m[field], bytes) and len(m[field]) == size):
+                return None
+    except Invalid:
+        return None
+    if encode(m) != b:
+        return None
+    unsigned = {k: v for k, v in m.items() if k != "signature"}
+    if not ed25519_verify_strict(m["issuer"], REVOCATION_PREFIX + encode(unsigned), m["signature"]):
+        return None
+    return m
+
+
+def mth(leaves):
+    """The Merkle Tree Hash of RFC 9162, Section 2.1.1."""
+    if not leaves:
+        return hashlib.sha256(b"").digest()
+    if len(leaves) == 1:
+        return hashlib.sha256(b"\x00" + leaves[0]).digest()
+    k = 1 << ((len(leaves) - 1).bit_length() - 1)
+    return hashlib.sha256(b"\x01" + mth(leaves[:k]) + mth(leaves[k:])).digest()
+
+
+def merkle_path(m, leaves):
+    """PATH(m, D[n]) of RFC 9162, Section 2.1.3.1."""
+    if len(leaves) <= 1:
+        return []
+    k = 1 << ((len(leaves) - 1).bit_length() - 1)
+    if m < k:
+        return merkle_path(m, leaves[:k]) + [mth(leaves[k:])]
+    return merkle_path(m - k, leaves[k:]) + [mth(leaves[:k])]
+
+
+def merkle_subproof(m, leaves, b):
+    """SUBPROOF(m, D[n], b) of RFC 9162, Section 2.1.4.1."""
+    n = len(leaves)
+    if m == n:
+        return [] if b else [mth(leaves)]
+    k = 1 << ((n - 1).bit_length() - 1)
+    if m <= k:
+        return merkle_subproof(m, leaves[:k], b) + [mth(leaves[k:])]
+    return merkle_subproof(m - k, leaves[k:], False) + [mth(leaves[:k])]
+
+
+def node(left, right):
+    return hashlib.sha256(b"\x01" + left + right).digest()
+
+
+def verify_inclusion(entry, index, size, proof, root):
+    """RFC 9162, Section 2.1.3.2."""
+    if index >= size:
+        return False
+    fn, sn, r = index, size - 1, hashlib.sha256(b"\x00" + entry).digest()
+    for p in proof:
+        if sn == 0:
+            return False
+        if fn & 1 or fn == sn:
+            r = node(p, r)
+            while not fn & 1 and fn != 0:
+                fn, sn = fn >> 1, sn >> 1
+        else:
+            r = node(r, p)
+        fn, sn = fn >> 1, sn >> 1
+    return sn == 0 and r == root
+
+
+def verify_consistency(first, second, proof, first_root, second_root):
+    """RFC 9162, Section 2.1.4.2, with the empty proofs of Section 5.2 of revocation-v1.md."""
+    if first > second:
+        return False
+    if first == second:
+        return proof == [] and first_root == second_root
+    if first == 0:
+        return proof == [] and first_root == hashlib.sha256(b"").digest()
+    if not proof:
+        return False
+    path = ([first_root] if first & (first - 1) == 0 else []) + list(proof)
+    fn, sn = first - 1, second - 1
+    while fn & 1:
+        fn, sn = fn >> 1, sn >> 1
+    fr = sr = path[0]
+    for c in path[1:]:
+        if sn == 0:
+            return False
+        if fn & 1 or fn == sn:
+            fr, sr = node(c, fr), node(c, sr)
+            while not fn & 1 and fn != 0:
+                fn, sn = fn >> 1, sn >> 1
+        else:
+            sr = node(sr, c)
+        fn, sn = fn >> 1, sn >> 1
+    return fr == first_root and sr == second_root and sn == 0
+
+
+def std_b64decode(text):
+    """Standard base64 with padding (RFC 4648, Section 4), in its one encoding, or None."""
+    import base64
+    import binascii
+
+    try:
+        raw = base64.b64decode(text, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+    return raw if base64.b64encode(raw).decode() == text else None
+
+
+def note_parts(note):
+    """The text and signature lines (name, key ID, signature) of a well-formed signed note."""
+    if "\n\n" not in note or not note.endswith("\n"):
+        return None
+    cut = note.index("\n\n") + 1
+    text, lines = note[:cut], note[cut + 1 : -1].split("\n")
+    signatures = []
+    for line in lines:
+        if not line.startswith("— ") or line.count(" ") != 2:
+            return None
+        _, name, b64 = line.split(" ")
+        raw = std_b64decode(b64)
+        if not name or "+" in name or raw is None or len(raw) < 5:
+            return None
+        signatures.append((name, raw[:4], raw[4:]))
+    return text, signatures
+
+
+def parse_checkpoint(text):
+    """(origin, size, root) of a checkpoint's text with no extension lines, or None."""
+    lines = text.split("\n")
+    if len(lines) != 4 or lines[3] != "" or not lines[0]:
+        return None
+    origin, size, root = lines[:3]
+    if not re.fullmatch(r"0|[1-9][0-9]*", size):
+        return None
+    root = std_b64decode(root)
+    if root is None or len(root) != 32:
+        return None
+    return origin, int(size), root
+
+
+def verify_checkpoint(note, origin, key):
+    parts = note_parts(note)
+    if parts is None:
+        return None
+    text, signatures = parts
+    checkpoint = parse_checkpoint(text)
+    if checkpoint is None or checkpoint[0] != origin:
+        return None
+    key_id = hashlib.sha256(origin.encode() + b"\n\x01" + key).digest()[:4]
+    for name, kid, signature in signatures:
+        if name == origin and kid == key_id and len(signature) == 64:
+            if ed25519_verify_strict(key, text.encode(), signature):
+                return checkpoint
+    return None
+
+
+REFERENCE_FIELDS = {"goal": ("context",), "definition": ("context",),
+                    "construction": ("goal", "holes", "deps")}
+
+
+def references(h):
+    refs = []
+    for field in REFERENCE_FIELDS[h["type"]]:
+        refs += h[field] if isinstance(h[field], list) else [h[field]]
+    return refs
+
+
+def tainted(objects, revoked):
+    """The content hashes, in order, of the objects whose reference closure meets `revoked`."""
+    headers = {content_hash(o): header(o) for o in objects}
+    out = []
+    for o in objects:
+        seen, pending = set(), [content_hash(o)]
+        while pending:
+            h = pending.pop()
+            if h in seen:
+                continue
+            seen.add(h)
+            if h in headers:
+                pending += references(headers[h])
+        if seen & revoked:
+            out.append(content_hash(o))
+    return out
+
+
+def check_uint(v):
+    if not isinstance(v, int) or isinstance(v, bool):
+        raise Invalid("not a uint")
+
+
+def check_digests(proof):
+    if not isinstance(proof, list) or not all(isinstance(d, bytes) and len(d) == 32 for d in proof):
+        raise Invalid("not a list of 32-byte digests")
+    return proof
+
+
+def check_revocation_data(data):
+    m = decode(data)
+    if not isinstance(m, dict) or not set(m) <= {"checkpoints", "evidence"}:
+        raise Invalid("not revocation/v1 data")
+    notes = m.get("checkpoints", [])
+    if "checkpoints" in m:
+        if not isinstance(notes, list) or not notes or not all(isinstance(n, str) for n in notes):
+            raise Invalid("not a list of checkpoints")
+        encoded = [encode(n) for n in notes]
+        if any(not a < b for a, b in zip(encoded, encoded[1:])):
+            raise Invalid("checkpoints not in strictly ascending order")
+    by_origin = {}
+    for n in notes:
+        parts = note_parts(n)
+        checkpoint = parse_checkpoint(parts[0]) if parts else None
+        if checkpoint is None or checkpoint[0] in by_origin:
+            raise Invalid("a malformed checkpoint, or two of one log")
+        by_origin[checkpoint[0]] = checkpoint
+    if "evidence" in m:
+        evidence = m["evidence"]
+        if not isinstance(evidence, list) or not evidence:
+            raise Invalid("not a list of evidence")
+        for e in evidence:
+            if not isinstance(e, dict) or set(e) != {"log", "index", "size", "entry", "proof"}:
+                raise Invalid("not evidence")
+            if not isinstance(e["log"], str):
+                raise Invalid("a log that is not text")
+            check_uint(e["index"])
+            check_uint(e["size"])
+            check_bytes(e["entry"])
+            check_digests(e["proof"])
+            checkpoint = by_origin.get(e["log"])
+            if checkpoint is None or checkpoint[1] != e["size"]:
+                raise Invalid("evidence without its checkpoint")
+            if not verify_inclusion(e["entry"], e["index"], e["size"], e["proof"], checkpoint[2]):
+                raise Invalid("evidence whose inclusion proof does not verify")
+        keys = [(e["log"].encode(), e["index"]) for e in evidence]
+        if any(not a < b for a, b in zip(keys, keys[1:])):
+            raise Invalid("evidence not strictly ordered by log, then index")
+
+
+def revocation_part(envelope):
+    payload = envelope["payload"]
+    part = payload["result"] if payload["type"] == "response" else payload
+    kind = part.get("type")
+    return part if isinstance(kind, str) and kind.startswith("revocation/v1:") else None
+
+
+def check_revocation_message(envelope):
+    data = extension_data(envelope, "revocation/v1")
+    if data is not None:
+        if any(r == "revocation/v1" or r.startswith("revocation/v1:") for r in envelope["required"]):
+            raise Invalid("revocation/v1 in required")
+        check_revocation_data(data)
+    payload = envelope["payload"]
+    if payload["type"] == "response":
+        result = payload["result"]
+        if result["type"] == "failure" and "detail" in result:
+            if result["reason"] in ("revocation/v1:unknown_log", "revocation/v1:out_of_range"):
+                raise Invalid("a revocation/v1 failure with a detail")
+    part = revocation_part(envelope)
+    if part is None:
+        return
+    kind = part["type"]
+    if payload["type"] == "response":
+        if kind not in REVOCATION_RESULTS:
+            raise Invalid("a revocation/v1 result that revocation-v1.md does not define")
+        fields(part, kind, REVOCATION_RESULTS[kind])
+        if kind == "revocation/v1:checkpoint" and not isinstance(part["checkpoint"], str):
+            raise Invalid("a checkpoint that is not text")
+        if kind == "revocation/v1:entries":
+            if not isinstance(part["entries"], list):
+                raise Invalid("entries that are not a list")
+            for e in part["entries"]:
+                check_bytes(e)
+        if kind == "revocation/v1:inclusion":
+            check_bytes(part["entry"])
+        if "proof" in part:
+            check_digests(part["proof"])
+        return
+    if kind not in REVOCATION_CALLS:
+        raise Invalid("a revocation/v1 call that revocation-v1.md does not define")
+    fields(part, kind, ("log",) + REVOCATION_CALLS[kind])
+    if not isinstance(part["log"], str):
+        raise Invalid("a log that is not text")
+    for k in REVOCATION_CALLS[kind]:
+        check_uint(part[k])
+    if kind == "revocation/v1:entries" and not part["end"] > part["start"]:
+        raise Invalid("an end not after the start")
+    if kind == "revocation/v1:inclusion" and not part["index"] < part["size"]:
+        raise Invalid("an index not less than the size")
+    if kind == "revocation/v1:consistency" and not part["first"] <= part["second"]:
+        raise Invalid("a first more than the second")
+
+
+def revocation_accepts(request, response):
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
+        return False
+    call, result = request["payload"]["type"], payload["result"]["type"]
+    if result == "failure":
+        return True
+    if call in REVOCATION_CALLS:
+        return result == ("revocation/v1:checkpoint" if call == "revocation/v1:latest" else call)
+    if call == "solve":
+        return result == "construction"
+    if call == "fetch":
+        return result in OBJECTS or result == "not_found"
+    return False
+
+
+def run_revocation(directory):
+    failures = []
+    vectors = json.loads((directory / "revocation-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name, kind = f"revocation-v1.json: {v['name']}", v["kind"]
+        h = lambda key: bytes.fromhex(v[key])  # noqa: E731
+        hs = lambda items: [bytes.fromhex(x) for x in items]  # noqa: E731
+        if kind == "revocation":
+            got = valid_revocation(h("hex"))
+            if (got is not None) != v["valid"]:
+                failures.append(f"{name}: valid is {got is not None}")
+            elif got is not None:
+                unsigned = {k: x for k, x in got.items() if k != "signature"}
+                if REVOCATION_PREFIX + encode(unsigned) != h("signed_bytes"):
+                    failures.append(f"{name}: signed bytes differ")
+                if text_form(got["revoked"]) != v["revoked"] or got["issuer"] != h("issuer"):
+                    failures.append(f"{name}: revoked or issuer differs")
+        elif kind == "log":
+            leaves = hs(v["entries"])
+            roots = hs(v["roots"])
+            ok = [valid_revocation(e) is not None for e in leaves]
+            if ok != v["valid_entries"]:
+                failures.append(f"{name}: valid entries differ")
+            if [mth(leaves[:k]) for k in range(len(leaves) + 1)] != roots:
+                failures.append(f"{name}: root hashes differ")
+            for p in v["inclusion"]:
+                i, n, proof = p["index"], p["size"], hs(p["proof"])
+                if merkle_path(i, leaves[:n]) != proof:
+                    failures.append(f"{name}: inclusion proof {i} in {n} differs")
+                if not verify_inclusion(leaves[i], i, n, proof, roots[n]):
+                    failures.append(f"{name}: inclusion proof {i} in {n} does not verify")
+            for p in v["consistency"]:
+                m, n, proof = p["first"], p["second"], hs(p["proof"])
+                expected = [] if m == 0 else merkle_subproof(m, leaves[:n], True)
+                if expected != proof:
+                    failures.append(f"{name}: consistency proof {m} to {n} differs")
+                if not verify_consistency(m, n, proof, roots[m], roots[n]):
+                    failures.append(f"{name}: consistency proof {m} to {n} does not verify")
+        elif kind == "inclusion":
+            if verify_inclusion(h("entry"), v["index"], v["size"], hs(v["proof"]), h("root")):
+                failures.append(f"{name}: verified")
+        elif kind == "consistency":
+            args = (v["first"], v["second"], hs(v["proof"]), h("first_root"), h("second_root"))
+            if verify_consistency(*args):
+                failures.append(f"{name}: verified")
+        elif kind == "checkpoint":
+            got = verify_checkpoint(v["note"], v["origin"], h("key"))
+            if (got is not None) != v["valid"]:
+                failures.append(f"{name}: valid is {got is not None}")
+            elif got is not None and (got[1], got[2]) != (v["size"], h("root")):
+                failures.append(f"{name}: size or root differs")
+        elif kind == "taint":
+            objects = [decode(o) for o in hs(v["objects"])]
+            revoked = {b"\x12\x20" + bytes.fromhex(r.removeprefix("sha256:")) for r in v["revoked"]}
+            got = [text_form(x) for x in tainted(objects, revoked)]
+            if got != v["tainted"]:
+                failures.append(f"{name}: tainted {got}")
+        elif kind in ("message", "exchange"):
+            b = h("hex")
+            try:
+                envelope = decode(b)
+                check_envelope(envelope)
+            except Invalid:
+                failures.append(f"{name}: not a valid envelope")
+                continue
+            result = None
+            try:
+                check_revocation_message(envelope)
+                if kind == "exchange":
+                    request = decode(h("request"))
+                    check_envelope(request)
+                    if not revocation_accepts(request, envelope):
+                        result = "mismatch"
+            except Invalid:
+                result = "invalid"
+            if not v["valid"]:
+                if result != v["error"]:
+                    failures.append(f"{name}: outcome {result}, not {v['error']}")
+            elif result is not None:
+                failures.append(f"{name}: rejected a valid vector ({result})")
+            elif kind == "message":
+                if encode(envelope) != b:
+                    failures.append(f"{name}: re-encodes to different bytes")
+                if text_form(multihash(b)) != v["request_hash"]:
+                    failures.append(f"{name}: request hash differs")
+        else:
+            failures.append(f"{name}: unknown kind {kind}")
     return len(vectors), failures
 
 
@@ -2097,6 +2528,7 @@ def main():
         run_lean4,
         run_lean4_identity,
         run_reuse,
+        run_revocation,
         run_verus,
     ):
         extension_total, extension_failures = run_extension(directory)

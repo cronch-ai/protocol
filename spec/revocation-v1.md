@@ -261,6 +261,11 @@ a larger size, against both root hashes. Both are lists of SHA-256 digests, as d
 [RFC9162], Sections 2.1.3.1 and 2.1.4.1, and a node MUST verify them with the algorithms of
 [RFC9162], Sections 2.1.3.2 and 2.1.4.2.
 
+[RFC9162] defines a consistency proof only from a size greater than zero to a larger size. This
+document also defines one between equal sizes, and one from size zero, and both are empty. Between
+equal sizes, the proof verifies if, and only if, the two root hashes are equal; from size zero, if,
+and only if, the first root hash is that of an empty log.
+
 ```cddl
 proof = [* digest]
 digest = bstr .size 32
@@ -421,7 +426,8 @@ Section 2, and MUST match the rule `revocation-data`. It is advisory: a node MUS
 `evidence`
 : Revocations that taint the result: for each, the log and the index of its entry, a size of the
   log for which the responder includes a checkpoint in `checkpoints`, the entry's leaf, and its
-  inclusion proof in the log of that size. Ordered by log, then by index.
+  inclusion proof in the log of that size. Strictly ascending by the UTF-8 bytes of `log`, then
+  by `index`, so that no revocation is listed twice.
 
 A node that implements this extension, and honors at least one log, SHOULD attach `checkpoints` to
 each response to a `solve` or a `fetch`.
@@ -492,7 +498,7 @@ A node conforms to this extension as a **log** if it operates at least one log a
 requires and answers the calls of Section 6 for it; and as an **honoring node** if it follows
 Section 7. A node may be both.
 
-The vectors in `vectors/revocation.json` are the conformance suite: valid and invalid revocations,
+The vectors in `vectors/revocation-v1.json` are the conformance suite: valid and invalid revocations,
 their signed bytes, Merkle Tree Hashes, inclusion and consistency proofs, checkpoints, and taint
 over reference closures.
 
