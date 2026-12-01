@@ -1719,7 +1719,7 @@ def check_header(m):
 # For each header kind, the fields that hold hashes, and the object kinds each field can hold.
 REFERENCES = {
     "goal": {"context": ("definition", "construction")},
-    "construction": {"goal": ("goal",), "holes": ("goal",), "deps": ("construction",)},
+    "construction": {"goal": ("goal",), "holes": ("goal",), "deps": ("construction", "definition")},
     "definition": {"context": ("definition", "construction")},
 }
 
@@ -1835,6 +1835,16 @@ def outcome(check, b):
     return None
 
 
+def form(b):
+    """The name of a typed form, or None for text (core, Section 7.1)."""
+    if not b or not 0xa0 <= b[0] <= 0xbf:
+        return None
+    value = decode(b)
+    if not isinstance(value, dict) or not isinstance(value.get("type"), str):
+        raise Invalid("a typed form without a text `type`")
+    return value["type"]
+
+
 def run(directory):
     failures = []
 
@@ -1874,6 +1884,16 @@ def run(directory):
                     names, discard = None, True
                 expect(v.get("not_understood") == names, name, "not_understood differs")
                 expect(v.get("discard") == discard, name, "discard differs")
+    for v in json.loads((directory / "forms.json").read_text())["vectors"]:
+        total += 1
+        name = f"forms.json: {v['name']}"
+        try:
+            got, valid = form(bytes.fromhex(v["hex"])), True
+        except Invalid:
+            got, valid = None, False
+        expect(valid == v["valid"], name, "validity differs")
+        if valid and v["valid"]:
+            expect(got == v["form"], name, "form differs")
     for file, namespace, check in (
         ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(extension_data(e, "deadline/v1"))),
         ("signed-v1.json", "signed/v1", check_signed),
@@ -2388,7 +2408,8 @@ def verus_module(c, goal, objects, filling):
             for dep in construction["deps"]:
                 cited = objects[dep]
                 if "term" not in cited:
-                    return None
+                    definitions.append(dep)
+                    continue
                 functions.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
             definitions += its_goal["context"]
             for hole in construction["holes"]:

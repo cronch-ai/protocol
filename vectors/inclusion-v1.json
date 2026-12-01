@@ -2,6 +2,14 @@
   "description": "The inclusion/v1 extension (spec/inclusion-v1.md). A `proof` vector is extension data, with the encoding of its `subject` and an expected `root`: a valid vector decodes as an inclusion-proof, re-encodes to the same bytes, and is valid for the subject with that root. A `request` vector is extension data: a valid vector decodes as an inclusion-request naming `root`, and re-encodes to the same bytes. A `message` vector is an envelope that conforms to spec/core.md, with its `request_hash`: a valid vector carries the inclusion/v1 data that Section 6 permits on it, and any proof is valid for its subject, with `root`, if given, as the expected root. An invalid vector MUST be rejected; `error` is `unproven` if the data is a well-formed proof that is invalid (Section 3.3), and `invalid` otherwise.",
   "vectors": [
     {
+      "hex": "a2647061746881a2656669656c64646465707366686561646572a5646465707381582212209fedcec0ce1c4d9ab3ddc6b031b97393032a72066bf30f0b6c0d3e6db773fcd864676f616c58221220bb2c1478320aae51c5db09ea34a978f6f1f61171d9d6f6a7a85d05e4b10be5cb647465726d58221220d824979678fbf4b808b3a95d2c0e6b80c7723c126b866fe2beb309a465dbc08f64747970656c636f6e737472756374696f6e65686f6c65738064747970656f696e636c7573696f6e5f70726f6f66",
+      "kind": "proof",
+      "name": "a definition among the dependencies",
+      "root": "sha256:b643d89932e42e4b389992e493518825b8cddd25b48829b32bea27c8569d812d",
+      "subject": "a464626f6479581d64656620536f72746564203a204c697374204e6174202d3e2050726f7064747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e676c6c65616e3440342e33352e30",
+      "valid": true
+    },
+    {
       "hex": "a2647061746881a2656669656c6465686f6c657366686561646572a564646570738064676f616c5822122052dfdaa5470c7115491cc6620a7b1bbccd78a7d4e6a984b8822c27767c26e49f647465726d58221220d57c2b09da92b7f7cb840887ac2542b43b75985311e47e537d02519109cdf1a564747970656c636f6e737472756374696f6e65686f6c65738258221220b5c57de9e30ad4fbc4b434d5ee6e951bbb7aa5603bae1f97151f2e2a3d02308b58221220bb37fa48387d07d87af918fdec3703c08c40d31852595ce71e1f5fd3747d33bf64747970656f696e636c7573696f6e5f70726f6f66",
       "kind": "proof",
       "name": "a hole of a construction",

@@ -1682,3 +1682,31 @@ fn revocation_part(envelope: &Envelope, bytes: &[u8]) -> Option<(&'static str, V
         _ => None,
     }
 }
+
+#[derive(Deserialize)]
+struct FormVector {
+    name: String,
+    hex: String,
+    valid: bool,
+    form: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct FormFile {
+    vectors: Vec<FormVector>,
+}
+
+#[test]
+fn forms() {
+    use cronch_protocol::form::{form, Form};
+    let text = std::fs::read_to_string(root().join("vectors/forms.json")).unwrap();
+    for v in serde_json::from_str::<FormFile>(&text).unwrap().vectors {
+        match form(&unhex(&v.hex)) {
+            Ok(Form::Text) => assert!(v.valid && v.form.is_none(), "{}", v.name),
+            Ok(Form::Typed { name, .. }) => {
+                assert!(v.valid && v.form == Some(name), "{}", v.name)
+            }
+            Err(_) => assert!(!v.valid, "accepted an invalid vector: {}", v.name),
+        }
+    }
+}

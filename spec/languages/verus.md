@@ -156,8 +156,9 @@ block, which begins with `{` and ends with `}`.
 Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be
 a well-formed goal. The term's references to holes (Section 3.6) MUST be exactly the holes in
 `holes`. The term's citations MUST include every hash in `deps`, and every other citation MUST be
-a hash in the `context` of the construction's goal: a term cites the constructions it calls, and
-may also name the definitions that its goal's contract mentions.
+a hash in the `context` of the construction's goal: a term cites the constructions it calls and
+the definitions it uses, and need not list in `deps` a definition that its goal's contract
+mentions.
 
 ### 3.5. Names
 
@@ -191,10 +192,10 @@ assignment of a construction to each goal that is a hole of a construction in th
 filling assigns one construction to each goal, which fills every hole with that goal ([CORE],
 Section 4.2).
 
-The **cited** constructions are those in the `deps` of `C`, of a construction in the filling, or of
-a cited construction, recursively. The **cited** definitions are those in the `context` of the
-goal of `C`, of a cited construction, of a construction in the filling or of a hole, and those in
-the `context` of a cited definition, recursively.
+The **cited** constructions are the constructions in the `deps` of `C`, of a construction in the
+filling, or of a cited construction, recursively. The **cited** definitions are the definitions in
+those `deps`, those in the `context` of the goal of `C`, of a cited construction, of a construction
+in the filling or of a hole, and those in the `context` of a cited definition, recursively.
 
 A `spec` or `body` is its **keyword**, `fn`, `proof fn` or `spec fn`, followed by the rest of it.
 Its **named** form with the name `N` is its keyword, a space, `N`, and the rest. For example,

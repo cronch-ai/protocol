@@ -30,6 +30,7 @@ pub mod error;
 pub mod exchange;
 #[cfg(feature = "execution")]
 pub mod execution;
+pub mod form;
 pub mod hash;
 pub mod header;
 #[cfg(feature = "http")]
