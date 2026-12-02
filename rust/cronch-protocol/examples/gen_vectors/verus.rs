@@ -49,10 +49,13 @@ struct Composition {
     objects: Vec<Object>,
     filling: Vec<(Hash, Hash)>,
     declarations: Option<Vec<String>>,
+    /// Whether composition is with open holes, so a hole the filling doesn't fill is assumed.
+    open_holes: bool,
 }
 
 fn none() -> Composition {
     Composition {
+        open_holes: false,
         objects: vec![],
         filling: vec![],
         declarations: None,
@@ -133,7 +136,11 @@ fn construction_vector(
         .collect();
     objects.insert(goal.content_hash(), Object::Goal(goal.clone()));
     let filling: BTreeMap<Hash, Hash> = composition.filling.iter().copied().collect();
-    let formed = verus::module(c, &objects, &filling).ok();
+    let formed = if composition.open_holes {
+        verus::module_with_open_holes(c, &objects, &filling).ok()
+    } else {
+        verus::module(c, &objects, &filling).ok()
+    };
     let expected = composition
         .declarations
         .map(|ds| String::from(MODULE_START) + &ds.concat() + MODULE_END);
@@ -147,6 +154,9 @@ fn construction_vector(
         .iter()
         .map(|(g, c)| (g.to_string(), json!(c.to_string())))
         .collect::<serde_json::Map<_, _>>());
+    if composition.open_holes {
+        v["open_holes"] = json!(true);
+    }
     v["module"] = json!(formed);
     v
 }
@@ -155,6 +165,12 @@ fn construction_vector(
 fn function(name: &str, spec: &str, term: &str) -> String {
     let (keyword, rest) = split(spec);
     format!("{keyword} {name}{rest}\n{term}\n\n")
+}
+
+/// The declaration of an open hole: `spec` named `name`, assumed by Verus.
+fn assumed(name: &str, spec: &str) -> String {
+    let (keyword, rest) = split(spec);
+    format!("#[verifier::external_body]\n{keyword} {name}{rest}\n{{ unimplemented!() }}\n\n")
 }
 
 /// The declaration of a definition: `body` named `name`.
@@ -351,6 +367,7 @@ pub fn vectors() -> Json {
         &inc_goal,
         &inc,
         Composition {
+            open_holes: false,
             objects: vec![],
             filling: vec![],
             declarations: Some(vec![function(&inc_name, inc_spec, inc_term)]),
@@ -363,6 +380,7 @@ pub fn vectors() -> Json {
         &comm_goal,
         &comm,
         Composition {
+            open_holes: false,
             objects: vec![],
             filling: vec![],
             declarations: Some(vec![function(&comm_name, comm_spec, "{\n}")]),
@@ -377,6 +395,7 @@ pub fn vectors() -> Json {
         &double_goal,
         &doubler,
         Composition {
+            open_holes: false,
             objects: vec![Object::Definition(double.clone())],
             filling: vec![],
             declarations: Some(vec![
@@ -403,6 +422,7 @@ pub fn vectors() -> Json {
         &helper_goal,
         &helper,
         Composition {
+            open_holes: false,
             objects: vec![Object::Definition(double.clone())],
             filling: vec![],
             declarations: Some(vec![
@@ -434,6 +454,7 @@ pub fn vectors() -> Json {
         &quad_goal,
         &quadrupler,
         Composition {
+            open_holes: false,
             objects: vec![
                 Object::Definition(quad.clone()),
                 Object::Definition(double.clone()),
@@ -459,6 +480,7 @@ pub fn vectors() -> Json {
         &value_goal,
         &value,
         Composition {
+            open_holes: false,
             objects: vec![Object::Definition(double.clone())],
             filling: vec![],
             declarations: Some(vec![
@@ -484,12 +506,27 @@ pub fn vectors() -> Json {
         &add2_goal,
         &add2,
         Composition {
+            open_holes: false,
             objects: vec![Object::Construction(inc.clone())],
             filling: vec![(inc_goal.content_hash(), inc.content_hash())],
             declarations: Some(vec![
                 function(&hn, inc_spec, inc_term),
                 function(&citation_name(&add2.content_hash()), add2_spec, &add2_term),
             ]),
+        },
+    ));
+    out.push(construction_vector(
+        "a partial program, with its hole open",
+        &add2_goal,
+        &add2,
+        Composition {
+            objects: vec![],
+            filling: vec![],
+            declarations: Some(vec![
+                assumed(&hn, inc_spec),
+                function(&citation_name(&add2.content_hash()), add2_spec, &add2_term),
+            ]),
+            open_holes: true,
         },
     ));
     let comm3_spec =
@@ -502,6 +539,7 @@ pub fn vectors() -> Json {
         &comm3_goal,
         &comm3,
         Composition {
+            open_holes: false,
             objects: vec![
                 Object::Construction(comm.clone()),
                 Object::Goal(comm_goal.clone()),
@@ -525,6 +563,7 @@ pub fn vectors() -> Json {
         &add2_goal,
         &add2,
         Composition {
+            open_holes: false,
             objects: vec![
                 Object::Construction(inc_via.clone()),
                 Object::Construction(inc.clone()),
@@ -551,6 +590,7 @@ pub fn vectors() -> Json {
         &add2_goal,
         &add2,
         Composition {
+            open_holes: false,
             objects: vec![Object::Construction(comm.clone())],
             filling: vec![(inc_goal.content_hash(), comm.content_hash())],
             declarations: None,
@@ -567,6 +607,7 @@ pub fn vectors() -> Json {
         &add2_goal,
         &add2,
         Composition {
+            open_holes: false,
             objects: vec![Object::Construction(circular.clone())],
             filling: vec![(inc_goal.content_hash(), circular.content_hash())],
             declarations: None,
@@ -587,6 +628,7 @@ pub fn vectors() -> Json {
         &misnamed_goal,
         &misnamed,
         Composition {
+            open_holes: false,
             objects: vec![
                 Object::Construction(inc.clone()),
                 Object::Goal(inc_goal.clone()),
@@ -610,6 +652,7 @@ pub fn vectors() -> Json {
         &inc_goal,
         &cites_foreign,
         Composition {
+            open_holes: false,
             objects: vec![Object::Construction(foreign), Object::Goal(foreign_goal)],
             filling: vec![],
             declarations: None,
@@ -627,6 +670,7 @@ pub fn vectors() -> Json {
         &foreign_def_goal,
         &foreign_def,
         Composition {
+            open_holes: false,
             objects: vec![Object::Definition(foreign_double)],
             filling: vec![],
             declarations: None,
@@ -763,6 +807,7 @@ pub fn vectors() -> Json {
         &double_goal,
         &named,
         Composition {
+            open_holes: false,
             objects: vec![Object::Definition(double.clone())],
             filling: vec![],
             declarations: Some(vec![
@@ -777,7 +822,7 @@ pub fn vectors() -> Json {
     ));
 
     json!({
-        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Where `open_holes` is true, composition is with open holes (Section 4), and a hole that `filling` doesn't fill is open. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
         "vectors": out,
     })
 }

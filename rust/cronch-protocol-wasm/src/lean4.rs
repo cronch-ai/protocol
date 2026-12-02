@@ -219,6 +219,63 @@ pub fn axioms(
         .into())
 }
 
+/// The module that source composition with open holes forms for `construction`: as
+/// `lean4Module`, but a hole that `filling` doesn't fill is open, and declared as an axiom of its
+/// goal. Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = lean4ModuleWithOpenHoles)]
+pub fn module_with_open_holes(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+) -> Result<String> {
+    lean4::source::module_with_open_holes(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map_err(rejection)
+}
+
+/// The export that kernel composition with open holes forms for `construction`: as
+/// `lean4Export`, but a hole that `filling` doesn't fill is open, and its goal is an axiom.
+/// Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = lean4ExportWithOpenHoles)]
+pub fn export_with_open_holes(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+    release: &str,
+) -> Result<String> {
+    lean4::export_with_open_holes(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+        release,
+    )
+    .map_err(rejection)
+}
+
+/// As `lean4Axioms`, for kernel composition with open holes. The open holes' axioms are not
+/// among them.
+#[wasm_bindgen(js_name = lean4AxiomsWithOpenHoles, unchecked_return_type = "Hash[]")]
+pub fn axioms_with_open_holes(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+) -> Result<JsValue> {
+    let found = lean4::axioms_with_open_holes(
+        &self::construction(&construction)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map_err(rejection)?;
+    Ok(found
+        .iter()
+        .map(|h| JsValue::from(h.to_string()))
+        .collect::<Array>()
+        .into())
+}
+
 /// The export that kernel composition forms for the kernel-form definition with content hash
 /// `definition`, for `release` to check, from `objects` (every object it reaches). No declaration
 /// is placed last. Throws a `CronchError` if composition fails.

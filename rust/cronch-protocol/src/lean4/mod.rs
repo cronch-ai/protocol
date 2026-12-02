@@ -19,6 +19,7 @@ use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use builtins::Builtin;
+pub use compose::OpenHoles;
 use kernel::{Item, Kernel, Ref};
 pub use source::Source;
 
@@ -238,6 +239,28 @@ pub fn export(
     filling: &BTreeMap<Hash, Hash>,
     release: &str,
 ) -> Result<String, Error> {
+    export_with_holes(construction, objects, filling, OpenHoles::Refused, release)
+}
+
+/// The export that kernel composition with open holes forms for `construction`: as `export`, but
+/// a hole that `filling` doesn't fill is open, and its goal is an axiom named for it. The goal of
+/// each open hole is taken from the construction that has the hole.
+pub fn export_with_open_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    release: &str,
+) -> Result<String, Error> {
+    export_with_holes(construction, objects, filling, OpenHoles::Assumed, release)
+}
+
+fn export_with_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
+    release: &str,
+) -> Result<String, Error> {
     let spec_lang = match objects.get(&construction.goal) {
         Some(Object::Goal(g)) => &g.spec_lang,
         _ => return Err(Error::Invalid("a construction whose goal is missing")),
@@ -250,6 +273,7 @@ pub fn export(
         compose::Root::Construction(construction),
         objects,
         filling,
+        holes,
         r,
         v.builtins,
     )
@@ -270,6 +294,7 @@ pub fn export_definition(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
+        OpenHoles::Refused,
         r,
         v.builtins,
     )
@@ -286,6 +311,7 @@ pub fn definition_axioms(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
+        OpenHoles::Refused,
         v.builtins,
     )
 }
@@ -307,6 +333,25 @@ pub fn axioms(
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<BTreeSet<Hash>, Error> {
+    axioms_with_holes(construction, objects, filling, OpenHoles::Refused)
+}
+
+/// As `axioms`, for kernel composition with open holes. The axioms of the open holes are not
+/// among them, since they aren't `lean4/axiom` definitions.
+pub fn axioms_with_open_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+) -> Result<BTreeSet<Hash>, Error> {
+    axioms_with_holes(construction, objects, filling, OpenHoles::Assumed)
+}
+
+fn axioms_with_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
+) -> Result<BTreeSet<Hash>, Error> {
     let spec_lang = match objects.get(&construction.goal) {
         Some(Object::Goal(g)) => &g.spec_lang,
         _ => return Err(Error::Invalid("a construction whose goal is missing")),
@@ -315,6 +360,7 @@ pub fn axioms(
         compose::Root::Construction(construction),
         objects,
         filling,
+        holes,
         known(spec_lang)?.builtins,
     )
 }
