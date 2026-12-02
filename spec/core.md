@@ -296,7 +296,8 @@ A construction is a proposed solution to a goal, which may be partial.
 Partial work, delegation and decomposition are all expressed through holes: the holes of a
 partial construction may be the subject of further `solve` calls. Once every hole has a
 construction, the language's composition procedure (Section 7) combines them into a single term,
-which can then be checked.
+which can then be checked. Before then, a language may let a partial construction be checked
+relative to its holes (Section 7), so that it shows its goal follows from the goals of its holes.
 
 A hole is identified by its goal alone. Where a term requires the same goal at more than one
 point, it has a single hole, and any construction for that goal fills every such point.
@@ -551,6 +552,11 @@ The `spec_lang` of a goal identifies a language definition. A language definitio
 3. **Composition:** the substitution, at each reference in a construction's term to a hole's
    content hash, of a construction for that hole. Composition MUST fail if the term refers to a
    hole that `holes` does not contain, or if `holes` contains a goal the term does not refer to.
+
+A language definition MAY also specify **relative acceptance**: the conditions under which a
+partial construction satisfies its goal **relative to its holes**, with each hole that no
+construction fills taken as an assumption of its goal. A construction that satisfies its goal
+relative to its holes does not satisfy its goal, and a node MUST NOT treat it as if it did.
 
 A language definition MAY also specify a normalization procedure or an identity function, by which
 equivalent goals share an identity hash, for use by `reuse/v1`.

@@ -441,6 +441,11 @@ Composition fails if an object involved is not well-formed or not in source form
 another `spec_lang` or another `release`, if the filling assigns to a goal a construction for
 another goal or lacks one for a hole, or if the needs form a cycle.
 
+Source composition **with open holes** is the same, except that a filling may leave a hole
+**open** by assigning it no construction, and composition does not fail for it. Each goal that is
+an open hole has, in place of the declaration of item 2, `axiom hole_sha256_<digest> : <spec>`,
+which needs the names of its `<spec>`'s citations.
+
 ### 6.2. Kernel Composition
 
 Kernel composition forms an export from a kernel-form construction `C`, the objects that it
@@ -453,13 +458,15 @@ contributes **declarations**:
 | `C`                                               | a definition of `C`'s goal type with `C`'s term as value        |
 | a construction cited by `value`, or filling a hole | a definition of its goal's type with its term as value          |
 | a construction cited as a `lemma`                 | an axiom of its goal's type                                     |
+| a goal that is an open hole                       | an axiom of its type                                            |
 | a `lean4/def`, `lean4/opaque` or `lean4/axiom`    | the declaration it holds                                        |
 | a `lean4/inductive`                               | its block, with each type, constructor and recursor             |
 | a `lean4/quot`                                    | its four constants                                              |
 
 The objects involved are `C`, and each object that a reference of an object involved names,
-recursively, where a `hole` reference names the construction that the filling assigns to it;
-the references of a lemma's goal are followed, and those of its term are not. An object whose
+recursively, where a `hole` reference names the construction that the filling assigns to it, or,
+with open holes, the hole's goal if the filling assigns it none; the references of a lemma's goal
+and of an open hole's goal are followed, and those of a lemma's term are not. An object whose
 table has a `nat` node also involves the built-in `Nat`, and one whose table has a `str` node
 the built-ins `String.ofList` and `Char.ofNat`, since Lean's kernel unfolds literals to them. A construction is
 involved at most once: by value if any involved object cites it by value or it fills a hole, and
@@ -469,7 +476,8 @@ Each constant is given a **name**:
 
 - a built-in, its Lean name from the first entry of the built-in table that has its reference;
 - `C`, and a construction cited by value or as a lemma, `sha256_<digest>` of its content hash;
-- a construction that fills a hole, `hole_sha256_<digest>` of its goal's content hash;
+- a construction that fills a hole, and a goal that is an open hole, `hole_sha256_<digest>` of
+  the goal's content hash;
 - the constant that a `def`, `opaque` or `axiom` declares, `sha256_<digest>` of its content hash;
 - a member of a `lean4/inductive` or `lean4/quot` whose content hash has digest `<d>`, a name
   whose first component is `sha256_<d>`, followed by numeric components and strings:
@@ -505,6 +513,10 @@ Composition fails if an object involved is not well-formed, or is missing, or ha
 `spec_lang`; if a reference names an object of the wrong kind; if the filling assigns to a goal a
 construction for another goal or lacks one for a hole; or if the declarations refer to one another
 in a cycle.
+
+Kernel composition **with open holes** is the same, except that a filling may leave a hole open by
+assigning it no construction, and composition does not fail for it: the hole's goal is involved,
+as the table above says, in place of a construction that fills it.
 
 ### 6.3. Export Lines
 
@@ -610,6 +622,15 @@ if, for the module `M` that source composition forms for `C`:
 A partial construction, together with a filling, satisfies its goal if and only if the same
 conditions hold for the module that composition forms with that filling.
 
+A partial construction, together with a filling that leaves some or all of its holes open,
+satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if conditions 1 to 3
+hold for the module that source composition with open holes forms with that filling, and
+condition 4 holds with the axioms `hole_sha256_<digest>` of the open holes also allowed.
+
+Note: An open hole is an assumption, as `sorry` is, but a named one: its name is its goal's
+content hash, so the holes that a construction leaves open are exactly the goals in its `holes`,
+each of which can be solved on its own. `sorry` itself stays excluded by condition 4.
+
 Note: Condition 4 excludes `sorryAx`, any axiom that a term or a cited construction declares, and
 `Lean.ofReduceBool`, on which `native_decide` rests. Condition 2 means that a construction is one
 definition, and cannot add a command such as `axiom` or `set_option` to the module.
@@ -629,6 +650,11 @@ if, for the export `X` that kernel composition forms for `C`:
 
 A partial construction, together with a filling, satisfies its goal if and only if the same
 conditions hold for the export that composition forms with that filling.
+
+A partial construction, together with a filling that leaves some or all of its holes open,
+satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same conditions
+hold for the export that kernel composition with open holes forms with that filling. Condition 2
+does not count the axioms of the open holes, which are not `lean4/axiom` definitions.
 
 Note: The definition of `C` has its goal's type, so condition 1 checks that `C`'s term has that
 type. A lemma's statement enters the export as an axiom, and condition 2 does not count it,

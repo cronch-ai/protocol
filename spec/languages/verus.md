@@ -243,6 +243,16 @@ Composition fails if:
   hole; or
 - no order exists, because the needs form a cycle.
 
+Composition **with open holes** is the same, except that a filling may leave a hole **open** by
+assigning it no construction, and composition does not fail for it. Each goal that is an open hole
+has, in place of the declaration of item 3, `#[verifier::external_body]`, a line feed, the named
+form of the goal's `spec` with the name `hole_sha256_<digest>` of its content hash, a line feed,
+and `{ unimplemented!() }`. It needs the names of the citations of its `spec`.
+
+Note: `#[verifier::external_body]` makes Verus assume a function's contract without verifying its
+body. Section 3.1 excludes it from every object, so it appears only here, where composition
+declares an assumption for each open hole, named by its goal.
+
 Note: The module is a library crate with no standard library: it links only `core`, `alloc` and
 `vstd`. Verus refuses a call to a function that has no Verus specification, such as one that reads
 a file, so a program can perform no effect. Effects are the subject of `execution/v1`.
@@ -269,6 +279,10 @@ A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang
 
 A partial construction, together with a filling, satisfies its goal if and only if the same
 conditions hold for the module that composition forms with that filling.
+
+A partial construction, together with a filling that leaves some or all of its holes open,
+satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same conditions
+hold for the module that composition with open holes forms with that filling.
 
 A well-formed definition `D` is **verified** if and only if the same conditions hold for its own
 module (Section 4). A construction whose module includes a definition that is not verified does

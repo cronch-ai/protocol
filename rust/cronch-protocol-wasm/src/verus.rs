@@ -93,6 +93,27 @@ pub fn module(
     verus::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
 }
 
+/// The module that composition with open holes forms for `construction`: as `verusModule`, but a
+/// hole that `filling` doesn't fill is open, and declared as a function whose contract Verus
+/// assumes. Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = verusModuleWithOpenHoles)]
+pub fn module_with_open_holes(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+) -> Result<String> {
+    let objects = objects
+        .iter()
+        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    let filling = from_js::<BTreeMap<String, String>>(&filling)?
+        .iter()
+        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    verus::module_with_open_holes(&self::construction(&construction)?, &objects, &filling)
+        .map_err(rejection)
+}
+
 /// The module that composition forms for `definition` alone, from `objects` (the definitions it
 /// cites). Throws a `CronchError` if composition fails.
 #[wasm_bindgen(js_name = verusDefinitionModule)]
