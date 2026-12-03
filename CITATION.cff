@@ -1,0 +1,25 @@
+cff-version: 1.2.0
+message: "If you use the Cronch federation protocol, please cite it as below."
+type: software
+title: "Cronch federation protocol"
+abstract: >-
+  An open protocol for requesting proofs and programs from any party and checking the
+  answers yourself. Nodes ask each other to solve goals in languages such as Lean and Verus;
+  answers are constructions, named by content hash, that may leave holes for other nodes to
+  solve, and every result is checked by the receiver's own checker. This archive holds the
+  specification, the conformance vectors and the reference implementation in Rust, with its
+  WebAssembly build. The specification is licensed under CC BY 4.0 (LICENSE-SPEC) and the
+  code under Apache 2.0 (LICENSE).
+authors:
+  - given-names: Nolan
+    family-names: Welch
+repository-code: "https://github.com/cronch-ai/protocol"
+license: Apache-2.0
+keywords:
+  - formal verification
+  - theorem proving
+  - federated protocol
+  - content addressing
+  - Lean
+  - Verus
+  - canonical CBOR
