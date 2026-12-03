@@ -7,11 +7,30 @@ All commits must be a single line following [Conventional Commits](https://www.c
 
 Never add a signature, `Co-Authored-By` trailer, or any other co-commit/attribution info (including "Generated with ..." lines) to commits, PRs, or any other output. The individual piloting the agentic harness gets the credit, always.
 
-# Pull Requests
+# Pull Requests: "convince me that this is correct"
 
-Every PR ships against one bar: "convince me that this is correct." Technobabble and long
-explanations are not convincing. Simple examples, and models that translate cleanly into code,
-are.
+Every PR has to convince its reader that it is correct, and prose doesn't. Show it instead.
+
+- **Show the bytes.** A rule change comes with the vector that shows it: its bytes and its
+  outcome (accepted, rejected with which error, or which hash). The PR body quotes that vector,
+  with the bytes in CBOR diagnostic notation, and both `tests/vectors.rs` and `vectors/check.py`
+  check it.
+- **Prove, don't argue.** A property claimed for the crate is a Verus contract or lemma, named in
+  the PR. Where a proof isn't practical, it's a test in `tests/api.rs`. A claim with neither is a
+  guess: label it, or cut it.
+- **Spec text that maps to code.** A rule is one MUST, with a CDDL shape the reader can match to
+  one decoder branch. If tying the spec to the code needs a paragraph, rewrite the rule.
+- **Cut** jargon the reader has to look up, hedging ("should", "probably", "in most cases"),
+  restating the diff, background the reader already has, and every paragraph an example could
+  replace.
+
+Before you open a PR, check:
+
+1. Can the reader see the change in one vector, with its bytes and outcome, in under a minute?
+2. Does each claim in the body point at a vector, a proof, a test or a line?
+3. Could an independent team implement the change from the spec diff and the vectors alone?
+4. Is there a paragraph you could delete without losing anything the vectors and proofs don't
+   already show? Delete it.
 
 # Design
 
