@@ -7,6 +7,12 @@ All commits must be a single line following [Conventional Commits](https://www.c
 
 Never add a signature, `Co-Authored-By` trailer, or any other co-commit/attribution info (including "Generated with ..." lines) to commits, PRs, or any other output. The individual piloting the agentic harness gets the credit, always.
 
+# Pull Requests
+
+Every PR ships against one bar: "convince me that this is correct." Technobabble and long
+explanations are not convincing. Simple examples, and models that translate cleanly into code,
+are.
+
 # Design
 
 `spec/core.md` is the protocol, and `spec/core.cddl` the shape of its messages. Start there. The
