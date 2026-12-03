@@ -24,12 +24,14 @@ enum Mode {
     Value,
     /// Filling the hole whose goal has this content hash.
     Hole(Hash),
+    /// A goal that is an open hole: no construction fills it, so it is an axiom of its type.
+    Open,
 }
 
 fn rank(m: Mode) -> u8 {
     match m {
         Mode::Root => 4,
-        Mode::Hole(_) => 3,
+        Mode::Hole(_) | Mode::Open => 3,
         Mode::Value => 2,
         Mode::Lemma => 1,
         Mode::Def => 0,
@@ -130,8 +132,16 @@ type Forms = BTreeMap<Hash, (Kernel, Option<Kernel>)>;
 const LITERALS: [(bool, &[&str]); 2] =
     [(true, &["Nat"]), (false, &["String.ofList", "Char.ofNat"])];
 
-/// The objects involved in composing `construction`, how each is involved, and its forms: a
-/// definition's body, or a construction's goal and, unless it is a lemma, its term.
+/// Whether composition requires the filling to fill every hole, or may leave holes open
+/// (spec/languages/lean4.md, "Kernel Composition", with open holes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenHoles {
+    /// Every hole must be filled: a hole the filling doesn't fill fails composition.
+    Refused,
+    /// A hole the filling doesn't fill is open, and its goal is assumed: an axiom of its type.
+    Assumed,
+}
+
 /// What a composition is of: a construction, or the definition with a content hash.
 #[derive(Clone, Copy)]
 pub enum Root<'a> {
@@ -148,13 +158,34 @@ impl Root<'_> {
     }
 }
 
+/// The objects involved in composing `construction`, how each is involved, and its forms: a
+/// definition's body, or a construction's goal and, unless it is a lemma, its term; or an open
+/// hole's goal.
 fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
     builtins: &[Builtin],
 ) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
     let mut all = objects.clone();
+    if holes == OpenHoles::Assumed {
+        let mut goals: Vec<(Hash, Object)> = Vec::new();
+        let own = match root {
+            Root::Construction(c) => Some(Object::Construction(c.clone())),
+            Root::Definition(_) => None,
+        };
+        for o in objects.values().chain(own.as_ref()) {
+            if let Object::Construction(c) = o {
+                for (h, g) in c.holes.iter() {
+                    goals.push((*h, Object::Goal(g.clone())));
+                }
+            }
+        }
+        for (h, g) in goals {
+            all.entry(h).or_insert(g);
+        }
+    }
     let (spec_lang, start) = match root {
         Root::Construction(c) => {
             all.insert(c.content_hash(), Object::Construction(c.clone()));
@@ -187,6 +218,8 @@ fn involve(
         modes.insert(h, mode);
         let (first, second) = if mode == Mode::Def {
             (store.definition(&h)?, None)
+        } else if mode == Mode::Open {
+            (store.goal(&h)?, None)
         } else {
             let c = store.construction(&h)?;
             let goal = store.goal(&c.goal)?;
@@ -223,12 +256,13 @@ fn involve(
                     Ref::Def(x) | Ref::Member(x, _) => stack.push((x, Mode::Def)),
                     Ref::Lemma(x) => stack.push((x, Mode::Lemma)),
                     Ref::Value(x) => stack.push((x, Mode::Value)),
-                    Ref::Hole(g) => {
-                        let filler = filling
-                            .get(&g)
-                            .ok_or(Error::Invalid("a hole the filling doesn't fill"))?;
-                        stack.push((*filler, Mode::Hole(g)));
-                    }
+                    Ref::Hole(g) => match (filling.get(&g), holes) {
+                        (Some(filler), _) => stack.push((*filler, Mode::Hole(g))),
+                        (None, OpenHoles::Assumed) => stack.push((g, Mode::Open)),
+                        (None, OpenHoles::Refused) => {
+                            return Err(Error::Invalid("a hole the filling doesn't fill"))
+                        }
+                    },
                     Ref::Own(_) => {}
                 }
             }
@@ -248,9 +282,10 @@ pub fn axioms(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
     builtins: &[Builtin],
 ) -> Result<BTreeSet<Hash>, Error> {
-    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling, holes, builtins)?;
     Ok(modes
         .iter()
         .filter(|(h, m)| {
@@ -271,10 +306,11 @@ pub fn export(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
     release: &Release,
     builtins: &[Builtin],
 ) -> Result<String, Error> {
-    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling, holes, builtins)?;
     let last = match root {
         Root::Construction(c) => Some(c.content_hash()),
         Root::Definition(_) => None,
@@ -289,8 +325,14 @@ pub fn export(
     // Names.
     let mut hole_goal: BTreeMap<Hash, Hash> = BTreeMap::new();
     for (h, m) in &modes {
-        if let Mode::Hole(g) = m {
-            hole_goal.insert(*h, *g);
+        match m {
+            Mode::Hole(g) => {
+                hole_goal.insert(*h, *g);
+            }
+            Mode::Open => {
+                hole_goal.insert(*h, *h);
+            }
+            _ => {}
         }
     }
     let constant_name = |h: &Hash, position: Option<u64>| -> Result<Name, Error> {

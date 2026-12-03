@@ -107,20 +107,23 @@ test("lean4.json", () => {
   for (const v of file.compositions) {
     const construction = decode(v.construction);
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
+    const lean4Module = v.open_holes ? cronch.lean4ModuleWithOpenHoles : cronch.lean4Module;
+    const lean4Export = v.open_holes ? cronch.lean4ExportWithOpenHoles : cronch.lean4Export;
+    const lean4Axioms = v.open_holes ? cronch.lean4AxiomsWithOpenHoles : cronch.lean4Axioms;
     if (v.release === undefined) {
       if (v.module === null) {
-        rejection(() => cronch.lean4Module(construction, objects, v.filling));
+        rejection(() => lean4Module(construction, objects, v.filling));
       } else {
-        assert.equal(cronch.lean4Module(construction, objects, v.filling), v.module, v.name);
+        assert.equal(lean4Module(construction, objects, v.filling), v.module, v.name);
       }
       continue;
     }
     if (v.export === null) {
-      rejection(() => cronch.lean4Export(construction, objects, v.filling, v.release));
+      rejection(() => lean4Export(construction, objects, v.filling, v.release));
       continue;
     }
-    assert.equal(cronch.lean4Export(construction, objects, v.filling, v.release), v.export, v.name);
-    assert.deepEqual(cronch.lean4Axioms(construction, objects, v.filling), v.axioms, v.name);
+    assert.equal(lean4Export(construction, objects, v.filling, v.release), v.export, v.name);
+    assert.deepEqual(lean4Axioms(construction, objects, v.filling), v.axioms, v.name);
   }
   for (const v of file.definitions) {
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
@@ -179,10 +182,11 @@ test("verus.json", () => {
       v.name,
     );
     const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
+    const verusModule = v.open_holes ? cronch.verusModuleWithOpenHoles : cronch.verusModule;
     if (v.module === null) {
-      rejection(() => cronch.verusModule(construction, objects, v.filling));
+      rejection(() => verusModule(construction, objects, v.filling));
     } else {
-      assert.equal(cronch.verusModule(construction, objects, v.filling), v.module, v.name);
+      assert.equal(verusModule(construction, objects, v.filling), v.module, v.name);
     }
   }
 });

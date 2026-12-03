@@ -1,7 +1,7 @@
 //! Source form (spec/languages/lean4.md, "Source Form"): Lean text and the release that
 //! elaborates it, and source composition, which forms the module that the release elaborates.
 
-use super::{read, Form, Version};
+use super::{read, Form, OpenHoles, Version};
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
@@ -174,6 +174,24 @@ fn declaration(
     })
 }
 
+/// The declaration of an open hole: an axiom of its goal's type.
+fn axiom(name: String, goal: &Goal, release: &str) -> Result<Declaration, Error> {
+    let spec = source(&goal.spec)?;
+    if spec.release != release {
+        return Err(Error::Invalid("an object for another release"));
+    }
+    let mut out = String::from("axiom ");
+    out.push_str(&name);
+    out.push_str(" : ");
+    out.push_str(&spec.text);
+    out.push_str("\n\n");
+    Ok(Declaration {
+        name,
+        needs: goal.context.iter().map(citation_name).collect(),
+        text: out,
+    })
+}
+
 /// The module that source composition forms for `construction`: `objects` holds the cited
 /// constructions and the goal of each construction, by content hash, and `filling` the content
 /// hash of the construction that fills each hole, by its goal's content hash.
@@ -181,6 +199,25 @@ pub fn module(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+) -> Result<String, Error> {
+    module_with_holes(construction, objects, filling, OpenHoles::Refused)
+}
+
+/// The module that source composition with open holes forms for `construction`: as `module`, but
+/// a hole that `filling` doesn't fill is open, and declared as an axiom of its goal.
+pub fn module_with_open_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+) -> Result<String, Error> {
+    module_with_holes(construction, objects, filling, OpenHoles::Assumed)
+}
+
+fn module_with_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    holes: OpenHoles,
 ) -> Result<String, Error> {
     let goal_of = |c: &Construction| match objects.get(&c.goal) {
         Some(Object::Goal(g)) => Ok(g.clone()),
@@ -212,10 +249,28 @@ pub fn module(
             pending.push((citation_name(dep), cited, cited_goal));
         }
         for (hole, hole_goal) in c.holes.iter() {
-            let filler = filling
-                .get(hole)
-                .ok_or(Error::Invalid("a hole the filling doesn't fill"))?;
-            pending.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()));
+            match (filling.get(hole), holes) {
+                (Some(filler), _) => {
+                    pending.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
+                }
+                (None, OpenHoles::Assumed) => {
+                    let name = hole_name(hole);
+                    if !declarations.contains_key(&name) {
+                        if hole_goal.spec_lang != root_goal.spec_lang {
+                            return Err(Error::Invalid("a construction in another language"));
+                        }
+                        for dep in &hole_goal.context {
+                            let cited = construction_at(dep)?;
+                            let cited_goal = goal_of(&cited)?;
+                            pending.push((citation_name(dep), cited, cited_goal));
+                        }
+                        declarations.insert(name.clone(), axiom(name, hole_goal, &release)?);
+                    }
+                }
+                (None, OpenHoles::Refused) => {
+                    return Err(Error::Invalid("a hole the filling doesn't fill"))
+                }
+            }
         }
         declarations.insert(name.clone(), declaration(name, &goal, &c, &release)?);
     }

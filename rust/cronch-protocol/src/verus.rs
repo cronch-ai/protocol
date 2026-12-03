@@ -226,6 +226,18 @@ fn function(name: String, goal: &Goal, construction: &Construction) -> Result<De
     })
 }
 
+/// The declaration of an open hole: a function whose contract Verus assumes.
+fn assumed(name: String, goal: &Goal) -> Result<Declaration, Error> {
+    let mut text = String::from("#[verifier::external_body]\n");
+    text.push_str(&named(&goal.spec, &name)?);
+    text.push_str("\n{ unimplemented!() }\n\n");
+    Ok(Declaration {
+        needs: needs_of(&[&goal.spec])?,
+        name,
+        text,
+    })
+}
+
 fn definition(name: String, d: &Definition) -> Result<Declaration, Error> {
     let mut text = named(&d.body, &name)?;
     text.push_str("\n\n");
@@ -243,6 +255,25 @@ pub fn module(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+) -> Result<String, Error> {
+    module_with_holes(construction, objects, filling, false)
+}
+
+/// The module that composition with open holes forms for `construction`: as `module`, but a hole
+/// that `filling` doesn't fill is open, and declared as a function whose contract Verus assumes.
+pub fn module_with_open_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+) -> Result<String, Error> {
+    module_with_holes(construction, objects, filling, true)
+}
+
+fn module_with_holes(
+    construction: &Construction,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    open: bool,
 ) -> Result<String, Error> {
     let goal_of = |c: &Construction| match objects.get(&c.goal) {
         Some(Object::Goal(g)) => Ok(g.clone()),
@@ -280,11 +311,19 @@ pub fn module(
         }
         definitions.extend(goal.context.iter().copied());
         for (hole, hole_goal) in c.holes.iter() {
-            let filler = filling
-                .get(hole)
-                .ok_or(Error::Invalid("a hole the filling doesn't fill"))?;
             definitions.extend(hole_goal.context.iter().copied());
-            functions.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()));
+            match filling.get(hole) {
+                Some(filler) => {
+                    functions.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
+                }
+                None if open => {
+                    let name = hole_name(hole);
+                    if !declarations.contains_key(&name) {
+                        declarations.insert(name.clone(), assumed(name, hole_goal)?);
+                    }
+                }
+                None => return Err(Error::Invalid("a hole the filling doesn't fill")),
+            }
         }
         declarations.insert(name.clone(), function(name, &goal, &c)?);
     }

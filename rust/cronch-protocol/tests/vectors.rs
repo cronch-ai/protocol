@@ -917,6 +917,8 @@ fn lean4() {
         objects: Vec<String>,
         translations: Vec<String>,
         filling: BTreeMap<String, String>,
+        #[serde(default)]
+        open_holes: bool,
         module: Option<String>,
         release: Option<String>,
         export: Option<String>,
@@ -1030,22 +1032,27 @@ fn lean4() {
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
         let Some(release) = v.release else {
-            assert_eq!(
-                lean4::source::module(&c, &objects, &filling).ok(),
-                v.module,
-                "module: {}",
-                v.name
-            );
+            let module = if v.open_holes {
+                lean4::source::module_with_open_holes(&c, &objects, &filling)
+            } else {
+                lean4::source::module(&c, &objects, &filling)
+            };
+            assert_eq!(module.ok(), v.module, "module: {}", v.name);
             continue;
         };
-        let export = lean4::export(&c, &objects, &filling, &release).ok();
+        let export = if v.open_holes {
+            lean4::export_with_open_holes(&c, &objects, &filling, &release).ok()
+        } else {
+            lean4::export(&c, &objects, &filling, &release).ok()
+        };
         assert_eq!(export, v.export, "export: {}", v.name);
         if export.is_some() {
-            let axioms: Vec<String> = lean4::axioms(&c, &objects, &filling)
-                .unwrap()
-                .iter()
-                .map(|h| h.to_string())
-                .collect();
+            let axioms = if v.open_holes {
+                lean4::axioms_with_open_holes(&c, &objects, &filling)
+            } else {
+                lean4::axioms(&c, &objects, &filling)
+            };
+            let axioms: Vec<String> = axioms.unwrap().iter().map(|h| h.to_string()).collect();
             assert_eq!(Some(axioms), v.axioms, "axioms: {}", v.name);
         }
     }
@@ -1094,6 +1101,8 @@ fn verus() {
         citation_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
+        #[serde(default)]
+        open_holes: bool,
         module: Option<String>,
     }
 
@@ -1184,12 +1193,12 @@ fn verus() {
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        assert_eq!(
-            verus::module(&c, &objects, &filling).ok(),
-            v.module,
-            "module: {}",
-            v.name
-        );
+        let module = if v.open_holes {
+            verus::module_with_open_holes(&c, &objects, &filling)
+        } else {
+            verus::module(&c, &objects, &filling)
+        };
+        assert_eq!(module.ok(), v.module, "module: {}", v.name);
     }
 }
 
