@@ -8,6 +8,7 @@ use serde::Serialize;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
+mod dafny;
 mod extensions;
 mod lean4;
 mod rocq;

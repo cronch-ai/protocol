@@ -23,6 +23,8 @@ extern crate alloc;
 #[cfg(feature = "budget")]
 pub mod budget;
 pub mod cbor;
+#[cfg(feature = "dafny")]
+pub mod dafny;
 #[cfg(feature = "deadline")]
 pub mod deadline;
 pub mod error;
@@ -43,7 +45,12 @@ pub mod jobs;
 pub mod lean4;
 mod lemmas;
 pub mod message;
-#[cfg(any(feature = "lean4", feature = "rocq", feature = "verus"))]
+#[cfg(any(
+    feature = "dafny",
+    feature = "lean4",
+    feature = "rocq",
+    feature = "verus"
+))]
 mod names;
 pub mod object;
 #[cfg(feature = "reuse")]
@@ -69,7 +76,12 @@ pub use header::Header;
 pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
 };
-#[cfg(any(feature = "lean4", feature = "rocq", feature = "verus"))]
+#[cfg(any(
+    feature = "dafny",
+    feature = "lean4",
+    feature = "rocq",
+    feature = "verus"
+))]
 pub use names::Composed;
 pub use object::{Construction, Definition, Goal, Holes, Object};
 #[cfg(feature = "signed")]
