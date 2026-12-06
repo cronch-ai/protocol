@@ -21,7 +21,7 @@ grant = [* permission]
 permission = {
   "signature": hash,
   "operations": [+ operation-name],
-  ? "executor": public-key,
+  "executor": public-key,
   ? "capability": bstr,
 }
 

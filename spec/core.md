@@ -116,6 +116,9 @@ Note: The following goals informed this design and are not themselves requiremen
    of the request, so no connection or session state is required.
 6. **A minimal core.** A feature belongs in the core only if a node that ignored it could not
    interoperate correctly. All other features are extensions.
+7. **Everything that acts is a node.** A solver, a checker, a store, an executor, a runner and a
+   hosted agent are all nodes, addressed by key and reached by the same calls. No message depends
+   on where its peer runs, or on whether it runs inside another node.
 
 ## 2. Encoding
 
