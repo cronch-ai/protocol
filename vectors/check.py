@@ -1596,25 +1596,34 @@ def check_execution_message(envelope, receiver):
         if receiver is not None:
             check_signed(envelope, receiver)
     elif kind == "execution/v1:receipt":
-        fields(
-            part,
-            kind,
-            ("request", "response", "executor", "performed_at_ms", "signature"),
-            ("attestation",),
-        )
-        check_hash(part["request"])
-        check_bytes(part["response"])
-        if not isinstance(part["performed_at_ms"], int):
-            raise Invalid("performed_at_ms is not an integer")
-        for key, size in (("executor", 32), ("signature", 64)):
-            if not (isinstance(part[key], bytes) and len(part[key]) == size):
-                raise Invalid(f"{key} is not {size} bytes")
-        if "attestation" in part:
-            check_bytes(part["attestation"])
-            if part["attestation"] == b"":
-                raise Invalid("an empty attestation")
+        check_receipt(part)
     else:
         raise Invalid("an execution/v1 call or result that execution-v1.md does not define")
+
+
+def check_receipt(part):
+    fields(
+        part,
+        "execution/v1:receipt",
+        ("request", "response", "executor", "performed_at_ms", "signature"),
+        ("attestation", "subcontracts"),
+    )
+    check_hash(part["request"])
+    check_bytes(part["response"])
+    if not isinstance(part["performed_at_ms"], int):
+        raise Invalid("performed_at_ms is not an integer")
+    for key, size in (("executor", 32), ("signature", 64)):
+        if not (isinstance(part[key], bytes) and len(part[key]) == size):
+            raise Invalid(f"{key} is not {size} bytes")
+    if "attestation" in part:
+        check_bytes(part["attestation"])
+        if part["attestation"] == b"":
+            raise Invalid("an empty attestation")
+    if "subcontracts" in part:
+        if not isinstance(part["subcontracts"], list) or part["subcontracts"] == []:
+            raise Invalid("subcontracts is not a non-empty array")
+        for inner in part["subcontracts"]:
+            check_receipt(inner)
 
 
 def receipt_signed_bytes(receipt):
@@ -1633,9 +1642,16 @@ def execution_outcome(request, response, earlier):
         return "mismatch"
     if result["request"] not in [payload["request"], *earlier]:
         return "request"
-    if not ed25519_verify_strict(result["executor"], receipt_signed_bytes(result), result["signature"]):
+    if not receipt_verifies(result):
         return "signature"
     return None
+
+
+def receipt_verifies(receipt):
+    """Whether the receipt's signature, and those of the receipts in its subcontracts, verify."""
+    return ed25519_verify_strict(
+        receipt["executor"], receipt_signed_bytes(receipt), receipt["signature"]
+    ) and all(receipt_verifies(inner) for inner in receipt.get("subcontracts", []))
 
 
 def run_execution(directory):
@@ -1677,7 +1693,7 @@ def run_execution(directory):
             message = receipt_signed_bytes(part)
             if message.hex() != v["receipt_signed_bytes"]:
                 failures.append(f"{name}: receipt signed bytes differ")
-            if not ed25519_verify_strict(part["executor"], message, part["signature"]):
+            if not receipt_verifies(part):
                 failures.append(f"{name}: receipt signature does not verify")
             secret = bytes.fromhex(v["secret_key"])
             if ed25519_public_key(secret) != part["executor"]:

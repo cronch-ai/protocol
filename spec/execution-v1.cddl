@@ -20,6 +20,7 @@ receipt = {
   "executor": public-key,
   "performed_at_ms": uint,
   ? "attestation": bstr .ne h'',
+  ? "subcontracts": [+ receipt],
   "signature": signature,
 }
 

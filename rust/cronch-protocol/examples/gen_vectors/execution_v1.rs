@@ -6,9 +6,10 @@ use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason};
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// RFC 8032's test keys 1 and 2: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
+/// RFC 8032's test keys 1, 2 and 3: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
 const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const EXECUTOR: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+const SUBCONTRACTOR: &str = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 
 fn secret(hex: &str) -> [u8; 32] {
     unhex(hex).try_into().unwrap()
@@ -75,6 +76,21 @@ fn receipt(request: &Envelope, attestation: Option<&[u8]>) -> Receipt {
         b"sent: message 1234".to_vec(),
         1_795_000_000_000,
         attestation.map(<[u8]>::to_vec),
+        vec![],
+    )
+    .unwrap()
+}
+
+/// The executor's receipt for `request`, which it performed by subcontracting it, relying on
+/// `inner`.
+fn subcontracted(request: &Envelope, inner: Receipt) -> Receipt {
+    execution::sign_receipt(
+        &secret(EXECUTOR),
+        request.request_hash(),
+        inner.response().to_vec(),
+        1_795_000_000_100,
+        None,
+        vec![inner],
     )
     .unwrap()
 }
@@ -103,6 +119,31 @@ pub fn vectors() -> Json {
     let earlier = perform(&key).envelope(vec![0x22; 16], &secret(REQUESTER), executor_key());
     let plain = receipt(&call, None);
     let attested = receipt(&call, Some(b"attestation of executor build 42"));
+    // The executor subcontracts the call: it sends a perform of its own, signed with its key and
+    // with an idempotency key of its own, and the subcontractor answers it.
+    let subcontractor = signed::public_key(&secret(SUBCONTRACTOR));
+    let inner_call = perform(&[0x33; 16]).envelope(nonce(), &secret(EXECUTOR), subcontractor);
+    let inner = execution::sign_receipt(
+        &secret(SUBCONTRACTOR),
+        inner_call.request_hash(),
+        b"sent: message 1234".to_vec(),
+        1_795_000_000_000,
+        None,
+        vec![],
+    )
+    .unwrap();
+    let relied = subcontracted(&call, inner.clone());
+    let altered = Receipt::new(
+        *inner.request(),
+        b"sent: message 9999".to_vec(),
+        *inner.executor(),
+        inner.performed_at_ms(),
+        None,
+        vec![],
+        *inner.signature(),
+    )
+    .unwrap();
+    let relied_on_altered = subcontracted(&call, altered);
     let denied = Failure {
         reason: Reason::Extension(execution::DENIED.into()),
         detail: Some(b"the capability does not cover this recipient".to_vec()),
@@ -117,6 +158,11 @@ pub fn vectors() -> Json {
         (
             "a receipt with an attestation",
             respond(call.request_hash(), attested.to_outcome()),
+            false,
+        ),
+        (
+            "a receipt that relies on a subcontracted receipt",
+            respond(call.request_hash(), relied.to_outcome()),
             false,
         ),
         (
@@ -195,6 +241,28 @@ pub fn vectors() -> Json {
             ),
         ),
         (
+            "a receipt with empty subcontracts",
+            respond(
+                call.request_hash(),
+                receipt_with(replace(
+                    receipt_fields(&plain),
+                    "subcontracts",
+                    Some(Value::Array(vec![])),
+                )),
+            ),
+        ),
+        (
+            "a receipt whose subcontract is not a receipt",
+            respond(
+                call.request_hash(),
+                receipt_with(replace(
+                    receipt_fields(&plain),
+                    "subcontracts",
+                    Some(Value::Array(vec![b(inner.response())])),
+                )),
+            ),
+        ),
+        (
             "a receipt whose executor is 31 bytes",
             respond(
                 call.request_hash(),
@@ -270,6 +338,20 @@ pub fn vectors() -> Json {
             respond(call.request_hash(), receipt(&earlier, None).to_outcome()),
             vec![earlier.request_hash()],
             None,
+        ),
+        (
+            "a receipt that relies on a subcontracted receipt",
+            &call,
+            respond(call.request_hash(), relied.to_outcome()),
+            vec![],
+            None,
+        ),
+        (
+            "a receipt that relies on a subcontracted receipt altered after its signing",
+            &call,
+            respond(call.request_hash(), relied_on_altered.to_outcome()),
+            vec![],
+            Some("signature"),
         ),
         (
             "a failure",
@@ -377,7 +459,7 @@ pub fn vectors() -> Json {
         out.push(v);
     }
     json!({
-        "description": "The execution/v1 extension. Every vector is a valid envelope under the core. A vector of kind `message` is a perform or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; a perform's signed/v1 signature verifies for the receiver whose key is `receiver`; and a receipt's signed bytes are `receipt_signed_bytes`, its signature verifies under its `executor`, and signing those bytes with `secret_key`, the private key of RFC 8032, Section 7.1, test 2, produces it. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `exchange` is a response, in `hex`, to the perform or other call in `request`, sent by a requester that has earlier sent performs with the same idempotency key whose request hashes are `earlier`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, `request` if the receipt names a request other than these, and `signature` if the receipt's signature does not verify.",
+        "description": "The execution/v1 extension. Every vector is a valid envelope under the core. A vector of kind `message` is a perform or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; a perform's signed/v1 signature verifies for the receiver whose key is `receiver`; and a receipt's signed bytes are `receipt_signed_bytes`, its signature, and that of each receipt in its `subcontracts`, verifies under that receipt's `executor`, and signing those bytes with `secret_key`, the private key of RFC 8032, Section 7.1, test 2, produces it. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `exchange` is a response, in `hex`, to the perform or other call in `request`, sent by a requester that has earlier sent performs with the same idempotency key whose request hashes are `earlier`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, `request` if the receipt names a request other than these, and `signature` if the signature of the receipt, or of a receipt in its `subcontracts`, does not verify.",
         "vectors": out,
     })
 }

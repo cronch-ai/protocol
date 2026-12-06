@@ -3,7 +3,7 @@ use crate::error::Error;
 use crate::hash::Hash;
 use crate::message::{Call, Envelope, Extension, Outcome, Payload};
 use crate::signed::{self, PublicKey, SIGNATURE_LEN};
-use crate::wire;
+use crate::wire::{self, Fields};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -112,6 +112,7 @@ pub struct Receipt {
     executor: PublicKey,
     performed_at_ms: u64,
     attestation: Option<Vec<u8>>,
+    subcontracts: Vec<Receipt>,
     signature: [u8; SIGNATURE_LEN],
 }
 
@@ -122,6 +123,7 @@ impl Receipt {
         executor: PublicKey,
         performed_at_ms: u64,
         attestation: Option<Vec<u8>>,
+        subcontracts: Vec<Receipt>,
         signature: [u8; SIGNATURE_LEN],
     ) -> Option<Receipt> {
         if attestation.as_ref().is_some_and(Vec::is_empty) {
@@ -133,6 +135,7 @@ impl Receipt {
             executor,
             performed_at_ms,
             attestation,
+            subcontracts,
             signature,
         })
     }
@@ -152,6 +155,10 @@ impl Receipt {
     pub fn attestation(&self) -> Option<&[u8]> {
         self.attestation.as_deref()
     }
+    /// The receipts of the operations subcontracted in performing this one; empty if none.
+    pub fn subcontracts(&self) -> &[Receipt] {
+        &self.subcontracts
+    }
     pub fn signature(&self) -> &[u8; SIGNATURE_LEN] {
         &self.signature
     }
@@ -166,7 +173,24 @@ impl Receipt {
         if let Some(a) = &self.attestation {
             fields.push(("attestation", wire::bytes(a)));
         }
+        if !self.subcontracts.is_empty() {
+            let receipts = self.subcontracts.iter().map(Receipt::to_value).collect();
+            fields.push(("subcontracts", Value::Array(receipts)));
+        }
         fields
+    }
+
+    fn all_fields(&self) -> Vec<(&'static str, Value)> {
+        let mut fields = self.unsigned_fields();
+        fields.push(("signature", wire::bytes(&self.signature)));
+        fields
+    }
+
+    /// The receipt as a map with its `type`, as it appears in `subcontracts`.
+    fn to_value(&self) -> Value {
+        let mut fields = self.all_fields();
+        fields.push(("type", wire::text(RECEIPT)));
+        wire::map(fields)
     }
 
     pub fn signed_bytes(&self) -> Vec<u8> {
@@ -178,9 +202,7 @@ impl Receipt {
     }
 
     pub fn to_outcome(&self) -> Outcome {
-        let mut fields = self.unsigned_fields();
-        fields.push(("signature", wire::bytes(&self.signature)));
-        Outcome::Extension(Extension::known(RECEIPT, fields))
+        Outcome::Extension(Extension::known(RECEIPT, self.all_fields()))
     }
 
     pub fn of(outcome: &Outcome) -> Result<Option<Receipt>, Error> {
@@ -195,7 +217,10 @@ impl Receipt {
                 "an execution/v1 result that isn't a receipt",
             ));
         }
-        let mut f = e.reader();
+        Receipt::read(e.reader()).map(Some)
+    }
+
+    fn read(mut f: Fields) -> Result<Receipt, Error> {
         let request = wire::to_hash(&f.required("request")?)?;
         let response = wire::to_bytes(f.required("response")?)?;
         let executor = wire::to_bytes(f.required("executor")?)?
@@ -207,6 +232,19 @@ impl Receipt {
             _ => return Err(Error::Invalid("`performed_at_ms` isn't an integer")),
         };
         let attestation = f.optional("attestation").map(wire::to_bytes).transpose()?;
+        let subcontracts = match f.optional("subcontracts") {
+            None => Vec::new(),
+            Some(v) => {
+                let receipts = wire::to_array(v)?;
+                if receipts.is_empty() {
+                    return Err(Error::Invalid("empty subcontracts"));
+                }
+                receipts
+                    .into_iter()
+                    .map(|r| Receipt::read(Fields::of(r, RECEIPT)?))
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
         let signature = wire::to_bytes(f.required("signature")?)?
             .try_into()
             .map_err(|_| Error::Invalid("a signature not 64 bytes long"))?;
@@ -217,9 +255,9 @@ impl Receipt {
             executor,
             performed_at_ms,
             attestation,
+            subcontracts,
             signature,
         )
-        .map(Some)
         .ok_or(Error::Invalid("an empty attestation"))
     }
 }
@@ -255,6 +293,7 @@ mod crypto {
         response: Vec<u8>,
         performed_at_ms: u64,
         attestation: Option<Vec<u8>>,
+        subcontracts: Vec<Receipt>,
     ) -> Option<Receipt> {
         let executor: PublicKey = signed::public_key(secret_key);
         let mut receipt = Receipt::new(
@@ -263,6 +302,7 @@ mod crypto {
             executor,
             performed_at_ms,
             attestation,
+            subcontracts,
             [0; 64],
         )?;
         receipt.signature = signed::sign_bytes(secret_key, &receipt.signed_bytes());
@@ -282,12 +322,13 @@ mod crypto {
         }
     }
 
+    /// Whether the receipt's signature, and that of each receipt in its `subcontracts`, verifies.
     pub fn verify_receipt(receipt: &Receipt) -> bool {
         signed::verify_bytes(
             &receipt.executor,
             &receipt.signed_bytes(),
             &receipt.signature,
-        )
+        ) && receipt.subcontracts.iter().all(verify_receipt)
     }
 
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]
