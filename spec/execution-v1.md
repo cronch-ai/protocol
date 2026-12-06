@@ -127,6 +127,28 @@ A requester SHOULD send `perform` only to an executor that the principal has cho
 name that executor's key as the `audience` of its signature. A node that receives a `perform` that
 it will not itself perform SHOULD NOT send it to another node.
 
+### 3.1. Subcontracting
+
+An executor MAY perform an operation by **subcontracting** it: by sending, as a requester, a
+`perform` of its own to another executor, and relying on that executor's receipt. Its `perform` is
+a new call, not the one it received: it is signed with its own key and names the other executor as
+its `audience`, and carries a capability that authorizes it, and an idempotency key of its own. The
+other executor answers it, and it answers the original requester with its own receipt, which MAY
+carry the receipts it relied on in `subcontracts` (Section 4).
+
+An executor that subcontracts an operation SHOULD send each of its own `perform`s for that operation
+with the same `idempotency_key` each time it performs the operation again under Section 5, so that
+the operation is performed at most once by every executor that takes part.
+
+The capability of the `perform` it received authorizes the executor, not any other. Which
+executors, if any, it may subcontract to is part of what that capability permits, in its format.
+
+Note: A principal whose grant names a registry node as the executor of an operation need not know
+which executor will perform it. If the principal's requester sends `perform` P to registry R, R
+chooses an executor E, and sends E its own `perform` P2, signed by R. E answers R with a receipt
+whose `request` is the request hash of P2, and R answers the requester with a receipt whose
+`request` is the request hash of P, signed by R, with E's receipt in `subcontracts`.
+
 ## 4. Receipts
 
 ```cddl
@@ -137,6 +159,7 @@ receipt = {
   "executor": public-key,
   "performed_at_ms": uint,
   ? "attestation": bstr .ne h'',
+  ? "subcontracts": [+ receipt],
   "signature": signature,
 }
 ```
@@ -159,6 +182,10 @@ receipt = {
 : Optional. Evidence about the executor, such as a remote attestation of the software that
   performed the operation, in a format that this document does not define. It MUST NOT be empty.
 
+`subcontracts`
+: Optional. The receipts of the operations that the executor subcontracted in performing this one
+  (Section 3.1), each as it was received. It MUST NOT be empty.
+
 `signature`
 : The Ed25519 signature [RFC8032] of the receipt's signed bytes under `executor`, encoded as in
   [SIGNED], Section 2.
@@ -174,7 +201,12 @@ A requester MUST discard a response whose result is a receipt if:
 - the receipt's `request` is neither the request hash of the `perform` it answers nor that of an
   earlier `perform` that the requester sent with the same `idempotency_key` (Section 5); or
 - the receipt's signature does not verify under `executor`, by the conditions 2 to 6 of
-  [SIGNED], Section 5, applied to the receipt's signed bytes.
+  [SIGNED], Section 5, applied to the receipt's signed bytes; or
+- the signature of a receipt in its `subcontracts`, or in theirs, does not verify in the same way
+  under that receipt's own `executor`.
+
+The requester cannot check the `request` of a receipt in `subcontracts`, since it did not see the
+`perform` that it answers.
 
 A requester SHOULD also confirm that `executor` is the key of the executor to which it sent the
 `perform`.
@@ -252,6 +284,11 @@ than that period; capabilities that expire limit this exposure.
 **Receipt keys.** A receipt is attributable to the holder of the executor's private key. The
 domain-separation prefix (Section 4) prevents a receipt's signature from being valid as a
 `signed/v1` signature, and conversely.
+
+**Subcontracting.** An executor that subcontracts an operation is trusted for it as if it had
+performed it itself, and discloses the operation's arguments to the executor it subcontracts to.
+The receipts in `subcontracts` show which executors it states that it relied on, and what they
+responded, but not that their operations were those that the requester asked for.
 
 **Disclosure.** A receipt discloses the operation's response, and its time, to any party to which
 it is shown.
