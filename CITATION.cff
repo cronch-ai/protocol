@@ -13,6 +13,7 @@ abstract: >-
 authors:
   - given-names: Nolan
     family-names: Welch
+doi: "10.5281/zenodo.24881862"
 repository-code: "https://github.com/cronch-ai/protocol"
 license: Apache-2.0
 keywords:

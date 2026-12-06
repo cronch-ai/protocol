@@ -1,5 +1,7 @@
 # Cronch federation protocol
 
+[![DOI](https://zenodo.org/badge/github/1474763676.svg)](https://doi.org/10.5281/zenodo.24881862)
+
 Ask anyone for a proof, and check the answer yourself.
 
 The Cronch federation protocol lets one party, a **node**, ask another for work toward a **goal**:
