@@ -39,6 +39,11 @@ design and its rationale are in the Linear documents "Cronch federation protocol
 effectful programs" and "Cronch platform architecture on the federation protocol"; where they
 differ from the spec, the spec holds.
 
+Everything that acts is a node (`spec/core.md`, Section 1.4, goal 7): solvers, checkers,
+executors, runners and hosted agents are all addressed by key and reached by the same calls. A
+change that gives one kind of party a path the others don't have, or that depends on where a peer
+runs, needs a strong reason.
+
 This repository is the open standard. The Cronch platform (`cronch-ai/platform`) is one
 implementation of it, and gets no special treatment: nothing here may depend on it, name its
 services, or assume its deployment. A test for any change: could an independent team implement

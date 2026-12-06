@@ -129,7 +129,7 @@ grant = [* permission]
 permission = {
   "signature": hash,
   "operations": [+ operation-name],
-  ? "executor": public-key,
+  "executor": public-key,
   ? "capability": bstr,
 }
 ```
@@ -145,9 +145,11 @@ order of their encodings.
 : The operations of that signature that the run may request.
 
 `executor`
-: The key of the executor that performs those operations ([EXECUTION], Section 3). A permission for
-  the federation signature (Section 9) has none, since the runner performs its operations itself,
-  and every other permission MUST have one.
+: The key of the node that performs those operations: for an effect signature, the executor to
+  which the runner sends `execution/v1:perform` ([EXECUTION], Section 3); for the federation
+  signature, the node to which the runner sends the calls that its operations make (Section 9).
+  It MAY be the runner's own key, and the runner then performs the operations, or answers the
+  calls, itself.
 
 `capability`
 : Optional. The `capability` that the runner sends to the executor with each `perform`
@@ -439,7 +441,8 @@ The **federation signature** is the effect signature whose `cddl` is the empty s
 `effects-v1.cddl`. Its content hash is fixed by its encoding, and identifies it in uses and grants
 like any other.
 
-A runner performs its operations itself, as a requester of this protocol. They are the operations
+A runner performs its operations as a requester of this protocol, sending each call that one makes
+to the executor of the permission that permits it (Section 4). They are the operations
 that a planner needs: to ask a node for a candidate, to have a goal solved and checked, and to run
 a program under part of its own grant. A program that uses them is a planner, and a planner can run
 planners (Section 9.3).
@@ -461,7 +464,7 @@ propose-response = construction / failure
 ```
 
 `propose` has the safety `safe`, and may consume every unit. The runner sends `solve` for `goal`
-to a node of its choosing, such as a model or another runner, and responds with the result. The
+to the permission's executor, such as a model or another runner, and responds with the result. The
 response is not checked: it may be partial, and need not satisfy its goal. The runner discards it,
 and responds with a failure with the reason `unsolved`, only as [CORE], Section 6.3, requires.
 
@@ -473,8 +476,8 @@ delegate-response = construction / failure
 ```
 
 `delegate` has the safety `safe`, and may consume every unit. The runner obtains a complete
-construction for `goal`, by any means: from its own store, by `reuse/v1`, or by sending `solve`
-and solving the holes of what it receives. It responds with the construction only if a checker
+construction for `goal`, by any means: from its own store, by `reuse/v1`, or by sending `solve` to
+the permission's executor and solving the holes of what it receives. It responds with the construction only if a checker
 that it trusts accepts it, and nothing in its reference closure is tainted. Otherwise it responds
 with a failure.
 
@@ -494,9 +497,10 @@ run-args = {
 run-response = outcome / failure
 ```
 
-`run` has the safety `unsafe`, and may consume every unit. The runner runs the program on the input
-under the grant, as it would answer `effects/v1:run`, with the run's principal as principal and
-with the budget of Section 9, and responds with that run's outcome. It MUST respond with a failure
+`run` has the safety `unsafe`, and may consume every unit. The runner sends `effects/v1:run` for the
+program, the input and the grant to the permission's executor, on behalf of the run's principal and
+with the budget of Section 9, and responds with the outcome. Where the executor is the runner's own
+key, the runner runs the program itself, as it would answer that call. It MUST respond with a failure
 with the reason `effects/v1:denied`, and not run the program, if the grant does not attenuate the
 run's own grant.
 
@@ -517,7 +521,7 @@ remaining-response = spent
 ```
 
 `remaining` has the safety `safe`, and consumes only `effects/v1:requests`. The runner responds
-with the run's remaining amount of each unit of its budget.
+with the run's remaining amount of each unit of its budget, whatever the permission's executor.
 
 ## 10. Failure Reasons
 
