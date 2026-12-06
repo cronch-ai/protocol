@@ -45,7 +45,8 @@ An implementation of a transport in `spec/transports/` MUST process each vector 
 transport's file, such as `http.json`, as that file's `description` specifies.
 
 An implementation of a signature in `spec/signatures.md` MUST encode it to the bytes given in
-`signatures.json`, and compute the content hash given there.
+`signatures.json`, and compute the content hash given there. A runner MUST accept the `value` of
+each vector in its `generate` exactly when `valid` is true.
 
 An implementation of any other extension MUST process each vector in the extension's file as
 that file's `description` specifies.

@@ -1,10 +1,54 @@
 {
-  "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `spec_lang` is `effects@1`, whose `body` is the typed form `effects/signature` that its section gives, and whose `context` is empty; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line.",
+  "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `spec_lang` is `effects@1`, whose `body` is the typed form `effects/signature` that its section gives, and whose `context` is empty; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line. Each vector in `generate` is a `schema` and a `value` of a response to `llm`'s `generate`, both JSON text: `valid` is whether `value` is a JSON value valid against `schema`, that is, whether a runner resumes a machine with the response.",
+  "generate": [
+    {
+      "name": "one of several options",
+      "schema": "{\"enum\": [\"approve\", \"reject\", \"escalate\"]}",
+      "valid": true,
+      "value": "\"reject\""
+    },
+    {
+      "name": "an option not offered",
+      "schema": "{\"enum\": [\"approve\", \"reject\", \"escalate\"]}",
+      "valid": false,
+      "value": "\"maybe\""
+    },
+    {
+      "name": "an object with its required fields",
+      "schema": "{\"type\": \"object\", \"properties\": {\"verdict\": {\"enum\": [\"approve\", \"reject\"]}, \"confidence\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}, \"required\": [\"verdict\", \"confidence\"], \"additionalProperties\": false}",
+      "valid": true,
+      "value": "{\"verdict\": \"approve\", \"confidence\": 0.9}"
+    },
+    {
+      "name": "an object without a required field",
+      "schema": "{\"type\": \"object\", \"properties\": {\"verdict\": {\"enum\": [\"approve\", \"reject\"]}, \"confidence\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}, \"required\": [\"verdict\", \"confidence\"], \"additionalProperties\": false}",
+      "valid": false,
+      "value": "{\"verdict\": \"approve\"}"
+    },
+    {
+      "name": "a number above its maximum",
+      "schema": "{\"type\": \"object\", \"properties\": {\"verdict\": {\"enum\": [\"approve\", \"reject\"]}, \"confidence\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}, \"required\": [\"verdict\", \"confidence\"], \"additionalProperties\": false}",
+      "valid": false,
+      "value": "{\"verdict\": \"approve\", \"confidence\": 1.5}"
+    },
+    {
+      "name": "an object with a field the schema does not allow",
+      "schema": "{\"type\": \"object\", \"properties\": {\"verdict\": {\"enum\": [\"approve\", \"reject\"]}, \"confidence\": {\"type\": \"number\", \"minimum\": 0, \"maximum\": 1}}, \"required\": [\"verdict\", \"confidence\"], \"additionalProperties\": false}",
+      "valid": false,
+      "value": "{\"verdict\": \"approve\", \"confidence\": 0.9, \"note\": \"looks fine\"}"
+    },
+    {
+      "name": "text that is not JSON",
+      "schema": "{\"enum\": [\"approve\", \"reject\", \"escalate\"]}",
+      "valid": false,
+      "value": "reject"
+    }
+  ],
   "signatures": [
     {
-      "content_hash": "sha256:8e78efacabd2534ec4b66340e1a97051b09c00e666b447cfa28c511e134b79f8",
-      "definition": "a464626f6479590182a3646364646c7901066d6f64656c2d6d657373616765203d207b2022726f6c65223a202273797374656d22202f20227573657222202f2022617373697374616e74222c2022636f6e74656e74223a2074737472207d0a6d6f64656c2d636f6d706c6574652d61726773203d207b20226d6f64656c223a20747374722c20226d65737361676573223a205b2b206d6f64656c2d6d6573736167655d2c20226d61785f746f6b656e73223a2075696e74202e67652031207d0a6d6f64656c2d636f6d706c6574652d726573706f6e7365203d207b2022636f6e74656e74223a20747374722c202273746f70223a2022656e6422202f20226d61785f746f6b656e7322202f20227265667573656422207d0a647479706571656666656374732f7369676e61747572656a6f7065726174696f6e73a168636f6d706c657465a36461726773736d6f64656c2d636f6d706c6574652d6172677366736166657479647361666568726573706f6e7365776d6f64656c2d636f6d706c6574652d726573706f6e736564747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e6769656666656374734031",
-      "name": "model"
+      "content_hash": "sha256:f193c3dd7c604020c39b1b7380863acdf207ff1f2d330fd4716f4257193c2e11",
+      "definition": "a464626f647959028fa3646364646c7901cb6c6c6d2d6d657373616765203d207b2022726f6c65223a202273797374656d22202f20227573657222202f2022617373697374616e74222c2022636f6e74656e74223a2074737472207d0a6c6c6d2d636f6d706c6574652d61726773203d207b20226d6f64656c223a20747374722c20226d65737361676573223a205b2b206c6c6d2d6d6573736167655d2c20226d61785f746f6b656e73223a2075696e74202e67652031207d0a6c6c6d2d636f6d706c6574652d726573706f6e7365203d207b2022636f6e74656e74223a20747374722c202273746f70223a2022656e6422202f20226d61785f746f6b656e7322202f20227265667573656422207d0a6c6c6d2d67656e65726174652d61726773203d207b20226d6f64656c223a20747374722c20226d65737361676573223a205b2b206c6c6d2d6d6573736167655d2c2022736368656d61223a20747374722c20226d61785f746f6b656e73223a2075696e74202e67652031207d0a6c6c6d2d67656e65726174652d726573706f6e7365203d207b202276616c7565223a20747374722c202273746f70223a2022656e6422207d202f207b202273746f70223a20226d61785f746f6b656e7322202f20227265667573656422207d0a647479706571656666656374732f7369676e61747572656a6f7065726174696f6e73a268636f6d706c657465a36461726773716c6c6d2d636f6d706c6574652d6172677366736166657479647361666568726573706f6e7365756c6c6d2d636f6d706c6574652d726573706f6e73656867656e6572617465a36461726773716c6c6d2d67656e65726174652d6172677366736166657479647361666568726573706f6e7365756c6c6d2d67656e65726174652d726573706f6e736564747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e6769656666656374734031",
+      "name": "llm"
     },
     {
       "content_hash": "sha256:4b8621a30629769cbe8b790bee1e00b388868c2d1be39005755a25013677ee8a",

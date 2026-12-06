@@ -6,7 +6,7 @@
 ## Abstract
 
 This document defines three effect signatures [EFFECTS] that most agents need: calling a language
-model (`model`), making an HTTP request (`http`), and drawing random bytes (`random`). An effect
+model (`llm`), making an HTTP request (`http`), and drawing random bytes (`random`). An effect
 signature is identified by its content hash, so two nodes mean the same operation only if they use
 the same signature. Publishing these three lets a program written against them run on any node,
 with only its grant changed ([EFFECTS-V1], Section 4).
@@ -41,23 +41,46 @@ Sections and paragraphs marked "Note" are informative.
 A signature's `cddl` is the text of the CDDL block in its section, with a line feed after each
 line. Its `operations` are those of the table in its section, and declare no `units`.
 
-## 2. model
+## 2. llm
 
 ```cddl
-model-message = { "role": "system" / "user" / "assistant", "content": tstr }
-model-complete-args = { "model": tstr, "messages": [+ model-message], "max_tokens": uint .ge 1 }
-model-complete-response = { "content": tstr, "stop": "end" / "max_tokens" / "refused" }
+llm-message = { "role": "system" / "user" / "assistant", "content": tstr }
+llm-complete-args = { "model": tstr, "messages": [+ llm-message], "max_tokens": uint .ge 1 }
+llm-complete-response = { "content": tstr, "stop": "end" / "max_tokens" / "refused" }
+llm-generate-args = { "model": tstr, "messages": [+ llm-message], "schema": tstr, "max_tokens": uint .ge 1 }
+llm-generate-response = { "value": tstr, "stop": "end" } / { "stop": "max_tokens" / "refused" }
 ```
 
-| Operation  | `args`                | `response`                | `safety` |
-| ---------- | --------------------- | ------------------------- | -------- |
-| `complete` | `model-complete-args` | `model-complete-response` | `safe`   |
+| Operation  | `args`              | `response`              | `safety` |
+| ---------- | ------------------- | ----------------------- | -------- |
+| `complete` | `llm-complete-args` | `llm-complete-response` | `safe`   |
+| `generate` | `llm-generate-args` | `llm-generate-response` | `safe`   |
 
 `complete` asks the language model named by `model` to continue the conversation `messages`, in
 order, with one message of the role `assistant`, of at most `max_tokens` tokens of that model. The
 response's `content` is the text of that message, and `stop` is why it ended: `end` if the model
 finished, `max_tokens` if it reached the limit, and `refused` if the model or its provider declined
 to answer. The names of models are the executor's.
+
+`generate` is `complete`, except that the message is a JSON value ([RFC8259],
+[Section 3](https://www.rfc-editor.org/rfc/rfc8259#section-3)) that is valid against the schema
+`schema`. `schema` MUST be JSON text that is a JSON Schema of the 2020-12 dialect [JSON-SCHEMA]
+[JSON-SCHEMA-VALIDATION], and MUST NOT refer to any resource outside itself. If the model finished,
+the response's `value` is that message, as JSON text, and `stop` is `end`; otherwise the response
+has no `value`.
+
+A `generate` response whose `value` is not JSON text, or is a JSON value that is not valid against
+`schema`, does not match its rule: a runner checks it as it checks a response's shape
+([EFFECTS-V1], Section 8.2), and does not resume the machine with it. Likewise, arguments whose
+`schema` is not such a schema do not match their rule.
+
+Note: A choice of one of several options is `generate` with a schema that is an `enum`. For
+example, with `schema` `{"enum": ["approve", "reject", "escalate"]}`, the `value` `"reject"` is
+valid, and the `value` `"maybe"` does not match, so the program never sees it.
+`vectors/signatures.json` gives this and other examples under `generate`.
+
+Note: Validation only narrows the responses that reach the program. A proof about a program holds
+for every response of the right shape ([EFFECTS], Section 5), so it holds for these.
 
 Note: A model call does not change the state of the world, so it is `safe`, though it costs money,
 which [EFFECTS-V1], Section 7, counts. Its response is data to the program, and a program that acts
@@ -146,9 +169,23 @@ Note: The response is recorded in the transcript, so a replay of the run reads t
 : Eastlake 3rd, D., Schiller, J., and S. Crocker, "Randomness Requirements for Security", BCP 106,
   RFC 4086, June 2005, <https://www.rfc-editor.org/info/rfc4086>.
 
+[JSON-SCHEMA]
+: Wright, A., Andrews, H., Hutton, B., and G. Dennis, "JSON Schema: A Media Type for Describing JSON
+  Documents", draft-bhutton-json-schema-01, June 2022,
+  <https://json-schema.org/draft/2020-12/json-schema-core>.
+
+[JSON-SCHEMA-VALIDATION]
+: Wright, A., Andrews, H., and B. Hutton, "JSON Schema Validation: A Vocabulary for Structural
+  Validation of JSON", draft-bhutton-json-schema-validation-01, June 2022,
+  <https://json-schema.org/draft/2020-12/json-schema-validation>.
+
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
   2017, <https://www.rfc-editor.org/info/rfc8174>.
+
+[RFC8259]
+: Bray, T., Ed., "The JavaScript Object Notation (JSON) Data Interchange Format", STD 90, RFC 8259,
+  December 2017, <https://www.rfc-editor.org/info/rfc8259>.
 
 [RFC9110]
 : Fielding, R., Ed., Nottingham, M., Ed., and J. Reschke, Ed., "HTTP Semantics", STD 97, RFC 9110,

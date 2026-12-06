@@ -3598,6 +3598,78 @@ def signature_sections(spec):
     return sections
 
 
+class Unsupported(Exception):
+    """A JSON Schema keyword outside the subset that the vectors use."""
+
+
+def json_text(text):
+    """The JSON value of `text` (RFC 8259), or Invalid."""
+    def constant(name):
+        raise Invalid(f"{name} is not JSON")
+    try:
+        return json.loads(text, parse_constant=constant)
+    except ValueError as e:
+        raise Invalid(str(e))
+
+
+def json_type(value):
+    if value is None:
+        return "null"
+    if isinstance(value, bool):
+        return "boolean"
+    if isinstance(value, (int, float)):
+        return "number"
+    if isinstance(value, str):
+        return "string"
+    return "array" if isinstance(value, list) else "object"
+
+
+def json_equal(a, b):
+    if json_type(a) != json_type(b):
+        return False
+    if isinstance(a, list):
+        return len(a) == len(b) and all(json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, dict):
+        return a.keys() == b.keys() and all(json_equal(a[k], b[k]) for k in a)
+    return a == b
+
+
+def schema_valid(schema, value):
+    """Whether `value` is valid against `schema` under JSON Schema 2020-12, for the keywords
+    `type`, `enum`, `const`, `properties`, `required`, `additionalProperties`, `minimum` and
+    `maximum`. Any other keyword raises Unsupported, so this never answers for a schema it doesn't
+    understand."""
+    if isinstance(schema, bool):
+        return schema
+    for keyword in schema:
+        if keyword not in ("type", "enum", "const", "properties", "required",
+                           "additionalProperties", "minimum", "maximum"):
+            raise Unsupported(keyword)
+    kind = json_type(value)
+    if "type" in schema:
+        wanted = schema["type"]
+        if kind != wanted and not (wanted == "integer" and kind == "number" and value == int(value)):
+            return False
+    if "enum" in schema and not any(json_equal(value, e) for e in schema["enum"]):
+        return False
+    if "const" in schema and not json_equal(value, schema["const"]):
+        return False
+    if kind == "number":
+        if "minimum" in schema and value < schema["minimum"]:
+            return False
+        if "maximum" in schema and value > schema["maximum"]:
+            return False
+    if kind == "object":
+        properties = schema.get("properties", {})
+        if not all(k in value for k in schema.get("required", [])):
+            return False
+        for k, v in value.items():
+            sub = properties.get(k, schema.get("additionalProperties", True))
+            if not schema_valid(sub, v):
+                return False
+    return True
+
+
 def run_signatures(directory):
     failures = []
     vectors = json.loads((directory / "signatures.json").read_text())["signatures"]
@@ -3630,7 +3702,20 @@ def run_signatures(directory):
             failures.append(f"{name}: {e}")
     if sorted(v["name"] for v in vectors) != sorted(sections):
         failures.append("signatures.json: the signatures differ from the spec's sections")
-    return len(vectors), failures
+    generate = json.loads((directory / "signatures.json").read_text())["generate"]
+    for v in generate:
+        name = f"signatures.json: generate: {v['name']}"
+        try:
+            schema = json_text(v["schema"])
+            try:
+                valid = schema_valid(schema, json_text(v["value"]))
+            except Invalid:
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+        except (Invalid, Unsupported) as e:
+            failures.append(f"{name}: {type(e).__name__} {e}")
+    return len(vectors) + len(generate), failures
 
 
 def main():

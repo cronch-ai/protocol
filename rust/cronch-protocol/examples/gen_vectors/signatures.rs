@@ -14,18 +14,28 @@ type Signature = (
 
 const SIGNATURES: [Signature; 3] = [
     (
-        "model",
+        "llm",
         &[
-            r#"model-message = { "role": "system" / "user" / "assistant", "content": tstr }"#,
-            r#"model-complete-args = { "model": tstr, "messages": [+ model-message], "max_tokens": uint .ge 1 }"#,
-            r#"model-complete-response = { "content": tstr, "stop": "end" / "max_tokens" / "refused" }"#,
+            r#"llm-message = { "role": "system" / "user" / "assistant", "content": tstr }"#,
+            r#"llm-complete-args = { "model": tstr, "messages": [+ llm-message], "max_tokens": uint .ge 1 }"#,
+            r#"llm-complete-response = { "content": tstr, "stop": "end" / "max_tokens" / "refused" }"#,
+            r#"llm-generate-args = { "model": tstr, "messages": [+ llm-message], "schema": tstr, "max_tokens": uint .ge 1 }"#,
+            r#"llm-generate-response = { "value": tstr, "stop": "end" } / { "stop": "max_tokens" / "refused" }"#,
         ],
-        &[(
-            "complete",
-            "model-complete-args",
-            "model-complete-response",
-            "safe",
-        )],
+        &[
+            (
+                "complete",
+                "llm-complete-args",
+                "llm-complete-response",
+                "safe",
+            ),
+            (
+                "generate",
+                "llm-generate-args",
+                "llm-generate-response",
+                "safe",
+            ),
+        ],
     ),
     (
         "http",
@@ -54,6 +64,53 @@ const SIGNATURES: [Signature; 3] = [
         )],
     ),
 ];
+
+const CHOICE: &str = r#"{"enum": ["approve", "reject", "escalate"]}"#;
+const VERDICT: &str = r#"{"type": "object", "properties": {"verdict": {"enum": ["approve", "reject"]}, "confidence": {"type": "number", "minimum": 0, "maximum": 1}}, "required": ["verdict", "confidence"], "additionalProperties": false}"#;
+
+/// Examples of `generate`'s check: (name, schema, value, whether the value is valid).
+const GENERATE: [(&str, &str, &str, bool); 7] = [
+    ("one of several options", CHOICE, r#""reject""#, true),
+    ("an option not offered", CHOICE, r#""maybe""#, false),
+    (
+        "an object with its required fields",
+        VERDICT,
+        r#"{"verdict": "approve", "confidence": 0.9}"#,
+        true,
+    ),
+    (
+        "an object without a required field",
+        VERDICT,
+        r#"{"verdict": "approve"}"#,
+        false,
+    ),
+    (
+        "a number above its maximum",
+        VERDICT,
+        r#"{"verdict": "approve", "confidence": 1.5}"#,
+        false,
+    ),
+    (
+        "an object with a field the schema does not allow",
+        VERDICT,
+        r#"{"verdict": "approve", "confidence": 0.9, "note": "looks fine"}"#,
+        false,
+    ),
+    ("text that is not JSON", CHOICE, "reject", false),
+];
+
+fn generate() -> Vec<Json> {
+    GENERATE
+        .iter()
+        .map(|(name, schema, value, valid)| {
+            let validator =
+                jsonschema::draft202012::new(&serde_json::from_str(schema).unwrap()).unwrap();
+            let got = serde_json::from_str(value).is_ok_and(|v| validator.is_valid(&v));
+            assert_eq!(got, *valid, "{name}");
+            json!({ "name": name, "schema": schema, "value": value, "valid": valid })
+        })
+        .collect()
+}
 
 pub fn vectors() -> Json {
     let signatures: Vec<Json> = SIGNATURES
@@ -93,7 +150,8 @@ pub fn vectors() -> Json {
         })
         .collect();
     json!({
-        "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `spec_lang` is `effects@1`, whose `body` is the typed form `effects/signature` that its section gives, and whose `context` is empty; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line.",
+        "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `spec_lang` is `effects@1`, whose `body` is the typed form `effects/signature` that its section gives, and whose `context` is empty; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line. Each vector in `generate` is a `schema` and a `value` of a response to `llm`'s `generate`, both JSON text: `valid` is whether `value` is a JSON value valid against `schema`, that is, whether a runner resumes a machine with the response.",
         "signatures": signatures,
+        "generate": generate(),
     })
 }

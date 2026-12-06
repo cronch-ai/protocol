@@ -1859,6 +1859,15 @@ fn forms() {
 #[derive(Deserialize)]
 struct SignaturesFile {
     signatures: Vec<SignatureVector>,
+    generate: Vec<GenerateVector>,
+}
+
+#[derive(Deserialize)]
+struct GenerateVector {
+    name: String,
+    schema: String,
+    value: String,
+    valid: bool,
 }
 
 #[derive(Deserialize)]
@@ -1873,6 +1882,7 @@ fn signatures() {
     let text = std::fs::read_to_string(root().join("vectors/signatures.json")).unwrap();
     let file: SignaturesFile = serde_json::from_str(&text).unwrap();
     assert_eq!(file.signatures.len(), 3);
+    assert!(!file.generate.is_empty());
     for v in file.signatures {
         let bytes = unhex(&v.definition);
         let Object::Definition(d) = Object::decode(&bytes).unwrap() else {
@@ -1882,6 +1892,48 @@ fn signatures() {
         assert!(d.context.is_empty(), "{}", v.name);
         let hash = Object::Definition(d.clone()).content_hash();
         assert_eq!(hash.to_string(), v.content_hash, "{}", v.name);
-        assert!(cbor::decode(&d.body).is_some(), "{}: body", v.name);
+        let Some(cbor::Value::Map(body)) = cbor::decode(&d.body) else {
+            panic!("{}: body", v.name);
+        };
+        let Some((_, cbor::Value::Text(text))) = body.iter().find(|(k, _)| k == b"cddl") else {
+            panic!("{}: cddl", v.name);
+        };
+        let text = String::from_utf8(text.clone()).unwrap();
+        if v.name == "llm" {
+            // A finished `generate` carries its value; one that did not finish carries none.
+            let response = |fields: &[(&str, &str)]| {
+                cbor::encode(&cbor::Value::Map(
+                    fields
+                        .iter()
+                        .map(|(k, v)| {
+                            (
+                                k.as_bytes().to_vec(),
+                                cbor::Value::Text(v.as_bytes().to_vec()),
+                            )
+                        })
+                        .collect(),
+                ))
+            };
+            let matches = |bytes: &[u8]| {
+                let spec = format!("root = llm-generate-response\n{text}");
+                cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+            };
+            assert!(matches(&response(&[
+                ("value", "\"reject\""),
+                ("stop", "end")
+            ])));
+            assert!(matches(&response(&[("stop", "max_tokens")])));
+            assert!(!matches(&response(&[("stop", "end")])));
+            assert!(!matches(&response(&[
+                ("value", "\"reject\""),
+                ("stop", "refused")
+            ])));
+        }
+    }
+    for v in file.generate {
+        let schema = serde_json::from_str(&v.schema).unwrap();
+        let validator = jsonschema::draft202012::new(&schema).unwrap();
+        let valid = serde_json::from_str(&v.value).is_ok_and(|value| validator.is_valid(&value));
+        assert_eq!(valid, v.valid, "generate: {}", v.name);
     }
 }
