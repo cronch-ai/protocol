@@ -1,5 +1,5 @@
 //! The extensions: `deadline/v1`, `budget/v1`, `jobs/v1`, `signed/v1` and `inclusion/v1`, each
-//! read from and written to an envelope's structure. `revocation/v1` is in `revocation.rs`.
+//! read from and written to an envelope's structure.
 
 use super::{from_js, rejection, set, to_js, type_error, valid_object, Result};
 use cronch_protocol::budget::{self, Budget, Exhausted};
@@ -79,7 +79,6 @@ pub fn check_extensions(
     Deadline::of(&e).map_err(rejection)?;
     Budget::of(&e).map_err(rejection)?;
     jobs::check(&e).map_err(rejection)?;
-    cronch_protocol::revocation::check(&e).map_err(rejection)?;
     Signed::of(&e).map_err(rejection)?;
     inclusion::check(&e).map_err(|d| match d {
         inclusion::Discard::Invalid(e) => rejection(e),

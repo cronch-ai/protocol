@@ -19,8 +19,8 @@ is taken on the sender's word: the receiver checks every result with a checker o
 - **Big problems, shared out.** A construction can leave holes, so a goal splits into smaller ones
   that different nodes solve, and the pieces fit back together by hash.
 - **A small core that grows.** The core is two calls, `solve` and `fetch`, over canonical CBOR.
-  Budgets, deadlines, signatures, reuse, and revocation are optional extensions that a node can
-  ignore without breaking anything.
+  Budgets, deadlines, signatures, and reuse are optional extensions that a node can ignore
+  without breaking anything.
 
 ```mermaid
 flowchart LR

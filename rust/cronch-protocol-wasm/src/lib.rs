@@ -10,7 +10,6 @@ use wasm_bindgen::JsCast;
 
 mod extensions;
 mod lean4;
-mod revocation;
 mod verus;
 
 type Result<T> = core::result::Result<T, JsValue>;

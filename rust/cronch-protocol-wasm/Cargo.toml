@@ -12,7 +12,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
-cronch-protocol = { path = "../cronch-protocol", features = ["budget", "deadline", "ed25519", "inclusion", "jobs", "lean4", "revocation", "tsify", "verus"] }
+cronch-protocol = { path = "../cronch-protocol", features = ["budget", "deadline", "ed25519", "inclusion", "jobs", "lean4", "tsify", "verus"] }
 wasm-bindgen = "0.2.130"
 js-sys = { version = "0.3.107", default-features = false }
 serde = "1.0.229"
