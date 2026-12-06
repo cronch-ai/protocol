@@ -217,8 +217,22 @@ length of the digest, and the digest. In this version of the protocol, the only 
 algorithm is SHA2-256, so a hash is 34 bytes long: `0x12`, `0x20`, and a 32-byte digest. A
 receiver MUST reject a hash with any other algorithm code or length.
 
-The text representation of a hash, for use in logs, user interfaces and URLs, is the string
-`sha256:` followed by the digest as 64 lowercase hexadecimal digits.
+The text representation of a hash, for use in logs, user interfaces and URLs, is a CIDv1
+[CID] of the `raw` codec: the character `b`, followed by the bytes `0x01` (CID version 1),
+`0x55` (the `raw` codec [MULTICODEC]) and the hash, in lowercase base32 without padding
+([RFC4648], Section 6). It is 59 characters long and begins with `bafkrei`, and each hash has
+exactly one.
+
+| Bytes hashed | Hash (34 bytes)                    | Text representation                                           |
+| ------------ | ---------------------------------- | ------------------------------------------------------------- |
+| `abc`        | `1220ba7816bf…b410ff61f20015ad`    | `bafkreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu` |
+
+Note: The text representation is therefore the CID that IPFS [IPFS] gives to the hashed bytes as
+a raw block. Anyone can publish an object's header, or any part (`spec`, `term` or `body`), as a
+raw block, and anyone can fetch it by the text representation of its hash and check it by hashing
+it. The core neither requires nor relies on this. The codec is `raw` rather than `dag-cbor`
+because a hash in a header is a byte string, not an IPLD link (CBOR tag 42), so IPLD tools could
+not follow it.
 
 ### 3.3. Computation by the Receiver
 
@@ -664,9 +678,15 @@ and the invalid test vectors exercise each of its rules.
 
 ### 12.1. Normative References
 
+[CID]
+: Multiformats, "CID (Content IDentifier) Specification", <https://github.com/multiformats/cid>.
+
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
   August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
+
+[MULTICODEC]
+: Multiformats, "Multicodec table", <https://github.com/multiformats/multicodec/blob/master/table.csv>.
 
 [MULTIHASH]
 : Multiformats, "Multihash", <https://github.com/multiformats/multihash>.
@@ -678,6 +698,10 @@ and the invalid test vectors exercise each of its rules.
 [RFC3629]
 : Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003,
   <https://www.rfc-editor.org/info/rfc3629>.
+
+[RFC4648]
+: Josefsson, S., "The Base16, Base32, and Base64 Data Encodings", RFC 4648, October 2006,
+  <https://www.rfc-editor.org/rfc/rfc4648#section-6>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
@@ -692,6 +716,10 @@ and the invalid test vectors exercise each of its rules.
   December 2020, <https://www.rfc-editor.org/info/rfc8949>.
 
 ### 12.2. Informative References
+
+[IPFS]
+: IPFS, "Content Identifiers (CIDs)", <https://docs.ipfs.tech/concepts/content-addressing/>. The
+  `raw` and `dag-cbor` codecs are specified at <https://ipld.io/specs/codecs/>.
 
 [RFC7515]
 : Jones, M., Bradley, J., and N. Sakimura, "JSON Web Signature (JWS)", RFC 7515, May 2015,

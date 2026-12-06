@@ -344,12 +344,38 @@ impl core::hash::Hash for Hash {
     }
 }
 
-/// The text form: `sha256:` and 64 lowercase hex digits.
+/// The CIDv1 prefix of a hash: version 1 and the `raw` codec, then the multihash's code and
+/// length. Codes from <https://github.com/multiformats/multicodec/blob/master/table.csv>.
+pub const CID_PREFIX: [u8; 4] = [0x01, 0x55, SHA2_256, 32];
+
+const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
+
+/// The text form: a CIDv1 string, which is `b` (base32) and the CID's bytes, `CID_PREFIX` and
+/// the digest, in lowercase base32 without padding
+/// (<https://www.rfc-editor.org/rfc/rfc4648#section-6>).
 impl fmt::Display for Hash {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("sha256:")?;
-        for byte in self.0 {
-            write!(f, "{byte:02x}")?;
+        f.write_str("b")?;
+        let mut bits: u32 = 0;
+        let mut pending: u32 = 0;
+        for byte in CID_PREFIX.iter().chain(self.0.iter()) {
+            bits = (bits << 8) | u32::from(*byte);
+            pending += 8;
+            while pending >= 5 {
+                pending -= 5;
+                write!(
+                    f,
+                    "{}",
+                    char::from(BASE32[((bits >> pending) & 31) as usize])
+                )?;
+            }
+        }
+        if pending > 0 {
+            write!(
+                f,
+                "{}",
+                char::from(BASE32[((bits << (5 - pending)) & 31) as usize])
+            )?;
         }
         Ok(())
     }
@@ -366,32 +392,43 @@ pub struct ParseHashError;
 
 impl fmt::Display for ParseHashError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("not a hash's text form: `sha256:` and 64 lowercase hex digits")
+        f.write_str("not a hash's text form: a base32 CIDv1 of the raw codec and SHA2-256")
     }
 }
 
-/// Reads the text form. Only lowercase hex is accepted, so a hash has one text form too.
+/// Reads the text form. Only lowercase base32 with zero padding bits is accepted, so a hash has
+/// one text form.
 impl FromStr for Hash {
     type Err = ParseHashError;
 
     fn from_str(s: &str) -> Result<Hash, ParseHashError> {
-        let hex = s.strip_prefix("sha256:").ok_or(ParseHashError)?.as_bytes();
-        if hex.len() != 64 {
+        let digits = s.strip_prefix('b').ok_or(ParseHashError)?.as_bytes();
+        if digits.len() != 58 {
             return Err(ParseHashError);
         }
-        let (pairs, _) = hex.as_chunks::<2>();
-        let mut digest = [0u8; 32];
-        for (byte, [hi, lo]) in digest.iter_mut().zip(pairs) {
-            *byte = (nibble(*hi)? << 4) | nibble(*lo)?;
+        let mut cid = [0u8; 36];
+        let mut bits: u32 = 0;
+        let mut pending: u32 = 0;
+        let mut at = 0;
+        for c in digits {
+            let value = BASE32.iter().position(|d| d == c).ok_or(ParseHashError)?;
+            bits = (bits << 5) | value as u32;
+            pending += 5;
+            if pending >= 8 {
+                pending -= 8;
+                cid[at] = (bits >> pending) as u8;
+                at += 1;
+            }
         }
-        Ok(Hash(digest))
-    }
-}
-
-fn nibble(c: u8) -> Result<u8, ParseHashError> {
-    match c {
-        b'0'..=b'9' => Ok(c - b'0'),
-        b'a'..=b'f' => Ok(c - b'a' + 10),
-        _ => Err(ParseHashError),
+        if bits & ((1 << pending) - 1) != 0 {
+            return Err(ParseHashError);
+        }
+        let (prefix, digest) = cid.split_at(4);
+        if prefix != CID_PREFIX {
+            return Err(ParseHashError);
+        }
+        let mut out = [0u8; 32];
+        out.copy_from_slice(digest);
+        Ok(Hash(out))
     }
 }

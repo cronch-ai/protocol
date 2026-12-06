@@ -179,9 +179,7 @@ Section 3.2), written as 64 lowercase hexadecimal digits.
 - A hole is referred to by the name `hole_sha256_` followed by the digest of its goal's content
   hash.
 
-Note: A name is the text representation of a content hash ([CORE], Section 3.2) with `_` in
-place of `:`, which a Lean identifier cannot contain. The prefix `hole_` keeps a hole apart from
-a citation.
+Note: The prefix `hole_` keeps a hole apart from a citation.
 
 ### 3.6. References
 

@@ -12,6 +12,7 @@ Every vector in this directory is checked against it.
 Usage: python3 vectors/check.py [VECTORS_DIR]
 """
 
+import base64
 import hashlib
 import json
 import pathlib
@@ -131,8 +132,25 @@ def multihash(data):
     return b"\x12\x20" + hashlib.sha256(data).digest()
 
 
+# The text form is a CIDv1 string: "b" (base32), then the CID's bytes, which are version 1, the raw
+# codec 0x55, and the multihash, in lowercase base32 without padding
+# (https://github.com/multiformats/cid, https://www.rfc-editor.org/rfc/rfc4648#section-6).
+CID_PREFIX = b"\x01\x55"
+
+
 def text_form(h):
-    return "sha256:" + h[2:].hex()
+    return "b" + base64.b32encode(CID_PREFIX + h).decode().lower().rstrip("=")
+
+
+def from_text(text):
+    if not text.startswith("b") or len(text) != 59:
+        raise Invalid("not a hash's text form")
+    cid = base64.b32decode(text[1:].upper() + "======")
+    h = cid[2:]
+    if cid[:2] != CID_PREFIX or text_form(h) != text:
+        raise Invalid("not a hash's text form")
+    check_hash(h)
+    return h
 
 
 def check_hash(v):
@@ -1010,7 +1028,7 @@ def run_revocation(directory):
                 failures.append(f"{name}: size or root differs")
         elif kind == "taint":
             objects = [decode(o) for o in hs(v["objects"])]
-            revoked = {b"\x12\x20" + bytes.fromhex(r.removeprefix("sha256:")) for r in v["revoked"]}
+            revoked = {from_text(r) for r in v["revoked"]}
             got = [text_form(x) for x in tainted(objects, revoked)]
             if got != v["tainted"]:
                 failures.append(f"{name}: tainted {got}")
@@ -1671,7 +1689,7 @@ def run_execution(directory):
             if v["kind"] == "exchange":
                 request = decode(bytes.fromhex(v["request"]))
                 check_envelope(request)
-                earlier = [b"\x12\x20" + bytes.fromhex(h.removeprefix("sha256:")) for h in v["earlier"]]
+                earlier = [from_text(h) for h in v["earlier"]]
                 result = execution_outcome(request, envelope, earlier)
         except (Invalid, BadSignature, WrongAudience):
             result = "invalid"
@@ -2388,7 +2406,7 @@ def lean_definition(d):
 
 
 def lean_hash(text):
-    return b"\x12\x20" + bytes.fromhex(text.removeprefix("sha256:"))
+    return from_text(text)
 
 
 def lean_name(prefix, h):
@@ -3196,7 +3214,7 @@ def run_lean4(directory):
         ex = lean_parse_export((directory / t["export"]).read_text())
         objects, refs, untranslated = lean_translate(ex)
         pool[t["export"]] = objects
-        if sorted(text_form(h) for h in objects) != t["objects"]:
+        if [text_form(h) for h in sorted(objects)] != t["objects"]:
             failures.append(f"{name}: objects")
         if {lean_text_of(n): lean_ref_text(r) for n, r in refs.items()} != t["refs"]:
             failures.append(f"{name}: refs")

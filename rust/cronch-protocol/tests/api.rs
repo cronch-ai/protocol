@@ -33,16 +33,23 @@ fn hash_text_form() {
     let text = h.to_string();
     assert_eq!(
         text,
-        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        "bafkreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu"
     );
     assert_eq!(text.parse::<Hash>(), Ok(h));
-    assert!(text
-        .to_uppercase()
-        .replace("SHA256", "sha256")
-        .parse::<Hash>()
-        .is_err());
-    assert!("sha256:ab".parse::<Hash>().is_err());
-    assert!("sha1:ab".parse::<Hash>().is_err());
+    assert!(text.to_uppercase().parse::<Hash>().is_err());
+    assert!(text.replacen('b', "B", 1).parse::<Hash>().is_err());
+    assert!(text.replace("vvu", "vvv").parse::<Hash>().is_err());
+    assert!(
+        "bafyreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu"
+            .parse::<Hash>()
+            .is_err()
+    );
+    assert!("bafkreif2".parse::<Hash>().is_err());
+    assert!(
+        "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+            .parse::<Hash>()
+            .is_err()
+    );
 }
 
 #[test]

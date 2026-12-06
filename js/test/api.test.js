@@ -164,7 +164,7 @@ test("a structure of the wrong shape is a TypeError", () => {
     { ...goal, spec: "text" },
     { ...goal, spec_lang: 4 },
     { ...goal, spec_lang: "\ud800" },
-    { ...goal, context: ["sha256:00"] },
+    { ...goal, context: ["bafkrei00"] },
     { ...goal, context: "nope" },
     { ...goal, contxt: [] },
   ]) {
@@ -189,7 +189,7 @@ test("a cyclic structure is a TypeError, however often it is passed", () => {
 
 test("hashes", () => {
   const text = cronch.hashOf(new Uint8Array());
-  assert.equal(text, "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
+  assert.equal(text, "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku");
   const digest = cronch.parseHash(text);
   assert.equal(digest.length, 32);
   assert.equal(cronch.formatHash(digest), text);
