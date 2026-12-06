@@ -56,6 +56,19 @@ pub fn identity_key(
     ])))
 }
 
+/// The identity key of the falsum goal of `spec_lang`: the built-in `False`, with no universe
+/// parameters.
+pub fn falsum_key(spec_lang: &str, builtins: &[Builtin]) -> Option<Vec<u8>> {
+    let falsum = builtin(builtins, "False")?;
+    let key = key_of(vec![text("const"), ref_key(&falsum)?, Value::Array(vec![])]);
+    Some(cbor::encode(&Value::Array(vec![
+        text("lean4/identity"),
+        text(spec_lang),
+        Value::Uint(0),
+        key_value(&key),
+    ])))
+}
+
 fn keys(builtins: &[Builtin], t: &Table, root: usize) -> Option<Key> {
     let mut levels: Vec<Key> = Vec::with_capacity(t.levels.len());
     for l in &t.levels {

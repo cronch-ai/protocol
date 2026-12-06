@@ -243,6 +243,11 @@ fn refl_nat(a: T) -> T {
     app(cl("Eq.refl", vec![one()]), vec![c("Nat"), a])
 }
 
+/// The kernel-form goal `False`.
+pub(super) fn false_goal() -> Goal {
+    kgoal(&expr(&c("False"), 0))
+}
+
 fn kgoal(t: &Kernel) -> Goal {
     Goal {
         spec_lang: LEAN.into(),

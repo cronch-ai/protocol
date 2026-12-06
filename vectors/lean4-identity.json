@@ -1,5 +1,5 @@
 {
-  "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
+  "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. A goal is a falsum goal (Section 8.4) exactly when `falsum` is true; it is false where absent. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
   "sources": [
     {
       "export": "lean4/identity-gt.ndjson",
@@ -113,6 +113,13 @@
       "identity": "sha256:7d85eaf9d943df18db43e6f83f84995a12bd1098fbbd18e34afcc3e03db4d3ee",
       "identity_key": "846e6c65616e342f6964656e74697479676c65616e344031005820c5b4c85db77840a615a8b128003ea603800bd2131925cf295d2514db4d35a085",
       "name": "the statement of p9 in Tests.lean"
+    },
+    {
+      "falsum": true,
+      "goal": "a46473706563585ea464747970656a6c65616e342f65787072656578707273818365636f6e737483666d656d6265725822122076e09b3e81c08ed8380c39fcd2fb653306a358845f5c9289655aa4d54b7928c70080666c6576656c73806775706172616d7300647479706564676f616c67636f6e74657874815822122076e09b3e81c08ed8380c39fcd2fb653306a358845f5c9289655aa4d54b7928c769737065635f6c616e67676c65616e344031",
+      "identity": "sha256:36566a9ae20e3b3002c5ba418a783965637c50ea8a43c111801e788656edc6df",
+      "identity_key": "846e6c65616e342f6964656e74697479676c65616e3440310058200309f4a420ad52877f8bcf9a7f5e25262afd64240b4c1bb5111820d3e0202b75",
+      "name": "the kernel-form goal `False`"
     }
   ]
 }

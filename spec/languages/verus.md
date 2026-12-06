@@ -305,6 +305,9 @@ add an item to the module, such as an `impl` or a second function with weaker ch
 Note: A goal that asks for the value of a program at an input (Section 3.2) is checked by Verus,
 with the SMT solver, or with Verus's own interpreter through `assert(...) by (compute)`.
 
+A goal is a **falsum goal** ([CORE], Section 7) if and only if its `spec` is the bytes
+`proof fn() ensures false` and its `context` is empty.
+
 A node MAY bound the time, memory and size of verification, and MAY reject a construction that
 exceeds its bounds, even though the construction satisfies its goal. A node MUST NOT accept a
 construction that does not satisfy its goal.

@@ -200,16 +200,30 @@ This document defines one name:
   construction ([CORE], Section 6.3). A node checks it by obtaining the construction, its goal and
   the objects it refers to, and checking the construction as [CORE], Section 6.3, requires.
 
+`revocation/v1:contradiction`
+: `evidence` is the content hash of a complete construction whose goal is a falsum goal of its
+  language ([CORE], Section 7), and whose reference closure includes the revoked object. The claim
+  is that a checker for that goal's `spec_lang` accepts the construction, so the definitions and
+  axioms in its reference closure are inconsistent. A node checks it by obtaining the
+  construction, its goal and the objects it refers to, and confirming that the goal is a falsum
+  goal, that the revoked object is in the construction's reference closure, and that the
+  construction satisfies its goal ([CORE], Section 6.3).
+
+Note: The grounds hold for any object in the construction's closure, but an issuer SHOULD revoke
+the narrowest one at fault (Section 7), usually the definition or axiom that the contradiction
+needs. A construction of a goal and one of its negation can be composed into a construction of a
+falsum goal, so such a pair needs no name of its own. If a node's checker rejects the
+construction, the contradiction grounds do not hold, but `rejected` grounds with the same
+evidence, against the construction, do.
+
 Grounds do not affect whether a revocation is valid (Section 3.3), or what it taints (Section 4).
 They inform a node's policy (Section 7): a node MAY honor a revocation whose grounds it has checked
 and found to hold even if it does not otherwise honor the issuer, and MAY treat a revocation whose
 grounds it has checked and found not to hold as if it were not a valid revocation. A node that does
 not recognize `name`, or has not checked the grounds, treats the revocation as if it had none.
 
-Note: A language document or another extension can define further names, for example a
-demonstration that a language's checker accepts a construction of a goal and of its negation,
-which shows every construction it accepts to be suspect. A new name needs no new version of this
-extension.
+Note: A language document or another extension can define further names. A new name needs no
+new version of this extension.
 
 ## 4. Taint
 

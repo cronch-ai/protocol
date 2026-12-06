@@ -1134,6 +1134,8 @@ fn verus() {
         filling: Option<BTreeMap<String, String>>,
         module: Option<String>,
         open: Option<Vec<String>>,
+        #[serde(default)]
+        falsum: bool,
     }
 
     let object = |hex: &str| {
@@ -1181,6 +1183,7 @@ fn verus() {
         };
         let Some(c) = &v.construction else {
             assert_eq!(verus::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
+            assert_eq!(verus::is_falsum(&goal), v.falsum, "falsum: {}", v.name);
             if v.valid {
                 assert_eq!(
                     Some(hole_name(&goal.content_hash())),
@@ -1323,6 +1326,8 @@ fn lean4_identity() {
         goal: String,
         identity_key: String,
         identity: String,
+        #[serde(default)]
+        falsum: bool,
     }
     #[derive(Deserialize)]
     struct SourceVector {
@@ -1347,6 +1352,7 @@ fn lean4_identity() {
             "identity: {}",
             v.name
         );
+        assert_eq!(lean4::is_falsum(&g), v.falsum, "falsum: {}", v.name);
     }
     let name = |s: &str| -> Name { s.split('.').map(|p| NamePart::Str(p.into())).collect() };
     let builtins = lean4::version("lean4@1").unwrap().builtins;

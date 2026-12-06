@@ -788,6 +788,21 @@ Section 2.2).
 Note: Computing the identity key of a kernel-form goal needs no Lean. That of a source-form goal
 needs the goal's release, and the translation of Section 9.
 
+### 8.4. Falsum
+
+A goal is a **falsum goal** ([CORE], Section 7) if and only if its identity key is
+
+```
+["lean4/identity", spec_lang, 0, F]
+```
+
+where `F` is the key of the built-in `False` (Section 8.2): the goal states `False`, with no
+universe parameters. A goal with no identity key is not a falsum goal.
+
+Note: The kernel-form goal whose `spec` is `["const", r, []]`, for the reference `r` of the
+built-in `False`, and the source-form goal `False` are both falsum goals, in any `context`. The goal
+`¬ True` is not: its key is that of `True → False` (Section 8.2, rule 1).
+
 ## 9. Translation
 
 This section defines how a declaration of Lean's kernel, in an environment that a release

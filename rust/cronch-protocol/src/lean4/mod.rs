@@ -229,6 +229,17 @@ pub fn identity(goal: &Goal) -> Option<Hash> {
     identity_key(goal).map(|k| Hash::of(&k))
 }
 
+/// The identity hash that every falsum goal of `spec_lang` has.
+pub fn falsum_identity(spec_lang: &str) -> Option<Hash> {
+    let v = version(spec_lang)?;
+    identity::falsum_key(spec_lang, v.builtins).map(|k| Hash::of(&k))
+}
+
+/// Whether a kernel-form goal is a falsum goal.
+pub fn is_falsum(goal: &Goal) -> bool {
+    identity(goal).is_some_and(|i| Some(i) == falsum_identity(&goal.spec_lang))
+}
+
 /// The export that kernel composition forms for `construction`, to be checked by `release`:
 /// `objects` holds every object it reaches, and `filling` the content hash of the construction
 /// that fills each hole, by its goal's content hash. Fails if a hole is open.

@@ -69,6 +69,9 @@ fn goal_vector(name: &str, goal: &Goal) -> Json {
     if valid {
         v["hole_name"] = json!(hole_name(&goal.content_hash()));
     }
+    if verus::is_falsum(goal) {
+        v["falsum"] = json!(true);
+    }
     v
 }
 
@@ -213,6 +216,14 @@ pub fn vectors() -> Json {
         goal_vector("a lemma's goal", &comm_goal),
         goal_vector("a goal that cites a definition", &double_goal),
         goal_vector("a goal for the value of a program", &value_goal),
+        goal_vector(
+            "the falsum goal",
+            &goal(std::str::from_utf8(verus::FALSUM_SPEC).unwrap(), &[]),
+        ),
+        goal_vector(
+            "a goal that states false in other bytes, which is not the falsum goal",
+            &goal("proof fn()\n    ensures\n        false,", &[]),
+        ),
         goal_vector(
             "a goal with a word that contains an excluded word",
             &goal(
@@ -794,7 +805,7 @@ pub fn vectors() -> Json {
     ));
 
     json!({
-        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition with open holes forms (Section 4), or null where composition fails; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same module if `open` is empty, and fail otherwise. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+        "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal, and is a falsum goal (Section 5) exactly when `falsum` is true; it is false where absent. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition with open holes forms (Section 4), or null where composition fails; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same module if `open` is empty, and fail otherwise. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
         "vectors": out,
     })
 }

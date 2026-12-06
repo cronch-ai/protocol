@@ -566,6 +566,10 @@ relative to its holes does not satisfy its goal, and a node MUST NOT treat it as
 A language definition MAY also specify a normalization procedure or an identity function, by which
 equivalent goals share an identity hash, for use by `reuse/v1`.
 
+A language definition MAY also name its **falsum goals**: goals that no complete construction
+satisfies unless the language is inconsistent. A complete construction that satisfies a falsum goal
+shows that the definitions and axioms it rests on are inconsistent.
+
 The means by which nodes produce terms in a language, such as tactics, elaboration or search, are
 outside the scope of this document.
 

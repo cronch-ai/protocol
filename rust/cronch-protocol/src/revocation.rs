@@ -20,6 +20,7 @@ use alloc::vec::Vec;
 
 pub const NAMESPACE: &str = "revocation/v1";
 pub const REJECTED: &str = "revocation/v1:rejected";
+pub const CONTRADICTION: &str = "revocation/v1:contradiction";
 pub const LATEST: &str = "revocation/v1:latest";
 pub const CHECKPOINT: &str = "revocation/v1:checkpoint";
 pub const ENTRIES: &str = "revocation/v1:entries";

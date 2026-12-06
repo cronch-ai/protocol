@@ -117,6 +117,12 @@ fn check_cites_only(text: &[u8], context: &BTreeSet<Hash>) -> Result<(), Error> 
     Ok(())
 }
 
+pub const FALSUM_SPEC: &[u8] = b"proof fn() ensures false";
+
+pub fn is_falsum(goal: &Goal) -> bool {
+    is_verus(&goal.spec_lang) && goal.spec == FALSUM_SPEC && goal.context.is_empty()
+}
+
 pub fn check_goal(goal: &Goal) -> Result<(), Error> {
     if !is_verus(&goal.spec_lang) {
         return Err(Error::Invalid("a goal that isn't in verus"));

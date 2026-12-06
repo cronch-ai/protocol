@@ -1,5 +1,5 @@
 {
-  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition with open holes forms (Section 4), or null where composition fails; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same module if `open` is empty, and fail otherwise. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal, and is a falsum goal (Section 5) exactly when `falsum` is true; it is false where absent. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition with open holes forms (Section 4), or null where composition fails; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same module if `open` is empty, and fail otherwise. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
   "vectors": [
     {
       "goal": "a464737065635854666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c203130302c0a20202020656e73757265730a202020202020202072203d3d2078202b20312c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
@@ -23,6 +23,19 @@
       "goal": "a464737065635876666e2829202d3e2028793a20753634290a20202020656e73757265730a202020202020202079203d3d207368613235365f62653966613733666131383062323031653363343539393333323033323539343162333762396461653535383361643430303762303135653435643935363562283231292c647479706564676f616c67636f6e746578748158221220be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b69737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
       "hole_name": "hole_sha256_e067bb57ea30c3eaba9c5b7074b5165f38bdc5ee6ba3cbe4c8be22eb3dfe6795",
       "name": "a goal for the value of a program",
+      "valid": true
+    },
+    {
+      "falsum": true,
+      "goal": "a46473706563581870726f6f6620666e282920656e73757265732066616c7365647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
+      "hole_name": "hole_sha256_e39f86521d0ef65eb5399cdcc0ffe56e3f4abffaa132564d29aa0908ce5d9a4a",
+      "name": "the falsum goal",
+      "valid": true
+    },
+    {
+      "goal": "a46473706563582570726f6f6620666e28290a20202020656e73757265730a202020202020202066616c73652c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
+      "hole_name": "hole_sha256_28812bf7d83f37bfa5a45c40feb7293957c5eb9bbdfc640cab6ebeea469872d6",
+      "name": "a goal that states false in other bytes, which is not the falsum goal",
       "valid": true
     },
     {

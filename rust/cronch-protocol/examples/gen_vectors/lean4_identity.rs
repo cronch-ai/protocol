@@ -1,4 +1,4 @@
-use super::lean4::{ref_json, translation, LEAN};
+use super::lean4::{false_goal, ref_json, translation, LEAN};
 use super::{hex, Json};
 use cronch_protocol::lean4::builtins::VERSION_1;
 use cronch_protocol::lean4::kernel::Ref;
@@ -80,6 +80,19 @@ pub fn vectors(dir: &Path) -> Json {
     }
     let distinct: BTreeSet<String> = vectors.iter().map(|v| v["identity"].to_string()).collect();
     assert_eq!(distinct.len(), groups.len());
+    assert!(vectors
+        .iter()
+        .all(|v| v["identity"] != lean4::falsum_identity(LEAN).unwrap().to_string()));
+
+    let falsum = false_goal();
+    assert!(lean4::is_falsum(&falsum));
+    vectors.push(json!({
+        "name": "the kernel-form goal `False`",
+        "goal": hex(&Object::Goal(falsum.clone()).encode()),
+        "identity_key": hex(&lean4::identity_key(&falsum).unwrap()),
+        "identity": lean4::identity(&falsum).unwrap().to_string(),
+        "falsum": true,
+    }));
 
     let mut sources = Vec::new();
     for (file, spec, fixed, same_as) in [
@@ -114,7 +127,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
+        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. A goal is a falsum goal (Section 8.4) exactly when `falsum` is true; it is false where absent. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
         "vectors": vectors,
         "sources": sources,
     })

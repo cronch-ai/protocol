@@ -121,6 +121,15 @@ fn revocation_vectors(objects: &[(&str, Object)]) -> (Vec<Json>, Vec<Vec<u8>>) {
             evidence: vec![hash("dependency")],
         }),
     );
+    let contradicted = revocation::revoke(
+        &issuer,
+        hash("definition"),
+        "A construction of False cites the definition.".into(),
+        Some(Grounds {
+            name: revocation::CONTRADICTION.into(),
+            evidence: vec![named("a construction of False that cites the definition")],
+        }),
+    );
     let longest = revocation::revoke(&issuer, hash("definition"), "x".repeat(1024), None);
     let by_operator = revocation::revoke(
         &secret(OPERATOR),
@@ -131,6 +140,7 @@ fn revocation_vectors(objects: &[(&str, Object)]) -> (Vec<Json>, Vec<Vec<u8>>) {
     let valid = [
         ("a revocation of a construction", &plain),
         ("a revocation with grounds", &grounded),
+        ("a revocation with contradiction grounds", &contradicted),
         ("a reason of 1024 bytes", &longest),
         ("a revocation by another issuer", &by_operator),
     ];

@@ -3310,6 +3310,12 @@ def lean_identity_key(spec_lang, k):
     return encode(["lean4/identity", spec_lang, k["uparams"], exprs[-1]])
 
 
+def lean_falsum_key(spec_lang):
+    """The identity key of every falsum goal in `spec_lang` (spec/languages/lean4.md, Section 8.4)."""
+    false = [ref for n, _, ref in LEAN_BUILTINS if n == "False"][0]
+    return lean_identity_key(spec_lang, {"uparams": 0, "levels": [], "exprs": [["const", false, []]]})
+
+
 def run_lean4_identity(directory):
     failures, file = [], "lean4-identity.json"
     data = json.loads((directory / file).read_text())
@@ -3326,6 +3332,8 @@ def run_lean4_identity(directory):
             failures.append(f"{name}: identity key differs")
         if text_form(multihash(k)) != v["identity"]:
             failures.append(f"{name}: identity hash differs")
+        if (k == lean_falsum_key(goal["spec_lang"])) != v.get("falsum", False):
+            failures.append(f"{name}: falsum")
     for v in data["sources"]:
         name = f"{file}: {v['name']}"
         ex = lean_parse_export((directory / v["export"]).read_text())
@@ -3395,6 +3403,11 @@ def verus_goal(m):
     if verus_keyword(text) not in ("fn", "proof fn"):
         raise Invalid("a spec that does not begin with fn( or proof fn(")
     verus_cites_only(m["spec"], m["context"])
+
+
+def verus_falsum(m):
+    """Whether a goal is the falsum goal (spec/languages/verus.md, Section 5)."""
+    return m["spec"] == b"proof fn() ensures false" and not m["context"]
 
 
 def verus_definition(m):
@@ -3572,6 +3585,8 @@ def run_verus(directory):
             if valid != v["valid"]:
                 failures.append(f"{name}: valid is {valid}")
                 continue
+            if construction is None and verus_falsum(goal) != v.get("falsum", False):
+                failures.append(f"{name}: falsum")
             if not valid:
                 continue
             if construction is None:
