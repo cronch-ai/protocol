@@ -3181,6 +3181,284 @@ def run_verus(directory):
             failures.append(f"{name}: {e}")
     return len(vectors), failures
 
+# --- The Rocq language definition (spec/languages/rocq.md)
+
+
+ROCQ_RESERVED = {"Corelib", "Ltac2"}
+ROCQ_IDENTIFIER = re.compile(r"[A-Za-z][A-Za-z0-9_]*\Z")
+
+
+def rocq_text(text):
+    if text == "":
+        raise Invalid("empty Rocq text")
+    if any((ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F) and c not in "\t\n" for c in text):
+        raise Invalid("a control character in Rocq text")
+    if text[0] in " \t\n" or text[-1] in " \t\n":
+        raise Invalid("Rocq text that begins or ends with whitespace")
+    if re.search(r"\.[ \t\n]", text) or text.endswith("."):
+        raise Invalid("Rocq text that ends a sentence")
+    return text
+
+
+def rocq_source(b):
+    """A `spec` or `term` as (imports, text)."""
+    if form(b) is None:
+        try:
+            return [], rocq_text(b.decode("utf-8"))
+        except UnicodeDecodeError:
+            raise Invalid("Rocq text that is not UTF-8")
+    value = decode(b)
+    if value["type"] != "rocq/source" or set(value) != {"type", "imports", "text"}:
+        raise Invalid("not the typed form rocq/source")
+    imports, text = value["imports"], value["text"]
+    if not isinstance(imports, list) or not all(isinstance(h, bytes) and len(h) == 34 and h[:2] == b"\x12\x20" for h in imports):
+        raise Invalid("imports that are not hashes")
+    if not imports or len(set(imports)) != len(imports):
+        raise Invalid("imports that are empty or repeat")
+    if not isinstance(text, str):
+        raise Invalid("text that is not text")
+    return imports, rocq_text(text)
+
+
+def rocq_file(b):
+    """A definition's `body` as (path, text)."""
+    if form(b) != "rocq/file":
+        raise Invalid("a body that is not rocq/file")
+    value = decode(b)
+    if set(value) != {"type", "path", "text"} or not isinstance(value["path"], str) or not isinstance(value["text"], str):
+        raise Invalid("not the typed form rocq/file")
+    path, text = value["path"], value["text"]
+    parts = path.split(".")
+    if len(parts) < 2 or not all(ROCQ_IDENTIFIER.match(p) for p in parts) or parts[0] in ROCQ_RESERVED:
+        raise Invalid("a path a library file cannot have")
+    if text == "" or any((ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F) and c not in "\t\n" for c in text):
+        raise Invalid("a file text that is empty or has a control character")
+    if "sha256_" in text:
+        raise Invalid("a file text with sha256_")
+    return path, text
+
+
+def rocq_language(m):
+    if not (m["spec_lang"].startswith("rocq@") and len(m["spec_lang"]) > len("rocq@")):
+        raise Invalid("an object that is not in rocq")
+
+
+def rocq_goal(m):
+    rocq_language(m)
+    imports, text = rocq_source(m["spec"])
+    holes, citations = lean_references(text.encode())
+    if holes:
+        raise Invalid("a spec that refers to a hole")
+    if set(imports) & citations or set(imports) | citations != set(m["context"]):
+        raise Invalid("a context that is not the spec's imports and citations")
+    return imports, text
+
+
+def rocq_definition(m):
+    rocq_language(m)
+    return rocq_file(m["body"])
+
+
+def rocq_construction(c, goal):
+    rocq_goal(goal)
+    if c["goal"] != content_hash(goal):
+        raise Invalid("a construction for another goal")
+    imports, text = rocq_source(c["term"])
+    for hole in c["holes"]:
+        rocq_goal(hole)
+        if hole["spec_lang"] != goal["spec_lang"]:
+            raise Invalid("a hole in another language")
+    holes, citations = lean_references(text.encode())
+    deps = set(c["deps"])
+    if holes != {content_hash(h) for h in c["holes"]}:
+        raise Invalid("references to holes that are not the construction's holes")
+    if not set(imports) <= deps:
+        raise Invalid("an import not in deps")
+    if not citations <= deps | set(goal["context"]):
+        raise Invalid("a citation in neither deps nor the goal's context")
+    if not deps <= set(imports) | citations:
+        raise Invalid("deps the term neither imports nor cites")
+    return imports, text
+
+
+def rocq_compose(language, objects, filling, root):
+    """The files that composition forms, in order, as {"path", "contents"}, and the hashes of the
+    open holes. `root` adds the first file and returns its logical path."""
+    files = {}  # logical path -> (needs, path, contents)
+    paths = {}  # library path -> hash
+    open_holes = set()
+
+    def requires(names):
+        return "".join(f"Require Import {n}.\n" for n in names)
+
+    def library(h):
+        d = objects[h]
+        if d.get("type") != "definition" or d["spec_lang"] != language:
+            raise Invalid("an import that is not a definition in the language")
+        path, text = rocq_definition(d)
+        if path in paths:
+            if paths[path] != h:
+                raise Invalid("two definitions with the same path")
+            return path
+        paths[path] = h
+        files[path] = None
+        needs = [library(x) for x in d["context"]]
+        files[path] = (set(needs), path.replace(".", "/") + ".v", text)
+        return path
+
+    def goal_file(g):
+        name = lean_name("goal_sha256_", content_hash(g))
+        if name in files:
+            return name
+        files[name] = None
+        if g["spec_lang"] != language:
+            raise Invalid("a goal in another language")
+        imports, text = rocq_goal(g)
+        _, citations = lean_references(text.encode())
+        lines = [library(i) for i in imports]
+        cited = [construction_file(lean_name("sha256_", h), objects[h], None) for h in sorted(citations)]
+        files[name] = (set(lines) | set(cited), name + ".v",
+                       requires(lines) + requires(sorted(cited)) + f"Definition {name} :=\n{text}.\n")
+        return name
+
+    def construction_file(name, c, hole):
+        if name in files:
+            return name
+        if c.get("type") != "construction":
+            raise Invalid("a citation that is not a construction")
+        goal = hole if hole is not None else objects[c["goal"]]
+        if c["goal"] != content_hash(goal):
+            raise Invalid("a filling for another goal")
+        files[name] = None
+        imports, text = rocq_construction(c, goal)
+        spec_imports, _ = rocq_source(goal["spec"])
+        type_name = goal_file(goal)
+        lines = [library(i) for i in spec_imports] + [library(i) for i in imports]
+        holes, citations = lean_references(text.encode())
+        referred = [construction_file(lean_name("sha256_", h), objects[h], None) for h in citations]
+        referred += [hole_file(h) for h in holes]
+        files[name] = (set(lines) | {type_name} | set(referred), name + ".v",
+                       requires(lines) + requires([type_name]) + requires(sorted(referred))
+                       + f"Definition {name} : {type_name} :=\n{text}.\n")
+        return name
+
+    hole_goals = {}
+
+    def hole_file(h):
+        name = lean_name("hole_sha256_", h)
+        if name in files:
+            return name
+        hole = hole_goals[h]
+        if h in filling:
+            return construction_file(name, objects[filling[h]], hole)
+        open_holes.add(h)
+        type_name = goal_file(hole)
+        files[name] = ({type_name}, name + ".v",
+                       requires([type_name]) + f"Axiom {name} : {type_name}.\n")
+        return name
+
+    def collect_holes(c):
+        for x in c["holes"]:
+            hole_goals[content_hash(x)] = x
+
+    for o in list(objects.values()):
+        if o.get("type") == "construction":
+            collect_holes(o)
+    root(library, construction_file, collect_holes)
+    placed, out = set(), []
+    while len(out) < len(files):
+        ready = sorted((path, logical) for logical, (needs, path, _) in files.items()
+                       if logical not in placed and needs <= placed)
+        if not ready:
+            return None
+        path, logical = ready[0]
+        out.append({"path": path, "contents": files[logical][2]})
+        placed.add(logical)
+    return out, sorted(open_holes)
+
+
+def rocq_files(c, goal, objects, filling):
+    def root(library, construction_file, collect_holes):
+        collect_holes(c)
+        construction_file(lean_name("sha256_", content_hash(c)), c, None)
+    try:
+        return rocq_compose(goal["spec_lang"], objects, filling, root)
+    except (Invalid, KeyError, TypeError):
+        return None
+
+
+def rocq_definition_files(d, objects):
+    def root(library, construction_file, collect_holes):
+        library(content_hash(d))
+    try:
+        result = rocq_compose(d["spec_lang"], {**objects, content_hash(d): d}, {}, root)
+    except (Invalid, KeyError, TypeError):
+        return None
+    return None if result is None else result[0]
+
+
+def run_rocq(directory):
+    failures, vectors = [], json.loads((directory / "rocq.json").read_text())["vectors"]
+
+    def objects_of(v):
+        objects = {}
+        for hex_object in v["objects"]:
+            o = decode(bytes.fromhex(hex_object))
+            check_object(o)
+            objects[content_hash(o)] = o
+        return objects
+
+    for v in vectors:
+        name = f"rocq.json: {v['name']}"
+        try:
+            if "definition" in v:
+                d = decode(bytes.fromhex(v["definition"]))
+                check_object(d)
+                try:
+                    rocq_definition(d)
+                    valid = True
+                except Invalid:
+                    valid = False
+                if valid != v["valid"]:
+                    failures.append(f"{name}: valid is {valid}")
+                elif "files" in v and rocq_definition_files(d, objects_of(v)) != v["files"]:
+                    failures.append(f"{name}: files")
+                continue
+            goal = decode(bytes.fromhex(v["goal"]))
+            check_object(goal)
+            construction = None
+            if "construction" in v:
+                construction = decode(bytes.fromhex(v["construction"]))
+                check_object(construction)
+            try:
+                if construction is None:
+                    rocq_goal(goal)
+                else:
+                    rocq_construction(construction, goal)
+                valid = True
+            except Invalid:
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+                continue
+            if not valid:
+                continue
+            if construction is None:
+                h = content_hash(goal)
+                if (lean_name("goal_sha256_", h), lean_name("hole_sha256_", h)) != (v["goal_name"], v["hole_name"]):
+                    failures.append(f"{name}: names")
+                continue
+            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
+                failures.append(f"{name}: citation name")
+            objects = objects_of(v)
+            objects[content_hash(goal)] = goal
+            filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
+            if composed(rocq_files(construction, goal, objects, filling)) != (v["files"], v.get("open")):
+                failures.append(f"{name}: files")
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+    return len(vectors), failures
+
 
 # --- common effect signatures (spec/signatures.md)
 
@@ -3334,6 +3612,7 @@ def main():
         run_lean4,
         run_lean4_identity,
         run_reuse,
+        run_rocq,
         run_signatures,
         run_verus,
     ):

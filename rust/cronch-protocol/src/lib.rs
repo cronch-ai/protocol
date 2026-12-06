@@ -43,11 +43,13 @@ pub mod jobs;
 pub mod lean4;
 mod lemmas;
 pub mod message;
-#[cfg(any(feature = "lean4", feature = "verus"))]
+#[cfg(any(feature = "lean4", feature = "rocq", feature = "verus"))]
 mod names;
 pub mod object;
 #[cfg(feature = "reuse")]
 pub mod reuse;
+#[cfg(feature = "rocq")]
+pub mod rocq;
 #[cfg(feature = "serde")]
 mod serialization;
 #[cfg(feature = "signed")]
@@ -67,7 +69,7 @@ pub use header::Header;
 pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
 };
-#[cfg(any(feature = "lean4", feature = "verus"))]
+#[cfg(any(feature = "lean4", feature = "rocq", feature = "verus"))]
 pub use names::Composed;
 pub use object::{Construction, Definition, Goal, Holes, Object};
 #[cfg(feature = "signed")]

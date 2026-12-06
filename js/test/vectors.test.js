@@ -152,6 +152,72 @@ test("lean4.json", () => {
   }
 });
 
+test("rocq.json", () => {
+  for (const v of load("rocq.json")) {
+    if (v.definition !== undefined) {
+      const definition = cronch.decodeObject(unhex(v.definition));
+      if (!v.valid) {
+        rejection(() => cronch.rocqCheckDefinition(definition));
+        continue;
+      }
+      cronch.rocqCheckDefinition(definition);
+      if (v.files !== undefined) {
+        const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+        if (v.files === null) {
+          rejection(() => cronch.rocqDefinitionFiles(definition, objects));
+        } else {
+          assert.deepEqual(cronch.rocqDefinitionFiles(definition, objects), v.files, v.name);
+        }
+      }
+      continue;
+    }
+    const goal = cronch.decodeObject(unhex(v.goal));
+    if (v.construction === undefined) {
+      if (v.valid) {
+        cronch.rocqCheckGoal(goal);
+        assert.equal(cronch.rocqHoleName(cronch.contentHash(goal)), v.hole_name, v.name);
+        assert.equal(cronch.rocqGoalName(cronch.contentHash(goal)), v.goal_name, v.name);
+      } else {
+        rejection(() => cronch.rocqCheckGoal(goal));
+      }
+      continue;
+    }
+    const construction = cronch.decodeObject(unhex(v.construction));
+    if (!v.valid) {
+      rejection(() => cronch.rocqCheckConstruction(construction, goal));
+      continue;
+    }
+    cronch.rocqCheckConstruction(construction, goal);
+    assert.equal(
+      cronch.rocqCitationName(cronch.contentHash(construction)),
+      v.citation_name,
+      v.name,
+    );
+    const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
+    const args = [construction, objects, v.filling];
+    if (v.files === null) {
+      rejection(() => cronch.rocqFilesWithOpenHoles(...args));
+      rejection(() => cronch.rocqFiles(...args));
+    } else {
+      const composed = cronch.rocqFilesWithOpenHoles(...args);
+      assert.deepEqual(composed, { formed: v.files, open: v.open }, v.name);
+      if (v.open.length === 0) {
+        assert.deepEqual(cronch.rocqFiles(...args), v.files, v.name);
+      } else {
+        rejection(() => cronch.rocqFiles(...args));
+      }
+    }
+  }
+});
+
+test("rocq source and file forms", () => {
+  const file = cronch.rocqFile("mylib.Double", "Definition double (n : nat) : nat := n + n.\n");
+  assert.equal(hex(cronch.rocqSource([], "True")), hex(new TextEncoder().encode("True")));
+  rejection(() => cronch.rocqSource([], "True. Axiom cheat : False"));
+  rejection(() => cronch.rocqFile("Double", "Definition double (n : nat) : nat := n + n.\n"));
+  assert.ok(file.length > 0);
+});
+
 test("verus.json", () => {
   for (const v of load("verus.json")) {
     if (v.definition !== undefined) {

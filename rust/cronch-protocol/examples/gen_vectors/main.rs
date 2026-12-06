@@ -14,6 +14,7 @@ mod jobs_v1;
 mod lean4;
 mod lean4_identity;
 mod reuse_v1;
+mod rocq;
 mod signatures;
 mod signed_v1;
 mod verus;
@@ -915,6 +916,7 @@ fn main() {
     write(&dir, "lean4.json", lean4::vectors(&dir));
     write(&dir, "lean4-identity.json", lean4_identity::vectors(&dir));
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
+    write(&dir, "rocq.json", rocq::vectors());
     write(&dir, "verus.json", verus::vectors());
     write(&dir, "signatures.json", signatures::vectors());
 }

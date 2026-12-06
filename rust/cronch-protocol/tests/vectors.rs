@@ -1107,6 +1107,152 @@ fn lean4() {
     }
 }
 
+#[cfg(feature = "rocq")]
+#[test]
+fn rocq() {
+    use cronch_protocol::rocq::{self, citation_name, goal_name, hole_name};
+    use cronch_protocol::Hash;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct RocqFile {
+        vectors: Vec<RocqVector>,
+    }
+
+    #[derive(Deserialize)]
+    struct RocqVector {
+        name: String,
+        goal: Option<String>,
+        definition: Option<String>,
+        construction: Option<String>,
+        valid: bool,
+        goal_name: Option<String>,
+        hole_name: Option<String>,
+        citation_name: Option<String>,
+        objects: Option<Vec<String>>,
+        filling: Option<BTreeMap<String, String>>,
+        files: Option<Vec<RocqFileOut>>,
+        open: Option<Vec<String>>,
+    }
+
+    #[derive(Deserialize, Debug, PartialEq)]
+    struct RocqFileOut {
+        path: String,
+        contents: String,
+    }
+    let out = |files: Vec<(String, String)>| {
+        files
+            .into_iter()
+            .map(|(path, contents)| RocqFileOut { path, contents })
+            .collect::<Vec<_>>()
+    };
+
+    let object = |hex: &str| {
+        let bytes = unhex(hex);
+        assert!(
+            conforms("goal / construction / definition", &bytes),
+            "core CDDL: {hex}"
+        );
+        Object::decode(&bytes).unwrap()
+    };
+    let text = std::fs::read_to_string(root().join("vectors/rocq.json")).unwrap();
+    let vectors = serde_json::from_str::<RocqFile>(&text).unwrap().vectors;
+    assert!(vectors.iter().any(|v| v.files.is_some()));
+    for v in vectors {
+        if let Some(d) = &v.definition {
+            let Object::Definition(d) = object(d) else {
+                panic!("not a definition: {}", v.name)
+            };
+            assert_eq!(rocq::check_definition(&d).is_ok(), v.valid, "{}", v.name);
+            if let Some(cited) = &v.objects {
+                let objects: BTreeMap<Hash, Object> = cited
+                    .iter()
+                    .map(|hex| object(hex))
+                    .map(|o| (o.content_hash(), o))
+                    .collect();
+                assert_eq!(
+                    rocq::definition_files(&d, &objects).ok().map(out),
+                    v.files,
+                    "module: {}",
+                    v.name
+                );
+            }
+            continue;
+        }
+        let Object::Goal(goal) = object(v.goal.as_deref().unwrap()) else {
+            panic!("not a goal: {}", v.name)
+        };
+        let Some(c) = &v.construction else {
+            assert_eq!(rocq::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
+            if v.valid {
+                assert_eq!(
+                    Some(hole_name(&goal.content_hash())),
+                    v.hole_name,
+                    "{}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(goal_name(&goal.content_hash())),
+                    v.goal_name,
+                    "{}",
+                    v.name
+                );
+            }
+            continue;
+        };
+        let Object::Construction(c) = object(c) else {
+            panic!("not a construction: {}", v.name)
+        };
+        assert_eq!(
+            rocq::check_construction(&c, &goal).is_ok(),
+            v.valid,
+            "{}",
+            v.name
+        );
+        if !v.valid {
+            continue;
+        }
+        assert_eq!(
+            Some(citation_name(&c.content_hash())),
+            v.citation_name,
+            "{}",
+            v.name
+        );
+        let mut objects: BTreeMap<Hash, Object> = v
+            .objects
+            .unwrap()
+            .iter()
+            .map(|hex| object(hex))
+            .map(|o| (o.content_hash(), o))
+            .collect();
+        objects.insert(goal.content_hash(), Object::Goal(goal));
+        let filling = v
+            .filling
+            .unwrap()
+            .iter()
+            .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
+            .collect();
+        let composed = rocq::files_with_open_holes(&c, &objects, &filling).ok();
+        assert_eq!(
+            composed.as_ref().map(|m| out(m.formed.clone())),
+            v.files,
+            "files: {}",
+            v.name
+        );
+        let open = composed
+            .as_ref()
+            .map(|m| m.open.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        assert_eq!(open, v.open, "open: {}", v.name);
+        let complete = composed.and_then(|m| m.complete().ok());
+        assert_eq!(
+            rocq::files(&c, &objects, &filling).ok(),
+            complete,
+            "{}",
+            v.name
+        );
+    }
+}
+
 #[cfg(feature = "verus")]
 #[test]
 fn verus() {
