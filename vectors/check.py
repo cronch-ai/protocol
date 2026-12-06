@@ -3579,6 +3579,60 @@ def run_verus(directory):
     return len(vectors), failures
 
 
+# --- common effect signatures (spec/signatures.md)
+
+
+def signature_sections(spec):
+    """Each signature section of spec/signatures.md, by name: its CDDL text, with a line feed after
+    each line, and its operations from the table, as name -> (args, response, safety)."""
+    sections = {}
+    for match in re.finditer(r"^## \d+\. ([a-z]+)\n(.*?)(?=^## )", spec, re.MULTILINE | re.DOTALL):
+        name, text = match.groups()
+        block = re.search(r"^```cddl\n(.*?)^```", text, re.MULTILINE | re.DOTALL)
+        if block is None:
+            continue
+        operations = {}
+        for row in re.findall(r"^\| `([a-z_]+)` +\| `([a-z-]+)` +\| `([a-z-]+)` +\| `([a-z]+)` +\|$", text, re.MULTILINE):
+            operations[row[0]] = row[1:]
+        sections[name] = (block.group(1), operations)
+    return sections
+
+
+def run_signatures(directory):
+    failures = []
+    vectors = json.loads((directory / "signatures.json").read_text())["signatures"]
+    sections = signature_sections((directory.parent / "spec" / "signatures.md").read_text())
+    for v in vectors:
+        name = f"signatures.json: {v['name']}"
+        try:
+            b = bytes.fromhex(v["definition"])
+            d = decode(b)
+            check_object(d)
+            if d["type"] != "definition" or d["spec_lang"] != "effects@1" or d["context"] != []:
+                raise Invalid("not an effects@1 definition with an empty context")
+            if text_form(content_hash(d)) != v["content_hash"]:
+                failures.append(f"{name}: content hash")
+            body = decode(d["body"])
+            if sorted(body) != ["cddl", "operations", "type"] or body["type"] != "effects/signature":
+                raise Invalid("not the typed form effects/signature")
+            cddl, operations = sections[v["name"]]
+            if body["cddl"] != cddl:
+                failures.append(f"{name}: cddl differs from the spec")
+            got = {op: (o["args"], o["response"], o["safety"]) for op, o in body["operations"].items()}
+            if got != operations or any(sorted(o) != ["args", "response", "safety"]
+                                        for o in body["operations"].values()):
+                failures.append(f"{name}: operations differ from the spec")
+            defined = set(re.findall(r"^([A-Za-z][A-Za-z0-9-]*) =", cddl, re.MULTILINE))
+            for args, response, _ in operations.values():
+                if not {args, response} <= defined:
+                    failures.append(f"{name}: an operation names a rule its cddl doesn't define")
+        except (Invalid, KeyError) as e:
+            failures.append(f"{name}: {e}")
+    if sorted(v["name"] for v in vectors) != sorted(sections):
+        failures.append("signatures.json: the signatures differ from the spec's sections")
+    return len(vectors), failures
+
+
 def main():
     directory = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else pathlib.Path(__file__).parent)
     total, failures = run(directory)
@@ -3593,6 +3647,7 @@ def main():
         run_lean4_identity,
         run_reuse,
         run_revocation,
+        run_signatures,
         run_verus,
     ):
         extension_total, extension_failures = run_extension(directory)
