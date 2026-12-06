@@ -1,9 +1,13 @@
 name: ci
 
+# Skipped when every changed file is prose that nothing in CI reads. Spec prose (spec/**/*.md) is
+# not on the list: vectors/check.py and scripts/check-spec-cddl.py read it.
 on:
   push:
     branches: [main]
+    paths-ignore: ["**/README.md", AGENTS.md, CITATION.cff, "LICENSE*"]
   pull_request:
+    paths-ignore: ["**/README.md", AGENTS.md, CITATION.cff, "LICENSE*"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}

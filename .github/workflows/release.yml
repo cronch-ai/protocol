@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
 
+# One release run at a time, never cancelled, so two pushes can't both publish a version.
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
