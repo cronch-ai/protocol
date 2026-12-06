@@ -1855,3 +1855,33 @@ fn forms() {
         }
     }
 }
+
+#[derive(Deserialize)]
+struct SignaturesFile {
+    signatures: Vec<SignatureVector>,
+}
+
+#[derive(Deserialize)]
+struct SignatureVector {
+    name: String,
+    definition: String,
+    content_hash: String,
+}
+
+#[test]
+fn signatures() {
+    let text = std::fs::read_to_string(root().join("vectors/signatures.json")).unwrap();
+    let file: SignaturesFile = serde_json::from_str(&text).unwrap();
+    assert_eq!(file.signatures.len(), 3);
+    for v in file.signatures {
+        let bytes = unhex(&v.definition);
+        let Object::Definition(d) = Object::decode(&bytes).unwrap() else {
+            panic!("{}: not a definition", v.name);
+        };
+        assert_eq!(d.spec_lang, "effects@1", "{}", v.name);
+        assert!(d.context.is_empty(), "{}", v.name);
+        let hash = Object::Definition(d.clone()).content_hash();
+        assert_eq!(hash.to_string(), v.content_hash, "{}", v.name);
+        assert!(cbor::decode(&d.body).is_some(), "{}: body", v.name);
+    }
+}

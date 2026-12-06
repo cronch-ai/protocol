@@ -15,6 +15,7 @@ mod lean4;
 mod lean4_identity;
 mod reuse_v1;
 mod revocation_v1;
+mod signatures;
 mod signed_v1;
 mod verus;
 
@@ -917,4 +918,5 @@ fn main() {
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
     write(&dir, "revocation-v1.json", revocation_v1::vectors());
     write(&dir, "verus.json", verus::vectors());
+    write(&dir, "signatures.json", signatures::vectors());
 }
