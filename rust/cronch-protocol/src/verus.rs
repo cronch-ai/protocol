@@ -4,7 +4,7 @@
 
 use crate::error::Error;
 use crate::hash::Hash;
-pub use crate::names::{citation_name, hole_name, references, References};
+pub use crate::names::{citation_name, hole_name, references, Composed, References};
 use crate::object::{Construction, Definition, Goal, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -250,31 +250,24 @@ fn definition(name: String, d: &Definition) -> Result<Declaration, Error> {
 
 /// The module that composition forms for `construction`: `objects` holds the cited constructions
 /// and definitions and the goal of each construction, by content hash, and `filling` the content
-/// hash of the construction that fills each hole, by its goal's content hash.
+/// hash of the construction that fills each hole, by its goal's content hash. Fails if a hole is
+/// open.
 pub fn module(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<String, Error> {
-    module_with_holes(construction, objects, filling, false)
+    module_with_open_holes(construction, objects, filling)?.complete()
 }
 
-/// The module that composition with open holes forms for `construction`: as `module`, but a hole
-/// that `filling` doesn't fill is open, and declared as a function whose contract Verus assumes.
+/// The module that composition with open holes forms for `construction`, and the holes it leaves
+/// open: as `module`, but a hole that `filling` doesn't fill is open, and declared as a function
+/// whose contract Verus assumes.
 pub fn module_with_open_holes(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-) -> Result<String, Error> {
-    module_with_holes(construction, objects, filling, true)
-}
-
-fn module_with_holes(
-    construction: &Construction,
-    objects: &BTreeMap<Hash, Object>,
-    filling: &BTreeMap<Hash, Hash>,
-    open: bool,
-) -> Result<String, Error> {
+) -> Result<Composed<String>, Error> {
     let goal_of = |c: &Construction| match objects.get(&c.goal) {
         Some(Object::Goal(g)) => Ok(g.clone()),
         _ => Err(Error::Invalid("a construction whose goal is missing")),
@@ -292,6 +285,7 @@ fn module_with_holes(
         root_goal.clone(),
     )];
     let mut definitions: Vec<Hash> = Vec::new();
+    let mut open: BTreeSet<Hash> = BTreeSet::new();
     while let Some((name, c, goal)) = functions.pop() {
         if declarations.contains_key(&name) {
             continue;
@@ -316,19 +310,22 @@ fn module_with_holes(
                 Some(filler) => {
                     functions.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
                 }
-                None if open => {
+                None => {
+                    open.insert(*hole);
                     let name = hole_name(hole);
                     if !declarations.contains_key(&name) {
                         declarations.insert(name.clone(), assumed(name, hole_goal)?);
                     }
                 }
-                None => return Err(Error::Invalid("a hole the filling doesn't fill")),
             }
         }
         declarations.insert(name.clone(), function(name, &goal, &c)?);
     }
     declare_definitions(&mut declarations, definitions, objects, language)?;
-    place(&declarations)
+    Ok(Composed {
+        formed: place(&declarations)?,
+        open,
+    })
 }
 
 /// The module that composition forms for `definition` alone: `objects` holds the definitions it

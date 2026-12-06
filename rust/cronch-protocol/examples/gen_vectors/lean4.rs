@@ -88,8 +88,6 @@ struct Composition<'a> {
     objects: Vec<Object>,
     translations: Vec<&'a str>,
     filling: Vec<(Hash, Hash)>,
-    /// Whether composition is with open holes, so a hole the filling doesn't fill is assumed.
-    open_holes: bool,
 }
 
 fn composition_vector(
@@ -120,34 +118,28 @@ fn composition_vector(
         "translations": c.translations,
         "filling": filling.iter().map(|(g, c)| (g.to_string(), json!(c.to_string()))).collect::<serde_json::Map<_, _>>(),
     });
-    if c.open_holes {
-        v["open_holes"] = json!(true);
-    }
+    let open = |o: &BTreeSet<Hash>| json!(o.iter().map(|h| h.to_string()).collect::<Vec<_>>());
     if kernel {
-        let export = if c.open_holes {
-            lean4::export_with_open_holes(&c.construction, &objects, &filling, RELEASE).ok()
-        } else {
-            lean4::export(&c.construction, &objects, &filling, RELEASE).ok()
-        };
+        let export =
+            lean4::export_with_open_holes(&c.construction, &objects, &filling, RELEASE).ok();
         assert_eq!(export.is_some(), accepted.is_some(), "{name}");
         v["release"] = json!(RELEASE);
-        v["export"] = json!(export);
-        if export.is_some() {
-            let axioms = if c.open_holes {
-                lean4::axioms_with_open_holes(&c.construction, &objects, &filling)
-            } else {
-                lean4::axioms(&c.construction, &objects, &filling)
-            }
-            .unwrap();
+        v["export"] = json!(export.as_ref().map(|e| &e.formed));
+        if let Some(e) = export {
+            v["open"] = open(&e.open);
+            let axioms = lean4::axioms_with_open_holes(&c.construction, &objects, &filling)
+                .unwrap()
+                .formed;
             v["axioms"] = json!(axioms.iter().map(|h| h.to_string()).collect::<Vec<_>>());
             v["accepted"] = json!(accepted);
         }
     } else {
-        v["module"] = json!(if c.open_holes {
-            lean4::source::module_with_open_holes(&c.construction, &objects, &filling).ok()
-        } else {
-            lean4::source::module(&c.construction, &objects, &filling).ok()
-        });
+        let module =
+            lean4::source::module_with_open_holes(&c.construction, &objects, &filling).ok();
+        v["module"] = json!(module.as_ref().map(|m| &m.formed));
+        if let Some(m) = module {
+            v["open"] = open(&m.open);
+        }
     }
     v
 }
@@ -622,7 +614,6 @@ pub fn vectors(dir: &Path) -> Json {
             objects,
             translations: vec![],
             filling,
-            open_holes: false,
         }
     };
     let with_goal = |mut objects: Vec<Object>, goals: &[&Goal]| {
@@ -712,28 +703,6 @@ pub fn vectors(dir: &Path) -> Json {
     compositions.push(composition_vector(
         "a partial source construction, with no filling",
         src(sketch.clone(), with_goal(vec![], &[&g]), vec![]),
-        &pool,
-        None,
-    ));
-    compositions.push(composition_vector(
-        "a partial source construction, with its hole open",
-        Composition {
-            open_holes: true,
-            ..src(sketch.clone(), with_goal(vec![], &[&g]), vec![])
-        },
-        &pool,
-        None,
-    ));
-    compositions.push(composition_vector(
-        "a partial source construction, with its hole filled, composed with open holes",
-        Composition {
-            open_holes: true,
-            ..src(
-                sketch.clone(),
-                with_goal(vec![Object::Construction(fill_h.clone())], &[&g]),
-                vec![(h.content_hash(), fill_h.content_hash())],
-            )
-        },
         &pool,
         None,
     ));
@@ -1037,7 +1006,6 @@ pub fn vectors(dir: &Path) -> Json {
             objects,
             translations: vec!["lean4/builtins.ndjson"],
             filling,
-            open_holes: false,
         }
     };
     let accepted = |name: &str| Some(!REJECTED_BY_LEAN.contains(&name));
@@ -1108,14 +1076,11 @@ pub fn vectors(dir: &Path) -> Json {
     );
     kernel(
         "a partial kernel construction, with its hole open",
-        Composition {
-            open_holes: true,
-            ..ktr(
-                sketch_k.clone(),
-                vec![Object::Goal(sum_goal.clone())],
-                vec![],
-            )
-        },
+        ktr(
+            sketch_k.clone(),
+            vec![Object::Goal(sum_goal.clone())],
+            vec![],
+        ),
     );
     let by_lemma = kconstruction(
         &sum_goal,
@@ -1334,14 +1299,6 @@ pub fn vectors(dir: &Path) -> Json {
             ktr(doubled, vec![Object::Goal(double_goal)], vec![]),
         ),
         (
-            "a partial kernel construction, with no filling",
-            ktr(
-                sketch_k.clone(),
-                vec![Object::Goal(sum_goal.clone())],
-                vec![],
-            ),
-        ),
-        (
             "a partial kernel construction, filled by a construction for another goal",
             ktr(
                 sketch_k.clone(),
@@ -1414,7 +1371,6 @@ pub fn vectors(dir: &Path) -> Json {
             objects: vec![],
             translations: vec!["lean4/tests.ndjson"],
             filling: vec![],
-            open_holes: false,
         };
         compositions.push(composition_vector(
             &format!("the theorem {n} of Tests.lean"),
@@ -1442,7 +1398,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `hole_name` is the name by which a source-form term refers to it as a hole; for a valid construction, `citation_name` is the name by which a source-form term cites it. In `compositions`, composition is given `construction`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps each hole's content hash to the content hash of the construction that fills it. Where `open_holes` is true, composition is with open holes (Sections 6.1 and 6.2), and a hole that `filling` doesn't fill is open. Source composition MUST form exactly `module`, and kernel composition, for the release `release`, exactly `export`, or fail if it is null. `axioms` are the axioms involved beyond the built-in table's, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `hole_name` is the name by which a source-form term refers to it as a hole; for a valid construction, `citation_name` is the name by which a source-form term cites it. In `compositions`, composition is given `construction`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps each hole's content hash to the content hash of the construction that fills it. Source composition with open holes (Section 6.1) MUST form exactly `module`, and kernel composition with open holes (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same if `open` is empty, and fail otherwise. `axioms` are the axioms involved beyond the built-in table's, other than those of the open holes, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,

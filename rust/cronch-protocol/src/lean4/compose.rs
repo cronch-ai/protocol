@@ -7,7 +7,7 @@ use super::kernel::{reach, Expr, Hints, Item, Kernel, Level, Ref};
 use super::{kernel_form, Name, NamePart, Release};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::names::{citation_name, hole_name};
+use crate::names::{citation_name, hole_name, Composed};
 use crate::object::{Construction, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -132,16 +132,6 @@ type Forms = BTreeMap<Hash, (Kernel, Option<Kernel>)>;
 const LITERALS: [(bool, &[&str]); 2] =
     [(true, &["Nat"]), (false, &["String.ofList", "Char.ofNat"])];
 
-/// Whether composition requires the filling to fill every hole, or may leave holes open
-/// (spec/languages/lean4.md, "Kernel Composition", with open holes).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OpenHoles {
-    /// Every hole must be filled: a hole the filling doesn't fill fails composition.
-    Refused,
-    /// A hole the filling doesn't fill is open, and its goal is assumed: an axiom of its type.
-    Assumed,
-}
-
 /// What a composition is of: a construction, or the definition with a content hash.
 #[derive(Clone, Copy)]
 pub enum Root<'a> {
@@ -159,32 +149,29 @@ impl Root<'_> {
 }
 
 /// The objects involved in composing `construction`, how each is involved, and its forms: a
-/// definition's body, or a construction's goal and, unless it is a lemma, its term; or an open
-/// hole's goal.
+/// definition's body, or a construction's goal and, unless it is a lemma, its term; or the goal of
+/// an open hole, one that `filling` doesn't fill.
 fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    holes: OpenHoles,
     builtins: &[Builtin],
 ) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
     let mut all = objects.clone();
-    if holes == OpenHoles::Assumed {
-        let mut goals: Vec<(Hash, Object)> = Vec::new();
-        let own = match root {
-            Root::Construction(c) => Some(Object::Construction(c.clone())),
-            Root::Definition(_) => None,
-        };
-        for o in objects.values().chain(own.as_ref()) {
-            if let Object::Construction(c) = o {
-                for (h, g) in c.holes.iter() {
-                    goals.push((*h, Object::Goal(g.clone())));
-                }
+    let mut goals: Vec<(Hash, Object)> = Vec::new();
+    let own = match root {
+        Root::Construction(c) => Some(Object::Construction(c.clone())),
+        Root::Definition(_) => None,
+    };
+    for o in objects.values().chain(own.as_ref()) {
+        if let Object::Construction(c) = o {
+            for (h, g) in c.holes.iter() {
+                goals.push((*h, Object::Goal(g.clone())));
             }
         }
-        for (h, g) in goals {
-            all.entry(h).or_insert(g);
-        }
+    }
+    for (h, g) in goals {
+        all.entry(h).or_insert(g);
     }
     let (spec_lang, start) = match root {
         Root::Construction(c) => {
@@ -256,12 +243,9 @@ fn involve(
                     Ref::Def(x) | Ref::Member(x, _) => stack.push((x, Mode::Def)),
                     Ref::Lemma(x) => stack.push((x, Mode::Lemma)),
                     Ref::Value(x) => stack.push((x, Mode::Value)),
-                    Ref::Hole(g) => match (filling.get(&g), holes) {
-                        (Some(filler), _) => stack.push((*filler, Mode::Hole(g))),
-                        (None, OpenHoles::Assumed) => stack.push((g, Mode::Open)),
-                        (None, OpenHoles::Refused) => {
-                            return Err(Error::Invalid("a hole the filling doesn't fill"))
-                        }
+                    Ref::Hole(g) => match filling.get(&g) {
+                        Some(filler) => stack.push((*filler, Mode::Hole(g))),
+                        None => stack.push((g, Mode::Open)),
                     },
                     Ref::Own(_) => {}
                 }
@@ -277,16 +261,25 @@ fn involve(
     Ok((modes, forms))
 }
 
-/// The axioms involved in composing `root` that aren't the built-in table's.
+/// The holes that composition leaves open, by their goals' content hashes.
+fn open(modes: &BTreeMap<Hash, Mode>) -> BTreeSet<Hash> {
+    modes
+        .iter()
+        .filter(|(_, m)| **m == Mode::Open)
+        .map(|(h, _)| *h)
+        .collect()
+}
+
+/// The axioms involved in composing `root` that aren't the built-in table's. The axioms of the
+/// open holes are not among them, since they aren't `lean4/axiom` definitions.
 pub fn axioms(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    holes: OpenHoles,
     builtins: &[Builtin],
-) -> Result<BTreeSet<Hash>, Error> {
-    let (modes, forms) = involve(root, objects, filling, holes, builtins)?;
-    Ok(modes
+) -> Result<Composed<BTreeSet<Hash>>, Error> {
+    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let formed = modes
         .iter()
         .filter(|(h, m)| {
             **m == Mode::Def
@@ -296,7 +289,11 @@ pub fn axioms(
                     .any(|b| b.role == Role::Axiom && b.reference == Ref::Def(**h))
         })
         .map(|(h, _)| *h)
-        .collect())
+        .collect();
+    Ok(Composed {
+        formed,
+        open: open(&modes),
+    })
 }
 
 /// The export of `root`, a kernel-form construction or definition, from `objects`, which holds
@@ -306,11 +303,10 @@ pub fn export(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    holes: OpenHoles,
     release: &Release,
     builtins: &[Builtin],
-) -> Result<String, Error> {
-    let (modes, forms) = involve(root, objects, filling, holes, builtins)?;
+) -> Result<Composed<String>, Error> {
+    let (modes, forms) = involve(root, objects, filling, builtins)?;
     let last = match root {
         Root::Construction(c) => Some(c.content_hash()),
         Root::Definition(_) => None,
@@ -449,7 +445,10 @@ pub fn export(
         out.push_str(line);
         out.push('\n');
     }
-    Ok(out)
+    Ok(Composed {
+        formed: out,
+        open: open(&modes),
+    })
 }
 
 /// Checks that each `def` and `member` reference of a definition names a definition of its kind.

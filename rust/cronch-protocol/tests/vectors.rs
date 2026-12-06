@@ -917,9 +917,8 @@ fn lean4() {
         objects: Vec<String>,
         translations: Vec<String>,
         filling: BTreeMap<String, String>,
-        #[serde(default)]
-        open_holes: bool,
         module: Option<String>,
+        open: Option<Vec<String>>,
         release: Option<String>,
         export: Option<String>,
         axioms: Option<Vec<String>>,
@@ -1031,29 +1030,61 @@ fn lean4() {
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
+        let open = |o: &BTreeSet<Hash>| o.iter().map(|h| h.to_string()).collect::<Vec<_>>();
         let Some(release) = v.release else {
-            let module = if v.open_holes {
-                lean4::source::module_with_open_holes(&c, &objects, &filling)
-            } else {
-                lean4::source::module(&c, &objects, &filling)
-            };
-            assert_eq!(module.ok(), v.module, "module: {}", v.name);
+            let composed = lean4::source::module_with_open_holes(&c, &objects, &filling).ok();
+            assert_eq!(
+                composed.as_ref().map(|m| m.formed.clone()),
+                v.module,
+                "module: {}",
+                v.name
+            );
+            assert_eq!(
+                composed.as_ref().map(|m| open(&m.open)),
+                v.open,
+                "open: {}",
+                v.name
+            );
+            let complete = composed.and_then(|m| m.complete().ok());
+            assert_eq!(
+                lean4::source::module(&c, &objects, &filling).ok(),
+                complete,
+                "{}",
+                v.name
+            );
             continue;
         };
-        let export = if v.open_holes {
-            lean4::export_with_open_holes(&c, &objects, &filling, &release).ok()
-        } else {
-            lean4::export(&c, &objects, &filling, &release).ok()
-        };
-        assert_eq!(export, v.export, "export: {}", v.name);
-        if export.is_some() {
-            let axioms = if v.open_holes {
-                lean4::axioms_with_open_holes(&c, &objects, &filling)
-            } else {
-                lean4::axioms(&c, &objects, &filling)
-            };
-            let axioms: Vec<String> = axioms.unwrap().iter().map(|h| h.to_string()).collect();
-            assert_eq!(Some(axioms), v.axioms, "axioms: {}", v.name);
+        let export = lean4::export_with_open_holes(&c, &objects, &filling, &release).ok();
+        assert_eq!(
+            export.as_ref().map(|e| e.formed.clone()),
+            v.export,
+            "export: {}",
+            v.name
+        );
+        assert_eq!(
+            export.as_ref().map(|e| open(&e.open)),
+            v.open,
+            "open: {}",
+            v.name
+        );
+        let complete = export.clone().and_then(|e| e.complete().ok());
+        assert_eq!(
+            lean4::export(&c, &objects, &filling, &release).ok(),
+            complete,
+            "{}",
+            v.name
+        );
+        if let Some(e) = export {
+            let axioms = lean4::axioms_with_open_holes(&c, &objects, &filling).unwrap();
+            let found: Vec<String> = axioms.formed.iter().map(|h| h.to_string()).collect();
+            assert_eq!(Some(found), v.axioms, "axioms: {}", v.name);
+            assert_eq!(axioms.open, e.open, "{}", v.name);
+            assert_eq!(
+                lean4::axioms(&c, &objects, &filling).is_ok(),
+                e.open.is_empty(),
+                "{}",
+                v.name
+            );
         }
     }
     for v in file.definitions {
@@ -1101,9 +1132,8 @@ fn verus() {
         citation_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
-        #[serde(default)]
-        open_holes: bool,
         module: Option<String>,
+        open: Option<Vec<String>>,
     }
 
     let object = |hex: &str| {
@@ -1193,12 +1223,24 @@ fn verus() {
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        let module = if v.open_holes {
-            verus::module_with_open_holes(&c, &objects, &filling)
-        } else {
-            verus::module(&c, &objects, &filling)
-        };
-        assert_eq!(module.ok(), v.module, "module: {}", v.name);
+        let composed = verus::module_with_open_holes(&c, &objects, &filling).ok();
+        assert_eq!(
+            composed.as_ref().map(|m| m.formed.clone()),
+            v.module,
+            "module: {}",
+            v.name
+        );
+        let open = composed
+            .as_ref()
+            .map(|m| m.open.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        assert_eq!(open, v.open, "open: {}", v.name);
+        let complete = composed.and_then(|m| m.complete().ok());
+        assert_eq!(
+            verus::module(&c, &objects, &filling).ok(),
+            complete,
+            "{}",
+            v.name
+        );
     }
 }
 

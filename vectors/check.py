@@ -2379,15 +2379,17 @@ def lean_name(prefix, h):
     return prefix + h[2:].hex()
 
 
-def lean_module(c, objects, filling, open_holes=False):
-    """The module that source composition forms, or None if composition fails. With `open_holes`,
-    a hole that `filling` doesn't fill is open, and declared as an axiom of its goal."""
+def lean_module(c, objects, filling):
+    """The module that source composition with open holes forms and the sorted hashes of the goals
+    of the holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill
+    is open, and declared as an axiom of its goal."""
     try:
         goal = objects[c["goal"]]
         language, release = goal["spec_lang"], lean_read(goal["spec"])[1]
     except (Invalid, KeyError, IndexError):
         return None
     declarations = {}  # name -> (needs, text)
+    open_holes = set()
     todo = [(lean_name("sha256_", content_hash(c)), c, goal)]
     try:
         while todo:
@@ -2408,8 +2410,7 @@ def lean_module(c, objects, filling, open_holes=False):
                 if h in filling:
                     todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
                     continue
-                if not open_holes:
-                    return None
+                open_holes.add(h)
                 hole_name = lean_name("hole_sha256_", h)
                 if hole_name in declarations:
                     continue
@@ -2438,7 +2439,7 @@ def lean_module(c, objects, filling, open_holes=False):
             return None
         module += declarations[ready[0]][1]
         placed.add(ready[0])
-    return module
+    return module, sorted(open_holes)
 
 
 # --- lean4 translation (Section 9)
@@ -2790,9 +2791,10 @@ def lean_json(v):
     return "{" + ",".join(lean_json(k) + ":" + lean_json(v[k]) for k in sorted(v)) + "}"
 
 
-def lean_involve(c, objects, filling, definition=None, open_holes=False):
+def lean_involve(c, objects, filling, definition=None):
     """How each object is involved: hash -> (mode, first form, second form or None). The export is
-    rooted at the construction `c`, or at the definition with hash `definition` if `c` is None."""
+    rooted at the construction `c`, or at the definition with hash `definition` if `c` is None. A
+    hole that `filling` doesn't fill is open: its goal is involved, with mode "open"."""
     if c is None:
         if objects.get(definition, {}).get("type") != "definition":
             raise Invalid("a definition that is missing")
@@ -2806,11 +2808,10 @@ def lean_involve(c, objects, filling, definition=None, open_holes=False):
     rank = {"def": 0, "lemma": 1, "value": 2, "hole": 3, "open": 3, "root": 4}
     involved = {}
     hole_goals = {}
-    if open_holes:
-        for o in objects.values():
-            if o.get("type") == "construction":
-                for hole in o["holes"]:
-                    hole_goals[content_hash(hole)] = hole
+    for o in objects.values():
+        if o.get("type") == "construction":
+            for hole in o["holes"]:
+                hole_goals[content_hash(hole)] = hole
 
     def kernel(o, key):
         lang = objects[o["goal"]]["spec_lang"] if o["type"] == "construction" else o["spec_lang"]
@@ -2862,7 +2863,7 @@ def lean_involve(c, objects, filling, definition=None, open_holes=False):
                 elif r[0] in ("lemma", "value"):
                     stack.append((r[1], r[0], None))
                 elif r[0] == "hole":
-                    if r[1] in filling or not open_holes:
+                    if r[1] in filling:
                         stack.append((filling[r[1]], "hole", r[1]))
                     else:
                         stack.append((r[1], "open", r[1]))
@@ -2884,8 +2885,23 @@ def lean_involve(c, objects, filling, definition=None, open_holes=False):
     return involved
 
 
-def lean_axioms(c, objects, filling, definition=None, open_holes=False):
-    involved = lean_involve(c, objects, filling, definition, open_holes)
+def composed(result):
+    """What composition with open holes forms and the text forms of the holes it leaves open, as a
+    vector gives them, or (None, None) if composition fails. Composition without open holes forms
+    the same if no hole is open, and fails otherwise."""
+    if result is None:
+        return None, None
+    formed, open_holes = result
+    return formed, [text_form(h) for h in open_holes]
+
+
+def lean_open(involved):
+    """The sorted hashes of the goals of the holes that composition leaves open."""
+    return sorted(h for h, (mode, _, _) in involved.items() if mode == "open")
+
+
+def lean_axioms(c, objects, filling, definition=None):
+    involved = lean_involve(c, objects, filling, definition)
     allowed = {ref[1] for _, role, ref in LEAN_BUILTINS if role == "axiom"}
     return sorted(h for h, (mode, _, forms) in involved.items()
                   if mode == "def" and forms[0]["type"] == "lean4/axiom" and h not in allowed)
@@ -2909,12 +2925,12 @@ def lean_text_of(name):
     return ".".join(str(p) for p in name)
 
 
-def lean_export(c, objects, filling, release, definition=None, open_holes=False):
-    """The export that kernel composition forms, or None if composition fails. It is rooted at the
-    construction `c`, or at the definition with hash `definition` (with no declaration placed last)
-    if `c` is None."""
+def lean_export(c, objects, filling, release, definition=None):
+    """The export that kernel composition with open holes forms and the holes it leaves open (as
+    `lean_open`), or None if composition fails. It is rooted at the construction `c`, or at the
+    definition with hash `definition` (with no declaration placed last) if `c` is None."""
     try:
-        involved = lean_involve(c, objects, filling, definition, open_holes)
+        involved = lean_involve(c, objects, filling, definition)
     except (Invalid, KeyError):
         return None
     root = None if c is None else content_hash(c)
@@ -3120,7 +3136,7 @@ def lean_export(c, objects, filling, release, definition=None, open_holes=False)
         decl_lines.append(line)
     meta = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"}, "format": {"version": "3.1.0"},
                      "lean": {"githash": LEAN_RELEASES[release], "version": release}}}
-    return "".join(lean_json(l) + "\n" for l in [meta] + lines + decl_lines)
+    return "".join(lean_json(l) + "\n" for l in [meta] + lines + decl_lines), lean_open(involved)
 
 
 def lean_ref_text(r):
@@ -3184,16 +3200,15 @@ def run_lean4(directory):
             o = decode(bytes.fromhex(hex_object))
             objects[content_hash(o)] = o
         filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
-        open_holes = v.get("open_holes", False)
         if "release" not in v:
-            if lean_module(c, objects, filling, open_holes) != v["module"]:
+            if composed(lean_module(c, objects, filling)) != (v["module"], v.get("open")):
                 failures.append(f"{name}: module")
             continue
-        export = lean_export(c, objects, filling, v["release"], open_holes=open_holes)
-        if export != v["export"]:
+        export = lean_export(c, objects, filling, v["release"])
+        if composed(export) != (v["export"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
-            axioms = lean_axioms(c, objects, filling, open_holes=open_holes)
+            axioms = lean_axioms(c, objects, filling)
             if [text_form(h) for h in axioms] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     for v in definitions:
@@ -3206,6 +3221,8 @@ def run_lean4(directory):
             objects[content_hash(o)] = o
         d = lean_hash(v["definition"])
         export = lean_export(None, objects, {}, v["release"], d)
+        if export is not None:
+            export = export[0]
         if export != v["export"]:
             failures.append(f"{name}: export")
         elif export is not None:
@@ -3406,11 +3423,13 @@ def verus_needs(*texts):
     return needs
 
 
-def verus_module(c, goal, objects, filling, open_holes=False):
-    """The module that composition forms, or None if composition fails. With `open_holes`, a hole
-    that `filling` doesn't fill is open, and declared as a function whose contract Verus assumes."""
+def verus_module(c, goal, objects, filling):
+    """The module that composition with open holes forms and the sorted hashes of the goals of the
+    holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill is open,
+    and declared as a function whose contract Verus assumes."""
     language = goal["spec_lang"]
     declarations = {}  # name -> (needs, text)
+    open_holes = set()
     functions = [(lean_name("sha256_", content_hash(c)), c, goal)]
     definitions = []
     try:
@@ -3434,8 +3453,7 @@ def verus_module(c, goal, objects, filling, open_holes=False):
                 if h in filling:
                     functions.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
                     continue
-                if not open_holes:
-                    return None
+                open_holes.add(h)
                 hole_name = lean_name("hole_sha256_", h)
                 if hole_name not in declarations:
                     text = ("#[verifier::external_body]\n"
@@ -3447,7 +3465,8 @@ def verus_module(c, goal, objects, filling, open_holes=False):
         verus_declare_definitions(declarations, definitions, objects, language)
     except (Invalid, KeyError):
         return None
-    return verus_place(declarations)
+    module = verus_place(declarations)
+    return None if module is None else (module, sorted(open_holes))
 
 
 def verus_definition_module(d, objects):
@@ -3552,8 +3571,8 @@ def run_verus(directory):
                 objects[content_hash(o)] = o
             objects[content_hash(goal)] = goal
             filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
-            module = verus_module(construction, goal, objects, filling, v.get("open_holes", False))
-            if module != v["module"]:
+            module = verus_module(construction, goal, objects, filling)
+            if composed(module) != (v["module"], v.get("open")):
                 failures.append(f"{name}: module")
         except Invalid as e:
             failures.append(f"{name}: {e}")
