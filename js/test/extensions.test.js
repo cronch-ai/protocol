@@ -94,17 +94,21 @@ test("checkExtensions rejects data that doesn't match its extension", () => {
 });
 
 test("a signed envelope verifies, for its audience only", () => {
-  const secret = bytes(32, 1);
-  const other = bytes(32, 2);
+  const secret = { "Ed25519": bytes(32, 1), "ML-DSA-65": bytes(32, 3) };
+  const other = { "Ed25519": bytes(32, 2) };
   const key = cronch.publicKey(secret);
   const node = cronch.publicKey(other);
-  assert.match(key, /^ed25519:[0-9a-f]{64}$/);
+  // {"Ed25519": h'…' (32 bytes), "ML-DSA-65": h'…' (1952 bytes)}, as hex.
+  assert.match(key, /^a267456432353531395820[0-9a-f]{64}694d4c2d4453412d36355907a0[0-9a-f]{3904}$/);
+  assert.equal(thrown(() => cronch.publicKey({})).name, "TypeError");
 
   assert.equal(cronch.verifyEnvelope(solve, [node]), undefined);
   const signed = cronch.signEnvelope(solve, secret, node, true);
   assert.deepEqual(signed.required, ["signed/v1"]);
   assert.equal(cronch.signedOf(signed).key, key);
   assert.equal(cronch.signedOf(signed).audience, node);
+  assert.equal(cronch.signedOf(signed).signature["Ed25519"].length, 64);
+  assert.equal(cronch.signedOf(signed).signature["ML-DSA-65"].length, 3309);
   assert.equal(cronch.verifyEnvelope(signed, [node]), key);
   assert.equal(thrown(() => cronch.verifyEnvelope(signed, [key])).name, "CronchError");
 

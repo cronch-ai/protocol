@@ -2,19 +2,31 @@
 ;
 ; The data carried under the namespace "signed/v1" in an envelope's `ext`. It is encoded in the
 ; profile of core.md, Section 2, as the content of that byte string. Requirements that CDDL
-; cannot express (the encoding of the public keys and of the signature, and the bytes signed) are
-; specified in signed-v1.md.
+; cannot express (that `signature` has the same map keys as `key`, the encoding of the public keys
+; and of the signatures, and the bytes signed) are specified in signed-v1.md.
 
 signed = {
-  "key": public-key,
-  ? "audience": public-key,
-  "signature": signature,
+  "key": key,
+  ? "audience": key,
+  "signature": signatures,
 }
 
-; An Ed25519 public key, encoded as in RFC 8032, Section 5.1.5:
-; https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5
-public-key = bstr .size 32
+; A public key of Ed25519, of ML-DSA-65, or of both, under the algorithm's JOSE name:
+; Ed25519 as in RFC 8032, Section 5.1.5, https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5,
+; and ML-DSA-65 by pkEncode of FIPS 204, https://doi.org/10.6028/NIST.FIPS.204.
+key = {
+  "Ed25519": bstr .size 32,
+  ? "ML-DSA-65": bstr .size 1952,
+} / {
+  "ML-DSA-65": bstr .size 1952,
+}
 
-; An Ed25519 signature, encoded as in RFC 8032, Section 5.1.6:
-; https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6
-signature = bstr .size 64
+; One signature per public key of `key`, under the same name: Ed25519 as in RFC 8032,
+; Section 5.1.6, https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6, and ML-DSA-65 by
+; sigEncode of FIPS 204.
+signatures = {
+  "Ed25519": bstr .size 64,
+  ? "ML-DSA-65": bstr .size 3309,
+} / {
+  "ML-DSA-65": bstr .size 3309,
+}

@@ -214,13 +214,16 @@ fn no_input_panics() {
             assert_eq!(envelope.encode(), bytes);
             #[cfg(feature = "deadline")]
             let _ = cronch_protocol::Deadline::of(&envelope);
-            #[cfg(feature = "ed25519")]
+            #[cfg(feature = "crypto")]
             let _ = cronch_protocol::signed::verify(&envelope, &[]);
-            #[cfg(all(feature = "exchange", feature = "ed25519"))]
+            #[cfg(all(feature = "exchange", feature = "crypto"))]
             {
                 use cronch_protocol::exchange;
                 let _ = exchange::check(&envelope);
-                let _ = exchange::arbitrate(&envelope, &cronch_protocol::PublicKey([0; 32]));
+                let _ = exchange::arbitrate(
+                    &envelope,
+                    &cronch_protocol::Key::new(Some([0; 32]), None).unwrap(),
+                );
                 if let Payload::Response(r) = &envelope.payload {
                     if let Ok(Some(sealed)) = exchange::Sealed::of(&r.result) {
                         let _ = exchange::open(&sealed, &[0x42; 32]);

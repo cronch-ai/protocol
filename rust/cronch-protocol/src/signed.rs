@@ -1,5 +1,5 @@
-//! The `signed/v1` extension: an Ed25519 signature over the envelope by its sender's key.
-//! Signing and verification need the `ed25519` feature.
+//! The `signed/v1` extension: signatures over the envelope by its sender's key, a public key of
+//! Ed25519, of ML-DSA-65, or of both. Signing and verification need the `crypto` feature.
 
 use crate::cbor;
 use crate::cbor::Value;
@@ -21,82 +21,202 @@ pub const REQUIRED: &str = "signed/v1:required";
 /// The domain-separation prefix of the signed bytes.
 pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
 
-pub const PUBLIC_KEY_LEN: usize = 32;
-pub const SIGNATURE_LEN: usize = 64;
+/// The algorithms' names in the IANA "JSON Web Signature and Encryption Algorithms" registry:
+/// <https://www.rfc-editor.org/rfc/rfc9864#section-2.2> and
+/// <https://www.rfc-editor.org/rfc/rfc9964#section-8.1.4.2>.
+pub const ED25519: &str = "Ed25519";
+pub const ML_DSA_65: &str = "ML-DSA-65";
 
-/// An Ed25519 public key, encoded as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> specifies. Not necessarily valid.
+pub const ED25519_PUBLIC_KEY_LEN: usize = 32;
+pub const ED25519_SIGNATURE_LEN: usize = 64;
+/// The sizes of FIPS 204, Table 2: <https://doi.org/10.6028/NIST.FIPS.204>.
+pub const ML_DSA_65_PUBLIC_KEY_LEN: usize = 1952;
+pub const ML_DSA_65_SIGNATURE_LEN: usize = 3309;
+
+/// One value per algorithm, at least one of them present: the shape of a key, of its signatures,
+/// and of its private keys.
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct PublicKey(pub [u8; PUBLIC_KEY_LEN]);
+pub struct PerAlgorithm<E, M> {
+    ed25519: Option<E>,
+    ml_dsa_65: Option<M>,
+}
 
-/// The text form: `ed25519:` and 64 lowercase hex digits.
-impl fmt::Display for PublicKey {
+impl<E, M> PerAlgorithm<E, M> {
+    /// `None` if both are absent.
+    pub fn new(ed25519: Option<E>, ml_dsa_65: Option<M>) -> Option<Self> {
+        (ed25519.is_some() || ml_dsa_65.is_some()).then_some(PerAlgorithm { ed25519, ml_dsa_65 })
+    }
+    pub fn ed25519(&self) -> Option<&E> {
+        self.ed25519.as_ref()
+    }
+    pub fn ml_dsa_65(&self) -> Option<&M> {
+        self.ml_dsa_65.as_ref()
+    }
+    /// Whether `other` has a value for exactly the algorithms that this has.
+    pub fn same_algorithms<F, N>(&self, other: &PerAlgorithm<F, N>) -> bool {
+        self.ed25519.is_some() == other.ed25519.is_some()
+            && self.ml_dsa_65.is_some() == other.ml_dsa_65.is_some()
+    }
+}
+
+impl<const E: usize, const M: usize> PerAlgorithm<[u8; E], [u8; M]> {
+    pub fn encode(&self) -> Vec<u8> {
+        cbor::encode(&self.as_value())
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Self, Error> {
+        Self::from_value(decode_value(bytes)?)
+    }
+
+    pub(crate) fn as_value(&self) -> Value {
+        let mut entries = Vec::new();
+        if let Some(e) = &self.ed25519 {
+            entries.push((ED25519, wire::bytes(e)));
+        }
+        if let Some(m) = &self.ml_dsa_65 {
+            entries.push((ML_DSA_65, wire::bytes(m)));
+        }
+        wire::map(entries)
+    }
+
+    pub(crate) fn from_value(value: Value) -> Result<Self, Error> {
+        let mut f = match value {
+            Value::Map(entries) => Fields::untyped(entries),
+            _ => return Err(Error::Invalid("a key or signatures that isn't a map")),
+        };
+        let ed25519 = f.optional(ED25519).map(sized).transpose()?;
+        let ml_dsa_65 = f.optional(ML_DSA_65).map(sized).transpose()?;
+        f.finish()?;
+        PerAlgorithm::new(ed25519, ml_dsa_65).ok_or(Error::Invalid("an empty key or signatures"))
+    }
+}
+
+fn sized<const N: usize>(value: Value) -> Result<[u8; N], Error> {
+    wire::to_bytes(value)?
+        .try_into()
+        .map_err(|_| Error::Invalid("a public key or signature of the wrong size"))
+}
+
+/// A signer's key: a public key of Ed25519 or ML-DSA-65 or both, encoded as
+/// <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> and FIPS 204's pkEncode specify. Not
+/// necessarily valid.
+pub type Key = PerAlgorithm<[u8; ED25519_PUBLIC_KEY_LEN], [u8; ML_DSA_65_PUBLIC_KEY_LEN]>;
+
+/// One signature by each public key of a key: Ed25519's R then S, as
+/// <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6> encodes them, and FIPS 204's sigEncode.
+pub type Signatures = PerAlgorithm<[u8; ED25519_SIGNATURE_LEN], [u8; ML_DSA_65_SIGNATURE_LEN]>;
+
+/// The private keys of a key, as 32-byte seeds: Ed25519's of
+/// <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5>, and ML-DSA-65's ξ, which
+/// <https://www.rfc-editor.org/rfc/rfc9964#section-4> also stores.
+pub type SecretKey = PerAlgorithm<[u8; 32], [u8; 32]>;
+
+impl Signatures {
+    /// Signatures of the right sizes for `key`, all zero, to be replaced once the bytes they
+    /// cover are known.
+    #[cfg_attr(
+        not(all(feature = "crypto", any(feature = "exchange", feature = "execution"))),
+        allow(dead_code)
+    )]
+    pub(crate) fn placeholder(key: &Key) -> Signatures {
+        PerAlgorithm {
+            ed25519: key.ed25519.map(|_| [0; ED25519_SIGNATURE_LEN]),
+            ml_dsa_65: key.ml_dsa_65.map(|_| [0; ML_DSA_65_SIGNATURE_LEN]),
+        }
+    }
+}
+
+/// The text form: the key's encoding as lowercase hex digits.
+impl fmt::Display for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ed25519:")?;
-        for byte in self.0 {
+        for byte in self.encode() {
             write!(f, "{byte:02x}")?;
         }
         Ok(())
     }
 }
 
-impl fmt::Debug for PublicKey {
+impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         fmt::Display::fmt(self, f)
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct ParsePublicKeyError;
-
-impl fmt::Display for ParsePublicKeyError {
+impl fmt::Debug for Signatures {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("not a public key's text form: `ed25519:` and 64 lowercase hex digits")
+        f.debug_struct("Signatures")
+            .field("ed25519", &self.ed25519.is_some())
+            .field("ml_dsa_65", &self.ml_dsa_65.is_some())
+            .finish()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ParseKeyError;
+
+impl fmt::Display for ParseKeyError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("not a key's text form: its encoding as lowercase hex digits")
     }
 }
 
 /// Reads the text form. Only lowercase hex is accepted, so a key has one text form.
-impl FromStr for PublicKey {
-    type Err = ParsePublicKeyError;
+impl FromStr for Key {
+    type Err = ParseKeyError;
 
-    fn from_str(s: &str) -> Result<PublicKey, ParsePublicKeyError> {
-        let hex = s
-            .strip_prefix("ed25519:")
-            .ok_or(ParsePublicKeyError)?
-            .as_bytes();
-        if hex.len() != 2 * PUBLIC_KEY_LEN {
-            return Err(ParsePublicKeyError);
+    fn from_str(s: &str) -> Result<Key, ParseKeyError> {
+        let hex = s.as_bytes();
+        if !hex.len().is_multiple_of(2) {
+            return Err(ParseKeyError);
         }
         let (pairs, _) = hex.as_chunks::<2>();
-        let mut key = [0u8; PUBLIC_KEY_LEN];
-        for (byte, [hi, lo]) in key.iter_mut().zip(pairs) {
-            *byte = (nibble(*hi)? << 4) | nibble(*lo)?;
-        }
-        Ok(PublicKey(key))
+        let bytes = pairs
+            .iter()
+            .map(|[hi, lo]| Ok((nibble(*hi)? << 4) | nibble(*lo)?))
+            .collect::<Result<Vec<u8>, ParseKeyError>>()?;
+        Key::decode(&bytes).map_err(|_| ParseKeyError)
     }
 }
 
-fn nibble(c: u8) -> Result<u8, ParsePublicKeyError> {
+fn nibble(c: u8) -> Result<u8, ParseKeyError> {
     match c {
         b'0'..=b'9' => Ok(c - b'0'),
         b'a'..=b'f' => Ok(c - b'a' + 10),
-        _ => Err(ParsePublicKeyError),
+        _ => Err(ParseKeyError),
     }
 }
 
-/// The extension data: the signer's key, the intended receiver's if any, and the signature of
-/// the signed bytes.
+/// The extension data: the signer's key, the intended receiver's if any, and the signatures of
+/// the signed bytes, one by each public key of the signer's key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Signed {
-    pub key: PublicKey,
-    pub audience: Option<PublicKey>,
-    /// R, then S, as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6> encodes them.
-    pub signature: [u8; SIGNATURE_LEN],
+    key: Key,
+    audience: Option<Key>,
+    signature: Signatures,
 }
 
 impl Signed {
+    /// `None` unless `signature` has a signature for exactly the algorithms of `key`.
+    pub fn new(key: Key, audience: Option<Key>, signature: Signatures) -> Option<Signed> {
+        key.same_algorithms(&signature).then_some(Signed {
+            key,
+            audience,
+            signature,
+        })
+    }
+    pub fn key(&self) -> &Key {
+        &self.key
+    }
+    pub fn audience(&self) -> Option<&Key> {
+        self.audience.as_ref()
+    }
+    pub fn signature(&self) -> &Signatures {
+        &self.signature
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let mut entries = unsigned_entries(&self.key, self.audience.as_ref());
-        entries.push(("signature", wire::bytes(&self.signature)));
+        entries.push(("signature", self.signature.as_value()));
         cbor::encode(&wire::map(entries))
     }
 
@@ -105,17 +225,13 @@ impl Signed {
             Value::Map(entries) => Fields::untyped(entries),
             _ => return Err(Error::Invalid("signed/v1 data isn't a map")),
         };
-        let key = public_key_of(f.required("key")?)?;
-        let audience = f.optional("audience").map(public_key_of).transpose()?;
-        let signature = wire::to_bytes(f.required("signature")?)?
-            .try_into()
-            .map_err(|_| Error::Invalid("a signature not 64 bytes long"))?;
+        let key = Key::from_value(f.required("key")?)?;
+        let audience = f.optional("audience").map(Key::from_value).transpose()?;
+        let signature = Signatures::from_value(f.required("signature")?)?;
         f.finish()?;
-        Ok(Signed {
-            key,
-            audience,
-            signature,
-        })
+        Signed::new(key, audience, signature).ok_or(Error::Invalid(
+            "signatures for other algorithms than the key's",
+        ))
     }
 
     /// The data `envelope` carries, if any, without verifying it.
@@ -127,17 +243,10 @@ impl Signed {
     }
 }
 
-fn public_key_of(value: Value) -> Result<PublicKey, Error> {
-    wire::to_bytes(value)?
-        .try_into()
-        .map(PublicKey)
-        .map_err(|_| Error::Invalid("a public key not 32 bytes long"))
-}
-
-fn unsigned_entries(key: &PublicKey, audience: Option<&PublicKey>) -> Vec<(&'static str, Value)> {
-    let mut entries = vec![("key", wire::bytes(&key.0))];
+fn unsigned_entries(key: &Key, audience: Option<&Key>) -> Vec<(&'static str, Value)> {
+    let mut entries = vec![("key", key.as_value())];
     if let Some(audience) = audience {
-        entries.push(("audience", wire::bytes(&audience.0)));
+        entries.push(("audience", audience.as_value()));
     }
     entries
 }
@@ -147,7 +256,7 @@ fn unsigned_entries(key: &PublicKey, audience: Option<&PublicKey>) -> Vec<(&'sta
 pub enum Discard {
     /// The data is not `signed/v1` data.
     Invalid(Error),
-    /// The signature does not verify.
+    /// A signature does not verify.
     BadSignature,
     /// The message names an audience that is not a key of the receiver.
     WrongAudience,
@@ -165,9 +274,9 @@ impl fmt::Display for Discard {
 
 impl core::error::Error for Discard {}
 
-/// The bytes that a signature of `envelope` by `key`, for `audience`, covers. Any `signed/v1`
+/// The bytes that the signatures of `envelope` by `key`, for `audience`, cover. Any `signed/v1`
 /// data that `envelope` carries is replaced, and its requirements are kept as they are.
-pub fn signed_bytes(envelope: &Envelope, key: &PublicKey, audience: Option<&PublicKey>) -> Vec<u8> {
+pub fn signed_bytes(envelope: &Envelope, key: &Key, audience: Option<&Key>) -> Vec<u8> {
     let mut unsigned = envelope.clone();
     let data = cbor::encode(&wire::map(unsigned_entries(key, audience)));
     unsigned.replace_data(NAMESPACE.to_string(), data);
@@ -189,58 +298,113 @@ pub fn is_required(envelope: &Envelope) -> bool {
     envelope.is_required(NAMESPACE)
 }
 
-#[cfg(feature = "ed25519")]
-pub use crypto::{public_key, sign, verify};
-#[cfg(all(feature = "ed25519", any(feature = "exchange", feature = "execution")))]
-pub(crate) use crypto::{sign_bytes, verify_bytes};
+#[cfg(feature = "crypto")]
+pub use crypto::{public_key, sign, sign_bytes, verify, verify_bytes};
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 mod crypto {
-    use super::{signed_bytes, unsigned_entries, Discard, PublicKey, Signed, NAMESPACE};
+    use super::{
+        signed_bytes, unsigned_entries, Discard, Key, PerAlgorithm, SecretKey, Signatures, Signed,
+        NAMESPACE,
+    };
     use crate::message::Envelope;
     use crate::{cbor, wire};
     use alloc::string::ToString;
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
+    use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature};
+    use ml_dsa::{SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey};
 
-    /// The public key of an Ed25519 private key, as <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> derives it.
-    pub fn public_key(secret_key: &[u8; 32]) -> PublicKey {
-        PublicKey(
-            SigningKey::from_bytes(secret_key)
-                .verifying_key()
-                .to_bytes(),
-        )
+    /// The empty context string that <https://www.rfc-editor.org/rfc/rfc9964#section-5> requires.
+    const CONTEXT: &[u8] = b"";
+
+    /// The key of `secret_key`'s private keys: Ed25519's as
+    /// <https://www.rfc-editor.org/rfc/rfc8032#section-5.1.5> derives it, and ML-DSA-65's by
+    /// ML-DSA.KeyGen_internal of FIPS 204 from the seed ξ.
+    pub fn public_key(secret_key: &SecretKey) -> Key {
+        PerAlgorithm {
+            ed25519: secret_key
+                .ed25519
+                .map(|seed| SigningKey::from_bytes(&seed).verifying_key().to_bytes()),
+            ml_dsa_65: secret_key.ml_dsa_65.map(|seed| {
+                MlDsaSigningKey::<MlDsa65>::from_seed(&seed.into())
+                    .expanded_key()
+                    .verifying_key()
+                    .encode()
+                    .into()
+            }),
+        }
+    }
+
+    /// Signs `message` with each of `secret_key`'s private keys. ML-DSA-65 signs with the
+    /// deterministic variant of FIPS 204, Section 3.4, so that the same message has the same
+    /// signatures. `None` only if ML-DSA-65's rejection sampling exhausts the 16-bit counter of
+    /// FIPS 204's ExpandMask.
+    pub fn sign_bytes(secret_key: &SecretKey, message: &[u8]) -> Option<Signatures> {
+        let ml_dsa_65 = match secret_key.ml_dsa_65 {
+            Some(seed) => {
+                let signature = MlDsaSigningKey::<MlDsa65>::from_seed(&seed.into())
+                    .expanded_key()
+                    .sign_deterministic(message, CONTEXT)
+                    .ok()?;
+                Some(signature.encode().into())
+            }
+            None => None,
+        };
+        Some(PerAlgorithm {
+            ed25519: secret_key
+                .ed25519
+                .map(|seed| SigningKey::from_bytes(&seed).sign(message).to_bytes()),
+            ml_dsa_65,
+        })
+    }
+
+    /// Whether every signature verifies under its public key of `key`, and `signatures` has one
+    /// for each, as <https://www.rfc-editor.org/rfc/rfc10073#section-3.3> requires.
+    pub fn verify_bytes(key: &Key, message: &[u8], signatures: &Signatures) -> bool {
+        let ed25519 = match (&key.ed25519, &signatures.ed25519) {
+            (Some(k), Some(s)) => verify_ed25519(k, message, s),
+            (None, None) => true,
+            _ => false,
+        };
+        let ml_dsa_65 = match (&key.ml_dsa_65, &signatures.ml_dsa_65) {
+            (Some(k), Some(s)) => {
+                MlDsaSignature::<MlDsa65>::decode(&(*s).into()).is_some_and(|s| {
+                    MlDsaVerifyingKey::<MlDsa65>::decode(&EncodedVerifyingKey::<MlDsa65>::from(*k))
+                        .verify_with_context(message, CONTEXT, &s)
+                })
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        ed25519 && ml_dsa_65
     }
 
     /// Signs `envelope` with `secret_key`, for `audience` if given, replacing any signature, and
-    /// returns the public key. The signature is required if `required`. The signed bytes include
-    /// whether it is, so this sets it before signing.
+    /// returns the key, or `None` if `sign_bytes` fails. The signature is required if `required`.
+    /// The signed bytes include whether it is, so this sets it before signing.
     pub fn sign(
         envelope: &mut Envelope,
-        secret_key: &[u8; 32],
-        audience: Option<PublicKey>,
+        secret_key: &SecretKey,
+        audience: Option<Key>,
         required: bool,
-    ) -> PublicKey {
+    ) -> Option<Key> {
         let key = public_key(secret_key);
         let unsigned = cbor::encode(&wire::map(unsigned_entries(&key, audience.as_ref())));
         envelope.insert_extension(NAMESPACE.to_string(), unsigned, required);
         let message = signed_bytes(envelope, &key, audience.as_ref());
-        let signature = sign_bytes(secret_key, &message);
         let data = Signed {
             key,
             audience,
-            signature,
+            signature: sign_bytes(secret_key, &message)?,
         }
         .encode();
         envelope.replace_data(NAMESPACE.to_string(), data);
-        key
+        Some(key)
     }
 
     /// The key that signed `envelope`, or `None` if it is unsigned. `receiver` holds the
     /// receiver's own keys, against which any audience is checked.
-    pub fn verify(
-        envelope: &Envelope,
-        receiver: &[PublicKey],
-    ) -> Result<Option<PublicKey>, Discard> {
+    pub fn verify(envelope: &Envelope, receiver: &[Key]) -> Result<Option<Key>, Discard> {
         let Some(signed) = Signed::of(envelope).map_err(Discard::Invalid)? else {
             return Ok(None);
         };
@@ -257,17 +421,13 @@ mod crypto {
         Ok(Some(signed.key))
     }
 
-    pub(crate) fn sign_bytes(secret_key: &[u8; 32], message: &[u8]) -> [u8; 64] {
-        SigningKey::from_bytes(secret_key).sign(message).to_bytes()
-    }
-
-    pub(crate) fn verify_bytes(key: &PublicKey, message: &[u8], signature: &[u8; 64]) -> bool {
+    fn verify_ed25519(key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {
         let (r, _) = signature.split_at(32);
         // `verify_strict` checks everything else, but accepts a y-coordinate >= p.
-        if !is_canonical(&key.0) || !is_canonical(r) {
+        if !is_canonical(key) || !is_canonical(r) {
             return false;
         }
-        VerifyingKey::from_bytes(&key.0).is_ok_and(|k| {
+        VerifyingKey::from_bytes(key).is_ok_and(|k| {
             k.verify_strict(message, &Signature::from_bytes(signature))
                 .is_ok()
         })

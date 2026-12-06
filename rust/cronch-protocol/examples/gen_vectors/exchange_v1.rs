@@ -1,10 +1,14 @@
-use super::{arr, b, hex, lean_goal, m, mh, named, nonce, respond, t, u, unhex, Json};
+use super::{
+    arr, b, hex, item, lean_goal, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
+};
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::exchange::{self, Discard, Dispute, Offer, OpenError, Sealed, ValidityProof};
 use cronch_protocol::exchange::{Ruling, Verdict};
 use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure, Goal, Hash};
-use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason, Response};
+use cronch_protocol::{
+    Holes, Key, Object, Outcome, Payload, Reason, Response, SecretKey, Signatures,
+};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,11 +21,11 @@ const USD: &str = cronch_protocol::budget::MICRO_USD;
 const TERM: &[u8] = b"fun a b => Nat.add_comm a b";
 const KEY: [u8; 32] = [0x42; 32];
 
-fn secret(hex: &str) -> [u8; 32] {
-    unhex(hex).try_into().unwrap()
+fn secret(hex: &str) -> SecretKey {
+    secret_key(Some(hex), None)
 }
 
-fn key_of(hex: &str) -> PublicKey {
+fn key_of(hex: &str) -> Key {
     signed::public_key(&secret(hex))
 }
 
@@ -29,17 +33,22 @@ fn price() -> BTreeMap<String, u64> {
     BTreeMap::from([(USD.to_string(), 2_500_000)])
 }
 
-fn offer(arbiter: Option<PublicKey>) -> Envelope {
-    Offer::new(price(), arbiter).unwrap().envelope(
-        lean_goal(),
-        nonce(),
-        &secret(REQUESTER),
-        Some(key_of(SOLVER)),
-    )
+fn offer(arbiter: Option<Key>) -> Envelope {
+    Offer::new(price(), arbiter)
+        .unwrap()
+        .envelope(
+            lean_goal(),
+            nonce(),
+            &secret(REQUESTER),
+            Some(key_of(SOLVER)),
+        )
+        .unwrap()
 }
 
 fn sealed_response(offer: &Envelope, sealed: &Sealed) -> Envelope {
-    sealed.envelope(offer, (16u8..32).collect(), &secret(SOLVER))
+    sealed
+        .envelope(offer, (16u8..32).collect(), &secret(SOLVER))
+        .unwrap()
 }
 
 /// Encrypts `plaintext` under a header that claims the term `term`, whatever `plaintext` is.
@@ -126,7 +135,8 @@ fn signed_result(
         &secret(SOLVER),
         Some(key_of(REQUESTER)),
         required,
-    );
+    )
+    .unwrap();
     envelope
 }
 
@@ -141,7 +151,8 @@ fn offer_with(data: Vec<u8>, payload: Payload, require: bool, sign: Option<bool>
             &secret(REQUESTER),
             Some(key_of(SOLVER)),
             required,
-        );
+        )
+        .unwrap();
     }
     envelope
 }
@@ -166,6 +177,7 @@ fn dispute_envelope(
         key,
     }
     .envelope(vec![0x33; 16], &secret(signer), key_of(ARBITER))
+    .unwrap()
 }
 
 fn signed_call(call: Call, required: bool) -> Envelope {
@@ -175,7 +187,8 @@ fn signed_call(call: Call, required: bool) -> Envelope {
         &secret(REQUESTER),
         Some(key_of(ARBITER)),
         required,
-    );
+    )
+    .unwrap();
     envelope
 }
 
@@ -184,8 +197,8 @@ fn ruling_fields(r: &Ruling) -> Vec<(&'static str, Value)> {
         ("request", mh(&r.request)),
         ("construction", mh(&r.construction)),
         ("verdict", t(r.verdict.as_str())),
-        ("arbiter", b(&r.arbiter.0)),
-        ("signature", b(&r.signature)),
+        ("arbiter", item(&r.arbiter.encode())),
+        ("signature", item(&r.signature.encode())),
     ]
 }
 
@@ -234,13 +247,14 @@ pub fn vectors() -> Json {
         call.request_hash(),
         sealed.content_hash(),
         Verdict::Valid,
-    );
+    )
+    .unwrap();
     let evidence = Failure {
         reason: Reason::Extension(exchange::EVIDENCE.into()),
         detail: Some(b"the key is not the sealed construction's".to_vec()),
     };
 
-    let valid: Vec<(&str, Envelope, Option<PublicKey>)> = vec![
+    let valid: Vec<(&str, Envelope, Option<Key>)> = vec![
         (
             "an offer with an arbiter",
             call.clone(),
@@ -266,7 +280,8 @@ pub fn vectors() -> Json {
                 nonce(),
                 &secret(REQUESTER),
                 Some(key_of(SOLVER)),
-            ),
+            )
+            .unwrap(),
             Some(key_of(SOLVER)),
         ),
         (
@@ -504,7 +519,11 @@ pub fn vectors() -> Json {
                 dispute.request_hash(),
                 Outcome::Extension(extension(
                     exchange::RULING,
-                    with(ruling_fields(&ruling), "signature", Some(b(&[1; 63]))),
+                    with(
+                        ruling_fields(&ruling),
+                        "signature",
+                        Some(m(vec![("Ed25519", b(&[1; 63]))])),
+                    ),
                 )),
             ),
         ),
@@ -606,34 +625,43 @@ pub fn vectors() -> Json {
         (
             "a ruling about another offer",
             &dispute,
-            ruling_reply(&exchange::sign_ruling(
-                &secret(ARBITER),
-                bare.request_hash(),
-                sealed.content_hash(),
-                Verdict::Valid,
-            )),
+            ruling_reply(
+                &exchange::sign_ruling(
+                    &secret(ARBITER),
+                    bare.request_hash(),
+                    sealed.content_hash(),
+                    Verdict::Valid,
+                )
+                .unwrap(),
+            ),
             Some("exchange"),
         ),
         (
             "a ruling about another construction",
             &dispute,
-            ruling_reply(&exchange::sign_ruling(
-                &secret(ARBITER),
-                call.request_hash(),
-                named("another construction"),
-                Verdict::Invalid,
-            )),
+            ruling_reply(
+                &exchange::sign_ruling(
+                    &secret(ARBITER),
+                    call.request_hash(),
+                    named("another construction"),
+                    Verdict::Invalid,
+                )
+                .unwrap(),
+            ),
             Some("exchange"),
         ),
         (
             "a ruling by a party other than the offer's arbiter",
             &dispute,
-            ruling_reply(&exchange::sign_ruling(
-                &secret(SOLVER),
-                call.request_hash(),
-                sealed.content_hash(),
-                Verdict::Valid,
-            )),
+            ruling_reply(
+                &exchange::sign_ruling(
+                    &secret(SOLVER),
+                    call.request_hash(),
+                    sealed.content_hash(),
+                    Verdict::Valid,
+                )
+                .unwrap(),
+            ),
             Some("exchange"),
         ),
         (
@@ -651,8 +679,11 @@ pub fn vectors() -> Json {
     let mismatched_response = sealed_response(&call, &mismatched);
     let forged_offer = {
         let mut e = call.clone();
-        let mut data = signed::Signed::of(&e).unwrap().unwrap();
-        data.signature[63] ^= 1;
+        let data = signed::Signed::of(&e).unwrap().unwrap();
+        let mut ed25519 = *data.signature().ed25519().unwrap();
+        ed25519[63] ^= 1;
+        let signature = Signatures::new(Some(ed25519), None).unwrap();
+        let data = signed::Signed::new(*data.key(), data.audience().copied(), signature).unwrap();
         e.replace_data(signed::NAMESPACE.into(), data.encode());
         e.encode()
     };
@@ -706,7 +737,8 @@ pub fn vectors() -> Json {
                 response: response.encode(),
                 key: KEY,
             }
-            .envelope(vec![0x33; 16], &secret(REQUESTER), arbiter),
+            .envelope(vec![0x33; 16], &secret(REQUESTER), arbiter)
+            .unwrap(),
             None,
         ),
     ];
@@ -735,7 +767,7 @@ pub fn vectors() -> Json {
             if let Some(ruling) = Ruling::of(&r.result).unwrap() {
                 assert!(exchange::verify_ruling(&ruling), "{name}");
                 v["ruling_signed_bytes"] = json!(hex(&ruling.signed_bytes()));
-                v["secret_key"] = json!(ARBITER);
+                v["secret_key"] = secret_json(&secret(ARBITER));
             }
         }
         out.push(v);

@@ -2,7 +2,7 @@ use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::message::{Call, Envelope, Extension, Outcome, Payload};
-use crate::signed::{self, PublicKey, SIGNATURE_LEN};
+use crate::signed::{self, Key, Signatures};
 use crate::wire::{self, Fields};
 use alloc::string::String;
 use alloc::vec;
@@ -64,7 +64,7 @@ impl Perform {
         &self.idempotency_key
     }
 
-    #[cfg(feature = "ed25519")]
+    #[cfg(feature = "crypto")]
     fn to_call(&self) -> Call {
         Call::Extension(Extension::known(
             PERFORM,
@@ -109,24 +109,25 @@ impl Perform {
 pub struct Receipt {
     request: Hash,
     response: Vec<u8>,
-    executor: PublicKey,
+    executor: Key,
     performed_at_ms: u64,
     attestation: Option<Vec<u8>>,
     subcontracts: Vec<Receipt>,
-    signature: [u8; SIGNATURE_LEN],
+    signature: Signatures,
 }
 
 impl Receipt {
     pub fn new(
         request: Hash,
         response: Vec<u8>,
-        executor: PublicKey,
+        executor: Key,
         performed_at_ms: u64,
         attestation: Option<Vec<u8>>,
         subcontracts: Vec<Receipt>,
-        signature: [u8; SIGNATURE_LEN],
+        signature: Signatures,
     ) -> Option<Receipt> {
-        if attestation.as_ref().is_some_and(Vec::is_empty) {
+        if attestation.as_ref().is_some_and(Vec::is_empty) || !executor.same_algorithms(&signature)
+        {
             return None;
         }
         Some(Receipt {
@@ -146,7 +147,7 @@ impl Receipt {
     pub fn response(&self) -> &[u8] {
         &self.response
     }
-    pub fn executor(&self) -> &PublicKey {
+    pub fn executor(&self) -> &Key {
         &self.executor
     }
     pub fn performed_at_ms(&self) -> u64 {
@@ -159,7 +160,7 @@ impl Receipt {
     pub fn subcontracts(&self) -> &[Receipt] {
         &self.subcontracts
     }
-    pub fn signature(&self) -> &[u8; SIGNATURE_LEN] {
+    pub fn signature(&self) -> &Signatures {
         &self.signature
     }
 
@@ -167,7 +168,7 @@ impl Receipt {
         let mut fields = vec![
             ("request", wire::hash(&self.request)),
             ("response", wire::bytes(&self.response)),
-            ("executor", wire::bytes(&self.executor.0)),
+            ("executor", self.executor.as_value()),
             ("performed_at_ms", Value::Uint(self.performed_at_ms)),
         ];
         if let Some(a) = &self.attestation {
@@ -182,7 +183,7 @@ impl Receipt {
 
     fn all_fields(&self) -> Vec<(&'static str, Value)> {
         let mut fields = self.unsigned_fields();
-        fields.push(("signature", wire::bytes(&self.signature)));
+        fields.push(("signature", self.signature.as_value()));
         fields
     }
 
@@ -223,10 +224,7 @@ impl Receipt {
     fn read(mut f: Fields) -> Result<Receipt, Error> {
         let request = wire::to_hash(&f.required("request")?)?;
         let response = wire::to_bytes(f.required("response")?)?;
-        let executor = wire::to_bytes(f.required("executor")?)?
-            .try_into()
-            .map(PublicKey)
-            .map_err(|_| Error::Invalid("a public key not 32 bytes long"))?;
+        let executor = Key::from_value(f.required("executor")?)?;
         let performed_at_ms = match f.required("performed_at_ms")? {
             Value::Uint(n) => n,
             _ => return Err(Error::Invalid("`performed_at_ms` isn't an integer")),
@@ -245,9 +243,7 @@ impl Receipt {
                     .collect::<Result<Vec<_>, _>>()?
             }
         };
-        let signature = wire::to_bytes(f.required("signature")?)?
-            .try_into()
-            .map_err(|_| Error::Invalid("a signature not 64 bytes long"))?;
+        let signature = Signatures::from_value(f.required("signature")?)?;
         f.finish()?;
         Receipt::new(
             request,
@@ -258,7 +254,9 @@ impl Receipt {
             subcontracts,
             signature,
         )
-        .ok_or(Error::Invalid("an empty attestation"))
+        .ok_or(Error::Invalid(
+            "an empty attestation, or signatures for other algorithms than the key's",
+        ))
     }
 }
 
@@ -275,27 +273,27 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
     }
 }
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 pub use crypto::{accept, sign_receipt, verify_receipt, Discard};
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 mod crypto {
     use super::{Perform, Receipt};
     use crate::error::Error;
     use crate::hash::Hash;
     use crate::message::{self, Envelope, Mismatch, Outcome, Payload, Response};
-    use crate::signed::{self, PublicKey};
+    use crate::signed::{self, Key, SecretKey, Signatures};
     use alloc::vec::Vec;
 
     pub fn sign_receipt(
-        secret_key: &[u8; 32],
+        secret_key: &SecretKey,
         request: Hash,
         response: Vec<u8>,
         performed_at_ms: u64,
         attestation: Option<Vec<u8>>,
         subcontracts: Vec<Receipt>,
     ) -> Option<Receipt> {
-        let executor: PublicKey = signed::public_key(secret_key);
+        let executor = signed::public_key(secret_key);
         let mut receipt = Receipt::new(
             request,
             response,
@@ -303,9 +301,9 @@ mod crypto {
             performed_at_ms,
             attestation,
             subcontracts,
-            [0; 64],
+            Signatures::placeholder(&executor),
         )?;
-        receipt.signature = signed::sign_bytes(secret_key, &receipt.signed_bytes());
+        receipt.signature = signed::sign_bytes(secret_key, &receipt.signed_bytes())?;
         Some(receipt)
     }
 
@@ -313,12 +311,12 @@ mod crypto {
         pub fn envelope(
             &self,
             nonce: Vec<u8>,
-            requester_key: &[u8; 32],
-            executor: PublicKey,
-        ) -> Envelope {
+            requester_key: &SecretKey,
+            executor: Key,
+        ) -> Option<Envelope> {
             let mut envelope = Envelope::new(nonce, Payload::Call(self.to_call()));
-            signed::sign(&mut envelope, requester_key, Some(executor), true);
-            envelope
+            signed::sign(&mut envelope, requester_key, Some(executor), true)?;
+            Some(envelope)
         }
     }
 

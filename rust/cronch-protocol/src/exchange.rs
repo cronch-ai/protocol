@@ -4,7 +4,7 @@ use crate::hash::Hash;
 use crate::header::Header;
 use crate::message::{Call, Envelope, Extension, Outcome, Payload};
 use crate::object::{decode_value, Construction};
-use crate::signed::{self, PublicKey, SIGNATURE_LEN};
+use crate::signed::{self, Key, Signatures};
 use crate::wire::{self, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -28,11 +28,11 @@ pub const TAG_LEN: usize = 16;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     price: BTreeMap<String, u64>,
-    arbiter: Option<PublicKey>,
+    arbiter: Option<Key>,
 }
 
 impl Offer {
-    pub fn new(price: BTreeMap<String, u64>, arbiter: Option<PublicKey>) -> Option<Offer> {
+    pub fn new(price: BTreeMap<String, u64>, arbiter: Option<Key>) -> Option<Offer> {
         let units_ok = price.keys().all(|u| wire::is_extension_name(u.as_bytes()));
         (!price.is_empty() && units_ok).then_some(Offer { price, arbiter })
     }
@@ -40,7 +40,7 @@ impl Offer {
     pub fn price(&self) -> &BTreeMap<String, u64> {
         &self.price
     }
-    pub fn arbiter(&self) -> Option<&PublicKey> {
+    pub fn arbiter(&self) -> Option<&Key> {
         self.arbiter.as_ref()
     }
 
@@ -53,7 +53,7 @@ impl Offer {
         );
         let mut entries = vec![("price", price)];
         if let Some(arbiter) = &self.arbiter {
-            entries.push(("arbiter", wire::bytes(&arbiter.0)));
+            entries.push(("arbiter", arbiter.as_value()));
         }
         cbor::encode(&wire::map(entries))
     }
@@ -74,7 +74,7 @@ impl Offer {
             };
             price.insert(unit, amount);
         }
-        let arbiter = f.optional("arbiter").map(public_key_of).transpose()?;
+        let arbiter = f.optional("arbiter").map(Key::from_value).transpose()?;
         f.finish()?;
         Offer::new(price, arbiter)
             .ok_or(Error::Invalid("an empty price, or one that isn't in units"))
@@ -356,8 +356,8 @@ pub struct Ruling {
     pub request: Hash,
     pub construction: Hash,
     pub verdict: Verdict,
-    pub arbiter: PublicKey,
-    pub signature: [u8; SIGNATURE_LEN],
+    pub arbiter: Key,
+    pub signature: Signatures,
 }
 
 impl Ruling {
@@ -366,7 +366,7 @@ impl Ruling {
             ("request", wire::hash(&self.request)),
             ("construction", wire::hash(&self.construction)),
             ("verdict", wire::text(self.verdict.as_str())),
-            ("arbiter", wire::bytes(&self.arbiter.0)),
+            ("arbiter", self.arbiter.as_value()),
         ]
     }
 
@@ -380,7 +380,7 @@ impl Ruling {
 
     pub fn to_outcome(&self) -> Outcome {
         let mut fields = self.unsigned_fields();
-        fields.push(("signature", wire::bytes(&self.signature)));
+        fields.push(("signature", self.signature.as_value()));
         Outcome::Extension(Extension::known(RULING, fields))
     }
 
@@ -395,11 +395,14 @@ impl Ruling {
             "invalid" => Verdict::Invalid,
             _ => return Err(Error::Invalid("a verdict neither valid nor invalid")),
         };
-        let arbiter = public_key_of(f.required("arbiter")?)?;
-        let signature = wire::to_bytes(f.required("signature")?)?
-            .try_into()
-            .map_err(|_| Error::Invalid("a signature not 64 bytes long"))?;
+        let arbiter = Key::from_value(f.required("arbiter")?)?;
+        let signature = Signatures::from_value(f.required("signature")?)?;
         f.finish()?;
+        if !arbiter.same_algorithms(&signature) {
+            return Err(Error::Invalid(
+                "signatures for other algorithms than the key's",
+            ));
+        }
         Ok(Some(Ruling {
             request,
             construction,
@@ -408,13 +411,6 @@ impl Ruling {
             signature,
         }))
     }
-}
-
-fn public_key_of(value: Value) -> Result<PublicKey, Error> {
-    wire::to_bytes(value)?
-        .try_into()
-        .map(PublicKey)
-        .map_err(|_| Error::Invalid("a public key not 32 bytes long"))
 }
 
 /// The fields of an `exchange/v1` result of kind `kind`, or `None` for any other result.
@@ -465,36 +461,37 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 pub use crypto::{accept_ruling, accept_sealed, arbitrate, sign_ruling, verify_ruling};
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 pub use crypto::{Discard, Evidence};
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 mod crypto {
     use super::{check, open, Dispute, Offer, OpenError, Ruling, Sealed, Verdict};
     use crate::error::Error;
     use crate::hash::Hash;
     use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload, Response};
     use crate::object::{Construction, Goal};
-    use crate::signed::{self, PublicKey, Signed};
+    use crate::signed::{self, Key, SecretKey, Signatures, Signed};
     use alloc::vec::Vec;
 
     pub fn sign_ruling(
-        secret_key: &[u8; 32],
+        secret_key: &SecretKey,
         request: Hash,
         construction: Hash,
         verdict: Verdict,
-    ) -> Ruling {
+    ) -> Option<Ruling> {
+        let arbiter = signed::public_key(secret_key);
         let mut ruling = Ruling {
             request,
             construction,
             verdict,
-            arbiter: signed::public_key(secret_key),
-            signature: [0; 64],
+            arbiter,
+            signature: Signatures::placeholder(&arbiter),
         };
-        ruling.signature = signed::sign_bytes(secret_key, &ruling.signed_bytes());
-        ruling
+        ruling.signature = signed::sign_bytes(secret_key, &ruling.signed_bytes())?;
+        Some(ruling)
     }
 
     pub fn verify_ruling(ruling: &Ruling) -> bool {
@@ -507,13 +504,13 @@ mod crypto {
             &self,
             goal: Goal,
             nonce: Vec<u8>,
-            requester_key: &[u8; 32],
-            audience: Option<PublicKey>,
-        ) -> Envelope {
+            requester_key: &SecretKey,
+            audience: Option<Key>,
+        ) -> Option<Envelope> {
             let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(goal)));
             envelope.insert_extension(super::NAMESPACE.into(), self.encode(), true);
-            signed::sign(&mut envelope, requester_key, audience, true);
-            envelope
+            signed::sign(&mut envelope, requester_key, audience, true)?;
+            Some(envelope)
         }
     }
 
@@ -523,16 +520,16 @@ mod crypto {
             &self,
             offer: &Envelope,
             nonce: Vec<u8>,
-            solver_key: &[u8; 32],
-        ) -> Envelope {
-            let audience = Signed::of(offer).ok().flatten().map(|s| s.key);
+            solver_key: &SecretKey,
+        ) -> Option<Envelope> {
+            let audience = Signed::of(offer).ok().flatten().map(|s| *s.key());
             let response = Response {
                 request: offer.request_hash(),
                 result: self.to_outcome(),
             };
             let mut envelope = Envelope::new(nonce, Payload::Response(response));
-            signed::sign(&mut envelope, solver_key, audience, true);
-            envelope
+            signed::sign(&mut envelope, solver_key, audience, true)?;
+            Some(envelope)
         }
     }
 
@@ -540,12 +537,12 @@ mod crypto {
         pub fn envelope(
             &self,
             nonce: Vec<u8>,
-            requester_key: &[u8; 32],
-            arbiter: PublicKey,
-        ) -> Envelope {
+            requester_key: &SecretKey,
+            arbiter: Key,
+        ) -> Option<Envelope> {
             let mut envelope = Envelope::new(nonce, Payload::Call(self.to_call()));
-            signed::sign(&mut envelope, requester_key, Some(arbiter), true);
-            envelope
+            signed::sign(&mut envelope, requester_key, Some(arbiter), true)?;
+            Some(envelope)
         }
     }
 
@@ -561,8 +558,8 @@ mod crypto {
     }
 
     /// The signer of `envelope`, by the conditions of signed/v1 other than its audience.
-    fn signer(envelope: &Envelope) -> Option<PublicKey> {
-        let audience = Signed::of(envelope).ok().flatten()?.audience;
+    fn signer(envelope: &Envelope) -> Option<Key> {
+        let audience = Signed::of(envelope).ok().flatten()?.audience().copied();
         signed::verify(envelope, audience.as_slice()).ok().flatten()
     }
 
@@ -645,7 +642,7 @@ mod crypto {
     /// The exchange that `dispute`, sent to the arbiter whose key is `arbiter`, establishes, or
     /// `None` if the arbiter responds with `exchange/v1:evidence`. The arbiter then checks any
     /// opened construction, and rules.
-    pub fn arbitrate(dispute: &Envelope, arbiter: &PublicKey) -> Option<Evidence> {
+    pub fn arbitrate(dispute: &Envelope, arbiter: &Key) -> Option<Evidence> {
         let Payload::Call(call) = &dispute.payload else {
             return None;
         };

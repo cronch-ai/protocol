@@ -28,6 +28,29 @@ use serde_json::{json, Value as Json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
+/// The private keys of `ed25519` and `ml_dsa_65`, each a 32-byte seed in hex.
+fn secret_key(ed25519: Option<&str>, ml_dsa_65: Option<&str>) -> cronch_protocol::SecretKey {
+    let seed = |h: &str| -> [u8; 32] { unhex(h).try_into().unwrap() };
+    cronch_protocol::SecretKey::new(ed25519.map(seed), ml_dsa_65.map(seed)).unwrap()
+}
+
+/// A secret key as the vectors write it: each seed in hex, under its algorithm's name.
+fn secret_json(secret: &cronch_protocol::SecretKey) -> Json {
+    let mut out = serde_json::Map::new();
+    if let Some(s) = secret.ed25519() {
+        out.insert("Ed25519".into(), json!(hex(s)));
+    }
+    if let Some(s) = secret.ml_dsa_65() {
+        out.insert("ML-DSA-65".into(), json!(hex(s)));
+    }
+    Json::Object(out)
+}
+
+/// A value's data item, for building maps by hand.
+fn item(encoding: &[u8]) -> Value {
+    cbor::decode(encoding).unwrap()
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }

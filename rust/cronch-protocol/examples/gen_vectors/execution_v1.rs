@@ -1,8 +1,11 @@
-use super::{b, effect_signature, hex, lean_goal, mh, named, nonce, respond, t, u, unhex, Json};
+use super::{
+    b, effect_signature, hex, item, lean_goal, mh, named, nonce, respond, secret_json, secret_key,
+    t, u, Json,
+};
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};
 use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure};
-use cronch_protocol::{Holes, Object, Outcome, Payload, PublicKey, Reason};
+use cronch_protocol::{Holes, Key, Object, Outcome, Payload, Reason, SecretKey};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -11,11 +14,11 @@ const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac0
 const EXECUTOR: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
 const SUBCONTRACTOR: &str = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 
-fn secret(hex: &str) -> [u8; 32] {
-    unhex(hex).try_into().unwrap()
+fn secret(hex: &str) -> SecretKey {
+    secret_key(Some(hex), None)
 }
 
-fn executor_key() -> PublicKey {
+fn executor_key() -> Key {
     signed::public_key(&secret(EXECUTOR))
 }
 
@@ -26,7 +29,8 @@ fn signed_call(call: Call, required: bool) -> Envelope {
         &secret(REQUESTER),
         Some(executor_key()),
         required,
-    );
+    )
+    .unwrap();
     envelope
 }
 
@@ -107,22 +111,28 @@ fn receipt_fields(r: &Receipt) -> Vec<(&'static str, Value)> {
     vec![
         ("request", mh(r.request())),
         ("response", b(r.response())),
-        ("executor", b(&r.executor().0)),
+        ("executor", item(&r.executor().encode())),
         ("performed_at_ms", u(r.performed_at_ms())),
-        ("signature", b(r.signature())),
+        ("signature", item(&r.signature().encode())),
     ]
 }
 
 pub fn vectors() -> Json {
     let key = [0x11u8; 16];
-    let call = perform(&key).envelope(nonce(), &secret(REQUESTER), executor_key());
-    let earlier = perform(&key).envelope(vec![0x22; 16], &secret(REQUESTER), executor_key());
+    let call = perform(&key)
+        .envelope(nonce(), &secret(REQUESTER), executor_key())
+        .unwrap();
+    let earlier = perform(&key)
+        .envelope(vec![0x22; 16], &secret(REQUESTER), executor_key())
+        .unwrap();
     let plain = receipt(&call, None);
     let attested = receipt(&call, Some(b"attestation of executor build 42"));
     // The executor subcontracts the call: it sends a perform of its own, signed with its key and
     // with an idempotency key of its own, and the subcontractor answers it.
     let subcontractor = signed::public_key(&secret(SUBCONTRACTOR));
-    let inner_call = perform(&[0x33; 16]).envelope(nonce(), &secret(EXECUTOR), subcontractor);
+    let inner_call = perform(&[0x33; 16])
+        .envelope(nonce(), &secret(EXECUTOR), subcontractor)
+        .unwrap();
     let inner = execution::sign_receipt(
         &secret(SUBCONTRACTOR),
         inner_call.request_hash(),
@@ -421,7 +431,7 @@ pub fn vectors() -> Json {
             if let Some(receipt) = Receipt::of(&r.result).unwrap() {
                 assert!(execution::verify_receipt(&receipt), "{name}");
                 v["receipt_signed_bytes"] = json!(hex(&receipt.signed_bytes()));
-                v["secret_key"] = json!(EXECUTOR);
+                v["secret_key"] = secret_json(&secret(EXECUTOR));
             }
         }
         out.push(v);

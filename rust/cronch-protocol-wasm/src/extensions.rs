@@ -6,7 +6,7 @@ use cronch_protocol::budget::{self, Budget, Exhausted};
 use cronch_protocol::deadline::Deadline;
 use cronch_protocol::inclusion::{self, Carried, Proof, Request};
 use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
-use cronch_protocol::signed::{self, PublicKey, Signed};
+use cronch_protocol::signed::{self, Key, SecretKey, Signatures, Signed, ED25519, ML_DSA_65};
 use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome};
 use js_sys::Uint8Array;
 use std::collections::BTreeMap;
@@ -26,10 +26,16 @@ export type JobResultData =
   | { kind: "finished"; head: Hash }
   | { kind: "failed"; failure: { type: "failure" } & Failure };
 
+/** Each algorithm's 32-byte seed, under its JOSE name: at least one of them. */
+export interface SecretKeyData {
+  "Ed25519"?: Uint8Array;
+  "ML-DSA-65"?: Uint8Array;
+}
+
 export interface SignedData {
   key: string;
   audience?: string;
-  signature: Uint8Array;
+  signature: { "Ed25519"?: Uint8Array; "ML-DSA-65"?: Uint8Array };
 }
 "#;
 
@@ -46,15 +52,39 @@ fn hash(text: &str) -> Result<Hash> {
     text.parse().map_err(|e| type_error(&format!("{e}")))
 }
 
-fn public_key(text: &str) -> Result<PublicKey> {
+fn public_key(text: &str) -> Result<Key> {
     text.parse()
-        .map_err(|_| type_error("a public key is `ed25519:` and 64 lowercase hexadecimal digits"))
+        .map_err(|_| type_error("a key is its encoding as lowercase hexadecimal digits"))
 }
 
-fn secret_key(bytes: &[u8]) -> Result<[u8; 32]> {
-    bytes
-        .try_into()
-        .map_err(|_| type_error("an Ed25519 private key is 32 bytes"))
+fn secret_key(secret: &JsValue) -> Result<SecretKey> {
+    let seed = |name: &str| -> Result<Option<[u8; 32]>> {
+        let value = js_sys::Reflect::get(secret, &name.into()).unwrap_or_default();
+        if value.is_undefined() {
+            return Ok(None);
+        }
+        let bytes = value
+            .dyn_into::<Uint8Array>()
+            .map_err(|_| type_error("a seed is a Uint8Array"))?
+            .to_vec();
+        bytes
+            .try_into()
+            .map(Some)
+            .map_err(|_| type_error("a seed is 32 bytes"))
+    };
+    SecretKey::new(seed(ED25519)?, seed(ML_DSA_65)?)
+        .ok_or_else(|| type_error("a secret key has a seed of Ed25519, ML-DSA-65 or both"))
+}
+
+fn signatures_js(signatures: &Signatures) -> JsValue {
+    let data = js_sys::Object::new();
+    if let Some(s) = signatures.ed25519() {
+        set(&data, ED25519, &Uint8Array::from(&s[..]).into());
+    }
+    if let Some(s) = signatures.ml_dsa_65() {
+        set(&data, ML_DSA_65, &Uint8Array::from(&s[..]).into());
+    }
+    data.into()
 }
 
 fn job_id(bytes: Vec<u8>) -> Result<JobId> {
@@ -320,15 +350,11 @@ pub fn signed_of(
         return Ok(JsValue::UNDEFINED);
     };
     let data = js_sys::Object::new();
-    set(&data, "key", &s.key.to_string().into());
-    if let Some(audience) = s.audience {
+    set(&data, "key", &s.key().to_string().into());
+    if let Some(audience) = s.audience() {
         set(&data, "audience", &audience.to_string().into());
     }
-    set(
-        &data,
-        "signature",
-        &Uint8Array::from(&s.signature[..]).into(),
-    );
+    set(&data, "signature", &signatures_js(s.signature()));
     Ok(data.into())
 }
 
@@ -347,24 +373,27 @@ pub fn signed_bytes(
     ))
 }
 
-/// The public key of an Ed25519 private key.
+/// The key of the private keys `secret`.
 #[wasm_bindgen(js_name = publicKey)]
-pub fn public_key_of(secret: &[u8]) -> Result<String> {
-    Ok(signed::public_key(&secret_key(secret)?).to_string())
+pub fn public_key_of(
+    #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
+) -> Result<String> {
+    Ok(signed::public_key(&secret_key(&secret)?).to_string())
 }
 
-/// `envelope`, signed with the Ed25519 private key `secret`, for `audience` if given, and with
+/// `envelope`, signed with the private keys `secret`, for `audience` if given, and with
 /// `signed/v1` required if `required`.
 #[wasm_bindgen(js_name = signEnvelope, unchecked_return_type = "Envelope")]
 pub fn sign_envelope(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
-    secret: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
     audience: Option<String>,
     required: bool,
 ) -> Result<JsValue> {
     let audience = audience.as_deref().map(public_key).transpose()?;
     let mut e = valid_envelope(&envelope)?;
-    signed::sign(&mut e, &secret_key(secret)?, audience, required);
+    signed::sign(&mut e, &secret_key(&secret)?, audience, required)
+        .ok_or_else(|| type_error("ML-DSA-65 could not sign within its loop bound"))?;
     envelope_js(&e)
 }
 

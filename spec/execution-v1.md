@@ -39,7 +39,7 @@ the execution of whole plans; and the association of executors' keys with execut
 `execution-v1.cddl`, which accompanies this document, defines the structure of the extension's
 call and result in CDDL [RFC8610]. It is normative, together with the requirements in this
 document that CDDL cannot express. It refers to the rule `hash` of `core.cddl`, and to the rules
-`public-key` and `signature` of `signed-v1.cddl`, which it repeats.
+`key` and `signatures` of `signed-v1.cddl`, which it repeats.
 
 ### 1.2. Conventions
 
@@ -156,11 +156,11 @@ receipt = {
   "type": "execution/v1:receipt",
   "request": hash,
   "response": bstr,
-  "executor": public-key,
+  "executor": key,
   "performed_at_ms": uint,
   ? "attestation": bstr .ne h'',
   ? "subcontracts": [+ receipt],
-  "signature": signature,
+  "signature": signatures,
 }
 ```
 
@@ -172,7 +172,7 @@ receipt = {
   error that the operation reports, such as a failure of a remote service, is a response.
 
 `executor`
-: The executor's Ed25519 public key, encoded as in [SIGNED], Section 2.
+: The executor's key ([SIGNED], Section 2).
 
 `performed_at_ms`
 : The time at which the executor performed the operation, in milliseconds since 1970-01-01T00:00:00Z,
@@ -187,8 +187,8 @@ receipt = {
   (Section 3.1), each as it was received. It MUST NOT be empty.
 
 `signature`
-: The Ed25519 signature [RFC8032] of the receipt's signed bytes under `executor`, encoded as in
-  [SIGNED], Section 2.
+: The signatures of the receipt's signed bytes under `executor`, one by each of its public keys,
+  as `signature` of [SIGNED], Section 2.
 
 The **signed bytes** of a receipt are the concatenation of the 28-byte domain-separation prefix
 consisting of the ASCII characters `cronch/execution/v1/receipt` followed by one byte of value
@@ -200,7 +200,7 @@ A requester MUST discard a response whose result is a receipt if:
 - the response does not answer a `perform` ([CORE], Section 6.3);
 - the receipt's `request` is neither the request hash of the `perform` it answers nor that of an
   earlier `perform` that the requester sent with the same `idempotency_key` (Section 5); or
-- the receipt's signature does not verify under `executor`, by the conditions 2 to 6 of
+- the receipt's signatures do not verify under `executor`, by the conditions 1 and 2 of
   [SIGNED], Section 5, applied to the receipt's signed bytes; or
 - the signature of a receipt in its `subcontracts`, or in theirs, does not verify in the same way
   under that receipt's own `executor`.
@@ -310,10 +310,6 @@ it is shown.
 [RFC3629]
 : Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003,
   <https://www.rfc-editor.org/info/rfc3629>.
-
-[RFC8032]
-: Josefsson, S. and I. Liusvaara, "Edwards-Curve Digital Signature Algorithm (EdDSA)", RFC 8032,
-  January 2017, <https://www.rfc-editor.org/info/rfc8032>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May
