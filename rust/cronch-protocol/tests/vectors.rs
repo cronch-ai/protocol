@@ -3,7 +3,7 @@
 
 use cronch_protocol::{cbor, Envelope, Error, Object, Outcome, Payload, Response};
 use serde::Deserialize;
-#[cfg(feature = "http")]
+#[cfg(any(feature = "http", feature = "lean4"))]
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
