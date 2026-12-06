@@ -101,10 +101,10 @@ invoice. Nodes solve the goal with `solve`, as they would any other, and the pri
 construction it receives, with the host's checker, as it would any other. The construction is then
 a program. The principal sends `effects/v1:run` to a runner it chooses, with an input and a grant
 that permits those two operations, each through an executor it chooses. The runner checks that the
-program is accepted and not revoked, and that its goal uses no operation that the grant does not
-permit. It then steps the machine: at each request, it checks the request against the grant and the
-budget, has the executor perform it with `execution/v1:perform`, records the request and the
-receipt in the transcript, and resumes the machine with the response. When the machine halts, or
+program is accepted, and that its goal uses no operation that the grant does not permit. It then
+steps the machine: at each request, it checks the request against the grant and the budget, has
+the executor perform it with `execution/v1:perform`, records the request and the receipt in the
+transcript, and resumes the machine with the response. When the machine halts, or
 the runner stops it, the runner signs an outcome with the result and the head of the transcript.
 The property that the goal states holds of the run's trace, because it holds of every trace of the
 program, whatever the responses.
@@ -314,8 +314,7 @@ A runner MUST append each `requested` entry before it performs the request, and 
 entry before it resumes the machine with the response.
 
 Note: The transcript is the run's request log, and its head commits to it. A principal can keep
-an outcome and show a single request, with its proof, to a third party, as `revocation/v1` does
-for its log [REVOCATION].
+an outcome and show a single request, with its proof, to a third party.
 
 ### 6.2. Replay
 
@@ -380,11 +379,8 @@ A runner that receives a run MUST NOT perform any of its requests unless:
 1. the run's envelope is signed, and `signed/v1` required, as Section 5.1 requires;
 2. `program` is the content hash of a complete construction of an effects goal, which the runner
    holds, and which a checker that the runner trusts has accepted ([EFFECTS], Section 6);
-3. no object in the program's reference closure, which includes its goal and the goal's
-   signatures, is tainted with respect to the logs that the runner honors and its latest
-   checkpoint of each ([REVOCATION], Section 4), if the runner implements `revocation/v1`;
-4. the grant is well-formed (Section 4), and covers the program's goal; and
-5. the input is data.
+3. the grant is well-formed (Section 4), and covers the program's goal; and
+4. the input is data.
 
 Otherwise it responds with a failure (Section 10), and does not start the run.
 
@@ -398,8 +394,8 @@ a request `requested(use, operation, args)`, it MUST check that:
 2. the grant permits `operation` for the use's signature;
 3. `args` matches the operation's `args` rule;
 4. the budget allows it (Section 7); and
-5. if the operation is not `safe`, nothing in the program's reference closure has become tainted
-   since the run began, with respect to its latest checkpoints.
+5. if the operation is not `safe`, check 2 of Section 8.1 still holds: a checker that the runner
+   trusts now accepts the program.
 
 It then performs the request: an operation of the federation signature as Section 9 specifies,
 and any other operation by sending `execution/v1:perform` [EXECUTION] to the permission's executor,
@@ -478,8 +474,7 @@ delegate-response = construction / failure
 `delegate` has the safety `safe`, and may consume every unit. The runner obtains a complete
 construction for `goal`, by any means: from its own store, by `reuse/v1`, or by sending `solve` to
 the permission's executor and solving the holes of what it receives. It responds with the construction only if a checker
-that it trusts accepts it, and nothing in its reference closure is tainted. Otherwise it responds
-with a failure.
+that it trusts accepts it. Otherwise it responds with a failure.
 
 Note: `propose` is a model's word, and `delegate` is the runner's check. A planner proposes a
 sketch, delegates each of its holes, and halts with the composition, which its own goal can
@@ -538,14 +533,14 @@ reason as `unsolved`.
 : The grant does not cover the program's goal, or a request is outside the goal or the grant.
 
 `effects/v1:revoked`
-: An object in the program's reference closure is tainted.
+: The runner no longer accepts the program: no checker that it now trusts accepts it.
 
 `effects/v1:ill_formed`
 : A request's arguments, or a response, do not match the operation's rule.
 
 A runner answers a run that fails a check of Section 8.1 with a failure: `effects/v1:rejected` for
-check 2, `effects/v1:revoked` for check 3, `effects/v1:denied` for check 4, and `refused`
-otherwise. Once a run has started, the runner answers with an outcome, never a failure.
+check 2, `effects/v1:denied` for check 3, and `refused` otherwise. Once a run has started, the
+runner answers with an outcome, never a failure.
 
 ## 11. Open Issues
 
@@ -557,7 +552,7 @@ Note: This section lists what the draft leaves open, for discussion before it is
 - **Long runs.** A run is answered once. `jobs/v1` applies only to `solve` ([JOBS], Section 2); it
   could apply to runs, with the transcript head as the job's head.
 - **Transcript calls.** Calls for an entry with its inclusion proof, and for a consistency proof
-  between two heads, as `revocation/v1` defines for its log ([REVOCATION], Section 6).
+  between two heads, carrying the proofs that Section 6.1 names.
 - **Capabilities.** A grant names an executor and opaque capability bytes. An established format
   for attenuable capabilities could replace them.
 - **Effect models.** A signature states only shapes, so proofs hold for every response of the right
@@ -592,8 +587,9 @@ goal permits, whatever that text says.
 under the principal's grant. This is why a run is signed, names its runner as audience, and is not
 forwarded (Section 5.1).
 
-**Revocation.** A program revoked during a run stops at its next request that is not safe
-(Section 8.2). Requests already performed are not undone.
+**Revocation.** If a runner stops accepting a program during a run, for example because it no
+longer trusts the checker that accepted it, the run stops at its next request that is not safe
+(Section 8.2, check 5). Requests already performed are not undone.
 
 **Resource exhaustion.** A program may request as much as its budget allows. A runner SHOULD
 require a budget that limits `effects/v1:steps`, and bound the memory and time of each step.
@@ -619,9 +615,6 @@ any party to which they are shown.
 
 [EXECUTION]
 : "Cronch Federation Protocol: Execution of Effects", version 1, `spec/execution-v1.md`.
-
-[REVOCATION]
-: "Cronch Federation Protocol: Revocation", version 1, `spec/revocation-v1.md`.
 
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages", version 1, `spec/signed-v1.md`.
