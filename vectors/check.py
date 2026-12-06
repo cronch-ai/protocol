@@ -3460,6 +3460,262 @@ def run_rocq(directory):
     return len(vectors), failures
 
 
+# --- The Dafny language definition (spec/languages/dafny.md)
+
+
+DAFNY_EXCLUDED = {"assume", "expect", "import", "include", "module", "print"}
+DAFNY_KEYWORDS = ("method", "lemma", "function", "predicate", "ghost function", "ghost predicate")
+
+
+def dafny_text(b):
+    try:
+        text = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("Dafny text that is not UTF-8")
+    if text == "":
+        raise Invalid("empty Dafny text")
+    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c not in "\t\n" for c in text):
+        raise Invalid("a control character in Dafny text")
+    if text[0] in " \t\n" or text[-1] in " \t\n":
+        raise Invalid("Dafny text that begins or ends with whitespace")
+    if "@" in text:
+        raise Invalid("Dafny text with @")
+    if "//" in text or "/*" in text:
+        raise Invalid("Dafny text with a comment")
+    if re.search(r"\{[ \t\n]*:", text):
+        raise Invalid("Dafny text with an attribute")
+    if DAFNY_EXCLUDED & set(re.findall(r"[A-Za-z0-9_]+", text)):
+        raise Invalid("Dafny text with an excluded word")
+    if re.search(r"(?<![A-Za-z0-9_])decreases[ \t\n]*\*", text):
+        raise Invalid("Dafny text with decreases *")
+    return text
+
+
+def dafny_keyword(text):
+    """The keyword that `text` begins with, directly followed by `(`, or None."""
+    return next((k for k in DAFNY_KEYWORDS if text.startswith(k + "(")), None)
+
+
+def dafny_language(m):
+    if not (m["spec_lang"].startswith("dafny@") and len(m["spec_lang"]) > len("dafny@")):
+        raise Invalid("an object that is not in dafny")
+
+
+def dafny_cites_only(text, context):
+    holes, citations = lean_references(text)
+    if holes:
+        raise Invalid("a spec or body that refers to a hole")
+    if citations != set(context):
+        raise Invalid("citations that are not the context")
+
+
+def dafny_goal(m):
+    dafny_language(m)
+    text = dafny_text(m["spec"])
+    if dafny_keyword(text) not in ("method", "lemma"):
+        raise Invalid("a spec that does not begin with method( or lemma(")
+    if "modifies" in re.findall(r"[A-Za-z0-9_]+", text):
+        raise Invalid("a spec with modifies")
+    dafny_cites_only(m["spec"], m["context"])
+
+
+def dafny_definition(m):
+    dafny_language(m)
+    text = dafny_text(m["body"])
+    if dafny_keyword(text) not in ("function", "predicate", "ghost function", "ghost predicate"):
+        raise Invalid("a body that does not begin with a function's keyword")
+    dafny_cites_only(m["body"], m["context"])
+
+
+def dafny_construction(c, goal):
+    dafny_goal(goal)
+    if c["goal"] != content_hash(goal):
+        raise Invalid("a construction for another goal")
+    term = dafny_text(c["term"])
+    if not (term.startswith("{") and term.endswith("}")):
+        raise Invalid("a term that is not a block")
+    for hole in c["holes"]:
+        dafny_goal(hole)
+        if hole["spec_lang"] != goal["spec_lang"]:
+            raise Invalid("a hole in another language")
+    holes, citations = lean_references(c["term"])
+    if holes != {content_hash(h) for h in c["holes"]}:
+        raise Invalid("references to holes that are not the construction's holes")
+    if not set(c["deps"]) <= citations:
+        raise Invalid("deps that the term does not cite")
+    if not citations <= set(c["deps"]) | set(goal["context"]):
+        raise Invalid("a citation in neither deps nor the goal's context")
+
+
+def dafny_named(text, name):
+    keyword = dafny_keyword(text)
+    return f"{keyword} {name}{text[len(keyword):]}"
+
+
+def dafny_needs(*texts):
+    needs = set()
+    for text in texts:
+        holes, citations = lean_references(text)
+        needs |= {lean_name("hole_sha256_", h) for h in holes}
+        needs |= {lean_name("sha256_", h) for h in citations}
+    return needs
+
+
+def dafny_module(c, goal, objects, filling):
+    """The module that composition with open holes forms and the sorted hashes of the goals of the
+    holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill is open,
+    and declared as a method or lemma with no body, whose contract Dafny assumes."""
+    language = goal["spec_lang"]
+    declarations = {}  # name -> (needs, text)
+    open_holes = set()
+    functions = [(lean_name("sha256_", content_hash(c)), c, goal)]
+    definitions = []
+    try:
+        while functions:
+            name, construction, its_goal = functions.pop()
+            if name in declarations:
+                continue
+            dafny_construction(construction, its_goal)
+            if its_goal["spec_lang"] != language:
+                return None
+            for dep in construction["deps"]:
+                cited = objects[dep]
+                if "term" not in cited:
+                    definitions.append(dep)
+                    continue
+                functions.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
+            definitions += its_goal["context"]
+            for hole in construction["holes"]:
+                h = content_hash(hole)
+                definitions += hole["context"]
+                if h in filling:
+                    functions.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
+                    continue
+                open_holes.add(h)
+                hole_name = lean_name("hole_sha256_", h)
+                if hole_name not in declarations:
+                    text = f"{dafny_named(hole['spec'].decode(), '{:axiom} ' + hole_name)}\n\n"
+                    declarations[hole_name] = (dafny_needs(hole["spec"]), text)
+            spec, term = its_goal["spec"].decode(), construction["term"].decode()
+            text = f"{dafny_named(spec, name)}\n{term}\n\n"
+            declarations[name] = (dafny_needs(its_goal["spec"], construction["term"]), text)
+        dafny_declare_definitions(declarations, definitions, objects, language)
+    except (Invalid, KeyError):
+        return None
+    module = dafny_place(declarations)
+    return None if module is None else (module, sorted(open_holes))
+
+
+def dafny_definition_module(d, objects):
+    """A definition's own module, or None if composition fails."""
+    declarations = {}
+    try:
+        dafny_declare_definitions(
+            declarations, [content_hash(d)], {**objects, content_hash(d): d}, d["spec_lang"]
+        )
+    except (Invalid, KeyError):
+        return None
+    return dafny_place(declarations)
+
+
+def dafny_declare_definitions(declarations, definitions, objects, language):
+    """Declares each definition in `definitions` and those they cite, recursively."""
+    while definitions:
+        h = definitions.pop()
+        name = lean_name("sha256_", h)
+        if name in declarations:
+            continue
+        d = objects[h]
+        if "body" not in d or "term" in d:
+            raise Invalid("a definition that names a construction")
+        dafny_definition(d)
+        if d["spec_lang"] != language:
+            raise Invalid("a definition in another language")
+        definitions += d["context"]
+        text = f"{dafny_named(d['body'].decode(), name)}\n\n"
+        declarations[name] = (dafny_needs(d["body"]), text)
+
+
+def dafny_place(declarations):
+    """The module of `declarations`, each placed once its needs are, or None for a cycle."""
+    module, placed = "", set()
+    while len(placed) < len(declarations):
+        ready = sorted(
+            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+        )
+        if not ready:
+            return None
+        module += declarations[ready[0]][1]
+        placed.add(ready[0])
+    return module
+
+
+def run_dafny(directory):
+    failures, vectors = [], json.loads((directory / "dafny.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"dafny.json: {v['name']}"
+        try:
+            if "definition" in v:
+                d = decode(bytes.fromhex(v["definition"]))
+                check_object(d)
+                try:
+                    dafny_definition(d)
+                    valid = True
+                except Invalid:
+                    valid = False
+                if valid != v["valid"]:
+                    failures.append(f"{name}: valid is {valid}")
+                elif valid and lean_name("sha256_", content_hash(d)) != v["citation_name"]:
+                    failures.append(f"{name}: citation name")
+                elif "module" in v:
+                    objects = {}
+                    for hex_object in v["objects"]:
+                        o = decode(bytes.fromhex(hex_object))
+                        check_object(o)
+                        objects[content_hash(o)] = o
+                    if dafny_definition_module(d, objects) != v["module"]:
+                        failures.append(f"{name}: module")
+                continue
+            goal = decode(bytes.fromhex(v["goal"]))
+            check_object(goal)
+            construction = None
+            if "construction" in v:
+                construction = decode(bytes.fromhex(v["construction"]))
+                check_object(construction)
+            try:
+                if construction is None:
+                    dafny_goal(goal)
+                else:
+                    dafny_construction(construction, goal)
+                valid = True
+            except Invalid:
+                valid = False
+            if valid != v["valid"]:
+                failures.append(f"{name}: valid is {valid}")
+                continue
+            if not valid:
+                continue
+            if construction is None:
+                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
+                    failures.append(f"{name}: hole name")
+                continue
+            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
+                failures.append(f"{name}: citation name")
+            objects = {}
+            for hex_object in v["objects"]:
+                o = decode(bytes.fromhex(hex_object))
+                check_object(o)
+                objects[content_hash(o)] = o
+            objects[content_hash(goal)] = goal
+            filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
+            module = dafny_module(construction, goal, objects, filling)
+            if composed(module) != (v["module"], v.get("open")):
+                failures.append(f"{name}: module")
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+    return len(vectors), failures
+
+
 # --- common effect signatures (spec/signatures.md)
 
 
@@ -3604,6 +3860,7 @@ def main():
     total, failures = run(directory)
     for run_extension in (
         run_budget,
+        run_dafny,
         run_exchange,
         run_execution,
         run_http,

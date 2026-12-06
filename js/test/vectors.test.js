@@ -280,6 +280,68 @@ test("verus.json", () => {
   }
 });
 
+test("dafny.json", () => {
+  for (const v of load("dafny.json")) {
+    if (v.definition !== undefined) {
+      const definition = cronch.decodeObject(unhex(v.definition));
+      if (v.valid) {
+        cronch.dafnyCheckDefinition(definition);
+        assert.equal(
+          cronch.dafnyCitationName(cronch.contentHash(definition)),
+          v.citation_name,
+          v.name,
+        );
+        if (v.module !== undefined) {
+          const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+          if (v.module === null) {
+            rejection(() => cronch.dafnyDefinitionModule(definition, objects));
+          } else {
+            assert.equal(cronch.dafnyDefinitionModule(definition, objects), v.module, v.name);
+          }
+        }
+      } else {
+        rejection(() => cronch.dafnyCheckDefinition(definition));
+      }
+      continue;
+    }
+    const goal = cronch.decodeObject(unhex(v.goal));
+    if (v.construction === undefined) {
+      if (v.valid) {
+        cronch.dafnyCheckGoal(goal);
+        assert.equal(cronch.dafnyHoleName(cronch.contentHash(goal)), v.hole_name, v.name);
+      } else {
+        rejection(() => cronch.dafnyCheckGoal(goal));
+      }
+      continue;
+    }
+    const construction = cronch.decodeObject(unhex(v.construction));
+    if (!v.valid) {
+      rejection(() => cronch.dafnyCheckConstruction(construction, goal));
+      continue;
+    }
+    cronch.dafnyCheckConstruction(construction, goal);
+    assert.equal(
+      cronch.dafnyCitationName(cronch.contentHash(construction)),
+      v.citation_name,
+      v.name,
+    );
+    const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
+    const args = [construction, objects, v.filling];
+    if (v.module === null) {
+      rejection(() => cronch.dafnyModuleWithOpenHoles(...args));
+      rejection(() => cronch.dafnyModule(...args));
+    } else {
+      const composed = cronch.dafnyModuleWithOpenHoles(...args);
+      assert.deepEqual(composed, { formed: v.module, open: v.open }, v.name);
+      if (v.open.length === 0) {
+        assert.equal(cronch.dafnyModule(...args), v.module, v.name);
+      } else {
+        rejection(() => cronch.dafnyModule(...args));
+      }
+    }
+  }
+});
+
 test("lean4-identity.json", () => {
   const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4-identity.json"), "utf8"));
   for (const v of file.vectors) {

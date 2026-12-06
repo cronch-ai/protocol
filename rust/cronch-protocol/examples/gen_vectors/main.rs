@@ -4,6 +4,7 @@
 //! Regenerate them only when the spec changes, and review the diff.
 
 mod budget_v1;
+mod dafny;
 mod deadline_v1;
 mod exchange_v1;
 mod execution_v1;
@@ -918,5 +919,6 @@ fn main() {
     write(&dir, "reuse-v1.json", reuse_v1::vectors());
     write(&dir, "rocq.json", rocq::vectors());
     write(&dir, "verus.json", verus::vectors());
+    write(&dir, "dafny.json", dafny::vectors());
     write(&dir, "signatures.json", signatures::vectors());
 }

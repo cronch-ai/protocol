@@ -1,5 +1,5 @@
 //! The names by which an object refers to holes, constructions and definitions, from their content
-//! hashes, and the references found in an object's bytes, which `lean4` and `verus` share.
+//! hashes, and the references found in an object's bytes, which `dafny`, `lean4`, `rocq` and `verus` share.
 
 use crate::error::Error;
 use crate::hash::Hash;

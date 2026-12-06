@@ -110,3 +110,17 @@ jobs:
         run: cargo verus verify -p cronch-protocol
       - name: Verify the extensions
         run: cargo verus verify -p cronch-protocol --features all
+
+  dafny:
+    runs-on: [self-hosted, homelab]
+    env:
+      DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Dafny
+        # ~/.cache persists between jobs.
+        run: scripts/install-dafny.sh "$HOME/.cache/cronch-protocol/dafny" >> "$GITHUB_PATH"
+      - name: Dafny accepts exactly the modules the vectors say it accepts
+        run: python3 tools/dafny/check_vectors.py
