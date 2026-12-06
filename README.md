@@ -4,9 +4,9 @@
 
 Ask anyone for a proof, and check the answer yourself.
 
-The Cronch federation protocol lets one party, a **node**, ask another for work toward a **goal**:
-a statement to prove or a program to construct, in a language such as Lean or Verus. Nodes may be
-language models, theorem provers, solvers, people, or whole platforms. The answer comes back as a
+The Cronch federation protocol lets one party, a **node**, ask another for work toward a **goal**: a
+statement to prove or a program to construct, in a language such as Lean, Rocq or Verus. Nodes may
+be language models, theorem provers, solvers, people, or whole platforms. The answer comes back as a
 **construction**, which may leave smaller obligations open as **holes** for others to fill. Nothing
 is taken on the sender's word: the receiver checks every result with a checker of its own choosing.
 
@@ -28,7 +28,7 @@ flowchart LR
   responder -->|"construction, with holes"| requester
   responder -.->|"solve(hole)"| other[Other nodes]
   requester -->|"fetch(hash)"| any[Any node]
-  requester --> checker["Your own checker<br/>(Lean, Verus)"]
+  requester --> checker["Your own checker<br/>(Lean, Rocq, Verus)"]
   checker -->|accepted| result[Checked result]
 ```
 
