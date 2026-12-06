@@ -3,6 +3,7 @@ import { test } from "node:test";
 import * as cronch from "./cronch.js";
 
 const utf8 = (s) => new TextEncoder().encode(s);
+const byDigest = (x, y) => Buffer.compare(cronch.parseHash(x), cronch.parseHash(y));
 const nonce = new Uint8Array(16).map((_, i) => i);
 
 function thrown(f) {
@@ -40,7 +41,7 @@ test("an object round-trips through its structure", () => {
 });
 
 test("sets are sorted and repeats dropped when encoding", () => {
-  const [a, b] = [cronch.hashOf(utf8("a")), cronch.hashOf(utf8("b"))].sort();
+  const [a, b] = [cronch.hashOf(utf8("a")), cronch.hashOf(utf8("b"))].sort(byDigest);
   const decoded = cronch.decodeObject(cronch.encodeObject({ ...goal, context: [b, a, b] }));
   assert.deepEqual(decoded.context, [a, b]);
 
@@ -55,7 +56,7 @@ test("sets are sorted and repeats dropped when encoding", () => {
   const holes = cronch.decodeObject(cronch.encodeObject(construction)).holes;
   assert.deepEqual(
     holes.map(cronch.contentHash),
-    [cronch.contentHash(goal), cronch.contentHash(hole)].sort(),
+    [cronch.contentHash(goal), cronch.contentHash(hole)].sort(byDigest),
   );
 });
 
