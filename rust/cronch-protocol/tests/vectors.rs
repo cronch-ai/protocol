@@ -44,11 +44,11 @@ struct Vector {
     discard: Option<bool>,
     #[cfg_attr(not(feature = "deadline"), allow(dead_code))]
     timeout_ms: Option<u64>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(feature = "crypto"), allow(dead_code))]
     key: Option<String>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(feature = "crypto"), allow(dead_code))]
     signed_bytes: Option<String>,
-    #[cfg_attr(not(feature = "ed25519"), allow(dead_code))]
+    #[cfg_attr(not(feature = "crypto"), allow(dead_code))]
     receiver: Option<String>,
 }
 
@@ -88,7 +88,7 @@ fn conforms(rule: &str, bytes: &[u8]) -> bool {
     cddl::validate_cbor_from_slice(&cddl(rule), bytes, None).is_ok()
 }
 
-#[cfg(any(feature = "deadline", feature = "ed25519"))]
+#[cfg(any(feature = "deadline", feature = "crypto"))]
 fn extension_conforms(file: &str, rule: &str, bytes: &[u8]) -> bool {
     let spec = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
     cddl::validate_cbor_from_slice(&format!("root = {rule}\n{spec}"), bytes, None).is_ok()
@@ -134,14 +134,14 @@ fn deadline() {
     }
 }
 
-#[cfg(feature = "ed25519")]
+#[cfg(feature = "crypto")]
 #[test]
 fn signed() {
-    use cronch_protocol::{signed, PublicKey, Signed};
+    use cronch_protocol::{signed, Key, Signed};
     for v in load("signed-v1.json") {
         let envelope = Envelope::decode(&unhex(&v.hex)).unwrap();
         let data = envelope.data(signed::NAMESPACE).unwrap();
-        let receiver: Vec<PublicKey> = v.receiver.iter().map(|k| k.parse().unwrap()).collect();
+        let receiver: Vec<Key> = v.receiver.iter().map(|k| k.parse().unwrap()).collect();
         match signed::verify(&envelope, &receiver) {
             Ok(Some(key)) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
@@ -156,8 +156,8 @@ fn signed() {
                 assert_eq!(
                     Some(hex(&signed::signed_bytes(
                         &envelope,
-                        &decoded.key,
-                        decoded.audience.as_ref()
+                        decoded.key(),
+                        decoded.audience()
                     ))),
                     v.signed_bytes,
                     "signed bytes: {}",
@@ -184,9 +184,14 @@ fn signed() {
                     signed::Discard::Invalid(_) => "invalid",
                 };
                 assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);
+                // That `signature` has the same algorithms as `key` is beyond the CDDL.
+                let beyond_cddl = [
+                    "a key of both algorithms with only an Ed25519 signature",
+                    "an Ed25519 key with an ML-DSA-65 signature as well",
+                ];
                 assert_eq!(
                     extension_conforms("signed-v1.cddl", "signed", data),
-                    kind != "invalid",
+                    kind != "invalid" || beyond_cddl.contains(&v.name.as_str()),
                     "CDDL: {}",
                     v.name
                 );
@@ -503,7 +508,7 @@ fn budget() {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
-    all(feature = "execution", feature = "ed25519")
+    all(feature = "execution", feature = "crypto")
 ))]
 #[derive(Deserialize)]
 struct MessageFile {
@@ -513,7 +518,7 @@ struct MessageFile {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
-    all(feature = "execution", feature = "ed25519")
+    all(feature = "execution", feature = "crypto")
 ))]
 #[derive(Deserialize)]
 struct MessageVector {
@@ -528,19 +533,19 @@ struct MessageVector {
     #[cfg_attr(not(feature = "reuse"), allow(dead_code))]
     constructions: Option<Vec<String>>,
     error: Option<String>,
-    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "crypto")), allow(dead_code))]
     receiver: Option<String>,
-    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "crypto")), allow(dead_code))]
     receipt_signed_bytes: Option<String>,
-    #[cfg_attr(not(all(feature = "execution", feature = "ed25519")), allow(dead_code))]
+    #[cfg_attr(not(all(feature = "execution", feature = "crypto")), allow(dead_code))]
     earlier: Option<Vec<String>>,
 }
 
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
-    all(feature = "exchange", feature = "ed25519"),
-    all(feature = "execution", feature = "ed25519")
+    all(feature = "exchange", feature = "crypto"),
+    all(feature = "execution", feature = "crypto")
 ))]
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
     let cbor::Value::Map(entries) = value else {
@@ -555,8 +560,8 @@ fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
-    all(feature = "exchange", feature = "ed25519"),
-    all(feature = "execution", feature = "ed25519")
+    all(feature = "exchange", feature = "crypto"),
+    all(feature = "execution", feature = "crypto")
 ))]
 fn extension_part(envelope: &[u8]) -> Vec<u8> {
     let payload = field(&cbor::decode(envelope).unwrap(), "payload").unwrap();
@@ -569,7 +574,7 @@ fn extension_part(envelope: &[u8]) -> Vec<u8> {
 #[cfg(any(
     feature = "reuse",
     feature = "jobs",
-    all(feature = "execution", feature = "ed25519")
+    all(feature = "execution", feature = "crypto")
 ))]
 fn conforms_with_core(file: &str, rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec").join(file)).unwrap();
@@ -736,11 +741,11 @@ fn jobs() {
     }
 }
 
-#[cfg(all(feature = "execution", feature = "ed25519"))]
+#[cfg(all(feature = "execution", feature = "crypto"))]
 #[test]
 fn execution() {
     use cronch_protocol::execution::{self, Discard, Receipt};
-    use cronch_protocol::{signed, Hash, Payload, PublicKey};
+    use cronch_protocol::{signed, Hash, Key, Payload};
 
     let text = std::fs::read_to_string(root().join("vectors/execution-v1.json")).unwrap();
     for v in serde_json::from_str::<MessageFile>(&text).unwrap().vectors {
@@ -796,7 +801,7 @@ fn execution() {
                 );
                 assert_eq!(matches, ours, "doesn't match the CDDL: {}", v.name);
                 if let Some(receiver) = &v.receiver {
-                    let receiver: PublicKey = receiver.parse().unwrap();
+                    let receiver: Key = receiver.parse().unwrap();
                     assert!(
                         signed::verify(&envelope, &[receiver]).unwrap().is_some(),
                         "{}",
@@ -1580,7 +1585,7 @@ fn http_descriptors() {
         assert_eq!(Some(d.versions()), v.versions.as_ref(), "{}", v.name);
         assert_eq!(Some(d.extensions()), v.extensions.as_ref(), "{}", v.name);
         assert_eq!(Some(d.spec_langs()), v.spec_langs.as_ref(), "{}", v.name);
-        let keys: BTreeSet<String> = d.keys().iter().map(|k| hex(k)).collect();
+        let keys: BTreeSet<String> = d.keys().iter().map(|k| k.to_string()).collect();
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
     }
 }
@@ -1655,13 +1660,13 @@ fn lean4_identity() {
     }
 }
 
-#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[cfg(all(feature = "exchange", feature = "crypto"))]
 #[derive(Deserialize)]
 struct ExchangeFile {
     vectors: Vec<ExchangeVector>,
 }
 
-#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[cfg(all(feature = "exchange", feature = "crypto"))]
 #[derive(Deserialize)]
 struct ExchangeVector {
     name: String,
@@ -1680,7 +1685,7 @@ struct ExchangeVector {
 }
 
 // The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
-#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[cfg(all(feature = "exchange", feature = "crypto"))]
 fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec/exchange-v1.cddl")).unwrap();
     let original = "\"price\": { + unit => amount },";
@@ -1692,7 +1697,7 @@ fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
 
 /// Whether the `exchange/v1` parts of `envelope`, whose encoding is `bytes`, match the
 /// extension's CDDL.
-#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[cfg(all(feature = "exchange", feature = "crypto"))]
 fn exchange_parts_conform(envelope: &Envelope, bytes: &[u8]) -> bool {
     use cronch_protocol::exchange::NAMESPACE;
     use cronch_protocol::Call;
@@ -1711,11 +1716,11 @@ fn exchange_parts_conform(envelope: &Envelope, bytes: &[u8]) -> bool {
     data && part
 }
 
-#[cfg(all(feature = "exchange", feature = "ed25519"))]
+#[cfg(all(feature = "exchange", feature = "crypto"))]
 #[test]
 fn exchange() {
     use cronch_protocol::exchange::{self, Discard, OpenError, Ruling, Sealed};
-    use cronch_protocol::{signed, Call, PublicKey};
+    use cronch_protocol::{signed, Call, Key};
 
     let open_error = |e: OpenError| match e {
         OpenError::Lock => "lock",
@@ -1747,7 +1752,7 @@ fn exchange() {
                         v.name
                     );
                     if let Some(receiver) = &v.receiver {
-                        let receiver: PublicKey = receiver.parse().unwrap();
+                        let receiver: Key = receiver.parse().unwrap();
                         assert!(signed::verify(&envelope, &[receiver]).unwrap().is_some());
                     }
                     if let Payload::Response(r) = &envelope.payload {
@@ -1821,7 +1826,7 @@ fn exchange() {
                 assert_eq!(got.is_ok(), v.valid, "{}", v.name);
             }
             "dispute" => {
-                let arbiter: PublicKey = v.receiver.as_ref().unwrap().parse().unwrap();
+                let arbiter: Key = v.receiver.as_ref().unwrap().parse().unwrap();
                 assert!(signed::verify(&envelope, &[arbiter]).unwrap().is_some());
                 match exchange::arbitrate(&envelope, &arbiter) {
                     Some(evidence) => {

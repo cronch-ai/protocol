@@ -85,4 +85,4 @@ pub use message::{
 pub use names::Composed;
 pub use object::{Construction, Definition, Goal, Holes, Object};
 #[cfg(feature = "signed")]
-pub use signed::{PublicKey, Signed};
+pub use signed::{Key, SecretKey, Signatures, Signed};

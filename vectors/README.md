@@ -27,14 +27,16 @@ under the core, and tests only the extension. An implementation of the extension
 - for each valid vector, decode the extension's data and re-encode it to the same bytes;
 - for each valid vector in `deadline-v1.json`, obtain the timeout given in `timeout_ms`;
 - for each valid vector in `signed-v1.json`, compute the signed bytes given in `signed_bytes`,
-  verify the signature under the key given in `key`, and compute the request hash given in
-  `request_hash`. An implementation that signs MUST also produce the signature in the vector by
-  signing `signed_bytes` with `secret_key`, the private key of RFC 8032, Section 7.1
-  (<https://www.rfc-editor.org/rfc/rfc8032#section-7.1>), test 1 or test 2;
+  verify every signature under the key given in `key`, and compute the request hash given in
+  `request_hash`. An implementation that signs MUST also produce the signatures in the vector by
+  signing `signed_bytes` with the seeds of `secret_key`: for Ed25519, a private key of RFC 8032,
+  Section 7.1 (<https://www.rfc-editor.org/rfc/rfc8032#section-7.1>), and for ML-DSA-65, a seed
+  of NIST's ACVP keyGen tests, with the deterministic variant of FIPS 204's ML-DSA.Sign and the
+  empty context string;
 - process each vector in `signed-v1.json` as a receiver whose only key is the one given in
   `receiver`, or as a receiver with no key if the vector has no `receiver`;
 - reject each invalid vector, with `error`: `invalid` if the data violates the encoding profile
-  or the extension's CDDL, `signature` if the signature does not verify, and `audience` if the
+  or the extension's CDDL, `signature` if a signature does not verify, and `audience` if the
   data names an audience that is not a key of the receiver.
 
 An implementation of a language definition in `spec/languages/` MUST process each vector in the

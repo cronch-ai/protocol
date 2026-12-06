@@ -56,7 +56,7 @@ this version does not sell (Section 4).
 `exchange-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
 document that CDDL cannot express. It refers to the rule `hash` and `construction-header` of
-`core.cddl`, and to the rules `public-key` and `signature` of `signed-v1.cddl`, which it repeats.
+`core.cddl`, and to the rules `key` and `signatures` of `signed-v1.cddl`, which it repeats.
 
 ### 1.2. Conventions
 
@@ -121,7 +121,7 @@ Note: An exchange proceeds as follows.
 ```cddl
 offer = {
   "price": { + unit => amount },
-  ? "arbiter": public-key,
+  ? "arbiter": key,
 }
 
 unit = extension-name
@@ -142,7 +142,7 @@ and MUST match the rule `offer` of `exchange-v1.cddl`, whose rule `extension-nam
   one of them, at the solver's choice.
 
 `arbiter`
-: Optional. The Ed25519 public key of the arbiter, encoded as in [SIGNED], Section 2. An offer
+: Optional. The key of the arbiter ([SIGNED], Section 2). An offer
   without an arbiter admits no dispute (Section 8).
 
 The map is closed, as are the maps of the core ([CORE], Section 2.3).
@@ -333,8 +333,8 @@ ruling = {
   "request": hash,
   "construction": hash,
   "verdict": "valid" / "invalid",
-  "arbiter": public-key,
-  "signature": signature,
+  "arbiter": key,
+  "signature": signatures,
 }
 ```
 
@@ -361,7 +361,7 @@ Section 8), and MUST respond to the dispute with a failure with the reason
 
 - either fails to decode, or does not conform to [CORE] or to this document;
 - `offer` is not an offer, or its `arbiter` is absent or is not the arbiter's key;
-- the signature of `offer` does not verify by the conditions 1 to 6 of [SIGNED], Section 5;
+- the signatures of `offer` do not verify by the conditions 1 and 2 of [SIGNED], Section 5;
 - the dispute is not signed by the offer's `key`;
 - `response` is not a response whose `request` is the request hash of `offer`, or its result is
   not a sealed construction that the requester would not discard (Section 4.1); or
@@ -394,11 +394,11 @@ attributes the failure to the solver's signed sealed construction, whatever the 
 : `valid` or `invalid`, as Section 8.1 specifies.
 
 `arbiter`
-: The arbiter's Ed25519 public key, encoded as in [SIGNED], Section 2.
+: The arbiter's key ([SIGNED], Section 2).
 
 `signature`
-: The Ed25519 signature [RFC8032] of the ruling's signed bytes under `arbiter`, encoded as in
-  [SIGNED], Section 2.
+: The signatures of the ruling's signed bytes under `arbiter`, one by each of its public keys, as
+  `signature` of [SIGNED], Section 2.
 
 The **signed bytes** of a ruling are the concatenation of the 26-byte domain-separation prefix
 consisting of the ASCII characters `cronch/exchange/v1/ruling` followed by one byte of value zero,
@@ -411,7 +411,7 @@ A requester MUST discard a response whose result is a ruling if:
 - the ruling's `request` is not the request hash of the dispute's offer, or its `construction` is
   not the sealed content hash of the dispute's sealed construction;
 - the ruling's `arbiter` is not the offer's `arbiter`; or
-- the ruling's signature does not verify under `arbiter`, by the conditions 2 to 6 of [SIGNED],
+- the ruling's signatures do not verify under `arbiter`, by the conditions 1 and 2 of [SIGNED],
   Section 5, applied to its signed bytes.
 
 A ruling is an attestation by the arbiter. Its effect on payment is defined by the means of
@@ -494,10 +494,6 @@ document does not restrict what a requester does with a term it has paid for.
 [RFC3986]
 : Berners-Lee, T., Fielding, R., and L. Masinter, "Uniform Resource Identifier (URI): Generic
   Syntax", STD 66, RFC 3986, January 2005, <https://www.rfc-editor.org/info/rfc3986>.
-
-[RFC8032]
-: Josefsson, S. and I. Liusvaara, "Edwards-Curve Digital Signature Algorithm (EdDSA)", RFC 8032,
-  January 2017, <https://www.rfc-editor.org/info/rfc8032>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May

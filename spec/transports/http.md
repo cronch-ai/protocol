@@ -34,7 +34,7 @@ scope of this document.
 
 `http.cddl`, which accompanies this document, defines the structure of the node descriptor in CDDL
 [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot
-express. It refers to the rule `namespace` of `core.cddl` and the rule `public-key` of
+express. It refers to the rule `namespace` of `core.cddl` and the rule `key` of
 `signed-v1.cddl`.
 
 ### 1.2. Conventions
@@ -152,7 +152,7 @@ descriptor = {
   "versions": [+ uint],
   "extensions": [* namespace],
   "spec_langs": [* tstr .ne ""],
-  "keys": [* public-key],
+  "keys": [* key],
 }
 ```
 
@@ -179,8 +179,8 @@ of the `https` origin [RFC6454] that it operates, for example
   Section 7).
 
 `keys`
-: The Ed25519 public keys with which the node signs messages under `signed/v1` [SIGNED], in the
-  encoding of that extension. The list is empty if the node signs none.
+: The keys with which the node signs messages under `signed/v1` [SIGNED], in the encoding of
+  that extension. The list is empty if the node signs none.
 
 The elements of each of `extensions`, `spec_langs` and `keys` MUST appear in strictly ascending
 order of their encodings, as map keys do, and therefore without repetition. The map is closed, as

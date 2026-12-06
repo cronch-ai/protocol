@@ -51,7 +51,7 @@ signature other than the federation signature; the format of capabilities ([EXEC
 result and transcript entries, and of the federation signature's arguments and responses, in CDDL
 [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot
 express. It refers to the rules `hash`, `goal`, `construction` and `failure` of `core.cddl`, `unit`
-and `amount` of `budget-v1.cddl`, and `receipt`, `public-key` and `signature` of
+and `amount` of `budget-v1.cddl`, and `receipt`, `key` and `signatures` of
 `execution-v1.cddl`.
 
 Note: Proofs and pure programs need only the core: a goal, constructions, and a checker. An
@@ -129,7 +129,7 @@ grant = [* permission]
 permission = {
   "signature": hash,
   "operations": [+ operation-name],
-  "executor": public-key,
+  "executor": key,
   ? "capability": bstr,
 }
 ```
@@ -205,8 +205,8 @@ outcome = {
   "end": end,
   "transcript": tree-head,
   "spent": spent,
-  "runner": public-key,
-  "signature": signature,
+  "runner": key,
+  "signature": signatures,
 }
 
 end = { "result": any } / { "stopped": failure }
@@ -237,10 +237,11 @@ tree-head = {
 : The runner's count of the run's consumption, in every unit that it counted (Section 7).
 
 `runner`
-: The runner's Ed25519 public key, encoded as in [SIGNED], Section 2.
+: The runner's key ([SIGNED], Section 2).
 
 `signature`
-: The Ed25519 signature [RFC8032] of the outcome's signed bytes under `runner`.
+: The signatures of the outcome's signed bytes under `runner`, one by each of its public keys, as
+  `signature` of [SIGNED], Section 2.
 
 The **signed bytes** of an outcome are the concatenation of the 26-byte domain-separation prefix
 consisting of the ASCII characters `cronch/effects/v1/outcome` followed by one byte of value zero,
@@ -249,7 +250,7 @@ signs them as [SIGNED], Section 4, specifies for an envelope.
 
 A requester MUST discard a response whose result is an outcome if the response does not answer a
 run, if the outcome's `request` is not that run's request hash, if its `program` is not the run's
-`program`, or if its signature does not verify under `runner`, by the conditions 2 to 6 of
+`program`, or if its signatures do not verify under `runner`, by the conditions 1 and 2 of
 [SIGNED], Section 5, applied to the outcome's signed bytes. A requester SHOULD also confirm that
 `runner` is the key of the runner to which it sent the run.
 
@@ -630,10 +631,6 @@ any party to which they are shown.
 [RFC3629]
 : Yergeau, F., "UTF-8, a transformation format of ISO 10646", STD 63, RFC 3629, November 2003,
   <https://www.rfc-editor.org/info/rfc3629>.
-
-[RFC8032]
-: Josefsson, S. and I. Liusvaara, "Edwards-Curve Digital Signature Algorithm (EdDSA)", RFC 8032,
-  January 2017, <https://www.rfc-editor.org/info/rfc8032>.
 
 [RFC8174]
 : Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May

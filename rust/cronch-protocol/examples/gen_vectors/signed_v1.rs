@@ -1,8 +1,10 @@
 //! The `signed/v1` vectors.
 
-use super::{add_comm, b, carrying, hex, lean_goal, m, nonce, respond, t, unhex, Json};
+use super::{add_comm, b, carrying, hex, item, lean_goal, m, nonce, respond, secret_json};
+use super::{secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{signed, Deadline, PublicKey, Signed};
+use cronch_protocol::signed::{ED25519, ML_DSA_65};
+use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
 use cronch_protocol::{Call, Envelope, Object, Outcome, Payload};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::{EdwardsPoint, Scalar};
@@ -10,26 +12,56 @@ use serde_json::json;
 use sha2::{Digest, Sha512};
 
 /// The private keys of <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>, tests 1 and 2.
-const SECRET_1: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
-const SECRET_2: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
+const ED25519_1: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+const ED25519_2: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
 
-fn secret(hex: &str) -> [u8; 32] {
-    unhex(hex).try_into().unwrap()
+/// The ML-DSA-65 seeds of NIST's ACVP keyGen test group 2, tests 26 and 27:
+/// <https://github.com/usnistgov/ACVP-Server/tree/master/gen-val/json-files/ML-DSA-keyGen-FIPS204>.
+const ML_DSA_1: &str = "89fa68c4fb91ef4b99881feec9c101b9b58387d20ac49067fcd0948ee63abdf7";
+const ML_DSA_2: &str = "27ccee12fe2bd8bb77367ecd5c81f479c095a190508fb17df51d0b1cb5454772";
+
+/// The offset of the hint in an ML-DSA-65 signature, and the hint's bound ω, from FIPS 204,
+/// Table 1 and Algorithm 26: c̃ is 48 bytes, z is 5 polynomials of 640 bytes, and the hint is
+/// ω + k = 55 + 6 bytes.
+const HINT: usize = 48 + 5 * 640;
+const OMEGA: u8 = 55;
+
+fn hybrid_1() -> SecretKey {
+    secret_key(Some(ED25519_1), Some(ML_DSA_1))
+}
+
+fn hybrid_2() -> SecretKey {
+    secret_key(Some(ED25519_2), Some(ML_DSA_2))
+}
+
+fn ed25519_1() -> SecretKey {
+    secret_key(Some(ED25519_1), None)
+}
+
+fn ml_dsa_1() -> SecretKey {
+    secret_key(None, Some(ML_DSA_1))
+}
+
+fn seed(hex: &str) -> [u8; 32] {
+    super::unhex(hex).try_into().unwrap()
 }
 
 /// `envelope` with `signed/v1` data of `key` and `signature`.
-fn with_signature(mut envelope: Envelope, key: [u8; 32], signature: [u8; 64]) -> Envelope {
-    let data = Signed {
-        key: PublicKey(key),
-        audience: None,
-        signature,
-    }
-    .encode();
+fn with_signature(mut envelope: Envelope, key: Key, signature: Signatures) -> Envelope {
+    let data = Signed::new(key, None, signature).unwrap().encode();
     envelope.ext.insert(signed::NAMESPACE.to_string(), data);
     envelope
 }
 
-/// Signs `envelope` with key `[a]B + a_torsion` and R = `[r]B + r_torsion`.
+fn ed25519_key(key: [u8; 32]) -> Key {
+    Key::new(Some(key), None).unwrap()
+}
+
+fn ed25519_signature(signature: [u8; 64]) -> Signatures {
+    Signatures::new(Some(signature), None).unwrap()
+}
+
+/// Signs `envelope` with the Ed25519 key `[a]B + a_torsion` and R = `[r]B + r_torsion`.
 fn sign_by_hand(
     envelope: Envelope,
     a: Scalar,
@@ -46,7 +78,7 @@ fn sign_by_hand(
     let digest: [u8; 64] = Sha512::new()
         .chain_update(big_r)
         .chain_update(key)
-        .chain_update(signed::signed_bytes(&envelope, &PublicKey(key), None))
+        .chain_update(signed::signed_bytes(&envelope, &ed25519_key(key), None))
         .finalize()
         .into();
     let k = Scalar::from_bytes_mod_order_wide(&digest);
@@ -54,7 +86,7 @@ fn sign_by_hand(
     let mut signature = [0u8; 64];
     signature[..32].copy_from_slice(&big_r);
     signature[32..].copy_from_slice(s.as_bytes());
-    with_signature(envelope, key, signature)
+    with_signature(envelope, ed25519_key(key), ed25519_signature(signature))
 }
 
 /// `n + L` as 32 little-endian bytes, for `n` < L.
@@ -74,115 +106,244 @@ fn plus_order(n: &[u8]) -> [u8; 32] {
     out
 }
 
+/// `envelope` with its `signed/v1` data replaced by `data`.
+fn replaced(mut envelope: Envelope, data: Signed) -> Envelope {
+    envelope.replace_data(signed::NAMESPACE.to_string(), data.encode());
+    envelope
+}
+
 pub fn vectors() -> Json {
     let goal = lean_goal();
     let call = || Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
+    let sign = |mut envelope: Envelope, secret: &SecretKey, audience, required| {
+        signed::sign(&mut envelope, secret, audience, required).unwrap();
+        envelope
+    };
 
-    let key_1 = signed::public_key(&secret(SECRET_1));
-    let key_2 = signed::public_key(&secret(SECRET_2));
+    let key_1 = signed::public_key(&hybrid_1());
+    let key_2 = signed::public_key(&hybrid_2());
 
-    let mut plain = call();
-    signed::sign(&mut plain, &secret(SECRET_1), None, false);
-
-    let mut addressed = call();
-    addressed.nonce[15] ^= 0xff;
-    signed::sign(&mut addressed, &secret(SECRET_1), Some(key_2), true);
-
-    let mut required = call();
-    Deadline::from_millis(60_000)
-        .unwrap()
-        .attach(&mut required, true);
-    signed::sign(&mut required, &secret(SECRET_1), None, true);
-
-    let mut response = respond(
-        required.request_hash(),
-        Outcome::Object(Object::Construction(add_comm(goal.content_hash()))),
+    let plain = sign(call(), &hybrid_1(), None, false);
+    let addressed = {
+        let mut envelope = call();
+        envelope.nonce[15] ^= 0xff;
+        sign(envelope, &hybrid_1(), Some(key_2), true)
+    };
+    let required = {
+        let mut envelope = call();
+        Deadline::from_millis(60_000)
+            .unwrap()
+            .attach(&mut envelope, true);
+        sign(envelope, &hybrid_1(), None, true)
+    };
+    let response = sign(
+        respond(
+            required.request_hash(),
+            Outcome::Object(Object::Construction(add_comm(goal.content_hash()))),
+        ),
+        &hybrid_2(),
+        Some(key_1),
+        false,
     );
-    signed::sign(&mut response, &secret(SECRET_2), Some(key_1), false);
+    let ed25519_only = sign(call(), &ed25519_1(), None, false);
+    let ml_dsa_only = sign(call(), &ml_dsa_1(), None, false);
 
     let valid = vec![
-        ("a signed call", SECRET_1, None, plain.clone()),
+        ("a signed call", hybrid_1(), None, plain.clone()),
         (
             "a signed call, required, with a required deadline",
-            SECRET_1,
+            hybrid_1(),
             None,
             required,
         ),
         (
             "a signed call for an audience, required",
-            SECRET_1,
+            hybrid_1(),
             Some(key_2),
             addressed.clone(),
         ),
         (
             "a signed response to the required signed call, for its signer",
-            SECRET_2,
+            hybrid_2(),
             Some(key_1),
             response,
+        ),
+        (
+            "a call signed by an Ed25519 key alone",
+            ed25519_1(),
+            None,
+            ed25519_only.clone(),
+        ),
+        (
+            "a call signed by an ML-DSA-65 key alone",
+            ml_dsa_1(),
+            None,
+            ml_dsa_only,
         ),
     ];
 
     let data = Signed::of(&plain).unwrap().unwrap();
-    let key = data.key.0;
-    let signature = data.signature;
+    let ed_key = *data.key().ed25519().unwrap();
+    let ml_key = *data.key().ml_dsa_65().unwrap();
+    let ed_sig = *data.signature().ed25519().unwrap();
+    let ml_sig = *data.signature().ml_dsa_65().unwrap();
+    let key = || item(&data.key().encode());
+    let signature = || item(&data.signature().encode());
+    let ed25519_alone = m(vec![(ED25519, b(&ed_key))]);
     let malformed: Vec<(&str, Value)> = vec![
-        ("data that is not a map", b(&key)),
-        ("without signature", m(vec![("key", b(&key))])),
-        ("without key", m(vec![("signature", b(&signature))])),
+        ("data that is not a map", b(&ed_key)),
+        ("without signature", m(vec![("key", key())])),
+        ("without key", m(vec![("signature", signature())])),
         (
-            "a key of 31 bytes",
-            m(vec![("key", b(&key[..31])), ("signature", b(&signature))]),
+            "an Ed25519 public key of 31 bytes",
+            m(vec![
+                (
+                    "key",
+                    m(vec![(ED25519, b(&ed_key[..31])), (ML_DSA_65, b(&ml_key))]),
+                ),
+                ("signature", signature()),
+            ]),
         ),
         (
-            "a signature of 63 bytes",
-            m(vec![("key", b(&key)), ("signature", b(&signature[..63]))]),
+            "an ML-DSA-65 public key of 1951 bytes",
+            m(vec![
+                (
+                    "key",
+                    m(vec![(ED25519, b(&ed_key)), (ML_DSA_65, b(&ml_key[..1951]))]),
+                ),
+                ("signature", signature()),
+            ]),
+        ),
+        (
+            "an Ed25519 signature of 63 bytes",
+            m(vec![
+                ("key", key()),
+                (
+                    "signature",
+                    m(vec![(ED25519, b(&ed_sig[..63])), (ML_DSA_65, b(&ml_sig))]),
+                ),
+            ]),
+        ),
+        (
+            "an ML-DSA-65 signature of 3308 bytes",
+            m(vec![
+                ("key", key()),
+                (
+                    "signature",
+                    m(vec![(ED25519, b(&ed_sig)), (ML_DSA_65, b(&ml_sig[..3308]))]),
+                ),
+            ]),
+        ),
+        (
+            "a key that is a bare Ed25519 public key",
+            m(vec![("key", b(&ed_key)), ("signature", b(&ed_sig))]),
+        ),
+        (
+            "an empty key",
+            m(vec![("key", m(vec![])), ("signature", m(vec![]))]),
+        ),
+        (
+            "a key of an algorithm this version does not define",
+            m(vec![
+                (
+                    "key",
+                    m(vec![(ED25519, b(&ed_key)), ("ML-DSA-44", b(&[0; 1312]))]),
+                ),
+                (
+                    "signature",
+                    m(vec![(ED25519, b(&ed_sig)), ("ML-DSA-44", b(&[0; 2420]))]),
+                ),
+            ]),
         ),
         (
             "the key as text",
             m(vec![
-                ("key", t(&PublicKey(key).to_string())),
-                ("signature", b(&signature)),
+                ("key", t(&data.key().to_string())),
+                ("signature", signature()),
             ]),
         ),
         (
-            "an audience of 31 bytes",
+            "an audience of a 31-byte Ed25519 public key",
             m(vec![
-                ("key", b(&key)),
-                ("audience", b(&key[..31])),
-                ("signature", b(&signature)),
+                ("key", key()),
+                ("audience", m(vec![(ED25519, b(&ed_key[..31]))])),
+                ("signature", signature()),
             ]),
+        ),
+        (
+            "a key of both algorithms with only an Ed25519 signature",
+            m(vec![
+                ("key", key()),
+                ("signature", m(vec![(ED25519, b(&ed_sig))])),
+            ]),
+        ),
+        (
+            "an Ed25519 key with an ML-DSA-65 signature as well",
+            m(vec![("key", ed25519_alone), ("signature", signature())]),
         ),
         (
             "an undefined key",
             m(vec![
-                ("key", b(&key)),
-                ("signature", b(&signature)),
-                ("alg", t("ed25519")),
+                ("key", key()),
+                ("signature", signature()),
+                ("alg", t("ML-DSA-65")),
             ]),
         ),
     ];
 
-    let mut readdressed = addressed.clone();
-    let mut data = Signed::of(&readdressed).unwrap().unwrap();
-    data.audience = Some(key_1);
-    readdressed.replace_data(signed::NAMESPACE.to_string(), data.encode());
-    let mut unaddressed = addressed.clone();
-    data.audience = None;
-    unaddressed.replace_data(signed::NAMESPACE.to_string(), data.encode());
+    let readdressed = {
+        let data = Signed::of(&addressed).unwrap().unwrap();
+        replaced(
+            addressed.clone(),
+            Signed::new(*data.key(), Some(key_1), *data.signature()).unwrap(),
+        )
+    };
+    let unaddressed = {
+        let data = Signed::of(&addressed).unwrap().unwrap();
+        replaced(
+            addressed.clone(),
+            Signed::new(*data.key(), None, *data.signature()).unwrap(),
+        )
+    };
     let mut tampered = plain.clone();
     tampered.nonce[0] ^= 1;
     let mut made_required = plain.clone();
-    let data = made_required.remove_extension(signed::NAMESPACE).unwrap();
-    made_required.insert_extension(signed::NAMESPACE.to_string(), data, true);
-    let mut high_s = signature;
-    high_s[32..].copy_from_slice(&plus_order(&signature[32..]));
+    let required_data = made_required.remove_extension(signed::NAMESPACE).unwrap();
+    made_required.insert_extension(signed::NAMESPACE.to_string(), required_data, true);
+    let with_signatures = |ed25519: [u8; 64], ml_dsa_65: [u8; 3309]| {
+        replaced(
+            plain.clone(),
+            Signed::new(
+                *data.key(),
+                None,
+                Signatures::new(Some(ed25519), Some(ml_dsa_65)).unwrap(),
+            )
+            .unwrap(),
+        )
+    };
+    let mut ed_flipped = ed_sig;
+    ed_flipped[0] ^= 1;
+    let mut ml_flipped = ml_sig;
+    ml_flipped[0] ^= 1;
+    // The last byte of the hint counts the hints of all k polynomials, which is at most ω.
+    let mut bad_hint = ml_sig;
+    bad_hint[HINT + usize::from(OMEGA) + 5] = OMEGA + 1;
+    let stripped = replaced(
+        plain.clone(),
+        Signed::new(ed25519_key(ed_key), None, ed25519_signature(ed_sig)).unwrap(),
+    );
+
+    let ed_data = Signed::of(&ed25519_only).unwrap().unwrap();
+    let ed_only_sig = *ed_data.signature().ed25519().unwrap();
+    let mut high_s = ed_only_sig;
+    high_s[32..].copy_from_slice(&plus_order(&ed_only_sig[32..]));
     let neutral = {
         let mut point = [0u8; 32];
         point[0] = 1;
         point
     };
-    let a = Scalar::from_bytes_mod_order(secret(SECRET_1));
-    let r = Scalar::from_bytes_mod_order(secret(SECRET_2));
+    let a = Scalar::from_bytes_mod_order(seed(ED25519_1));
+    let r = Scalar::from_bytes_mod_order(seed(ED25519_2));
     let zero = EdwardsPoint::default();
     let torsion = EIGHT_TORSION[1];
     // The cofactorless equation holds here only if 8 divides k.
@@ -200,23 +361,39 @@ pub fn vectors() -> Json {
         ("the audience changed after signing", readdressed),
         ("the audience removed after signing", unaddressed),
         (
-            "the signature of another key",
-            with_signature(
-                plain.clone(),
-                signed::public_key(&secret(SECRET_2)).0,
-                signature,
-            ),
+            "the signatures of another key",
+            with_signature(plain.clone(), key_2, *data.signature()),
+        ),
+        (
+            "a valid ML-DSA-65 signature and an Ed25519 signature with a bit flipped",
+            with_signatures(ed_flipped, ml_sig),
+        ),
+        (
+            "a valid Ed25519 signature and an ML-DSA-65 signature with a bit flipped",
+            with_signatures(ed_sig, ml_flipped),
+        ),
+        (
+            "an ML-DSA-65 signature whose hint does not decode",
+            with_signatures(ed_sig, bad_hint),
+        ),
+        (
+            "the ML-DSA-65 public key and its signature removed after signing",
+            stripped,
         ),
         (
             "S not less than L",
-            with_signature(plain.clone(), key, high_s),
+            with_signature(
+                ed25519_only.clone(),
+                *ed_data.key(),
+                ed25519_signature(high_s),
+            ),
         ),
         (
             "the neutral element as key and R, with S = 0",
             with_signature(
-                plain.clone(),
-                neutral,
-                [neutral, [0; 32]].concat().try_into().unwrap(),
+                ed25519_only.clone(),
+                ed25519_key(neutral),
+                ed25519_signature([neutral, [0; 32]].concat().try_into().unwrap()),
             ),
         ),
         ("a key with a small-order component", mixed_key),
@@ -227,18 +404,18 @@ pub fn vectors() -> Json {
     ];
 
     let mut out = Vec::new();
-    for (name, secret_hex, audience, envelope) in valid {
+    for (name, secret, audience, envelope) in valid {
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();
-        let key = signed::public_key(&secret(secret_hex));
-        let receiver: Vec<PublicKey> = audience.into_iter().collect();
+        let key = signed::public_key(&secret);
+        let receiver: Vec<Key> = audience.into_iter().collect();
         assert_eq!(signed::verify(&decoded, &receiver), Ok(Some(key)), "{name}");
         let signed_bytes = signed::signed_bytes(&decoded, &key, audience.as_ref());
         let mut v = json!({
             "name": name,
             "hex": hex(&bytes),
             "valid": true,
-            "secret_key": secret_hex,
+            "secret_key": secret_json(&secret),
             "key": key.to_string(),
             "signed_bytes": hex(&signed_bytes),
             "request_hash": decoded.request_hash().to_string(),
@@ -275,7 +452,7 @@ pub fn vectors() -> Json {
         }));
     }
     json!({
-        "description": "The signed/v1 extension. Every vector is a valid envelope under the core. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; the signature verifies under `key`; signing `signed_bytes` with `secret_key` as RFC 8032, Section 5.1.6 (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6) specifies gives the same signature; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile or does not match spec/signed-v1.cddl, and `signature` if the signature does not verify. A vector with `receiver` is processed by a receiver whose only key is `receiver`, and one without it by a receiver with no key; `error` is `audience` if the data names an audience that is not a key of the receiver.",
+        "description": "The signed/v1 extension. Every vector is a valid envelope under the core. A key's text form, in `key` and `receiver`, is the hex of its encoding. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, Ed25519 as RFC 8032, Section 5.1.6 (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6) specifies, and ML-DSA-65 by ML-DSA.KeyGen_internal from the seed, then the deterministic variant of ML-DSA.Sign of FIPS 204 with the empty context string; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile, does not match spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify. A vector with `receiver` is processed by a receiver whose only key is `receiver`, and one without it by a receiver with no key; `error` is `audience` if the data names an audience that is not a key of the receiver.",
         "vectors": out,
     })
 }

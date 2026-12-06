@@ -1,6 +1,7 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::object::decode_value;
+use crate::signed::Key;
 use crate::wire::{self, Fields};
 use alloc::collections::BTreeSet;
 use alloc::string::String;
@@ -20,7 +21,7 @@ pub struct Descriptor {
     versions: BTreeSet<u64>,
     extensions: BTreeSet<String>,
     spec_langs: BTreeSet<String>,
-    keys: BTreeSet<[u8; 32]>,
+    keys: BTreeSet<Key>,
 }
 
 impl Descriptor {
@@ -29,7 +30,7 @@ impl Descriptor {
         versions: BTreeSet<u64>,
         extensions: BTreeSet<String>,
         spec_langs: BTreeSet<String>,
-        keys: BTreeSet<[u8; 32]>,
+        keys: BTreeSet<Key>,
     ) -> Option<Descriptor> {
         if !is_endpoint(&endpoint)
             || versions.is_empty()
@@ -63,7 +64,7 @@ impl Descriptor {
         &self.spec_langs
     }
 
-    pub fn keys(&self) -> &BTreeSet<[u8; 32]> {
+    pub fn keys(&self) -> &BTreeSet<Key> {
         &self.keys
     }
 
@@ -73,6 +74,9 @@ impl Descriptor {
             items.sort_by(|a, b| wire::key_order(a.as_bytes(), b.as_bytes()));
             Value::Array(items.into_iter().map(|s| wire::text(s)).collect())
         };
+        let mut keys: Vec<Vec<u8>> = self.keys.iter().map(Key::encode).collect();
+        keys.sort();
+        let keys = keys.iter().filter_map(|k| decode_value(k).ok()).collect();
         cbor::encode(&wire::map(vec![
             ("type", wire::text("node")),
             ("endpoint", wire::text(&self.endpoint)),
@@ -82,10 +86,7 @@ impl Descriptor {
             ),
             ("extensions", texts(&self.extensions)),
             ("spec_langs", texts(&self.spec_langs)),
-            (
-                "keys",
-                Value::Array(self.keys.iter().map(|k| wire::bytes(k)).collect()),
-            ),
+            ("keys", Value::Array(keys)),
         ]))
     }
 
@@ -99,10 +100,8 @@ impl Descriptor {
         let extensions = ascending(f.required("extensions")?, text_item)?;
         let spec_langs = ascending(f.required("spec_langs")?, text_item)?;
         let keys = ascending(f.required("keys")?, |v| {
-            let key: [u8; 32] = wire::to_bytes(v)?
-                .try_into()
-                .map_err(|_| Error::Invalid("a key that isn't 32 bytes"))?;
-            Ok((key, cbor::encode(&wire::bytes(&key))))
+            let encoding = cbor::encode(&v);
+            Ok((Key::decode(&encoding)?, encoding))
         })?;
         f.finish()?;
         Descriptor::new(endpoint, versions, extensions, spec_langs, keys)

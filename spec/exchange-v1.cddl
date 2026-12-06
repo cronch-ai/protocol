@@ -2,12 +2,12 @@
 ;
 ; The data carried under "exchange/v1" in the `ext` of an offer, and the calls and results that
 ; exchange-v1.md defines, each encoded in the profile of core.md. The rules `hash` and
-; `extension-name` are those of core.cddl, and `public-key` and `signature` are those of
+; `extension-name` are those of core.cddl, and `key` and `signatures` are those of
 ; signed-v1.cddl. Requirements that CDDL cannot express are specified in exchange-v1.md.
 
 offer = {
   "price": { + unit => amount },
-  ? "arbiter": public-key,
+  ? "arbiter": key,
 }
 
 unit = extension-name
@@ -48,9 +48,19 @@ ruling = {
   "request": hash,
   "construction": hash,
   "verdict": "valid" / "invalid",
-  "arbiter": public-key,
-  "signature": signature,
+  "arbiter": key,
+  "signature": signatures,
 }
 
-public-key = bstr .size 32
-signature = bstr .size 64
+key = {
+  "Ed25519": bstr .size 32,
+  ? "ML-DSA-65": bstr .size 1952,
+} / {
+  "ML-DSA-65": bstr .size 1952,
+}
+signatures = {
+  "Ed25519": bstr .size 64,
+  ? "ML-DSA-65": bstr .size 3309,
+} / {
+  "ML-DSA-65": bstr .size 3309,
+}

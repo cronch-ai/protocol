@@ -13,6 +13,7 @@ verus_builtin_macros = "=0.0.0-2026-11-01-0251"
 sha2 = { version = "0.11.2", default-features = false }
 chacha20poly1305 = { version = "0.11.0", default-features = false, optional = true }
 ed25519-dalek = { version = "3.0.0", default-features = false, features = ["zeroize"], optional = true }
+ml-dsa = { version = "0.1.2", default-features = false, optional = true }
 serde = { version = "1.0.229", default-features = false, features = ["alloc", "derive"], optional = true }
 tsify = { version = "0.5.8", default-features = false, features = ["js"], optional = true }
 wasm-bindgen = { version = "0.2.130", optional = true }
@@ -24,7 +25,7 @@ dafny = []
 deadline = []
 exchange = ["signed", "dep:chacha20poly1305"]
 execution = ["signed"]
-http = []
+http = ["signed"]
 inclusion = []
 jobs = []
 lean4 = []
@@ -32,7 +33,7 @@ reuse = []
 rocq = []
 signed = []
 verus = []
-ed25519 = ["signed", "dep:ed25519-dalek"]
+crypto = ["signed", "dep:ed25519-dalek", "dep:ml-dsa"]
 serde = ["dep:serde"]
 tsify = ["serde", "dep:tsify", "dep:wasm-bindgen"]
 
@@ -50,7 +51,7 @@ required-features = ["inclusion"]
 
 [[example]]
 name = "gen_vectors"
-required-features = ["all", "ed25519"]
+required-features = ["all", "crypto"]
 
 [package.metadata.verus]
 verify = true

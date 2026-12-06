@@ -3,6 +3,7 @@
 use super::{arr, b, hex, m, t, u, unhex, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::http::Descriptor;
+use cronch_protocol::Key;
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -16,7 +17,7 @@ fn descriptor(
     endpoint: &str,
     extensions: &[&str],
     spec_langs: &[&str],
-    keys: &[[u8; 32]],
+    keys: &[Key],
 ) -> Descriptor {
     Descriptor::new(
         endpoint.to_string(),
@@ -48,8 +49,10 @@ fn by_hand(changes: Vec<(&str, Option<Value>)>) -> Vec<u8> {
 }
 
 pub fn vectors() -> Json {
-    let key_a = [0x11; 32];
-    let key_b = [0x22; 32];
+    let key_a = Key::new(Some([0x11; 32]), None).unwrap();
+    let key_b = Key::new(Some([0x22; 32]), None).unwrap();
+    let key_c = Key::new(Some([0x11; 32]), Some([0x33; 1952])).unwrap();
+    let item = |k: &Key| cbor::decode(&k.encode()).unwrap();
     let valid = vec![
         (
             "a node that implements nothing beyond the core",
@@ -72,6 +75,10 @@ pub fn vectors() -> Json {
                 &["lean4@4.9.0", "lean4@4.35.0"],
                 &[key_b, key_a],
             ),
+        ),
+        (
+            "a node with an Ed25519 key and a key of both algorithms",
+            descriptor(ENDPOINT, &["signed/v1"], &[], &[key_c, key_a]),
         ),
     ];
     let version = |n: u64| u(n);
@@ -133,11 +140,18 @@ pub fn vectors() -> Json {
         ),
         (
             "a key of 31 bytes",
-            by_hand(vec![("keys", Some(arr(vec![b(&[0x11; 31])])))]),
+            by_hand(vec![(
+                "keys",
+                Some(arr(vec![m(vec![("Ed25519", b(&[0x11; 31]))])])),
+            )]),
+        ),
+        (
+            "a key that is a bare Ed25519 public key",
+            by_hand(vec![("keys", Some(arr(vec![b(&[0x11; 32])])))]),
         ),
         (
             "keys out of order",
-            by_hand(vec![("keys", Some(arr(vec![b(&key_b), b(&key_a)])))]),
+            by_hand(vec![("keys", Some(arr(vec![item(&key_b), item(&key_a)])))]),
         ),
         ("without keys", by_hand(vec![("keys", None)])),
         ("another type", by_hand(vec![("type", Some(t("peer")))])),
@@ -157,7 +171,7 @@ pub fn vectors() -> Json {
     for (name, d) in valid {
         let bytes = d.encode();
         assert_eq!(Descriptor::decode(&bytes), Ok(d.clone()), "{name}");
-        let keys: Vec<String> = d.keys().iter().map(|k| hex(k)).collect();
+        let keys: Vec<String> = d.keys().iter().map(Key::to_string).collect();
         out.push(json!({
             "name": name,
             "hex": hex(&bytes),

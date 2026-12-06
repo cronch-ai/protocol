@@ -5,8 +5,8 @@ Implements the specifications in spec/ from the text alone, using only the Pytho
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
 validation of objects and messages, headers and content hashes, the extension data, the HTTP
 transport's node descriptors, Merkle trees and checkpoints (RFC 9162, C2SP), the rules of the Lean 4 language definition that bytes can show,
-Ed25519 (RFC 8032) with the strict verification signed/v1 requires, and ChaCha20-Poly1305
-(RFC 8439).
+Ed25519 (RFC 8032) with the strict verification signed/v1 requires, ML-DSA-65 (FIPS 204), and
+ChaCha20-Poly1305 (RFC 8439).
 Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
@@ -746,9 +746,311 @@ def ed25519_verify_strict(public, message, signature):
     return point_equal(point_mul(s, G), point_add(r, point_mul(k, a)))
 
 
+# --- ML-DSA-65: FIPS 204, https://doi.org/10.6028/NIST.FIPS.204
+
+MLDSA_Q = 8380417
+MLDSA_D = 13
+MLDSA_K, MLDSA_L = 6, 5
+MLDSA_ETA = 4
+MLDSA_TAU = 49
+MLDSA_LAMBDA = 192
+MLDSA_GAMMA1 = 1 << 19
+MLDSA_GAMMA2 = (MLDSA_Q - 1) // 32
+MLDSA_BETA = MLDSA_TAU * MLDSA_ETA
+MLDSA_OMEGA = 55
+MLDSA_ZETAS = [pow(1753, int(f"{m:08b}"[::-1], 2), MLDSA_Q) for m in range(256)]
+
+
+def mldsa_h(data, length):
+    return hashlib.shake_256(data).digest(length)
+
+
+def mldsa_mod_pm(r, m):
+    """r mod± m: the representative in (-m/2, m/2]."""
+    r %= m
+    return r - m if r > m // 2 else r
+
+
+def mldsa_ntt(w):
+    """Algorithm 41."""
+    w = list(w)
+    m, length = 0, 128
+    while length >= 1:
+        for start in range(0, 256, 2 * length):
+            m += 1
+            z = MLDSA_ZETAS[m]
+            for j in range(start, start + length):
+                t = z * w[j + length] % MLDSA_Q
+                w[j + length] = (w[j] - t) % MLDSA_Q
+                w[j] = (w[j] + t) % MLDSA_Q
+        length //= 2
+    return w
+
+
+def mldsa_ntt_inverse(w):
+    """Algorithm 42."""
+    w = list(w)
+    m, length = 256, 1
+    while length < 256:
+        for start in range(0, 256, 2 * length):
+            m -= 1
+            z = -MLDSA_ZETAS[m]
+            for j in range(start, start + length):
+                t = w[j]
+                w[j] = (t + w[j + length]) % MLDSA_Q
+                w[j + length] = z * (t - w[j + length]) % MLDSA_Q
+        length *= 2
+    return [8347681 * x % MLDSA_Q for x in w]
+
+
+def mldsa_pointwise(a, b):
+    return [x * y % MLDSA_Q for x, y in zip(a, b)]
+
+
+def mldsa_add(a, b):
+    return [(x + y) % MLDSA_Q for x, y in zip(a, b)]
+
+
+def mldsa_sub(a, b):
+    return [(x - y) % MLDSA_Q for x, y in zip(a, b)]
+
+
+def mldsa_matrix_ntt(a_hat, v_hat):
+    """Â ∘ v̂: each row's sum of products, in the NTT domain."""
+    out = []
+    for row in a_hat:
+        acc = [0] * 256
+        for a, v in zip(row, v_hat):
+            acc = mldsa_add(acc, mldsa_pointwise(a, v))
+        out.append(acc)
+    return out
+
+
+def mldsa_rej_ntt_poly(seed):
+    """Algorithm 30."""
+    stream = hashlib.shake_128(seed).digest(2048 * 3)
+    out, i = [], 0
+    while len(out) < 256:
+        z = stream[i] | stream[i + 1] << 8 | (stream[i + 2] & 0x7F) << 16
+        i += 3
+        if z < MLDSA_Q:
+            out.append(z)
+    return out
+
+
+def mldsa_rej_bounded_poly(seed):
+    """Algorithm 31, for η = 4."""
+    stream = hashlib.shake_256(seed).digest(1024)
+    out, i = [], 0
+    while len(out) < 256:
+        for nibble in (stream[i] & 15, stream[i] >> 4):
+            if nibble < 9 and len(out) < 256:
+                out.append((MLDSA_ETA - nibble) % MLDSA_Q)
+        i += 1
+    return out
+
+
+def mldsa_expand_a(rho):
+    """Algorithm 32."""
+    return [[mldsa_rej_ntt_poly(rho + bytes([s, r])) for s in range(MLDSA_L)] for r in range(MLDSA_K)]
+
+
+def mldsa_bit_pack(w, a, b):
+    """Algorithm 17: each coefficient as b - w in bitlen(a + b) bits, little-endian."""
+    c = (a + b).bit_length()
+    acc = 0
+    for i, x in enumerate(w):
+        acc |= ((b - mldsa_mod_pm(x, MLDSA_Q)) % (1 << c)) << (c * i)
+    return acc.to_bytes(32 * c, "little")
+
+
+def mldsa_bit_unpack(v, a, b):
+    """Algorithm 19."""
+    c = (a + b).bit_length()
+    acc = int.from_bytes(v, "little")
+    return [(b - (acc >> (c * i) & ((1 << c) - 1))) % MLDSA_Q for i in range(256)]
+
+
+def mldsa_simple_bit_pack(w, bits):
+    acc = 0
+    for i, x in enumerate(w):
+        acc |= x << (bits * i)
+    return acc.to_bytes(32 * bits, "little")
+
+
+def mldsa_simple_bit_unpack(v, bits):
+    acc = int.from_bytes(v, "little")
+    return [acc >> (bits * i) & ((1 << bits) - 1) for i in range(256)]
+
+
+def mldsa_power2round(r):
+    """Algorithm 35."""
+    r0 = mldsa_mod_pm(r, 1 << MLDSA_D)
+    return (r - r0) >> MLDSA_D, r0
+
+
+def mldsa_decompose(r):
+    """Algorithm 36."""
+    r0 = mldsa_mod_pm(r, 2 * MLDSA_GAMMA2)
+    if r - r0 == MLDSA_Q - 1:
+        return 0, r0 - 1
+    return (r - r0) // (2 * MLDSA_GAMMA2), r0
+
+
+def mldsa_use_hint(h, r):
+    """Algorithm 40."""
+    r1, r0 = mldsa_decompose(r)
+    if h and r0 > 0:
+        return (r1 + 1) % 16
+    if h:
+        return (r1 - 1) % 16
+    return r1
+
+
+def mldsa_sample_in_ball(rho):
+    """Algorithm 29."""
+    stream = hashlib.shake_256(rho).digest(8 + 256 * 4)
+    signs = int.from_bytes(stream[:8], "little")
+    c = [0] * 256
+    k = 8
+    for i in range(256 - MLDSA_TAU, 256):
+        while stream[k] > i:
+            k += 1
+        j = stream[k]
+        k += 1
+        c[i] = c[j]
+        c[j] = MLDSA_Q - 1 if signs >> (i + MLDSA_TAU - 256) & 1 else 1
+    return c
+
+
+def mldsa_w1_encode(w1):
+    """Algorithm 28."""
+    return b"".join(mldsa_simple_bit_pack(p, 4) for p in w1)
+
+
+def mldsa_norm(w):
+    return max(abs(mldsa_mod_pm(x, MLDSA_Q)) for x in w)
+
+
+def mldsa_keygen(seed):
+    """Algorithm 6, ML-DSA.KeyGen_internal: the public key and what signing needs."""
+    expanded = mldsa_h(seed + bytes([MLDSA_K, MLDSA_L]), 128)
+    rho, rho_prime, key = expanded[:32], expanded[32:96], expanded[96:]
+    a_hat = mldsa_expand_a(rho)
+    s1 = [mldsa_rej_bounded_poly(rho_prime + r.to_bytes(2, "little")) for r in range(MLDSA_L)]
+    s2 = [mldsa_rej_bounded_poly(rho_prime + (r + MLDSA_L).to_bytes(2, "little")) for r in range(MLDSA_K)]
+    as1 = mldsa_matrix_ntt(a_hat, [mldsa_ntt(p) for p in s1])
+    t = [mldsa_add(mldsa_ntt_inverse(p), e) for p, e in zip(as1, s2)]
+    t1 = [[mldsa_power2round(x)[0] for x in p] for p in t]
+    t0 = [[mldsa_power2round(x)[1] % MLDSA_Q for x in p] for p in t]
+    public = rho + b"".join(mldsa_simple_bit_pack(p, 10) for p in t1)
+    return public, (rho, key, mldsa_h(public, 64), s1, s2, t0, a_hat)
+
+
+def mldsa_public_key(seed):
+    return mldsa_keygen(seed)[0]
+
+
+def mldsa_message(message, context=b""):
+    """M' of Algorithms 2 and 3: pure ML-DSA, with the context string `context`."""
+    return bytes([0, len(context)]) + context + message
+
+
+def mldsa_sign(seed, message, context=b"", rnd=bytes(32)):
+    """Algorithms 2 and 7. The default `rnd` is the deterministic variant."""
+    _, (rho, key, tr, s1, s2, t0, a_hat) = mldsa_keygen(seed)
+    s1_hat = [mldsa_ntt(p) for p in s1]
+    s2_hat = [mldsa_ntt(p) for p in s2]
+    t0_hat = [mldsa_ntt(p) for p in t0]
+    mu = mldsa_h(tr + mldsa_message(message, context), 64)
+    rho2 = mldsa_h(key + rnd + mu, 64)
+    kappa = 0
+    while True:
+        y = [
+            mldsa_bit_unpack(mldsa_h(rho2 + (kappa + r).to_bytes(2, "little"), 640), MLDSA_GAMMA1 - 1, MLDSA_GAMMA1)
+            for r in range(MLDSA_L)
+        ]
+        kappa += MLDSA_L
+        w = [mldsa_ntt_inverse(p) for p in mldsa_matrix_ntt(a_hat, [mldsa_ntt(p) for p in y])]
+        w1 = [[mldsa_decompose(x)[0] for x in p] for p in w]
+        c_tilde = mldsa_h(mu + mldsa_w1_encode(w1), MLDSA_LAMBDA // 4)
+        c_hat = mldsa_ntt(mldsa_sample_in_ball(c_tilde))
+        cs1 = [mldsa_ntt_inverse(mldsa_pointwise(c_hat, p)) for p in s1_hat]
+        cs2 = [mldsa_ntt_inverse(mldsa_pointwise(c_hat, p)) for p in s2_hat]
+        z = [mldsa_add(a, b) for a, b in zip(y, cs1)]
+        r = [mldsa_sub(a, b) for a, b in zip(w, cs2)]
+        if max(map(mldsa_norm, z)) >= MLDSA_GAMMA1 - MLDSA_BETA:
+            continue
+        if max(abs(mldsa_decompose(x)[1]) for p in r for x in p) >= MLDSA_GAMMA2 - MLDSA_BETA:
+            continue
+        ct0 = [mldsa_ntt_inverse(mldsa_pointwise(c_hat, p)) for p in t0_hat]
+        if max(map(mldsa_norm, ct0)) >= MLDSA_GAMMA2:
+            continue
+        h = [
+            [int(mldsa_decompose(x)[0] != mldsa_decompose((x + c) % MLDSA_Q)[0]) for x, c in zip(rp, cp)]
+            for rp, cp in zip(r, ct0)
+        ]
+        if sum(map(sum, h)) > MLDSA_OMEGA:
+            continue
+        hint = bytearray(MLDSA_OMEGA + MLDSA_K)
+        index = 0
+        for i, p in enumerate(h):
+            for j, bit in enumerate(p):
+                if bit:
+                    hint[index] = j
+                    index += 1
+            hint[MLDSA_OMEGA + i] = index
+        packed_z = b"".join(mldsa_bit_pack(p, MLDSA_GAMMA1 - 1, MLDSA_GAMMA1) for p in z)
+        return c_tilde + packed_z + bytes(hint)
+
+
+def mldsa_hint_unpack(y):
+    """Algorithm 21: the hint, or None if `y` does not encode one."""
+    h = [[0] * 256 for _ in range(MLDSA_K)]
+    index = 0
+    for i in range(MLDSA_K):
+        end = y[MLDSA_OMEGA + i]
+        if end < index or end > MLDSA_OMEGA:
+            return None
+        first = index
+        while index < end:
+            if index > first and y[index - 1] >= y[index]:
+                return None
+            h[i][y[index]] = 1
+            index += 1
+    if any(y[index:MLDSA_OMEGA]):
+        return None
+    return h
+
+
+def mldsa_verify(public, message, signature, context=b""):
+    """Algorithms 3 and 8."""
+    if len(public) != 1952 or len(signature) != 3309:
+        return False
+    rho, t1 = public[:32], [mldsa_simple_bit_unpack(public[32 + 320 * i : 352 + 320 * i], 10) for i in range(MLDSA_K)]
+    c_tilde = signature[:48]
+    z = [mldsa_bit_unpack(signature[48 + 640 * i : 688 + 640 * i], MLDSA_GAMMA1 - 1, MLDSA_GAMMA1) for i in range(MLDSA_L)]
+    h = mldsa_hint_unpack(signature[48 + 640 * MLDSA_L :])
+    if h is None:
+        return False
+    if max(map(mldsa_norm, z)) >= MLDSA_GAMMA1 - MLDSA_BETA:
+        return False
+    a_hat = mldsa_expand_a(rho)
+    mu = mldsa_h(mldsa_h(public, 64) + mldsa_message(message, context), 64)
+    c_hat = mldsa_ntt(mldsa_sample_in_ball(c_tilde))
+    az = mldsa_matrix_ntt(a_hat, [mldsa_ntt(p) for p in z])
+    ct1 = [mldsa_pointwise(c_hat, mldsa_ntt([x << MLDSA_D for x in p])) for p in t1]
+    w_approx = [mldsa_ntt_inverse(mldsa_sub(a, b)) for a, b in zip(az, ct1)]
+    w1 = [[mldsa_use_hint(hb, x) for hb, x in zip(hp, wp)] for hp, wp in zip(h, w_approx)]
+    return mldsa_h(mu + mldsa_w1_encode(w1), MLDSA_LAMBDA // 4) == c_tilde
+
+
 # --- signed/v1
 
 SIGNED_PREFIX = b"cronch/signed/v1\x00"
+
+# Each algorithm's sizes of public key and signature, under its JOSE name.
+SIGNED_ALGORITHMS = {"Ed25519": (32, 64), "ML-DSA-65": (1952, 3309)}
 
 
 class BadSignature(Exception):
@@ -762,14 +1064,64 @@ class WrongAudience(Exception):
     """signed/v1 data that names an audience other than the receiver."""
 
 
+def check_signer_key(key, what="key", sizes=0):
+    """A key: a public key, or a signature with sizes=1, of one or both algorithms by name."""
+    if not isinstance(key, dict) or not key or not set(key) <= set(SIGNED_ALGORITHMS):
+        raise Invalid(f"{what} is not a map of Ed25519, ML-DSA-65 or both")
+    for name, value in key.items():
+        size = SIGNED_ALGORITHMS[name][sizes]
+        if not (isinstance(value, bytes) and len(value) == size):
+            raise Invalid(f"{what}'s {name} is not {size} bytes")
+    return key
+
+
+def check_signatures(signatures, key, what="signature"):
+    check_signer_key(signatures, what, sizes=1)
+    if set(signatures) != set(key):
+        raise Invalid(f"{what} is not for the algorithms of the key")
+
+
+def verify_signatures(key, message, signatures):
+    """Whether every signature verifies under its public key (RFC 10073, Section 3.3)."""
+    verify = {"Ed25519": ed25519_verify_strict, "ML-DSA-65": mldsa_verify}
+    return set(key) == set(signatures) and all(
+        verify[name](key[name], message, signatures[name]) for name in key
+    )
+
+
+def secret_key(text):
+    """A secret key as the vectors write it: each algorithm's seed, in hex, under its name."""
+    return {name: bytes.fromhex(seed) for name, seed in text.items()}
+
+
+def public_key_of(secret):
+    derive = {"Ed25519": ed25519_public_key, "ML-DSA-65": mldsa_public_key}
+    return {name: derive[name](seed) for name, seed in secret.items()}
+
+
+def sign_with(secret, message):
+    """Ed25519 and the deterministic variant of ML-DSA-65, with the empty context string."""
+    sign = {"Ed25519": ed25519_sign, "ML-DSA-65": mldsa_sign}
+    return {name: sign[name](seed, message) for name, seed in secret.items()}
+
+
+def key_text(key):
+    return encode(key).hex()
+
+
+def key_of_text(text):
+    return check_signer_key(decode(bytes.fromhex(text)))
+
+
 def check_signed_data(data):
     """The map of valid signed/v1 data."""
     m = decode(data)
     if not isinstance(m, dict) or not {"key", "signature"} <= set(m) <= SIGNED_FIELDS:
         raise Invalid("not a map of key, an optional audience, and signature")
-    for field, size in (("key", 32), ("audience", 32), ("signature", 64)):
-        if field in m and not (isinstance(m[field], bytes) and len(m[field]) == size):
-            raise Invalid(f"{field} is not {size} bytes")
+    check_signer_key(m["key"])
+    if "audience" in m:
+        check_signer_key(m["audience"], "audience")
+    check_signatures(m["signature"], m["key"])
     return m
 
 
@@ -781,9 +1133,9 @@ def signed_bytes(envelope):
 
 
 def check_signed(envelope, receiver):
-    """The signer's key, if the signature verifies, for a receiver with the keys `receiver`."""
+    """The signer's key, if the signatures verify, for a receiver with the keys `receiver`."""
     m = check_signed_data(extension_data(envelope, "signed/v1"))
-    if not ed25519_verify_strict(m["key"], signed_bytes(envelope), m["signature"]):
+    if not verify_signatures(m["key"], signed_bytes(envelope), m["signature"]):
         raise BadSignature()
     if "audience" in m and m["audience"] not in receiver:
         raise WrongAudience()
@@ -898,7 +1250,7 @@ def check_offer(data):
     if not all(is_extension_name(u) and isinstance(a, int) for u, a in price.items()):
         raise Invalid("a price not of units and amounts")
     if "arbiter" in m:
-        check_key(m["arbiter"], 32, "arbiter")
+        check_signer_key(m["arbiter"], "arbiter")
     return m
 
 
@@ -932,8 +1284,8 @@ def check_ruling(part):
     check_hash(part["construction"])
     if part["verdict"] not in ("valid", "invalid"):
         raise Invalid("a verdict neither valid nor invalid")
-    check_key(part["arbiter"], 32, "arbiter")
-    check_key(part["signature"], 64, "signature")
+    check_signer_key(part["arbiter"], "arbiter")
+    check_signatures(part["signature"], part["arbiter"])
 
 
 def check_exchange_message(envelope):
@@ -1037,7 +1389,7 @@ def ruling_outcome(dispute, response):
         or result["arbiter"] != arbiter
     ):
         return "exchange"
-    if not ed25519_verify_strict(result["arbiter"], ruling_signed_bytes(result), result["signature"]):
+    if not verify_signatures(result["arbiter"], ruling_signed_bytes(result), result["signature"]):
         return "signature"
     return None
 
@@ -1080,7 +1432,7 @@ def run_exchange(directory):
             continue
         if encode(envelope) != b:
             failures.append(f"{name}: re-encodes to different bytes")
-        receiver = [bytes.fromhex(v["receiver"].removeprefix("ed25519:"))] if "receiver" in v else None
+        receiver = [key_of_text(v["receiver"])] if "receiver" in v else None
         try:
             check_exchange_message(envelope)
             if receiver is not None:
@@ -1102,10 +1454,10 @@ def run_exchange(directory):
                 message = ruling_signed_bytes(part)
                 if message.hex() != v["ruling_signed_bytes"]:
                     failures.append(f"{name}: ruling signed bytes differ")
-                secret = bytes.fromhex(v["secret_key"])
-                if ed25519_public_key(secret) != part["arbiter"]:
+                secret = secret_key(v["secret_key"])
+                if public_key_of(secret) != part["arbiter"]:
                     failures.append(f"{name}: not the secret key's public key")
-                if ed25519_sign(secret, message) != part["signature"]:
+                if sign_with(secret, message) != part["signature"]:
                     failures.append(f"{name}: ruling signature differs")
             continue
         if result is not None:
@@ -1199,9 +1551,8 @@ def check_receipt(part):
     check_bytes(part["response"])
     if not isinstance(part["performed_at_ms"], int):
         raise Invalid("performed_at_ms is not an integer")
-    for key, size in (("executor", 32), ("signature", 64)):
-        if not (isinstance(part[key], bytes) and len(part[key]) == size):
-            raise Invalid(f"{key} is not {size} bytes")
+    check_signer_key(part["executor"], "executor")
+    check_signatures(part["signature"], part["executor"])
     if "attestation" in part:
         check_bytes(part["attestation"])
         if part["attestation"] == b"":
@@ -1236,7 +1587,7 @@ def execution_outcome(request, response, earlier):
 
 def receipt_verifies(receipt):
     """Whether the receipt's signature, and those of the receipts in its subcontracts, verify."""
-    return ed25519_verify_strict(
+    return verify_signatures(
         receipt["executor"], receipt_signed_bytes(receipt), receipt["signature"]
     ) and all(receipt_verifies(inner) for inner in receipt.get("subcontracts", []))
 
@@ -1251,7 +1602,7 @@ def run_execution(directory):
         except Invalid:
             failures.append(f"{name}: not a valid envelope")
             continue
-        receiver = [bytes.fromhex(v["receiver"].removeprefix("ed25519:"))] if "receiver" in v else None
+        receiver = [key_of_text(v["receiver"])] if "receiver" in v else None
         result = None
         try:
             check_execution_message(envelope, receiver)
@@ -1282,10 +1633,10 @@ def run_execution(directory):
                 failures.append(f"{name}: receipt signed bytes differ")
             if not receipt_verifies(part):
                 failures.append(f"{name}: receipt signature does not verify")
-            secret = bytes.fromhex(v["secret_key"])
-            if ed25519_public_key(secret) != part["executor"]:
+            secret = secret_key(v["secret_key"])
+            if public_key_of(secret) != part["executor"]:
                 failures.append(f"{name}: not the secret key's public key")
-            if ed25519_sign(secret, message) != part["signature"]:
+            if sign_with(secret, message) != part["signature"]:
                 failures.append(f"{name}: receipt signature differs")
     return len(vectors), failures
 
@@ -1506,7 +1857,7 @@ def run(directory):
             name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
             if namespace == "signed/v1":
                 keys = [v["receiver"]] if "receiver" in v else []
-                receiver = [bytes.fromhex(k.removeprefix("ed25519:")) for k in keys]
+                receiver = [key_of_text(k) for k in keys]
                 result = extension_outcome(namespace, lambda e: check(e, receiver), b)
             else:
                 result = extension_outcome(namespace, check, b)
@@ -1526,10 +1877,10 @@ def run(directory):
                 key, signature = m["key"], m["signature"]
                 message = signed_bytes(envelope)
                 expect(message.hex() == v["signed_bytes"], name, "signed bytes differ")
-                expect("ed25519:" + key.hex() == v["key"], name, "key differs")
-                secret = bytes.fromhex(v["secret_key"])
-                expect(ed25519_public_key(secret) == key, name, "not the secret key's public key")
-                expect(ed25519_sign(secret, message) == signature, name, "signature differs")
+                expect(key_text(key) == v["key"], name, "key differs")
+                secret = secret_key(v["secret_key"])
+                expect(public_key_of(secret) == key, name, "not the secret key's public key")
+                expect(sign_with(secret, message) == signature, name, "signature differs")
             if "request_hash" in v:
                 expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
     return total, failures
@@ -1561,8 +1912,8 @@ def check_descriptor(m):
         raise Invalid("an extension that is not a namespace")
     for s in lists["spec_langs"]:
         check_spec_lang(s)
-    if not all(isinstance(k, bytes) and len(k) == 32 for k in lists["keys"]):
-        raise Invalid("a key that is not 32 bytes")
+    for k in lists["keys"]:
+        check_signer_key(k)
     for items in lists.values():
         ascending(items)
 
@@ -1585,7 +1936,7 @@ def run_http(directory):
         if encode(m) != b:
             failures.append(f"{name}: does not re-encode")
         stated = {k: sorted(m[k]) for k in ("versions", "extensions", "spec_langs")}
-        stated["keys"] = sorted(k.hex() for k in m["keys"])
+        stated["keys"] = sorted(key_text(k) for k in m["keys"])
         if m["endpoint"] != v["endpoint"] or any(stated[k] != sorted(v[k]) for k in stated):
             failures.append(f"{name}: the descriptor's fields")
     return len(vectors), failures

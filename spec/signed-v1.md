@@ -6,11 +6,14 @@
 ## Abstract
 
 This document specifies `signed/v1`, an extension to the core of the Cronch federation protocol
-by which the sender of a message signs it with an Ed25519 key. The signature covers every byte of
-the envelope other than the signature itself, under a domain-separation prefix. A receiver that
-verifies it learns that the message was sent, unaltered, by a holder of the private key
-corresponding to the public key the message carries. A signer may also name the key of the
-receiver it intends, so that the message cannot be replayed to any other.
+by which the sender of a message signs it with a key: a public key of Ed25519, of ML-DSA-65, or of
+both, each of which signs. The signatures cover every byte of the envelope other than the
+signatures themselves, under a domain-separation prefix. A receiver that verifies them learns that
+the message was sent, unaltered, by a holder of the private keys corresponding to the key the
+message carries. A key of both algorithms remains unforgeable while either algorithm is, so that a
+message signed with it remains attributable after a quantum computer breaks Ed25519. A signer may
+also name the key of the receiver it intends, so that the message cannot be replayed to any
+other.
 
 ## Status of This Document
 
@@ -50,55 +53,91 @@ This document uses the terms defined in [CORE], Section 1.3, and the following:
 Signer
 : The sender of a signed message.
 
+Algorithm
+: A signature algorithm of the table of Section 2: Ed25519 [RFC8032] or ML-DSA-65 [FIPS204].
+
 Public key, Private key
-: An Ed25519 key pair [RFC8032]. The public key is carried in the message; the private key is
-  held by the signer.
+: A key pair of one algorithm. The public key is carried in the message; the private key is held
+  by the signer.
+
+Key
+: A public key of each of one or more algorithms, by algorithm (Section 2). The key, not any one
+  of its public keys, identifies the signer.
 
 Audience
-: The public key of the receiver for which a signed message is intended (Section 2).
+: The key of the receiver for which a signed message is intended (Section 2).
 
 Signed bytes
-: The bytes over which the signature is computed (Section 3).
+: The bytes over which the signatures are computed (Section 3).
 
 ## 2. Extension Data
 
 ```cddl
 signed = {
-  "key": public-key,
-  ? "audience": public-key,
-  "signature": signature,
+  "key": key,
+  ? "audience": key,
+  "signature": signatures,
 }
 
-public-key = bstr .size 32
-signature = bstr .size 64
+key = {
+  "Ed25519": bstr .size 32,
+  ? "ML-DSA-65": bstr .size 1952,
+} / {
+  "ML-DSA-65": bstr .size 1952,
+}
+
+signatures = {
+  "Ed25519": bstr .size 64,
+  ? "ML-DSA-65": bstr .size 3309,
+} / {
+  "ML-DSA-65": bstr .size 3309,
+}
 ```
 
 The data of the extension is the byte string under the key `signed/v1` in an envelope's `ext`
 ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE],
-Section 2, and MUST match the rule `signed` of `signed-v1.cddl`.
+Section 2, and MUST match the rule `signed` of `signed-v1.cddl`. In addition, `signature` MUST
+have the same map keys as `key`.
+
+| Algorithm | Public key                                    | Signature                                      |
+| --------- | --------------------------------------------- | ---------------------------------------------- |
+| Ed25519   | 32 bytes, [RFC8032], Section 5.1.5            | 64 bytes, [RFC8032], Section 5.1.6             |
+| ML-DSA-65 | 1952 bytes, pkEncode, [FIPS204], Algorithm 22 | 3309 bytes, sigEncode, [FIPS204], Algorithm 26 |
+
+Each map key of `key` and `signature` is the name of an algorithm in the IANA "JSON Web Signature
+and Encryption Algorithms" registry: `Ed25519` ([RFC9864],
+[Section 2.2](https://www.rfc-editor.org/rfc/rfc9864#section-2.2)) and `ML-DSA-65` ([RFC9964],
+[Section 8.1.4.2](https://www.rfc-editor.org/rfc/rfc9964#section-8.1.4.2)). Its value is the
+encoding of the public key or the signature of that algorithm.
 
 `key`
-: The signer's Ed25519 public key, in the 32-byte encoding of [RFC8032], Section 5.1.5.
+: The signer's key.
 
 `audience`
-: Optional. The public key of the intended receiver, in the same encoding as `key`. A message
-  without `audience` is intended for any receiver.
+: Optional. The key of the intended receiver. A message without `audience` is intended for any
+  receiver.
 
 `signature`
-: The Ed25519 signature [RFC8032], Section 5.1.6, of the signed bytes (Section 3) under `key`: the
-  32-byte encoding of the point R, followed by the 32-byte little-endian encoding of the integer
-  S.
+: The signatures of the signed bytes (Section 3), one by each public key of `key`, under the same
+  algorithm name.
 
 The map is closed, as are the maps of the core ([CORE], Section 2.3): it MUST NOT contain any key
 other than `key`, `audience` and `signature`.
 
-The public key is the identifier of the signer. Its text representation, for use in logs, user
-interfaces and configuration, is the string `ed25519:` followed by the 32 bytes of the key as 64
-lowercase hexadecimal digits.
+The key is the identifier of the signer. Two keys are the same only if their encodings are equal,
+so `{"Ed25519": A}` and `{"Ed25519": A, "ML-DSA-65": M}` identify different signers, though both
+contain the Ed25519 public key A. The text representation of a key, for use in logs, user
+interfaces and configuration, is its encoding in the profile of [CORE], Section 2, as lowercase
+hexadecimal digits.
 
-Note: The key is carried in full, rather than as a digest, because at 32 bytes it is no longer
-than a hash ([CORE], Section 3.2), and because a receiver can then verify a message without
-first obtaining the key.
+A signer SHOULD use a key of both algorithms.
+
+Note: A key of Ed25519 alone is forgeable by a party with a quantum computer large enough to break
+Ed25519 [NIST-IR-8547], and a key of ML-DSA-65 alone by a party that breaks ML-DSA-65, which is
+younger. A key of both is unforgeable while either algorithm is (Section 10).
+
+Note: Each public key is carried in full, rather than as a digest, so that a receiver can verify a
+message without first obtaining the key.
 
 ## 3. Signed Bytes
 
@@ -116,76 +155,109 @@ The **signed bytes** of E are the concatenation of:
 
 Equivalently, given a signed envelope as received, a receiver obtains E by removing the entry
 `signature` from the map that `signed/v1` carries, and changing nothing else; in particular,
-`required` is unchanged. E is a valid envelope, and the
-signature covers `key`, any `audience`, and every other byte of the message.
+`required` is unchanged. E is a valid envelope, and each signature covers all of `key`, any
+`audience`, and every other byte of the message.
+
+Every public key of `key` signs the same signed bytes, which contain the whole of `key`. A party
+that removes a public key from `key`, together with its signature, therefore changes the signed
+bytes of the signatures that remain, which then do not verify. The whole key is the artifact of
+weak non-separability in the message ([RFC9955],
+[Section 1.3.3](https://www.rfc-editor.org/rfc/rfc9955#section-1.3.3)).
 
 Note: The prefix ensures that a signature made for this extension cannot be valid as a signature
 for any other purpose, and conversely, provided that other uses of the key do not sign messages
 beginning with the same bytes. It cannot be mistaken for the start of an envelope, whose encoding
 begins with a map header.
 
-Note: Whether `signed/v1` is required is covered by the signature, as is every other requirement,
-so that a third party cannot add or remove a requirement without invalidating the signature. Together with the uniqueness of
-strictly verified Ed25519 signatures (Section 5) and of encodings in the profile, this ensures that
-no party other than the signer can produce a second envelope, with a different encoding and
-therefore a different request hash, that carries a valid signature by the signer's key over the same
-signed bytes.
+Note: Whether `signed/v1` is required is covered by the signatures, as is every other
+requirement, so that a third party cannot add or remove a requirement without invalidating them.
+Together with the uniqueness of strictly verified Ed25519 signatures (Section 5.1), the strong
+unforgeability of ML-DSA ([FIPS204], Section 3.1), and the uniqueness of encodings in the profile,
+this ensures that no party other than the signer can produce a second envelope, with a different
+encoding and therefore a different request hash, that carries valid signatures by the signer's key
+over the same signed bytes.
 
 ## 4. Signing
 
 To sign an envelope, a signer:
 
 1. constructs the envelope E (Section 3), with every field and extension it is to carry, with
-   its public key and any audience as the data D of `signed/v1`, and with `signed/v1`
+   its key and any audience as the data D of `signed/v1`, and with `signed/v1`
    required if the signer requires that a receiver verify the signature (Section 6);
 2. computes the signed bytes of E (Section 3);
-3. computes the Ed25519 signature of the signed bytes with its private key, as specified in
-   [RFC8032], Section 5.1.6; and
-4. adds the signature to D, under the key `signature`, so that `signed/v1` carries the extension
-   data of Section 2.
+3. computes, for each public key of its key, the signature of the signed bytes with the
+   corresponding private key; and
+4. adds the signatures to D, under the key `signature`, each under the name of its algorithm, so
+   that `signed/v1` carries the extension data of Section 2.
 
-Any change to the envelope after step 2 invalidates the signature.
+Any change to the envelope after step 2 invalidates the signatures.
 
-A signer MUST use Ed25519 as specified in [RFC8032], and not the variants Ed25519ctx or Ed25519ph.
+An Ed25519 signature is computed as specified in [RFC8032], Section 5.1.6. A signer MUST use
+Ed25519, and not the variants Ed25519ctx or Ed25519ph.
+
+An ML-DSA-65 signature is computed by ML-DSA.Sign ([FIPS204], Algorithm 2) with the signed bytes as
+the message M and the empty context string ctx, as [RFC9964],
+[Section 5](https://www.rfc-editor.org/rfc/rfc9964#section-5) requires. A signer MUST NOT use
+HashML-DSA ([FIPS204], Section 5.4). It MAY use the hedged or the deterministic variant
+([FIPS204], Section 3.4); a receiver cannot tell them apart.
 
 ## 5. Verification
 
 A receiver that implements this extension, on receiving a message that carries `signed/v1`, MUST
-verify the signature after the checks of [CORE], Section 8, and before it processes the payload.
+verify the signatures after the checks of [CORE], Section 8, and before it processes the payload.
 It MUST discard, without responding, the message if any of the following holds:
 
-1. the extension data violates the encoding profile or does not match `signed-v1.cddl`;
-2. decoding `key` as a point A, as specified in [RFC8032], Section 5.1.3, fails;
-3. decoding the first 32 bytes of `signature` as a point R, as specified in [RFC8032],
+1. the extension data violates the encoding profile, does not match `signed-v1.cddl`, or
+   `signature` does not have the same map keys as `key` (Section 2);
+2. any signature does not verify under its public key, by Section 5.1 for Ed25519 and Section 5.2
+   for ML-DSA-65; or
+3. the data carries `audience`, and `audience` is not a key of the receiver.
+
+The signed bytes are valid under the key only if every signature verifies, as [RFC10073],
+[Section 3.3](https://www.rfc-editor.org/rfc/rfc10073#section-3.3), requires of a composite
+signature. A receiver MUST NOT accept a message whose signatures verify only in part.
+
+A receiver MUST NOT treat a message whose signatures do not verify as if it were unsigned.
+
+If verification succeeds, the receiver may attribute the message to the holder of the private keys
+corresponding to `key`.
+
+A receiver that verifies messages with more than one key of its own checks condition 3 against
+each of them.
+
+### 5.1. Ed25519
+
+An Ed25519 signature does not verify under the public key `pub` if any of the following holds:
+
+1. decoding `pub` as a point A, as specified in [RFC8032], Section 5.1.3, fails;
+2. decoding the first 32 bytes of the signature as a point R, as specified in [RFC8032],
    Section 5.1.3, fails;
-4. the integer S, encoded in the last 32 bytes of `signature`, is not less than the order L of the
-   base point;
-5. A or R is of small order, that is, [8]A or [8]R is the neutral element; or
-6. the equation [S]B = R + [k]A does not hold, where B is the base point and k is the SHA-512
-   digest [FIPS180-4] of the concatenation of the encoding of R, `key` and the signed bytes,
-   interpreted as a little-endian integer; or
-7. the data carries `audience`, and `audience` is not a public key of the receiver.
+3. the integer S, encoded in the last 32 bytes of the signature, is not less than the order L of
+   the base point;
+4. A or R is of small order, that is, [8]A or [8]R is the neutral element; or
+5. the equation [S]B = R + [k]A does not hold, where B is the base point and k is the SHA-512
+   digest [FIPS180-4] of the concatenation of the encoding of R, `pub` and the signed bytes,
+   interpreted as a little-endian integer.
 
 The decoding of [RFC8032], Section 5.1.3, fails for an encoding whose y-coordinate is not less
 than p, and for an encoding of x = 0 whose sign bit is set. A receiver MUST therefore reject a
 non-canonical encoding of A or of R.
 
-Equation 6 is the cofactorless form of the verification equation of [RFC8032], Section 5.1.7,
+Equation 5 is the cofactorless form of the verification equation of [RFC8032], Section 5.1.7,
 which that section permits. A receiver MUST NOT use the cofactored form, so that every conforming
 receiver accepts exactly the same signatures.
 
-A receiver MUST NOT treat a message whose signature does not verify as if it were unsigned.
-
-If verification succeeds, the receiver may attribute the message to the holder of the private key
-corresponding to `key`.
-
-A receiver that verifies messages with more than one key of its own checks condition 7 against
-each of them.
-
-Note: Conditions 2 to 6 are those of the "strict" verification implemented by several Ed25519
-libraries. Condition 5 excludes public keys for which a single signature is valid for many
-messages, and, with conditions 2 to 4 and the cofactorless equation, ensures that a third party
+Note: Conditions 1 to 5 are those of the "strict" verification implemented by several Ed25519
+libraries. Condition 4 excludes public keys for which a single signature is valid for many
+messages, and, with conditions 1 to 3 and the cofactorless equation, ensures that a third party
 cannot transform a valid signature into another valid signature for the same message.
+
+### 5.2. ML-DSA-65
+
+An ML-DSA-65 signature does not verify under the public key `pub` if ML-DSA.Verify ([FIPS204],
+Algorithm 3) returns false for the public key `pub`, the signed bytes as the message M, the
+signature, and the empty context string ctx. This includes a signature whose hint fails to decode
+(sigDecode, [FIPS204], Algorithm 27).
 
 ## 6. Required Use
 
@@ -235,14 +307,19 @@ call.
 
 ## 9. Algorithm Agility
 
-This version of the extension permits only Ed25519. A different signature algorithm requires a
-new major version of the extension, with its own namespace, in the same way that a change of hash
-algorithm requires a new version of the core ([CORE], Section 3.4).
+This version of the extension permits only the algorithms of the table of Section 2. Another
+algorithm requires a new major version of the extension, with its own namespace, in the same way
+that a change of hash algorithm requires a new version of the core ([CORE], Section 3.4).
+
+Note: A node moves off an algorithm by accepting only keys that contain another. Once a quantum
+computer threatens Ed25519, a node that accepts the key `{"Ed25519": A, "ML-DSA-65": M}` continues
+to accept it, since forging it requires forging M as well, and stops accepting the key
+`{"Ed25519": A}`.
 
 ## 10. Security Considerations
 
-**Authentication of keys, not of nodes.** A valid signature shows that the message was produced
-by a holder of the private key. It does not show who that holder is. Nodes establish which keys
+**Authentication of keys, not of nodes.** Valid signatures show that the message was produced
+by a holder of the private keys. They do not show who that holder is. Nodes establish which keys
 they accept by means outside the scope of this document.
 
 **Correctness is unaffected.** A signature does not make a construction correct. A receiver
@@ -263,15 +340,24 @@ message.
 A receiver that requires authentication therefore requires signatures (Section 7), rather than
 verifying them only where they are present.
 
+**Hybrid keys.** A key of both algorithms is forgeable only by a party that can forge both an
+Ed25519 and an ML-DSA-65 signature of the same signed bytes (Sections 3 and 5). A quantum computer
+that breaks Ed25519 [NIST-IR-8547] leaves it unforgeable, as does a flaw found in ML-DSA-65. Each
+signature binds the other public key, because it covers the whole key, so neither can be removed
+or replaced without detection ([RFC9955],
+[Section 1.3.3](https://www.rfc-editor.org/rfc/rfc9955#section-1.3.3)).
+
 **Private keys.** The security of this extension depends on the secrecy of private keys. A
 private key that is compromised allows any party to sign messages that are attributed to the
-corresponding public key.
+corresponding key, unless the key also contains a public key of another algorithm whose private
+key is not compromised.
 
-**Key reuse.** A private key used for this extension SHOULD NOT be used for any other purpose.
+**Key reuse.** A private key used for this extension SHOULD NOT be used for any other purpose,
+nor in more than one key.
 The domain-separation prefix (Section 3) prevents a signature from being valid in another
 protocol only if that protocol does not sign messages beginning with the same bytes.
 
-**Disclosure.** The public key in a signed message identifies its signer to every party that
+**Disclosure.** The key in a signed message identifies its signer to every party that
 observes the message, and allows the messages of one signer to be linked.
 
 ## 11. References
@@ -284,6 +370,10 @@ observes the message, and allows the messages of one signer to be linked.
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
   August 2015, <https://doi.org/10.6028/NIST.FIPS.180-4>.
+
+[FIPS204]
+: National Institute of Standards and Technology, "Module-Lattice-Based Digital Signature
+  Standard", FIPS PUB 204, August 2024, <https://doi.org/10.6028/NIST.FIPS.204>.
 
 [RFC20]
 : Cerf, V., "ASCII format for network interchange", STD 80, RFC 20, October 1969,
@@ -304,3 +394,28 @@ observes the message, and allows the messages of one signer to be linked.
 [RFC8610]
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
   June 2019, <https://www.rfc-editor.org/info/rfc8610>.
+
+[RFC9864]
+: Jones, M.B. and O. Steele, "Fully-Specified Algorithms for JSON Object Signing and Encryption
+  (JOSE) and CBOR Object Signing and Encryption (COSE)", RFC 9864, October 2025,
+  <https://www.rfc-editor.org/info/rfc9864>.
+
+[RFC9964]
+: Prorock, M. and O. Steele, "ML-DSA for JOSE and COSE", RFC 9964,
+  May 2026, <https://www.rfc-editor.org/info/rfc9964>.
+
+[RFC10073]
+: Ounsworth, M., Gray, J., Pala, M., Klaußner, J., and S. Fluhrer, "Composite Module-Lattice-Based
+  Digital Signature Algorithm (ML-DSA) for Use in X.509 Public Key Infrastructure", RFC 10073,
+  November 2026, <https://www.rfc-editor.org/info/rfc10073>.
+
+### 11.2. Informative References
+
+[NIST-IR-8547]
+: National Institute of Standards and Technology, "Transition to Post-Quantum Cryptography
+  Standards", NIST IR 8547 (Initial Public Draft), November 2024,
+  <https://doi.org/10.6028/NIST.IR.8547.ipd>.
+
+[RFC9955]
+: Bindel, N., Hale, B., Connolly, D., and F. Driscoll, "Hybrid Signature Spectrums", RFC 9955,
+  July 2026, <https://www.rfc-editor.org/info/rfc9955>.
