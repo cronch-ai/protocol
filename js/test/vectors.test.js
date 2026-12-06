@@ -7,6 +7,8 @@ import * as cronch from "./cronch.js";
 const dir = path.join(import.meta.dirname, "..", "..", "vectors");
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
+// A hash's text form is base32, whose alphabet does not sort as the digest does.
+const byDigest = (x, y) => Buffer.compare(cronch.parseHash(x), cronch.parseHash(y));
 
 function load(name) {
   return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")).vectors;
@@ -98,7 +100,7 @@ test("lean4.json", () => {
   for (const t of file.translations) {
     const ndjson = fs.readFileSync(path.join(dir, t.export), "utf8");
     const made = cronch.lean4Translate(t.spec_lang, ndjson, {});
-    const hashes = made.objects.map((o) => cronch.contentHash(o)).sort();
+    const hashes = made.objects.map((o) => cronch.contentHash(o)).sort(byDigest);
     assert.deepEqual(hashes, t.objects, t.export);
     assert.deepEqual(made.refs, t.refs, t.export);
     assert.deepEqual(made.untranslated, t.untranslated, t.export);
