@@ -118,7 +118,9 @@ Note: The following goals informed this design and are not themselves requiremen
    interoperate correctly. All other features are extensions.
 7. **Everything that acts is a node.** A solver, a checker, a store, an executor, a runner and a
    hosted agent are all nodes, addressed by key and reached by the same calls. No message depends
-   on where its peer runs, or on whether it runs inside another node.
+   on where its peer runs, or on whether it runs inside another node. Being a node says how a
+   party is reached, not whether it is trusted: a node that relies on another node's verdict,
+   rather than checking for itself, trusts that node, as with a translation (Section 7).
 
 ## 2. Encoding
 
