@@ -86,3 +86,22 @@ fn parse_digest(hex: &[u8]) -> Option<[u8; 32]> {
     }
     Some(digest)
 }
+
+/// What a composition forms, and the holes it leaves open: the content hash of each hole's goal
+/// that the filling assigns no construction (spec/core.md, Section 7, relative acceptance).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Composed<T> {
+    pub formed: T,
+    pub open: BTreeSet<Hash>,
+}
+
+impl<T> Composed<T> {
+    /// What composition without open holes forms: `formed`, if no hole is open.
+    pub fn complete(self) -> Result<T, Error> {
+        if self.open.is_empty() {
+            Ok(self.formed)
+        } else {
+            Err(Error::Invalid("a hole the filling doesn't fill"))
+        }
+    }
+}

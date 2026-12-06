@@ -1,5 +1,5 @@
 {
-  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition forms, or null where composition fails. Where `open_holes` is true, composition is with open holes (Section 4), and a hole that `filling` doesn't fill is open. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
+  "description": "The Verus language definition (spec/languages/verus.md): which goals, definitions and constructions are well-formed, the names of Section 3.5, and the module that composition forms (Section 4). A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction for `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the cited constructions and definitions and the goals of the constructions, `filling` maps the content hash of each hole's goal to the content hash of the construction that fills it, and `module` is the module that composition with open holes forms (Section 4), or null where composition fails; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same module if `open` is empty, and fail otherwise. Each module was verified by Verus 0.2026.11.02.8bf68ee.",
   "vectors": [
     {
       "goal": "a464737065635854666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c203130302c0a20202020656e73757265730a202020202020202072203d3d2078202b20312c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
@@ -191,6 +191,7 @@
       "module": "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\nfn sha256_faca00716da29e1a691d3b5979b990fbf68bbc8a2b33b4c1a685d24ff6bdb639(x: u64) -> (r: u64)\n    requires\n        x < 100,\n    ensures\n        r == x + 1,\n{\n    x + 1\n}\n\n}\n",
       "name": "a program",
       "objects": [],
+      "open": [],
       "valid": true
     },
     {
@@ -201,6 +202,7 @@
       "module": "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\nproof fn sha256_afc1e28fb4ca14a0229848b1523c8442c707d6c7234cde723e34a3d8c1b2d198(a: int, b: int)\n    ensures\n        a + b == b + a,\n{\n}\n\n}\n",
       "name": "a lemma",
       "objects": [],
+      "open": [],
       "valid": true
     },
     {
@@ -213,6 +215,7 @@
       "objects": [
         "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -225,6 +228,7 @@
       "objects": [
         "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -240,6 +244,7 @@
         "a564646570738064676f616c582212207a775dfbcc4daf5b9da19a2ef5e0fabaf7bf41f38ffdee1ea4830535a2c87d29647465726d4d7b0a2020202078202a20320a7d64747970656c636f6e737472756374696f6e65686f6c657380",
         "a4647370656358a1666e28783a2075333229202d3e2028723a20753332290a2020202072657175697265730a202020202020202078203c20313030302c0a20202020656e73757265730a202020202020202072203d3d207368613235365f626539666137336661313830623230316533633435393933333230333235393431623337623964616535353833616434303037623031356534356439353635622878206173206e6174292c647479706564676f616c67636f6e746578748158221220be9fa73fa180b201e3c45993320325941b37b9dae5583ad4007b015e45d9565b69737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -252,6 +257,7 @@
       "objects": [
         "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -266,6 +272,7 @@
       "objects": [
         "a564646570738064676f616c58221220b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1647465726d4d7b0a2020202078202b20310a7d64747970656c636f6e737472756374696f6e65686f6c657380"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -276,7 +283,9 @@
       "module": "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\n#[verifier::external_body]\nfn hole_sha256_b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1(x: u64) -> (r: u64)\n    requires\n        x < 100,\n    ensures\n        r == x + 1,\n{ unimplemented!() }\n\nfn sha256_4d7af6d18940c9becb18792995e9deadbca85fc212a4dc82ed9b768441e498f2(x: u64) -> (r: u64)\n    requires\n        x < 50,\n    ensures\n        r == x + 2,\n{\n    let y = hole_sha256_b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1(x);\n    hole_sha256_b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1(y)\n}\n\n}\n",
       "name": "a partial program, with its hole open",
       "objects": [],
-      "open_holes": true,
+      "open": [
+        "sha256:b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1"
+      ],
       "valid": true
     },
     {
@@ -290,6 +299,7 @@
         "a564646570738064676f616c5822122003b1734a234ed5f674f01563655805af2cd0fbb6aa9c75d330946b80aeeb7de6647465726d437b0a7d64747970656c636f6e737472756374696f6e65686f6c657380",
         "a46473706563583c70726f6f6620666e28613a20696e742c20623a20696e74290a20202020656e73757265730a202020202020202061202b2062203d3d2062202b20612c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     },
     {
@@ -306,16 +316,7 @@
         "a564646570738064676f616c58221220b4b1457d3de5cf189ea5950b160964b56a000a9c0aa6219bd4f69016a68b88a1647465726d4d7b0a2020202078202b20310a7d64747970656c636f6e737472756374696f6e65686f6c657380",
         "a464737065635854666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c203130302c0a20202020656e73757265730a202020202020202072203d3d2078202b20312c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
-      "valid": true
-    },
-    {
-      "citation_name": "sha256_4d7af6d18940c9becb18792995e9deadbca85fc212a4dc82ed9b768441e498f2",
-      "construction": "a564646570738064676f616c58221220c604e7d557724f329bf5191e17bc3438cf4d6bae6755056927f3b0c0c1b0be88647465726d58b47b0a202020206c65742079203d20686f6c655f7368613235365f623462313435376433646535636631383965613539353062313630393634623536613030306139633061613632313962643466363930313661363862383861312878293b0a20202020686f6c655f7368613235365f623462313435376433646535636631383965613539353062313630393634623536613030306139633061613632313962643466363930313661363862383861312879290a7d64747970656c636f6e737472756374696f6e65686f6c657381a464737065635854666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c203130302c0a20202020656e73757265730a202020202020202072203d3d2078202b20312c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
-      "filling": {},
-      "goal": "a464737065635853666e28783a2075363429202d3e2028723a20753634290a2020202072657175697265730a202020202020202078203c2035302c0a20202020656e73757265730a202020202020202072203d3d2078202b20322c647479706564676f616c67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565",
-      "module": null,
-      "name": "a partial program, with no filling",
-      "objects": [],
+      "open": [],
       "valid": true
     },
     {
@@ -494,6 +495,7 @@
       "objects": [
         "a464626f647958247370656320666e286e3a206e617429202d3e206e6174207b0a202020206e202a20320a7d64747970656a646566696e6974696f6e67636f6e746578748069737065635f6c616e67781a766572757340302e323032362e31312e30322e38626636386565"
       ],
+      "open": [],
       "valid": true
     }
   ]

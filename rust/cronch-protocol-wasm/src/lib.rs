@@ -27,6 +27,15 @@ export interface CronchError extends Error {
   kind: "invalid" | "unsupported_version";
   version?: bigint;
 }
+
+/**
+ * What composition with open holes forms, and the holes it leaves open, by their goals' content
+ * hashes. A construction satisfies its goal only if `open` is empty.
+ */
+export interface Composed {
+  formed: string;
+  open: Hash[];
+}
 "#;
 
 #[wasm_bindgen(js_name = decodeObject, unchecked_return_type = "CronchObject")]
@@ -162,6 +171,18 @@ fn rejection(e: Error) -> JsValue {
 
 fn type_error(message: &str) -> JsValue {
     TypeError::new(message).into()
+}
+
+fn composed(c: cronch_protocol::Composed<String>) -> JsValue {
+    let out: JsValue = js_sys::Object::new().into();
+    set(&out, "formed", &JsValue::from(c.formed));
+    let open: Array = c
+        .open
+        .iter()
+        .map(|h| JsValue::from(h.to_string()))
+        .collect();
+    set(&out, "open", &open.into());
+    out
 }
 
 fn set(target: &JsValue, key: &str, value: &JsValue) {

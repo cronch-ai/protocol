@@ -444,7 +444,8 @@ another goal or lacks one for a hole, or if the needs form a cycle.
 Source composition **with open holes** is the same, except that a filling may leave a hole
 **open** by assigning it no construction, and composition does not fail for it. Each goal that is
 an open hole has, in place of the declaration of item 2, `axiom hole_sha256_<digest> : <spec>`,
-which needs the names of its `<spec>`'s citations.
+which needs the names of its `<spec>`'s citations. Where the filling leaves no hole open, it forms
+exactly the module that source composition forms.
 
 ### 6.2. Kernel Composition
 
@@ -516,7 +517,8 @@ in a cycle.
 
 Kernel composition **with open holes** is the same, except that a filling may leave a hole open by
 assigning it no construction, and composition does not fail for it: the hole's goal is involved,
-as the table above says, in place of a construction that fills it.
+as the table above says, in place of a construction that fills it. Where the filling leaves no hole
+open, it forms exactly the export that kernel composition forms.
 
 ### 6.3. Export Lines
 

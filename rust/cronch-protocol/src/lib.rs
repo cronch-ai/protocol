@@ -69,6 +69,8 @@ pub use header::Header;
 pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
 };
+#[cfg(any(feature = "lean4", feature = "verus"))]
+pub use names::Composed;
 pub use object::{Construction, Definition, Goal, Holes, Object};
 #[cfg(feature = "signed")]
 pub use signed::{PublicKey, Signed};

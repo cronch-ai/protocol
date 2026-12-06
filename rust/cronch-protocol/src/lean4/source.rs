@@ -1,11 +1,11 @@
 //! Source form (spec/languages/lean4.md, "Source Form"): Lean text and the release that
 //! elaborates it, and source composition, which forms the module that the release elaborates.
 
-use super::{read, Form, OpenHoles, Version};
+use super::{read, Form, Version};
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::names::{citation_name, hole_name, references};
+use crate::names::{citation_name, hole_name, references, Composed};
 use crate::object::{Construction, Goal, Object};
 use crate::wire::map;
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -194,31 +194,24 @@ fn axiom(name: String, goal: &Goal, release: &str) -> Result<Declaration, Error>
 
 /// The module that source composition forms for `construction`: `objects` holds the cited
 /// constructions and the goal of each construction, by content hash, and `filling` the content
-/// hash of the construction that fills each hole, by its goal's content hash.
+/// hash of the construction that fills each hole, by its goal's content hash. Fails if a hole is
+/// open.
 pub fn module(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<String, Error> {
-    module_with_holes(construction, objects, filling, OpenHoles::Refused)
+    module_with_open_holes(construction, objects, filling)?.complete()
 }
 
-/// The module that source composition with open holes forms for `construction`: as `module`, but
-/// a hole that `filling` doesn't fill is open, and declared as an axiom of its goal.
+/// The module that source composition with open holes forms for `construction`, and the holes it
+/// leaves open: as `module`, but a hole that `filling` doesn't fill is open, and declared as an
+/// axiom of its goal.
 pub fn module_with_open_holes(
     construction: &Construction,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-) -> Result<String, Error> {
-    module_with_holes(construction, objects, filling, OpenHoles::Assumed)
-}
-
-fn module_with_holes(
-    construction: &Construction,
-    objects: &BTreeMap<Hash, Object>,
-    filling: &BTreeMap<Hash, Hash>,
-    holes: OpenHoles,
-) -> Result<String, Error> {
+) -> Result<Composed<String>, Error> {
     let goal_of = |c: &Construction| match objects.get(&c.goal) {
         Some(Object::Goal(g)) => Ok(g.clone()),
         _ => Err(Error::Invalid("a construction whose goal is missing")),
@@ -230,6 +223,7 @@ fn module_with_holes(
     let root_goal = goal_of(construction)?;
     let release = source(&root_goal.spec)?.release;
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
+    let mut open: BTreeSet<Hash> = BTreeSet::new();
     let mut pending: Vec<(String, Construction, Goal)> = vec![(
         citation_name(&construction.content_hash()),
         construction.clone(),
@@ -249,11 +243,12 @@ fn module_with_holes(
             pending.push((citation_name(dep), cited, cited_goal));
         }
         for (hole, hole_goal) in c.holes.iter() {
-            match (filling.get(hole), holes) {
-                (Some(filler), _) => {
+            match filling.get(hole) {
+                Some(filler) => {
                     pending.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
                 }
-                (None, OpenHoles::Assumed) => {
+                None => {
+                    open.insert(*hole);
                     let name = hole_name(hole);
                     if !declarations.contains_key(&name) {
                         if hole_goal.spec_lang != root_goal.spec_lang {
@@ -266,9 +261,6 @@ fn module_with_holes(
                         }
                         declarations.insert(name.clone(), axiom(name, hole_goal, &release)?);
                     }
-                }
-                (None, OpenHoles::Refused) => {
-                    return Err(Error::Invalid("a hole the filling doesn't fill"))
                 }
             }
         }
@@ -284,5 +276,5 @@ fn module_with_holes(
         out.push_str(&next.text);
         placed.insert(next.name.clone());
     }
-    Ok(out)
+    Ok(Composed { formed: out, open })
 }

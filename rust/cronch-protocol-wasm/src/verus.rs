@@ -1,7 +1,7 @@
 //! The Verus language definition (spec/languages/verus.md): the rules that bytes can show, names,
 //! and composition.
 
-use super::{from_js, rejection, type_error, valid_object, Result};
+use super::{composed, from_js, rejection, type_error, valid_object, Result};
 use cronch_protocol::verus;
 use cronch_protocol::{Construction, Definition, Goal, Hash, Object};
 use std::collections::BTreeMap;
@@ -93,15 +93,15 @@ pub fn module(
     verus::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
 }
 
-/// The module that composition with open holes forms for `construction`: as `verusModule`, but a
-/// hole that `filling` doesn't fill is open, and declared as a function whose contract Verus
-/// assumes. Throws a `CronchError` if composition fails.
-#[wasm_bindgen(js_name = verusModuleWithOpenHoles)]
+/// The module that composition with open holes forms for `construction`, and the holes it leaves
+/// open: as `verusModule`, but a hole that `filling` doesn't fill is open, and declared as a
+/// function whose contract Verus assumes. Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = verusModuleWithOpenHoles, unchecked_return_type = "Composed")]
 pub fn module_with_open_holes(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
-) -> Result<String> {
+) -> Result<JsValue> {
     let objects = objects
         .iter()
         .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
@@ -111,6 +111,7 @@ pub fn module_with_open_holes(
         .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
         .collect::<Result<BTreeMap<_, _>>>()?;
     verus::module_with_open_holes(&self::construction(&construction)?, &objects, &filling)
+        .map(composed)
         .map_err(rejection)
 }
 

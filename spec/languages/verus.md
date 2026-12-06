@@ -247,7 +247,8 @@ Composition **with open holes** is the same, except that a filling may leave a h
 assigning it no construction, and composition does not fail for it. Each goal that is an open hole
 has, in place of the declaration of item 3, `#[verifier::external_body]`, a line feed, the named
 form of the goal's `spec` with the name `hole_sha256_<digest>` of its content hash, a line feed,
-and `{ unimplemented!() }`. It needs the names of the citations of its `spec`.
+and `{ unimplemented!() }`. It needs the names of the citations of its `spec`. Where the filling
+leaves no hole open, it forms exactly the module that composition forms.
 
 Note: `#[verifier::external_body]` makes Verus assume a function's contract without verifying its
 body. Section 3.1 excludes it from every object, so it appears only here, where composition

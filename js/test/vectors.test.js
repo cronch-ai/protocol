@@ -107,23 +107,37 @@ test("lean4.json", () => {
   for (const v of file.compositions) {
     const construction = decode(v.construction);
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
-    const lean4Module = v.open_holes ? cronch.lean4ModuleWithOpenHoles : cronch.lean4Module;
-    const lean4Export = v.open_holes ? cronch.lean4ExportWithOpenHoles : cronch.lean4Export;
-    const lean4Axioms = v.open_holes ? cronch.lean4AxiomsWithOpenHoles : cronch.lean4Axioms;
+    const args = [construction, objects, v.filling];
     if (v.release === undefined) {
       if (v.module === null) {
-        rejection(() => lean4Module(construction, objects, v.filling));
+        rejection(() => cronch.lean4ModuleWithOpenHoles(...args));
+        rejection(() => cronch.lean4Module(...args));
+        continue;
+      }
+      const composed = cronch.lean4ModuleWithOpenHoles(...args);
+      assert.deepEqual(composed, { formed: v.module, open: v.open }, v.name);
+      if (v.open.length === 0) {
+        assert.equal(cronch.lean4Module(...args), v.module, v.name);
       } else {
-        assert.equal(lean4Module(construction, objects, v.filling), v.module, v.name);
+        rejection(() => cronch.lean4Module(...args));
       }
       continue;
     }
     if (v.export === null) {
-      rejection(() => lean4Export(construction, objects, v.filling, v.release));
+      rejection(() => cronch.lean4ExportWithOpenHoles(...args, v.release));
+      rejection(() => cronch.lean4Export(...args, v.release));
       continue;
     }
-    assert.equal(lean4Export(construction, objects, v.filling, v.release), v.export, v.name);
-    assert.deepEqual(lean4Axioms(construction, objects, v.filling), v.axioms, v.name);
+    const composed = cronch.lean4ExportWithOpenHoles(...args, v.release);
+    assert.deepEqual(composed, { formed: v.export, open: v.open }, v.name);
+    assert.deepEqual(cronch.lean4AxiomsWithOpenHoles(...args), v.axioms, v.name);
+    if (v.open.length === 0) {
+      assert.equal(cronch.lean4Export(...args, v.release), v.export, v.name);
+      assert.deepEqual(cronch.lean4Axioms(...args), v.axioms, v.name);
+    } else {
+      rejection(() => cronch.lean4Export(...args, v.release));
+      rejection(() => cronch.lean4Axioms(...args));
+    }
   }
   for (const v of file.definitions) {
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
@@ -182,11 +196,18 @@ test("verus.json", () => {
       v.name,
     );
     const objects = [goal, ...v.objects.map((o) => cronch.decodeObject(unhex(o)))];
-    const verusModule = v.open_holes ? cronch.verusModuleWithOpenHoles : cronch.verusModule;
+    const args = [construction, objects, v.filling];
     if (v.module === null) {
-      rejection(() => verusModule(construction, objects, v.filling));
+      rejection(() => cronch.verusModuleWithOpenHoles(...args));
+      rejection(() => cronch.verusModule(...args));
     } else {
-      assert.equal(verusModule(construction, objects, v.filling), v.module, v.name);
+      const composed = cronch.verusModuleWithOpenHoles(...args);
+      assert.deepEqual(composed, { formed: v.module, open: v.open }, v.name);
+      if (v.open.length === 0) {
+        assert.equal(cronch.verusModule(...args), v.module, v.name);
+      } else {
+        rejection(() => cronch.verusModule(...args));
+      }
     }
   }
 });
