@@ -5,9 +5,9 @@ name: ci
 on:
   push:
     branches: [main]
-    paths-ignore: ["**/README.md", AGENTS.md, CITATION.cff, "LICENSE*"]
+    paths-ignore: ["**/README.md", AGENTS.md, CONTRIBUTING.md, CITATION.cff, "LICENSE*"]
   pull_request:
-    paths-ignore: ["**/README.md", AGENTS.md, CITATION.cff, "LICENSE*"]
+    paths-ignore: ["**/README.md", AGENTS.md, CONTRIBUTING.md, CITATION.cff, "LICENSE*"]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
