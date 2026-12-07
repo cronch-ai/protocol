@@ -254,6 +254,19 @@ Goals, constructions and definitions are **objects**. An object is fully determi
 hash. Any node MAY therefore store an object and supply it in response to `fetch`, regardless of
 which node originally sent it.
 
+Note: Objects refer to one another by content hash, except that a construction holds its holes as
+goals. For example, a construction C of the goal G, with one hole H, whose term uses the
+construction L, where G's statement uses the definition D:
+
+```mermaid
+flowchart LR
+  C["construction C"] -->|goal| G["goal G"]
+  C -->|holes| H["goal H, held in C"]
+  C -->|deps| L["construction L"]
+  L -->|goal| GL["the goal of L"]
+  G -->|context| D["definition D"]
+```
+
 ### 4.1. Goal
 
 ```cddl
@@ -630,6 +643,21 @@ response according to Section 6.3, and an unsolicited object according to Sectio
 
 A receiver MAY discard any message that exceeds a size it is willing to process, and MAY refuse
 any call.
+
+Note: In order:
+
+```mermaid
+flowchart TD
+  msg[an envelope arrives] --> conforms{"conforms to this document?"}
+  conforms -->|no| discard1[discard it]
+  conforms -->|yes| understood{"understands every requirement? (Section 5.2)"}
+  understood -->|"no, and it is a call"| unsupported["respond with the failure unsupported"]
+  understood -->|"no, otherwise"| discard2[discard it]
+  understood -->|yes| kind{payload}
+  kind -->|call| call["answer it (Sections 6.1, 6.2 and 6.5)"]
+  kind -->|response| response["correlate it with its call (Section 6.3)"]
+  kind -->|object| object["store it or not, and never respond (Section 5.1)"]
+```
 
 ## 9. Versioning
 

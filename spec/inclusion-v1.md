@@ -87,6 +87,18 @@ header of C with the field `holes`. A proof that a definition D is in the contex
 construction on which a construction C' depends consists of three links: the header of C' with
 `deps`, the header of the construction with `holes`, and the header of the hole with `context`.
 
+```mermaid
+flowchart LR
+  C2["header of C'<br/>(root R)"] -->|deps| C["header of C"]
+  C -->|holes| H["header of the hole H"]
+  H -->|context| D["D<br/>(subject)"]
+```
+
+The proof is the three headers on the left, each with its field. The verifier computes the header
+of D and its content hash, finds that hash in the `context` of H's header, hashes H's header and
+finds that hash in the `holes` of C's header, hashes C's header and finds that hash in the `deps`
+of the first header, and finally checks that the first header's content hash is R.
+
 A proof may also be carried without a request: for example, by a `solve` call whose goal is a
 hole of a construction, to show to the responder which construction the goal belongs to
 (Section 5).

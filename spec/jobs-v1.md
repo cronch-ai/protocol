@@ -77,6 +77,25 @@ this extension can answer the call as the core specifies.
 
 ## 3. Jobs
 
+Note: A job, from the `solve` to its result:
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Requester
+    participant S as Responder
+    R->>S: solve, carrying jobs/v1
+    S-->>R: jobs/v1:job, with its id (Section 3)
+    loop while the job runs
+        R->>S: jobs/v1:poll (Section 4)
+        S-->>R: jobs/v1:status, running, with the head h once it has one (Section 5)
+        R->>S: fetch(h)
+        S-->>R: the construction h, which R checks before relying on it
+    end
+    R->>S: jobs/v1:poll, or jobs/v1:cancel to stop the work
+    S-->>R: jobs/v1:status, done, with a head or a failure
+```
+
 ```cddl
 job = {
   "type": "jobs/v1:job",

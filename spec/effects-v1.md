@@ -109,6 +109,24 @@ the runner stops it, the runner signs an outcome with the result and the head of
 The property that the goal states holds of the run's trace, because it holds of every trace of the
 program, whatever the responses.
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant P as Principal
+    participant R as Runner
+    participant E as Executor
+    P->>R: effects/v1:run, signed: program, input and grant (Section 5.1)
+    R->>R: the program is accepted, and its goal uses only operations the grant permits
+    loop each request the machine makes
+        R->>R: check the request against the grant and the budget
+        R->>E: execution/v1:perform
+        E-->>R: the receipt
+        R->>R: append the request and the receipt to the transcript (Section 6)
+        R->>R: resume the machine with the response
+    end
+    R-->>P: effects/v1:outcome, signed: how it ended, the transcript's head, the spend (Section 5.2)
+```
+
 ## 3. Programs
 
 A **program** is a complete construction of a goal in the `effects` language [EFFECTS] that the

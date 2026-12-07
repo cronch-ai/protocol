@@ -38,6 +38,27 @@ kernel form (Section 9).
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.1).
 
+Note: How the sections fit together. A construction in source form is checked by elaborating it.
+A construction in kernel form is checked by forming an export and handing it to a kernel.
+Translation connects the two forms, and a goal in either form has one identity hash.
+
+```mermaid
+flowchart LR
+  source["source-form construction<br/>(Section 3)"]
+  module["module"]
+  kernel["kernel-form objects<br/>(Section 4)"]
+  export["export<br/>(Section 6.3)"]
+  accepted(["accepted"])
+  goal["goal, in either form"]
+  identity(["identity hash"])
+  source -->|"source composition (Section 6.1)"| module
+  module -->|"a release elaborates it, its kernel accepts it (Section 7.1)"| accepted
+  module -.->|"translation of what was elaborated (Section 9)"| kernel
+  kernel -->|"kernel composition (Section 6.2)"| export
+  export -->|"Lean's kernel accepts it (Section 7.2)"| accepted
+  goal -->|"elaborated type, then keys (Section 8)"| identity
+```
+
 ### 1.2. Conventions
 
 The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT",
