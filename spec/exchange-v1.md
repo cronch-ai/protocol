@@ -116,6 +116,28 @@ Note: An exchange proceeds as follows.
 6. If the construction fails its check, the requester sends a dispute to the arbiter, which rules
    on it (Section 8).
 
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Requester
+    participant S as Solver
+    participant P as Means of payment
+    participant A as Arbiter
+    R->>S: solve, signed, with an offer: price and arbiter (Section 3)
+    S-->>R: a sealed construction, signed (Section 4)
+    R->>R: check the sealed construction (Section 4.1)
+    R->>P: hold the price, locked by the lock's digest (Section 7)
+    S->>P: disclose the key
+    P-->>S: the price
+    P-->>R: the key
+    R->>R: open the term (Section 5), and check the construction
+    opt the construction fails its check
+        R->>A: exchange/v1:dispute, with the offer, the response and the key (Section 8)
+        A->>A: open the term, and check the construction
+        A-->>R: exchange/v1:ruling, valid or invalid, signed
+    end
+```
+
 ## 3. Offers
 
 ```cddl
