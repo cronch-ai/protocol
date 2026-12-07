@@ -16,9 +16,11 @@ concurrency:
 permissions:
   contents: read
 
+# GitHub's standard runners: free for a public repository, and they leave the homelab runners to
+# the platform's jobs.
 jobs:
   check:
-    runs-on: [self-hosted, homelab]
+    runs-on: ubuntu-latest
     env:
       # So sccache can cache the build.
       CARGO_INCREMENTAL: "0"
@@ -81,7 +83,7 @@ jobs:
           gh actions-lock --verify --fail-on-warning
 
   msrv-and-verus:
-    runs-on: [self-hosted, homelab]
+    runs-on: ubuntu-latest
     env:
       CARGO_INCREMENTAL: "0"
     defaults:
@@ -106,7 +108,7 @@ jobs:
           cargo check --all-targets --all-features
           cargo check --target wasm32-unknown-unknown --all-features
       - name: Install Verus
-        # ~/.cache persists between jobs.
+        # A runner that keeps ~/.cache between jobs reuses the install.
         working-directory: .
         run: scripts/install-verus.sh "$HOME/.cache/cronch-protocol/verus" >> "$GITHUB_PATH"
       - name: Verify
@@ -115,7 +117,7 @@ jobs:
         run: cargo verus verify -p cronch-protocol --features all
 
   dafny:
-    runs-on: [self-hosted, homelab]
+    runs-on: ubuntu-latest
     env:
       DOTNET_SYSTEM_GLOBALIZATION_INVARIANT: "1"
     steps:
@@ -123,7 +125,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Dafny
-        # ~/.cache persists between jobs.
+        # A runner that keeps ~/.cache between jobs reuses the install.
         run: scripts/install-dafny.sh "$HOME/.cache/cronch-protocol/dafny" >> "$GITHUB_PATH"
       - name: Dafny accepts exactly the modules the vectors say it accepts
         run: python3 tools/dafny/check_vectors.py
