@@ -4,3 +4,4 @@ target/
 js/pkg/
 node_modules/
 .dafny/
+__pycache__/
