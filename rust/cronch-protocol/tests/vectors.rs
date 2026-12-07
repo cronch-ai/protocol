@@ -844,11 +844,14 @@ fn execution() {
 }
 
 #[cfg(feature = "lean4")]
-fn lean4_translation(file: &str) -> cronch_protocol::lean4::translate::Translation {
+fn lean4_translation(
+    file: &str,
+    spec_lang: &str,
+) -> cronch_protocol::lean4::translate::Translation {
     use cronch_protocol::lean4::{self, translate};
     let text = std::fs::read_to_string(root().join("vectors").join(file)).unwrap();
     let x = translate::Export::parse(&text).unwrap();
-    translate::translate(&x, "lean4@1", lean4::version("lean4@1").unwrap().builtins).unwrap()
+    translate::translate(&x, spec_lang, lean4::version(spec_lang).unwrap().builtins).unwrap()
 }
 
 #[cfg(feature = "lean4")]
@@ -930,6 +933,7 @@ fn lean4() {
     #[derive(Deserialize)]
     struct LeanTranslation {
         export: String,
+        spec_lang: String,
         objects: Vec<String>,
         refs: BTreeMap<String, serde_json::Value>,
         untranslated: Vec<String>,
@@ -989,7 +993,7 @@ fn lean4() {
 
     let mut pool = BTreeMap::new();
     for t in &file.translations {
-        let made = lean4_translation(&t.export);
+        let made = lean4_translation(&t.export, &t.spec_lang);
         let hashes: Vec<String> = made.objects.keys().map(|h| h.to_string()).collect();
         assert_eq!(hashes, t.objects, "objects: {}", t.export);
         let refs: BTreeMap<String, serde_json::Value> = made
@@ -1002,19 +1006,25 @@ fn lean4() {
         assert_eq!(untranslated, t.untranslated, "untranslated: {}", t.export);
         pool.insert(t.export.clone(), made);
     }
-    let builtins = &pool["lean4/builtins.ndjson"];
-    for b in lean4::version("lean4@1").unwrap().builtins {
-        let name: lean4::Name = b
-            .name
-            .split('.')
-            .map(|p| lean4::NamePart::Str(p.into()))
-            .collect();
-        assert_eq!(
-            builtins.refs.get(&name),
-            Some(&b.reference),
-            "the built-in {}",
-            b.name
-        );
+    // Each version's built-in table is the translation of its release's prelude.
+    for (spec_lang, export) in [
+        ("lean4@1", "lean4/builtins.ndjson"),
+        ("lean4@2", "lean4/builtins-2.ndjson"),
+    ] {
+        let builtins = &pool[export];
+        for b in lean4::version(spec_lang).unwrap().builtins {
+            let name: lean4::Name = b
+                .name
+                .split('.')
+                .map(|p| lean4::NamePart::Str(p.into()))
+                .collect();
+            assert_eq!(
+                builtins.refs.get(&name),
+                Some(&b.reference),
+                "the built-in {} of {spec_lang}",
+                b.name
+            );
+        }
     }
 
     for v in file.compositions {

@@ -1,6 +1,6 @@
 use super::{hex, Json};
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::lean4::builtins::VERSION_1;
+use cronch_protocol::lean4::builtins::{VERSION_1, VERSION_2};
 use cronch_protocol::lean4::kernel::{Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
 use cronch_protocol::lean4::translate::{self, Export, Translation};
 use cronch_protocol::lean4::{self, citation_name, hole_name, Name, NamePart, Source};
@@ -11,6 +11,20 @@ use std::path::Path;
 
 pub const LEAN: &str = "lean4@1";
 pub const RELEASE: &str = "4.35.0";
+
+/// Version 2, and its one release.
+pub const LEAN_2: &str = "lean4@2";
+
+/// The `lean4` version each export in the pool is translated under: version 1, unless listed.
+const VERSION_2_EXPORTS: [&str; 2] = ["lean4/builtins-2.ndjson", "lean4/eta-partial.ndjson"];
+
+fn spec_lang_of(file: &str) -> &'static str {
+    if VERSION_2_EXPORTS.contains(&file) {
+        LEAN_2
+    } else {
+        LEAN
+    }
+}
 
 fn encoded(object: &Object) -> String {
     hex(&object.encode())
@@ -120,10 +134,15 @@ fn composition_vector(
     });
     let open = |o: &BTreeSet<Hash>| json!(o.iter().map(|h| h.to_string()).collect::<Vec<_>>());
     if kernel {
+        // The release that checks the export: its version's first.
+        let release = match objects.get(&c.construction.goal) {
+            Some(Object::Goal(g)) => lean4::version(&g.spec_lang).unwrap().releases[0].name,
+            _ => RELEASE,
+        };
         let export =
-            lean4::export_with_open_holes(&c.construction, &objects, &filling, RELEASE).ok();
+            lean4::export_with_open_holes(&c.construction, &objects, &filling, release).ok();
         assert_eq!(export.is_some(), accepted.is_some(), "{name}");
-        v["release"] = json!(RELEASE);
+        v["release"] = json!(release);
         v["export"] = json!(export.as_ref().map(|e| &e.formed));
         if let Some(e) = export {
             v["open"] = open(&e.open);
@@ -305,7 +324,9 @@ pub fn ref_json(r: &Ref) -> Json {
 
 pub fn translation(dir: &Path, file: &str) -> Translation {
     let text = std::fs::read_to_string(dir.join(file)).unwrap();
-    translate::translate(&Export::parse(&text).unwrap(), LEAN, &VERSION_1).unwrap()
+    let spec_lang = spec_lang_of(file);
+    let builtins = lean4::version(spec_lang).unwrap().builtins;
+    translate::translate(&Export::parse(&text).unwrap(), spec_lang, builtins).unwrap()
 }
 
 fn named(t: &Translation, n: &str) -> Ref {
@@ -388,6 +409,9 @@ pub fn vectors(dir: &Path) -> Json {
         translation(dir, "lean4/builtins.ndjson"),
     );
     pool.insert("lean4/tests.ndjson", translation(dir, "lean4/tests.ndjson"));
+    for file in VERSION_2_EXPORTS {
+        pool.insert(file, translation(dir, file));
+    }
     let builtins = &pool["lean4/builtins.ndjson"];
     let tests = &pool["lean4/tests.ndjson"];
 
@@ -1380,13 +1404,29 @@ pub fn vectors(dir: &Path) -> Json {
         ));
     }
 
+    // Version 2: a theorem whose export only 4.37.0-rc1's kernel accepts (EtaPartial.lean). 4.35.0's
+    // kernel rejects the same export, which is why 4.37.0-rc1 is a version of its own.
+    let (c, g) = construction_of(&pool["lean4/eta-partial.ndjson"], "eta_partial");
+    assert_eq!(g.spec_lang, LEAN_2);
+    compositions.push(composition_vector(
+        "eta for a partly applied structure constructor, under version 2",
+        Composition {
+            construction: c,
+            objects: vec![],
+            translations: vec!["lean4/eta-partial.ndjson"],
+            filling: vec![],
+        },
+        &pool,
+        Some(true),
+    ));
+
     // Translations.
     let translations: Vec<Json> = pool
         .iter()
         .map(|(file, t)| {
             json!({
                 "export": file,
-                "spec_lang": LEAN,
+                "spec_lang": spec_lang_of(file),
                 "objects": t.objects.keys().map(|h| h.to_string()).collect::<Vec<_>>(),
                 "refs": t.refs.iter().map(|(n, r)| (dotted(n), ref_json(r))).collect::<serde_json::Map<_, _>>(),
                 "untranslated": t.untranslated.iter().map(dotted).collect::<Vec<_>>(),
@@ -1395,6 +1435,10 @@ pub fn vectors(dir: &Path) -> Json {
         .collect();
     for b in VERSION_1.iter() {
         assert_eq!(named(builtins, b.name), b.reference, "{}", b.name);
+    }
+    for b in VERSION_2.iter() {
+        let made = named(&pool["lean4/builtins-2.ndjson"], b.name);
+        assert_eq!(made, b.reference, "{}", b.name);
     }
 
     json!({

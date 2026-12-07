@@ -84,8 +84,8 @@ Well-formed
 ## 2. Identifier and Versions
 
 The `spec_lang` of a goal or definition in this language is `lean4@` followed by a version of this
-language, a positive integer in decimal without leading zeros. This document defines version 1:
-`"lean4@1"`.
+language, a positive integer in decimal without leading zeros. This document defines versions 1
+and 2: `"lean4@1"` and `"lean4@2"`.
 
 A version fixes:
 
@@ -94,16 +94,35 @@ A version fixes:
 3. the axioms that an accepted construction may rest on (Section 7.2); and
 4. the **releases** of Lean whose kernels implement it, which check its exports (Section 7.2).
 
-Version 1 lists one release, `4.35.0`, whose commit is
-`eb6cafb7290e8bd5f2937522d8d804f58f02bafc`. A later revision of this document MAY add a release to a
-version, if that release's kernel accepts and refuses the same exports as the releases already
-listed, as the acceptance vectors test. A change to any of items 1 to 3, or a release whose kernel
-differs, needs a new version.
+| Version | Releases     | Commit                                     | Built-in table |
+| ------- | ------------ | ------------------------------------------ | -------------- |
+| 1       | `4.35.0`     | `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` | Appendix A     |
+| 2       | `4.37.0-rc1` | `0b77e12952ad39077d80d8bd6b66d601f225c321` | Appendix B     |
+
+The two versions have the same kernel form and axioms. They differ in their tables and in their
+kernels: release `4.37.0-rc1` translates 8 of the 57 built-ins to other objects (`Nat.gcd`, say,
+since a declaration it depends on changed), and its kernel accepts the export of
+`vectors/lean4/EtaPartial.lean`, which the kernel of `4.35.0` refuses.
+
+A later revision of this document adds a release `R` to a version `V` if and only if both hold:
+
+1. **Same table:** translating `R`'s declarations of the built-ins (Section 9) gives each entry of
+   `V`'s table its reference; and
+2. **Same verdicts:** `R`'s kernel accepts and refuses the same exports as the releases that `V`
+   lists. A change to the type checker between the two releases' kernels comes with an acceptance
+   vector that shows it.
+
+Otherwise `R` needs a new version. If `R`'s kernel accepts an export that `V`'s releases refuse,
+the new version accepts more than `V`, which only a person decides. If it refuses an export that
+`V`'s releases accept, `V`'s kernel may be unsound, and the objects that `V` accepted are checked
+again before `R` is used. `tools/lean4/check_release.py` performs both checks for a candidate
+release. A change to items 1 or 3 also needs a new version.
 
 Note: The elaborator and the prelude of Lean change with nearly every release, and its kernel
 rarely. A source object names its own release (Section 3), and a kernel object depends on no
-release at all. A declaration whose kernel form is the same in two releases is one object, so
-importing a library after a release of Lean shares every declaration that did not change.
+release at all. A declaration whose kernel form is the same in two releases of one version is one
+object, so importing a library after such a release shares every declaration that did not change.
+An object's `spec_lang` is part of its content, so no object is shared between two versions.
 
 ## 3. Source Form
 
@@ -408,8 +427,9 @@ declarations are the same once names are left out, as those of `outParam` and `s
 Composition names such a reference by the first entry that has it, which is as sound as either,
 since Lean's kernel treats them alike.
 
-The built-in table of version 1 is in Appendix A. Its references are those of the declarations of
-release `4.35.0`, translated by Section 9.
+The built-in table of version 1 is in Appendix A, and that of version 2 in Appendix B. Their
+references are those of the declarations of release `4.35.0` and of release `4.37.0-rc1`,
+respectively, translated by Section 9 under that version.
 
 ## 6. Composition
 
@@ -941,3 +961,69 @@ vectors of `vectors/lean4.json` hold the same table, with the objects that the r
 | `Nat.rec` | block | `["member", 1220bf0e1c490b2451d04e9c09d5c9c361479b54250e10cebd70597cd4968a64bf94, 3]` |
 | `String.ofByteArray` | block | `["member", 1220c62076d60c91bba50e0d90837ac368ad9802ad4f76c950bd242495ab6a1c6be2, 1]` |
 | `String.rec` | block | `["member", 1220c62076d60c91bba50e0d90837ac368ad9802ad4f76c950bd242495ab6a1c6be2, 2]` |
+
+## Appendix B. The Built-in Table of Version 2
+
+The references of the following constants, translated from release `4.37.0-rc1` by Section 9, in
+order, as Appendix A writes them. The vectors of `vectors/lean4.json` hold the same table, with the
+objects that the references name.
+
+| Lean name | Role | Reference |
+| --------- | ---- | --------- |
+| `Nat` | kernel | `["member", 12203cf79244d4503a0f65dc2b8089d2c188b9948cb3515c93ca3e3f384120a7a527, 0]` |
+| `Nat.zero` | kernel | `["member", 12203cf79244d4503a0f65dc2b8089d2c188b9948cb3515c93ca3e3f384120a7a527, 1]` |
+| `Nat.succ` | kernel | `["member", 12203cf79244d4503a0f65dc2b8089d2c188b9948cb3515c93ca3e3f384120a7a527, 2]` |
+| `Nat.add` | kernel | `["def", 1220a875b235d130226b5e03fb8b7e7b38b5abeabde1845679da753a6e4d35365fbf]` |
+| `Nat.sub` | kernel | `["def", 1220c384202cd19cf073a6effbaa481c5266d864f5505f3a94f13a970de22d45fe39]` |
+| `Nat.mul` | kernel | `["def", 122052df5fcdbc75e115f6afdea5d5b68f3e0d911b568e55260e9d6421129b3cc5ed]` |
+| `Nat.pow` | kernel | `["def", 122010c7cfee48a9056ea124ea6eb2296bedca826b638497a27cbc6343c39a500725]` |
+| `Nat.gcd` | kernel | `["def", 12204c8e3307c93d6fbadd26e598d96b88705b0564748b465ff0fea5686f4d8f8c20]` |
+| `Nat.div` | kernel | `["def", 12207f95ad5501e5d825253d3e4475d8238af6e3547c2b8556a38ab7fa07cab640d4]` |
+| `Nat.mod` | kernel | `["def", 12206533acfac306cd363739462d8502740cfdcaff528b7f6538570527e2168b00ee]` |
+| `Nat.beq` | kernel | `["def", 12202b01c32b82b5da05bcadb90f5b46130b147ca604e0fa34b1b448ac941915b398]` |
+| `Nat.ble` | kernel | `["def", 12201d013346a5d7cc2d16c0dd61620d0ce5fb5f8a228f0df368239af1e81f008336]` |
+| `Nat.land` | kernel | `["def", 1220fef906c65ea95490470f7715acb877729a69a4161a11cb3a8d588e1c5cc048bf]` |
+| `Nat.lor` | kernel | `["def", 1220ba71f12113cb8c44eb5e1b2338058084e3b3e48b1513e056b2778dc123fdec15]` |
+| `Nat.xor` | kernel | `["def", 1220c6c5eda0e336c3c478ac009e518ec9a4305e581c76e2f2ba5d739a7e3d39b47f]` |
+| `Nat.shiftLeft` | kernel | `["def", 122037db5f0a60a50d283b9929200084f13d1054f511a13b11bcd4ce7de647459b19]` |
+| `Nat.shiftRight` | kernel | `["def", 12207f6904b098c309827256793e1847140e6e382d94e6248680a0f4c4f8dc205eec]` |
+| `String` | kernel | `["member", 1220af653d2ff789984b026e916c93745adf3d3e28b7ddb2bd59649b6119ea07f260, 0]` |
+| `String.ofList` | kernel | `["def", 1220e6ac8414368a87b7a67548d33ad31608622b573bca41e90c382cd30a1389c56b]` |
+| `Char` | kernel | `["member", 12204d5947fd314152fa5ebdb41c08f4c26f2d12d6de59fa0438b0a8f302092f86a8, 0]` |
+| `Char.ofNat` | kernel | `["def", 12200b9786b7c3a521ea8c656867a0bb1c043403e80cd5542fd81b4b40c8c7547ff4]` |
+| `List` | kernel | `["member", 1220ce48d082785bb645566345023305fb503f7a9656b3ff42a5c5f899af3a1fcf11, 0]` |
+| `List.nil` | kernel | `["member", 1220ce48d082785bb645566345023305fb503f7a9656b3ff42a5c5f899af3a1fcf11, 1]` |
+| `List.cons` | kernel | `["member", 1220ce48d082785bb645566345023305fb503f7a9656b3ff42a5c5f899af3a1fcf11, 2]` |
+| `Bool` | kernel | `["member", 1220e479183be7135fe7bf7c271eae9ff1033f4efcc8e399334a65341070b65075c8, 0]` |
+| `Bool.true` | kernel | `["member", 1220e479183be7135fe7bf7c271eae9ff1033f4efcc8e399334a65341070b65075c8, 2]` |
+| `eagerReduce` | kernel | `["def", 122090c07f78d6edb73bbb76593d60930b456d6344f18537ef361c3b8d7035bc13e5]` |
+| `Eq` | kernel | `["member", 1220731d9c285bfb23c20fef1edc34b658f07e19ab36141895e5caa84e3dd8d830e4, 0]` |
+| `Quot` | kernel | `["member", 12209ae1824c39c493672f5d6cecb9ce26019eb49214fce7b7ef1c410a6522035ca1, 0]` |
+| `Quot.mk` | kernel | `["member", 12209ae1824c39c493672f5d6cecb9ce26019eb49214fce7b7ef1c410a6522035ca1, 1]` |
+| `Quot.lift` | kernel | `["member", 12209ae1824c39c493672f5d6cecb9ce26019eb49214fce7b7ef1c410a6522035ca1, 2]` |
+| `Quot.ind` | kernel | `["member", 12209ae1824c39c493672f5d6cecb9ce26019eb49214fce7b7ef1c410a6522035ca1, 3]` |
+| `outParam` | kernel | `["def", 1220a17ccbaedb527a7acada0207b885a8901118372bec428f1a65ab65e9f0f4b475]` |
+| `semiOutParam` | kernel | `["def", 1220a17ccbaedb527a7acada0207b885a8901118372bec428f1a65ab65e9f0f4b475]` |
+| `optParam` | kernel | `["def", 1220808ed9ba43a005996349b326c28995b6672098fef1402e7c80ffaa897b16855d]` |
+| `autoParam` | kernel | `["def", 1220d2754f0d22572a1f1dac1de27defb43124b92d0d69f44d0aa36538ce73f55c7e]` |
+| `propext` | axiom | `["def", 122051b60c1027443f8898f29ab32f30186e65151fbc2335379de32dc5f74080931b]` |
+| `Quot.sound` | axiom | `["def", 1220540160a57da6652e88d3a938389daa736b44a86503eb2cc97b5c63b8acd339ec]` |
+| `Classical.choice` | axiom | `["def", 122016946b0785f36b0ad50fa74d34b0e90292d432395d56f2e39a06e7af18f71fdb]` |
+| `Not` | identity | `["def", 1220a63faf8c29300a20bfc0adb7c4b6bfba5913fe06c2a419951ccad4406cd47675]` |
+| `Ne` | identity | `["def", 12203bd103ffcdee220d2cca57b77093405b71754cbac36883fd2c5457a577d0a052]` |
+| `GT.gt` | identity | `["def", 1220dca8984986aa3daf8f17300709aa1abe80a72db2d27e486941e027afb0bb4f66]` |
+| `LT.lt` | identity | `["def", 122061dfb93890b319ee0509b198f005248768e2d7d3cd1ac192ffa18b5dab05c0dc]` |
+| `GE.ge` | identity | `["def", 1220dca8984986aa3daf8f17300709aa1abe80a72db2d27e486941e027afb0bb4f66]` |
+| `LE.le` | identity | `["def", 122061dfb93890b319ee0509b198f005248768e2d7d3cd1ac192ffa18b5dab05c0dc]` |
+| `False` | identity | `["member", 1220a7d5ad266e6b546d6ac1a88a63eb16f9bbf1bbe82665953a49a79020a0c81f7c, 0]` |
+| `Bool.false` | block | `["member", 1220e479183be7135fe7bf7c271eae9ff1033f4efcc8e399334a65341070b65075c8, 1]` |
+| `Bool.rec` | block | `["member", 1220e479183be7135fe7bf7c271eae9ff1033f4efcc8e399334a65341070b65075c8, 3]` |
+| `Char.mk` | block | `["member", 12204d5947fd314152fa5ebdb41c08f4c26f2d12d6de59fa0438b0a8f302092f86a8, 1]` |
+| `Char.rec` | block | `["member", 12204d5947fd314152fa5ebdb41c08f4c26f2d12d6de59fa0438b0a8f302092f86a8, 2]` |
+| `Eq.rec` | block | `["member", 1220731d9c285bfb23c20fef1edc34b658f07e19ab36141895e5caa84e3dd8d830e4, 2]` |
+| `Eq.refl` | block | `["member", 1220731d9c285bfb23c20fef1edc34b658f07e19ab36141895e5caa84e3dd8d830e4, 1]` |
+| `False.rec` | block | `["member", 1220a7d5ad266e6b546d6ac1a88a63eb16f9bbf1bbe82665953a49a79020a0c81f7c, 1]` |
+| `List.rec` | block | `["member", 1220ce48d082785bb645566345023305fb503f7a9656b3ff42a5c5f899af3a1fcf11, 3]` |
+| `Nat.rec` | block | `["member", 12203cf79244d4503a0f65dc2b8089d2c188b9948cb3515c93ca3e3f384120a7a527, 3]` |
+| `String.ofByteArray` | block | `["member", 1220af653d2ff789984b026e916c93745adf3d3e28b7ddb2bd59649b6119ea07f260, 1]` |
+| `String.rec` | block | `["member", 1220af653d2ff789984b026e916c93745adf3d3e28b7ddb2bd59649b6119ea07f260, 2]` |

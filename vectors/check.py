@@ -1953,13 +1953,19 @@ def run_http(directory):
 
 LEAN_REFERENCE = re.compile(rb"(?<=sha256_)")
 LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
-LEAN_RELEASES = {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"}
+# Each version's releases, each with its commit (Section 2).
+LEAN_VERSIONS = {
+    "lean4@1": {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"},
+    "lean4@2": {"4.37.0-rc1": "0b77e12952ad39077d80d8bd6b66d601f225c321"},
+}
+LEAN_RELEASES = {r: c for releases in LEAN_VERSIONS.values() for r, c in releases.items()}
 
 
-def lean_builtins():
-    """The built-in table of version 1, read from the spec's Appendix A: (name, role, reference)."""
+def lean_builtins(appendix):
+    """The built-in table in the spec's Appendix `appendix`: (name, role, reference)."""
     spec = (pathlib.Path(__file__).parent / "../spec/languages/lean4.md").read_text()
-    table = spec[spec.index("## Appendix A."):]
+    table = spec[spec.index(f"## Appendix {appendix}."):]
+    table = table[:table.index("\n## ", 1)] if "\n## " in table[1:] else table
     rows = []
     for m in re.finditer(r"^\| `([^`]+)` \| (\w+) \| `\[(.*)\]` \|$", table, re.M):
         parts = [p.strip().strip('"') for p in m.group(3).split(",")]
@@ -1968,13 +1974,19 @@ def lean_builtins():
     return rows
 
 
-LEAN_BUILTINS = lean_builtins()
+# Each version's built-in table: version 1's in Appendix A, version 2's in Appendix B.
+LEAN_TABLES = {"lean4@1": lean_builtins("A"), "lean4@2": lean_builtins("B")}
+
+
+def lean_table(spec_lang):
+    lean_version(spec_lang)
+    return LEAN_TABLES[spec_lang]
 
 
 def lean_version(spec_lang):
     if not isinstance(spec_lang, str) or not spec_lang.startswith("lean4@"):
         raise Invalid("a spec_lang that is not lean4's")
-    if spec_lang != "lean4@1":
+    if spec_lang not in LEAN_VERSIONS:
         raise Invalid("a version this implementation does not know")
 
 
@@ -2268,6 +2280,8 @@ def lean_goal(m):
     lean_version(m["spec_lang"])
     spec = lean_read(m["spec"])
     if spec[0] == "source":
+        if spec[1] not in LEAN_VERSIONS[m["spec_lang"]]:
+            raise Invalid("a release that the version doesn't list")
         holes, citations = lean_references(spec[2].encode())
         if holes:
             raise Invalid("a spec that refers to a hole")
@@ -2295,6 +2309,8 @@ def lean_construction(c, goal):
     holes = {content_hash(h) for h in c["holes"]}
     term = lean_read(c["term"])
     if term[0] == "source":
+        if term[1] not in LEAN_VERSIONS[goal["spec_lang"]]:
+            raise Invalid("a release that the version doesn't list")
         if spec[0] != "source":
             raise Invalid("a source term for a kernel goal")
         if any(lean_read(h["spec"])[0] != "source" for h in c["holes"]):
@@ -2514,15 +2530,16 @@ class LeanTable:
         return {"type": kind, "uparams": uparams, "levels": self.levels, "exprs": self.exprs, **rest}
 
 
-def lean_definition_object(body):
-    return {"type": "definition", "spec_lang": "lean4@1", "body": encode(body),
+def lean_definition_object(body, spec_lang):
+    return {"type": "definition", "spec_lang": spec_lang, "body": encode(body),
             "context": sorted(lean_hashes(body))}
 
 
-def lean_translate(ex, fixed=None):
-    """Translates an export: (objects by content hash, references by name, untranslated names)."""
+def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
+    """Translates an export under `spec_lang`: (objects by content hash, references by name,
+    untranslated names)."""
     names, _, exprs, decls = ex
-    builtins = {tuple(n.split(".")): ref for n, _, ref in LEAN_BUILTINS}
+    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(spec_lang)}
     refs = dict(fixed or {})
     objects, untranslated = {}, set()
 
@@ -2632,7 +2649,7 @@ def lean_translate(ex, fixed=None):
                 t.part(v["levelParams"])
                 t.expr(v["value"])
                 term = t.form("lean4/expr", ups)
-                goal = {"type": "goal", "spec_lang": "lean4@1", "spec": encode(spec),
+                goal = {"type": "goal", "spec_lang": spec_lang, "spec": encode(spec),
                         "context": sorted(lean_hashes(spec))}
                 c = {"type": "construction", "goal": content_hash(goal), "term": encode(term),
                      "holes": [], "deps": sorted(lean_hashes(term))}
@@ -2647,7 +2664,7 @@ def lean_translate(ex, fixed=None):
                 if kind == "def":
                     h = v["hints"]
                     rest["hints"] = h["regular"] if isinstance(h, dict) else h
-                d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest))
+                d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest), spec_lang)
                 made = {content_hash(d): d}
                 new_refs = {names[v["name"]]: ["def", content_hash(d)]}
             elif kind == "quot":
@@ -2659,7 +2676,7 @@ def lean_translate(ex, fixed=None):
                 for q in qs:
                     t.part(q["levelParams"])
                     consts.append({"uparams": len(q["levelParams"]), "ty": t.expr(q["type"])})
-                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts))
+                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts), spec_lang)
                 made = {content_hash(d): d}
                 new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
             elif kind == "inductive":
@@ -2689,7 +2706,7 @@ def lean_translate(ex, fixed=None):
                                      "motives": r["numMotives"], "minors": r["numMinors"], "k": int(r["k"]),
                                      "rules": rules})
                 d = lean_definition_object(t.form("lean4/inductive", len(types[0]["levelParams"]),
-                                                  params=types[0]["numParams"], types=out_types, recs=out_recs))
+                                                  params=types[0]["numParams"], types=out_types, recs=out_recs), spec_lang)
                 made = {content_hash(d): d}
                 new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
             else:
@@ -2702,10 +2719,10 @@ def lean_translate(ex, fixed=None):
     return objects, refs, untranslated
 
 
-def lean_declared_type(ex, refs, name):
+def lean_declared_type(ex, refs, name, spec_lang="lean4@1"):
     """The type of the declaration `name`, as a `lean4/expr` with theorems as lemmas."""
     names, _, _, decls = ex
-    builtins = {tuple(n.split(".")): ref for n, _, ref in LEAN_BUILTINS}
+    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(spec_lang)}
     for d in decls:
         kind, v = next(iter(d.items()))
         if kind != "inductive" and names[v["name"]] == name:
@@ -2765,7 +2782,7 @@ def lean_involve(c, objects, filling, definition=None):
         objects = {**objects, content_hash(c): c}
         language = objects[c["goal"]]["spec_lang"]
         stack = [(content_hash(c), "root", None)]
-    builtin = {n: ref for n, _, ref in LEAN_BUILTINS}
+    builtin = {n: ref for n, _, ref in lean_table(language)}
     rank = {"def": 0, "lemma": 1, "value": 2, "hole": 3, "open": 3, "root": 4}
     involved = {}
     hole_goals = {}
@@ -2861,9 +2878,15 @@ def lean_open(involved):
     return sorted(h for h, (mode, _, _) in involved.items() if mode == "open")
 
 
+def lean_language(c, objects, definition=None):
+    """The spec_lang of the construction `c`'s goal, or of the definition `definition`."""
+    return objects[definition if c is None else c["goal"]]["spec_lang"]
+
+
 def lean_axioms(c, objects, filling, definition=None):
     involved = lean_involve(c, objects, filling, definition)
-    allowed = {ref[1] for _, role, ref in LEAN_BUILTINS if role == "axiom"}
+    table = lean_table(lean_language(c, objects, definition))
+    allowed = {ref[1] for _, role, ref in table if role == "axiom"}
     return sorted(h for h, (mode, _, forms) in involved.items()
                   if mode == "def" and forms[0]["type"] == "lean4/axiom" and h not in allowed)
 
@@ -2895,8 +2918,11 @@ def lean_export(c, objects, filling, release, definition=None):
     except (Invalid, KeyError):
         return None
     root = None if c is None else content_hash(c)
+    language = lean_language(c, objects, definition)
+    if release not in LEAN_VERSIONS[language]:
+        return None
     builtin_names = {}
-    for n, _, ref in LEAN_BUILTINS:
+    for n, _, ref in lean_table(language):
         builtin_names.setdefault(encode(ref), tuple(n.split(".")))
 
     def constant(h, i=None):
@@ -3139,7 +3165,7 @@ def run_lean4(directory):
     for t in translations:
         name = f"lean4.json: the translation of {t['export']}"
         ex = lean_parse_export((directory / t["export"]).read_text())
-        objects, refs, untranslated = lean_translate(ex)
+        objects, refs, untranslated = lean_translate(ex, spec_lang=t["spec_lang"])
         pool[t["export"]] = objects
         if [text_form(h) for h in sorted(objects)] != t["objects"]:
             failures.append(f"{name}: objects")
@@ -3147,10 +3173,11 @@ def run_lean4(directory):
             failures.append(f"{name}: refs")
         if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
             failures.append(f"{name}: untranslated")
-    builtins = pool.get("lean4/builtins.ndjson", {})
-    for n, _, ref in LEAN_BUILTINS:
-        if ref[1] not in builtins:
-            failures.append(f"lean4.json: the built-in {n} is not the translation of its declaration")
+    for spec_lang, export in [("lean4@1", "lean4/builtins.ndjson"), ("lean4@2", "lean4/builtins-2.ndjson")]:
+        builtins = pool.get(export, {})
+        for n, _, ref in lean_table(spec_lang):
+            if ref[1] not in builtins:
+                failures.append(f"lean4.json: the {spec_lang} built-in {n} is not the translation of its declaration")
     for v in compositions:
         name = f"lean4.json: {v['name']}"
         c = decode(bytes.fromhex(v["construction"]))
@@ -3197,7 +3224,7 @@ def run_lean4(directory):
 
 def lean_identity_key(spec_lang, k):
     """The identity key of a goal in `spec_lang` that states the `lean4/expr` `k`."""
-    builtin = {n: ref for n, _, ref in LEAN_BUILTINS}
+    builtin = {n: ref for n, _, ref in lean_table(spec_lang)}
 
     def digest(array):
         return hashlib.sha256(encode(array)).digest()

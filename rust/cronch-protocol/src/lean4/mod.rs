@@ -39,14 +39,24 @@ pub struct Version {
     pub builtins: &'static [Builtin],
 }
 
-pub const VERSIONS: [Version; 1] = [Version {
-    number: 1,
-    releases: &[Release {
-        name: "4.35.0",
-        commit: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
-    }],
-    builtins: &builtins::VERSION_1,
-}];
+pub const VERSIONS: [Version; 2] = [
+    Version {
+        number: 1,
+        releases: &[Release {
+            name: "4.35.0",
+            commit: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
+        }],
+        builtins: &builtins::VERSION_1,
+    },
+    Version {
+        number: 2,
+        releases: &[Release {
+            name: "4.37.0-rc1",
+            commit: "0b77e12952ad39077d80d8bd6b66d601f225c321",
+        }],
+        builtins: &builtins::VERSION_2,
+    },
+];
 
 /// The version that a `spec_lang` names, if this implementation knows it.
 pub fn version(spec_lang: &str) -> Option<&'static Version> {
