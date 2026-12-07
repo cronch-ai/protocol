@@ -1,5 +1,5 @@
 """Checks the `accepted` verdict of every composition and definition in vectors/rocq.json with Rocq,
-as spec/languages/rocq.md, Section 5, says. Needs the release's `rocq` and `rocqchk` on the PATH:
+as spec/languages/rocq.md, Acceptance, says. Needs the release's `rocq` and `rocqchk` on the PATH:
 python3 check_vectors.py"""
 
 import base64, json, os, pathlib, re, shutil, subprocess, sys, tempfile
