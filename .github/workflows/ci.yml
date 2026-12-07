@@ -56,6 +56,9 @@ jobs:
       - name: The vectors conform to an independent implementation
         working-directory: .
         run: python3 vectors/check.py
+      - name: The Lean release rule's outcomes
+        working-directory: tools/lean4
+        run: python3 test_check_release.py
       - name: The CDDL quoted in core.md matches core.cddl
         working-directory: .
         run: python3 scripts/check-spec-cddl.py
