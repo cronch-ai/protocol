@@ -53,6 +53,10 @@ required-features = ["inclusion"]
 name = "gen_vectors"
 required-features = ["all", "crypto"]
 
+[[example]]
+name = "lean4_builtins"
+required-features = ["lean4"]
+
 [package.metadata.verus]
 verify = true
 
