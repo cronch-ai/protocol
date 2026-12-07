@@ -4,9 +4,10 @@
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
 validation of objects and messages, headers and content hashes, the extension data, the HTTP
-transport's node descriptors, Merkle trees and checkpoints (RFC 9162, C2SP), the rules of the Lean 4 language definition that bytes can show,
-Ed25519 (RFC 8032) with the strict verification signed/v1 requires, ML-DSA-65 (FIPS 204), and
-ChaCha20-Poly1305 (RFC 8439).
+transport's node descriptors, Merkle trees and checkpoints (C2SP and
+https://www.rfc-editor.org/rfc/rfc9162), the rules of the Lean 4 language definition that bytes can
+show, Ed25519 (https://www.rfc-editor.org/rfc/rfc8032) with the strict verification signed/v1
+requires, ML-DSA-65 (FIPS 204), and ChaCha20-Poly1305 (https://www.rfc-editor.org/rfc/rfc8439).
 Every vector in this directory is checked against it.
 
 Usage: python3 vectors/check.py [VECTORS_DIR]
@@ -62,7 +63,7 @@ def read_item(b, p, depth):
             return raw, p + n
         try:
             # Python's strict UTF-8 codec rejects overlong forms, surrogates and code points
-            # above U+10FFFF, as RFC 3629 requires.
+            # above U+10FFFF, as https://www.rfc-editor.org/rfc/rfc3629#section-3 requires.
             return raw.decode("utf-8"), p + n
         except UnicodeDecodeError:
             raise Invalid("text is not UTF-8") from None
@@ -301,7 +302,8 @@ def check_envelope(m):
 
 
 def check_requirements(items):
-    """A list of requirements, strictly ascending in the order of their encodings (Section 5.2)."""
+    """A list of requirements, strictly ascending in the order of their encodings (core,
+    Extensions)."""
     if not isinstance(items, list):
         raise Invalid("not a list of requirements")
     if not all(is_namespace(r) or is_extension_name(r) for r in items):
@@ -313,7 +315,7 @@ def check_requirements(items):
 
 
 def not_understood(failure):
-    """The requirements an `unsupported` failure lists (Section 5.3)."""
+    """The requirements an `unsupported` failure lists (core, Failure)."""
     if "detail" not in failure:
         return []
     items = check_requirements(decode(failure["detail"]))
@@ -634,7 +636,7 @@ def run_jobs(directory):
     return len(vectors), failures
 
 
-# --- Ed25519 (RFC 8032), after the reference implementation of its Section 6
+# --- Ed25519, after the reference implementation of https://www.rfc-editor.org/rfc/rfc8032#section-6
 
 P = 2**255 - 19
 L = 2**252 + 27742317777372353535851937790883648493
@@ -700,7 +702,8 @@ def point_compress(a):
 
 
 def point_decompress(s):
-    """The point an encoding denotes, or None: RFC 8032, Section 5.1.3, which refuses a
+    """The point an encoding denotes, or None
+    (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.3), which refuses a
     y-coordinate not less than p and x = 0 with the sign bit set."""
     y = int.from_bytes(s, "little")
     sign = y >> 255
@@ -1082,7 +1085,8 @@ def check_signatures(signatures, key, what="signature"):
 
 
 def verify_signatures(key, message, signatures):
-    """Whether every signature verifies under its public key (RFC 10073, Section 3.3)."""
+    """Whether every signature verifies under its public key
+    (https://www.rfc-editor.org/rfc/rfc10073#section-3.3)."""
     verify = {"Ed25519": ed25519_verify_strict, "ML-DSA-65": mldsa_verify}
     return set(key) == set(signatures) and all(
         verify[name](key[name], message, signatures[name]) for name in key
@@ -1169,7 +1173,7 @@ MASK32 = 0xFFFFFFFF
 
 
 def chacha20_block(key, counter, nonce):
-    """RFC 8439, Section 2.3."""
+    """https://www.rfc-editor.org/rfc/rfc8439#section-2.3"""
 
     def rotl(v, n):
         return ((v << n) & MASK32) | (v >> (32 - n))
@@ -1196,7 +1200,7 @@ def chacha20_block(key, counter, nonce):
 
 
 def chacha20(key, counter, nonce, data):
-    """RFC 8439, Section 2.4."""
+    """https://www.rfc-editor.org/rfc/rfc8439#section-2.4"""
     out = bytearray()
     for i in range(0, len(data), 64):
         block = chacha20_block(key, counter + i // 64, nonce)
@@ -1205,7 +1209,7 @@ def chacha20(key, counter, nonce, data):
 
 
 def poly1305(key, message):
-    """RFC 8439, Section 2.5."""
+    """https://www.rfc-editor.org/rfc/rfc8439#section-2.5"""
     r = int.from_bytes(key[:16], "little") & 0x0FFFFFFC0FFFFFFC0FFFFFFC0FFFFFFF
     s, p, acc = int.from_bytes(key[16:], "little"), (1 << 130) - 5, 0
     for i in range(0, len(message), 16):
@@ -1214,7 +1218,7 @@ def poly1305(key, message):
 
 
 def aead_tag(key, nonce, aad, ciphertext):
-    """The tag of AEAD_CHACHA20_POLY1305, RFC 8439, Section 2.8."""
+    """The tag of AEAD_CHACHA20_POLY1305: https://www.rfc-editor.org/rfc/rfc8439#section-2.8"""
     pad = lambda b: b + bytes(-len(b) % 16)
     lengths = len(aad).to_bytes(8, "little") + len(ciphertext).to_bytes(8, "little")
     return poly1305(chacha20_block(key, 0, nonce)[:32], pad(aad) + pad(ciphertext) + lengths)
@@ -1323,7 +1327,7 @@ def sealed_content_hash(sealed):
 
 
 def open_sealed(sealed, key):
-    """The term, or why the opening fails (Section 5)."""
+    """The term, or why the opening fails (exchange/v1, Opening)."""
     if len(key) != 32 or multihash(key) != sealed["lock"]:
         return None, "lock"
     term = aead_open(key, bytes(12), sealed_content_hash(sealed), sealed["ciphertext"])
@@ -1351,7 +1355,8 @@ def signer(envelope):
 
 
 def sealed_outcome(offer, response):
-    """None if the requester accepts the response to the offer (Section 4.1), else why not."""
+    """None if the requester accepts the response to the offer, else why not (exchange/v1,
+    Processing by the Requester)."""
     payload = response["payload"]
     if payload["type"] != "response" or payload["request"] != multihash(encode(offer)):
         return "mismatch"
@@ -1396,7 +1401,8 @@ def ruling_outcome(dispute, response):
 
 def arbitrate(dispute, arbiter):
     """The request hash, sealed content hash, term and opening error that a dispute's evidence
-    establishes (Section 8.1), or None if the arbiter responds with exchange/v1:evidence."""
+    establishes, or None if the arbiter responds with exchange/v1:evidence (exchange/v1, Processing
+    by the Arbiter)."""
     part = dispute["payload"]
     try:
         offer, response = decode(part["offer"]), decode(part["response"])
@@ -1790,7 +1796,7 @@ def outcome(check, b):
 
 
 def form(b):
-    """The name of a typed form, or None for text (core, Section 7.1)."""
+    """The name of a typed form, or None for text (core, Forms)."""
     if not b or not 0xa0 <= b[0] <= 0xbf:
         return None
     value = decode(b)
@@ -2109,7 +2115,7 @@ def lean_reach(k, roots):
 
 
 def lean_canonical(k, roots):
-    """The canonical table of the nodes that `roots` reach (Section 4.1)."""
+    """The canonical table of the nodes that `roots` reach (lean4, Tables)."""
     levels, level_at, exprs, expr_at = [], {}, [], {}
     level_memo, expr_memo = {}, {}
 
@@ -2167,7 +2173,8 @@ def lean_canonical(k, roots):
 
 
 def lean_kernel(k):
-    """Checks a kernel form (Section 4.5, rules 1 and 2 as far as the form shows them)."""
+    """Checks a kernel form (lean4, Well-formedness: rules 1 and 2, as far as the form shows
+    them)."""
     kind = k.get("type")
     if kind not in LEAN_KEYS:
         raise Invalid("a typed form that is not lean4's")
@@ -2396,7 +2403,7 @@ def lean_module(c, objects, filling):
     return module, sorted(open_holes)
 
 
-# --- lean4 translation (Section 9)
+# --- lean4 translation (spec/languages/lean4.md, Translation)
 
 
 def lean_parse_export(text):
@@ -3185,7 +3192,7 @@ def run_lean4(directory):
     return len(vectors) + len(compositions) + len(translations) + len(definitions), failures
 
 
-# --- The identity function of lean4 (spec/languages/lean4.md, Section 8)
+# --- The identity function of lean4 (spec/languages/lean4.md, Identity)
 
 
 def lean_identity_key(spec_lang, k):
@@ -4091,7 +4098,7 @@ class Unsupported(Exception):
 
 
 def json_text(text):
-    """The JSON value of `text` (RFC 8259), or Invalid."""
+    """The JSON value of `text` (https://www.rfc-editor.org/rfc/rfc8259), or Invalid."""
     def constant(name):
         raise Invalid(f"{name} is not JSON")
     try:

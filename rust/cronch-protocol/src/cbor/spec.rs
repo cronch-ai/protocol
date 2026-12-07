@@ -156,7 +156,8 @@ pub open spec fn read_head(s: Seq<u8>, p: int) -> Option<(u8, nat, int)> {
 }
 
 // ---------------------------------------------------------------------------------------
-// UTF-8 (RFC 3629): shortest forms only, no surrogates, nothing above U+10FFFF
+// UTF-8 (<https://www.rfc-editor.org/rfc/rfc3629#section-3>): shortest forms only, no surrogates,
+// nothing above U+10FFFF
 
 pub open spec fn cont(b: u8) -> bool {
     0x80 <= b <= 0xBF
@@ -283,7 +284,7 @@ pub open spec fn seq_lt(a: Seq<u8>, b: Seq<u8>) -> bool
     }
 }
 
-/// Map keys are ordered by their encodings (RFC 8949, Section 4.2.1).
+/// Map keys are ordered by their encodings: <https://www.rfc-editor.org/rfc/rfc8949#section-4.2.1>.
 pub open spec fn key_lt(a: Seq<u8>, b: Seq<u8>) -> bool {
     seq_lt(enc_key(a), enc_key(b))
 }

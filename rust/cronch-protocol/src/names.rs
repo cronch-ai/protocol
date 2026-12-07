@@ -88,7 +88,7 @@ fn parse_digest(hex: &[u8]) -> Option<[u8; 32]> {
 }
 
 /// What a composition forms, and the holes it leaves open: the content hash of each hole's goal
-/// that the filling assigns no construction (spec/core.md, Section 7, relative acceptance).
+/// that the filling assigns no construction (spec/core.md, relative acceptance).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composed<T> {
     pub formed: T,
