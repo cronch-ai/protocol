@@ -93,6 +93,61 @@ it itself.
 - **Discovery is by search.** A README or module doc says what its subject is, and leaves its
   parts to `ls`, `find` and `ag`.
 
+## Design: cohesive modules, SOLID functions
+
+### Cohesion: a type's methods share its fields
+
+Lack of cohesion of methods ([LCOM](https://blog.ndepend.com/lack-of-cohesion-methods/)) measures
+how much a type's methods share its fields:
+
+```
+LCOM = 1 - sum(MF) / (M * F)
+
+M     = the type's public methods
+F     = its fields
+MF(f) = how many of the M methods read or write field f
+```
+
+0 means every method uses every field. Toward 1, the methods split into groups that share
+nothing, and each group is a type of its own.
+
+```rust
+// Bad: M = 3, F = 3, MF = 1 + 1 + 2 = 4, LCOM = 1 - 4/9 = 0.56.
+pub struct Job { id: String, plan: Vec<String>, log: Vec<String> }
+
+impl Job {
+    pub fn command(&self) -> String { format!("{}: {}", self.id, self.plan.join(" && ")) } // id, plan
+    pub fn append(&mut self, line: String) { self.log.push(line) }                          // log
+    pub fn last(&self) -> Option<&String> { self.log.last() }                               // log
+}
+
+// Good: Job { id, plan } with `command` (LCOM = 1 - 2/2 = 0), and
+// JobLog { lines } with `append` and `last` (LCOM = 1 - 2/2 = 0).
+```
+
+You don't compute it on every PR. Write each method's fields next to it: if the methods fall into
+groups that share no field, split the type; a function that reads none of a type's fields is a
+free function in the module whose type it does read.
+
+### SOLID, for modules and functions
+
+- **S: one reason to change.** Decoding bytes and judging what they mean change for different
+  reasons: `Header::decode` turns bytes into a `Header`, and policy (`signed::is_required`) takes
+  the decoded `Envelope`.
+- **O: new cases without edits.** A feature that a node can ignore is an extension in its own spec
+  and module, named in `required` when a node must understand it, so adding one edits no core
+  decoder. Inside the crate, an `enum` matched without `_` is right: a new variant makes the
+  compiler list every place to change.
+- **L: every implementation keeps the same promises.** The crate and `vectors/check.py` are two
+  implementations of one spec, and the vectors are the contract test: each runs every vector and
+  gets the same outcome.
+- **I: take only what you use.** `signed_bytes(envelope, key, audience)` takes the key and
+  audience, not a whole `Signed`. A function that reads one field of a message takes that field.
+- **D: depend on the spec, not on a peer.** The crate takes bytes and returns values, with no
+  I/O inside it: no socket, clock or store. What the caller knows comes in as a value
+  (`Deadline::from_millis` takes a timeout, not a clock), so the same function runs in
+  WebAssembly, a test and a node.
+
 ## Rust
 
 `rust/cronch-protocol` is the reference implementation: `no_std` with `alloc`, so that it
