@@ -38,7 +38,8 @@ The specification, starting at `spec/core.md`, is the protocol, and an independe
 implement it from that alone. Language-neutral test vectors in `vectors/` are the conformance
 suite. The reference implementation is a `no_std` Rust library, parts of it formally verified
 with [Verus](https://github.com/verus-lang/verus), and it also ships as a WebAssembly package for
-JavaScript.
+JavaScript. `cronch-lean4-translate` translates a Lean export into objects, linking to the
+objects of the libraries it uses; each release ships it built for x86-64 Linux.
 
 ```sh
 cd rust

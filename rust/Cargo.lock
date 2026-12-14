@@ -460,6 +460,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "cronch-lean4-translate"
+version = "0.15.0"
+dependencies = [
+ "cronch-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "cronch-protocol"
 version = "0.15.0"
 dependencies = [

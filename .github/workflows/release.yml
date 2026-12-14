@@ -43,6 +43,13 @@ jobs:
         if: steps.version.outputs.exists == 'false'
         working-directory: rust
         run: cargo package -p cronch-protocol --locked
+      - name: Build the Lean translate tool
+        if: steps.version.outputs.exists == 'false'
+        working-directory: rust
+        # Linked statically, so it runs on any x86-64 Linux whatever its C library.
+        run: |
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked -p cronch-lean4-translate --target x86_64-unknown-linux-musl
       - name: Archive the spec and vectors
         if: steps.version.outputs.exists == 'false'
         run: |
@@ -65,7 +72,9 @@ jobs:
           crate="cronch-protocol-$version.crate"
           spec="cronch-protocol-spec-$version.tar.gz"
           js="cronch-protocol-$version.tgz"
+          translate="cronch-lean4-translate-$version-x86_64-linux"
           cp "rust/target/package/$crate" .
-          sha256sum "$crate" "$spec" "$js" > SHA256SUMS
-          gh release create "v$version" "$crate" "$spec" "$js" SHA256SUMS \
+          cp rust/target/x86_64-unknown-linux-musl/release/cronch-lean4-translate "$translate"
+          sha256sum "$crate" "$spec" "$js" "$translate" > SHA256SUMS
+          gh release create "v$version" "$crate" "$spec" "$js" "$translate" SHA256SUMS \
             --target "$GITHUB_SHA" --generate-notes
