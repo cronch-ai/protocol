@@ -355,6 +355,20 @@ fn figure() -> (Definition, Goal, Goal, Construction) {
     (d, g, h, c)
 }
 
+/// A program's goal: an effects goal over the example language, stating its uses and a property
+/// of every run.
+fn program_goal(uses: Value, ensures: &str) -> Goal {
+    Goal {
+        language: effects_language().content_hash(),
+        spec: m(vec![
+            ("type", t("effects/goal")),
+            ("host", example().to_link()),
+            ("uses", uses),
+            ("ensures", form("text", vec![("text", t(ensures))])),
+        ]),
+    }
+}
+
 fn objects() -> Vec<(&'static str, Object)> {
     let (d, g, h, c) = figure();
     vec![
@@ -376,6 +390,26 @@ fn objects() -> Vec<(&'static str, Object)> {
             Object::Construction(complete()),
         ),
         ("definition", Object::Definition(effect_signature())),
+        (
+            "goal of a pure program: an effects goal with no uses",
+            Object::Goal(program_goal(
+                arr(vec![]),
+                "every run is a prefix of [halted (2 * n)]",
+            )),
+        ),
+        (
+            "goal of an effectful program: an effects goal that uses http.get",
+            Object::Goal(program_goal(
+                arr(vec![m(vec![
+                    (
+                        "signature",
+                        signatures::signature("http").content_hash().to_link(),
+                    ),
+                    ("operations", arr(vec![t("get")])),
+                ])]),
+                "every run is a prefix of [requested get url, answered r, halted r]",
+            )),
+        ),
         (
             "goal whose spec holds every kind of item",
             Object::Goal(Goal {

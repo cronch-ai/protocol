@@ -111,33 +111,38 @@ fn generate() -> Vec<Json> {
         .collect()
 }
 
+/// The definition of the signature named `name`, in the effects language.
+pub fn signature(name: &str) -> Definition {
+    let (_, lines, operations) = SIGNATURES.iter().find(|(n, _, _)| *n == name).unwrap();
+    let cddl: String = lines.iter().map(|l| format!("{l}\n")).collect();
+    let operations = m(operations
+        .iter()
+        .map(|(op, args, response, safety)| {
+            (
+                *op,
+                m(vec![
+                    ("args", t(args)),
+                    ("response", t(response)),
+                    ("safety", t(safety)),
+                ]),
+            )
+        })
+        .collect());
+    Definition {
+        language: super::effects_language().content_hash(),
+        body: m(vec![
+            ("type", t("effects/signature")),
+            ("cddl", t(&cddl)),
+            ("operations", operations),
+        ]),
+    }
+}
+
 pub fn vectors() -> Json {
     let signatures: Vec<Json> = SIGNATURES
         .iter()
-        .map(|(name, lines, operations)| {
-            let cddl: String = lines.iter().map(|l| format!("{l}\n")).collect();
-            let operations = m(operations
-                .iter()
-                .map(|(op, args, response, safety)| {
-                    (
-                        *op,
-                        m(vec![
-                            ("args", t(args)),
-                            ("response", t(response)),
-                            ("safety", t(safety)),
-                        ]),
-                    )
-                })
-                .collect());
-            let body = m(vec![
-                ("type", t("effects/signature")),
-                ("cddl", t(&cddl)),
-                ("operations", operations),
-            ]);
-            let definition = Object::Definition(Definition {
-                language: super::effects_language().content_hash(),
-                body,
-            });
+        .map(|(name, _, _)| {
+            let definition = Object::Definition(signature(name));
             let bytes = definition.encode();
             assert_eq!(Object::decode(&bytes).unwrap(), definition, "{name}");
             json!({
