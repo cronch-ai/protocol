@@ -10,7 +10,7 @@ types of Lean 4 and constructions are their terms: a goal that is a proposition 
 proof, and a goal that is a type of data by a program. A goal, a construction or a definition is
 in one of two forms ([CORE], Section 7.1): **source**, Lean text and the release of Lean that
 elaborates it, or **kernel**, a declaration or expression of Lean's kernel in which every constant
-is named by the content hash of the object that declares it. Kernel form needs no elaborator, so
+is named by a link to the object that declares it. Kernel form needs no elaborator, so
 any declaration of any Lean library can be an object, and a construction is checked by Lean's
 kernel on an export of exactly what it uses. A version of this language fixes the kernel's rules,
 and holds across every release of Lean whose kernel implements them, so that objects and identity
@@ -20,10 +20,6 @@ hashes are shared across releases.
 
 This document is a draft and is subject to change. Implementations based on it should expect
 incompatible revisions before version 1 of the core is finalized.
-
-Version 2 of this document replaces version 1, under which a `spec_lang` named a release of Lean
-and every object was source. An object under version 1 is not an object of this version; a node
-that holds one re-states it under this version.
 
 ## 1. Introduction
 
@@ -36,7 +32,7 @@ definition: the encoding of specifications, terms and definitions (Sections 3 an
 kernel form (Section 9).
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
-as is the choice of checker ([CORE], Section 4.1).
+as is the choice of checker ([CORE], Section 4.2).
 
 Note: How the sections fit together. A construction in source form is checked by elaborating it.
 A construction in kernel form is checked by forming an export and handing it to a kernel.
@@ -84,11 +80,11 @@ Table
 : The levels and expressions of a kernel-form item, each listed once (Section 4.1).
 
 Reference
-: The way a kernel-form expression names a constant: by an object's content hash, or within its
-  own object (Section 4.2).
+: The way a kernel-form expression names a constant: by a link to an object, or within its own
+  object (Section 4.2).
 
-Lemma
-: A construction that a kernel-form expression cites by its statement (Section 4.2).
+Cited goal
+: A goal that a construction or a definition links to. Checking assumes it (Section 7).
 
 Built-in
 : A constant that Lean's kernel recognizes by its name, or that this document names, listed in
@@ -102,11 +98,13 @@ Well-formed
 : Of an object: meeting every requirement of Sections 3 and 4. Only well-formed objects are
   composed or checked.
 
-## 2. Identifier and Versions
+## 2. Versions
 
-The `spec_lang` of a goal or definition in this language is `lean4@` followed by a version of this
-language, a positive integer in decimal without leading zeros. This document defines versions 1
-and 2: `"lean4@1"` and `"lean4@2"`.
+This document defines two languages: versions 1 and 2 of `lean4`. Each is a language object
+([CORE], Section 4.1) whose `name` is `"lean4"`, and whose `rules` are the UTF-8 encoding of the
+text `lean4, version 1, as specified by spec/languages/lean4.md` for version 1, and the same with
+`2` for version 2. `vectors/lean4.json` gives the encoding and content hash of each. Every goal
+and definition in this language links to one of them as its `language`.
 
 A version fixes:
 
@@ -143,19 +141,20 @@ Note: The elaborator and the prelude of Lean change with nearly every release, a
 rarely. A source object names its own release (Section 3), and a kernel object depends on no
 release at all. A declaration whose kernel form is the same in two releases of one version is one
 object, so importing a library after such a release shares every declaration that did not change.
-An object's `spec_lang` is part of its content, so no object is shared between two versions.
+An object's `language` is part of its content, so no object is shared between two versions.
 
 ## 3. Source Form
 
 ### 3.1. Encoding
 
-A source-form `spec` or `term` is a typed form ([CORE], Section 7.1):
+A source-form `spec` or `term` is a form ([CORE], Section 7.1):
 
 ```cddl
 lean4-source = {
   "type": "lean4/source",
   "release": tstr,
   "text": tstr,
+  "links": [* reference],
 }
 ```
 
@@ -164,6 +163,11 @@ lean4-source = {
 
 `text`
 : Lean text (Section 3.2).
+
+`links`
+: The references that the text makes (Section 3.6), each a `goal` or `value` reference
+  (Section 4.2), in strictly ascending order of their encodings, and therefore without
+  repetition.
 
 Every source-form object involved in one composition (Section 6.1) MUST have the same `release`.
 A definition has no source form.
@@ -184,13 +188,12 @@ two content hashes.
 ### 3.3. Goals
 
 A source-form goal's text is a single type, as it is written after the colon in
-`def t : <spec> := …`: a proposition, such as the statement of a theorem, or a type of data, such
-as `{ f : List Nat → List Nat // ∀ l, (f l).length = l.length }`.
+`def t : <spec> := ...`: a proposition, such as the statement of a theorem, or a type of data,
+such as `{ f : List Nat -> List Nat // forall l, (f l).length = l.length }`.
 
-Its text may cite constructions, by the names of Section 3.5, and MUST NOT refer to a hole. The
-digests of its citations (Section 3.6) MUST be exactly those of the hashes in the goal's
-`context`, and each MUST be the content hash of a source-form construction. A goal thereby states a
-property of a construction, or asks for the value of a program at an input:
+Its text may cite goals and constructions by the names of Section 3.5. Every object it links to
+MUST be in source form. A goal thereby states a property of a construction, or asks for the value
+of a program at an input:
 
 ```
 { y : Nat // y = sha256_<digest> 41 }
@@ -198,44 +201,41 @@ property of a construction, or asks for the value of a program at an input:
 
 ### 3.4. Constructions
 
-A source-form construction's text is a single term of its goal's type, as it is written after `:=`
-in `def t : <spec> := <term>`: a proof, or a program. It may be a tactic block, such as
-`by simp`. Its goal MUST be in source form.
+A source-form construction's text is a single term of the type of the goal it is checked
+against, as it is written after `:=` in `def t : <spec> := <term>`: a proof, or a program. It may
+be a tactic block, such as `by simp`. It satisfies only a source-form goal (Section 7.1).
 
-Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be a
-well-formed source-form goal. The text's references (Section 3.6) MUST name exactly the holes in
-`holes` and the constructions in `deps`, and each construction in `deps` MUST be in source form.
+Every goal that it links to MUST be in this language and in source form, as MUST every
+construction it cites by value. The goals it links to are its holes ([CORE], Section 4.3).
 
-Note: A source-form object cites only source-form constructions, since elaboration over the
-prelude cannot see a kernel object. A kernel-form construction may satisfy a source-form goal
+Note: A source-form object cites only source-form objects, since elaboration over the prelude
+cannot see a kernel object. A kernel-form construction may satisfy a source-form goal
 (Section 7.3).
 
 ### 3.5. Names
 
-The digest of a content hash is its 32 bytes after the multihash code and length ([CORE],
-Section 3.2), written as 64 lowercase hexadecimal digits.
+The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
+written as 64 lowercase hexadecimal digits.
 
-- A construction is cited by the name `sha256_` followed by the digest of its content hash.
-- A hole is referred to by the name `hole_sha256_` followed by the digest of its goal's content
-  hash.
+- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
+- The reference `["value", c, g]` is written `sha256_` followed by the digest of `c`.
 
-Note: The prefix `hole_` keeps a hole apart from a citation.
+Note: The prefix `goal_` keeps a cited goal apart from a construction cited by value.
 
 ### 3.6. References
 
-The references of a text are found in its bytes, encoded in UTF-8 [RFC3629], with no Lean
-toolchain. Each occurrence of the bytes `sha256_` in it is a reference:
+The names of a text are found in its bytes, encoded in UTF-8 [RFC3629], with no Lean toolchain.
+Each occurrence of the bytes `sha256_` in it is a name:
 
-- a reference to a hole if the five bytes before it are `hole_`, and
-- a citation otherwise.
+- a cited goal's if the five bytes before it are `goal_`, and
+- a construction's, cited by value, otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits, and are the digest that
-it refers to. A text refers to a hole whose goal has that digest, or cites the construction whose
-content hash has it. A text may refer to a hole, or cite a construction, more than once.
+The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The text's `links` MUST
+hold exactly one reference for each distinct name: a `goal` reference whose goal has that digest,
+or a `value` reference whose construction has it. A text may use a name more than once.
 
-Note: An occurrence inside a Lean comment or string literal is a reference too. This keeps the
-rule independent of Lean's syntax, at the cost of refusing a term that mentions a name it does
-not use.
+Note: An occurrence inside a Lean comment or string literal is a name too. This keeps the rule
+independent of Lean's syntax, at the cost of refusing a term that mentions a name it does not use.
 
 ## 4. Kernel Form
 
@@ -313,24 +313,24 @@ declaration one form however it was written.
 
 A reference is one of:
 
-| Reference          | Names                                                                      |
-| ------------------ | -------------------------------------------------------------------------- |
-| `["def", h]`       | the constant that the definition `h` declares (`def`, `opaque` or `axiom`) |
-| `["member", h, i]` | the constant at position `i` of the definition `h` (`inductive` or `quot`) |
-| `["self", i]`      | the constant at position `i` of this definition                            |
-| `["lemma", h]`     | the construction `h`, by its statement                                     |
-| `["value", h]`     | the construction `h`, by its value                                         |
-| `["hole", h]`      | the hole whose goal is `h`                                                 |
+| Reference           | Names                                                                     |
+| ------------------- | ------------------------------------------------------------------------- |
+| `["def", d]`        | the constant that the definition `d` declares (`def`, `opaque` or `axiom`) |
+| `["member", d, i]`  | the constant at position `i` of the definition `d` (`inductive` or `quot`) |
+| `["self", i]`       | the constant at position `i` of this definition                           |
+| `["goal", g]`       | the goal `g`, by its statement                                            |
+| `["value", c, g]`   | the construction `c`, by its value, as a construction of the goal `g`     |
 
-Each `h` is a hash ([CORE], Section 3.2), and each `i` an unsigned integer. The positions of a
-`lean4/inductive` definition are its types, then the constructors of each type in order, then its
-recursors; those of `lean4/quot` are `Quot`, `Quot.mk`, `Quot.lift` and `Quot.ind`.
+Each `d`, `g` and `c` is a link ([CORE], Section 3.2), and each `i` an unsigned integer. The
+positions of a `lean4/inductive` definition are its types, then the constructors of each type in
+order, then its recursors; those of `lean4/quot` are `Quot`, `Quot.mk`, `Quot.lift` and
+`Quot.ind`.
 
-A lemma contributes only its statement to a composition, and a construction cited by value
-contributes its term too (Section 6.2). Either is sound: a lemma's own construction shows that
-its statement holds. A term cites by value only what Lean's kernel must reduce through, such as
-a program whose value a goal asks for, or a proof that a definition by well-founded recursion
-reduces through.
+A cited goal contributes only its statement to a composition, as an assumption, and a
+construction cited by value contributes its term too (Section 6.2). A term cites by value only
+what Lean's kernel must reduce through, such as a program whose value a goal asks for, or a proof
+that a definition by well-founded recursion reduces through. A `value` reference relies on `c`
+satisfying `g`, as a `goal` reference relies on `g` being satisfied.
 
 ### 4.3. Expressions
 
@@ -403,8 +403,7 @@ recursors of the nested occurrences in the order that Lean's kernel numbers them
 The `consts` of a `lean4/quot` are, in order, `Quot` with 1 universe parameter, `Quot.mk` with 1,
 `Quot.lift` with 2 and `Quot.ind` with 1.
 
-A definition's `context` MUST hold exactly the content hashes in its references other than
-`self` (Section 4.5). A definition MUST NOT refer to a hole.
+A definition's links are those of its references other than `self`.
 
 Note: Every declaration is safe: Lean's `partial` and `unsafe` declarations have no kernel form.
 A definition whose value refers to itself is a recursor's application, as Lean's kernel requires.
@@ -418,16 +417,14 @@ A kernel-form object is well-formed if:
 2. every `param` is less than its `uparams`, and every reference to a constant passes as many
    levels as that constant has universe parameters, where the constant is in the same object or
    the cited object is at hand;
-3. for a goal: its `spec` is a `lean4/expr`, and its `context` holds exactly the content hashes of
-   its references, none of which is a `hole`;
-4. for a construction: its goal is in kernel or source form, its `term` is a `lean4/expr` with the
-   goal's `uparams` if the goal is in kernel form, its `holes` are exactly the goals of its `hole`
-   references, and its `deps` hold exactly the content hashes of its other references; and
+3. for a goal: its `spec` is a `lean4/expr`;
+4. for a construction: its `term` is a `lean4/expr`, with the `uparams` of the goal it is checked
+   against if that goal is in kernel form; and
 5. for a definition: Section 4.4, and `self` references only to positions the definition has.
 
 A `def` reference names a `lean4/def`, `lean4/opaque` or `lean4/axiom` definition; a `member`
-reference a `lean4/inductive` or `lean4/quot` definition; and a `lemma` or `value` reference a
-construction. A node that has the cited object checks its kind.
+reference a `lean4/inductive` or `lean4/quot` definition; a `goal` reference a goal; and a `value`
+reference a construction and a goal. A node that has the linked object checks its kind.
 
 ## 5. The Built-in Table
 
@@ -454,72 +451,67 @@ respectively, translated by Section 9 under that version.
 
 ## 6. Composition
 
+Composition takes a construction `C`, the goal `G` it is checked against, and a **filling**,
+which assigns to some cited goals a construction each, and leaves the others **open**. A filling
+that leaves every cited goal open is **empty**. A filling is **closed** if it assigns a
+construction to every goal that the objects involved cite.
+
 ### 6.1. Source Composition
 
-Source composition forms the module that a release elaborates, from a source-form construction `C`
-whose goal is in source form, the cited constructions, and a filling, as in version 1 of this
-document. The **cited** constructions are those in the `deps` of `C`, of a construction in the
-filling, or of a cited construction, and those in the `context` of the goal of any of these
-constructions or of a hole, recursively; each MUST be in source form. The module has one
-declaration for each of the following, where `<digest>` is a digest (Section 3.5) and a line feed
-follows `:=`:
+Source composition forms the module that a release elaborates, from a source-form construction `C`,
+a source-form goal `G`, and a filling. The objects involved are `C` and `G`, and, recursively, each
+object that the `links` of an object involved name, and each construction that the filling
+assigns to a cited goal involved. The module has one declaration for each of the following, where
+`<digest>` is a digest (Section 3.5) and a line feed follows `:=`:
 
-1. for `C` and for each cited construction, `def sha256_<digest> : <spec> :=` and the
-   construction's text, where `<digest>` is that of the construction's content hash and `<spec>`
-   is the text of its goal;
-2. for each goal that is a hole of `C`, of a construction in the filling or of a cited
-   construction, `def hole_sha256_<digest> : <spec> :=` and the text of the construction that the
-   filling assigns to it.
+1. for `C`, and for each construction `c` cited by value as a construction of `g`,
+   `def sha256_<digest> : <spec> :=` and the construction's text, where `<digest>` is that of
+   the construction and `<spec>` is the text of `G`, or of `g`;
+2. for each cited goal to which the filling assigns a construction,
+   `def goal_sha256_<digest> : <spec> :=` and the text of that construction; and
+3. for each cited goal that the filling leaves open, `axiom goal_sha256_<digest> : <spec>`.
 
 A declaration **declares** its name, and **needs** the names of its text's references and of its
-`<spec>`'s citations. The module is the declarations, each followed by two line feeds, in the
+`<spec>`'s references. The module is the declarations, each followed by two line feeds, in the
 following order: of the declarations not yet placed whose needs have all been placed, the next
 is the one whose name is least in bytewise order.
 
-Composition fails if an object involved is not well-formed or not in source form, if its goal has
-another `spec_lang` or another `release`, if the filling assigns to a goal a construction for
-another goal or lacks one for a hole, or if the needs form a cycle.
-
-Source composition **with open holes** is the same, except that a filling may leave a hole
-**open** by assigning it no construction, and composition does not fail for it. Each goal that is
-an open hole has, in place of the declaration of item 2, `axiom hole_sha256_<digest> : <spec>`,
-which needs the names of its `<spec>`'s citations. Where the filling leaves no hole open, it forms
-exactly the module that source composition forms.
+Composition fails if an object involved is not well-formed or not in source form, if a goal
+involved has another `language` or another `release`, or if the needs form a cycle.
 
 ### 6.2. Kernel Composition
 
-Kernel composition forms an export from a kernel-form construction `C`, the objects that it
-reaches, and a filling. It also forms an export from a kernel-form definition `D` and the objects
-that it reaches, as below with `D` in place of `C`, involved as a definition. Each object involved
-contributes **declarations**:
+Kernel composition forms an export from a kernel-form construction `C`, a goal `G`, the objects
+that they reach, and a filling. It also forms an export from a kernel-form definition `D` and the
+objects that it reaches, as below with `D` in place of `C`, involved as a definition, and no `G`.
+Each object involved contributes **declarations**:
 
 | Object                                            | Declarations                                                    |
 | ------------------------------------------------- | --------------------------------------------------------------- |
-| `C`                                               | a definition of `C`'s goal type with `C`'s term as value        |
-| a construction cited by `value`, or filling a hole | a definition of its goal's type with its term as value          |
-| a construction cited as a `lemma`                 | an axiom of its goal's type                                     |
-| a goal that is an open hole                       | an axiom of its type                                            |
+| `C`                                               | a definition of `G`'s type with `C`'s term as value             |
+| a construction `c` cited by `["value", c, g]`     | a definition of `g`'s type with `c`'s term as value             |
+| a cited goal that the filling assigns a construction | a definition of its type with that construction's term as value |
+| a cited goal that the filling leaves open         | an axiom of its type                                            |
 | a `lean4/def`, `lean4/opaque` or `lean4/axiom`    | the declaration it holds                                        |
 | a `lean4/inductive`                               | its block, with each type, constructor and recursor             |
 | a `lean4/quot`                                    | its four constants                                              |
 
-The objects involved are `C`, and each object that a reference of an object involved names,
-recursively, where a `hole` reference names the construction that the filling assigns to it, or,
-with open holes, the hole's goal if the filling assigns it none; the references of a lemma's goal
-and of an open hole's goal are followed, and those of a lemma's term are not. An object whose
-table has a `nat` node also involves the built-in `Nat`, and one whose table has a `str` node
-the built-ins `String.ofList` and `Char.ofNat`, since Lean's kernel unfolds literals to them. A construction is
-involved at most once: by value if any involved object cites it by value or it fills a hole, and
-as a lemma otherwise.
+The objects involved are `C` and `G`, and each object that a reference of an object involved
+names, recursively, together with each construction that the filling assigns to a cited goal
+involved. The references of a goal's `spec` are followed, as are those of the term of `C`, of a
+construction cited by value, and of a construction that the filling assigns; those of a goal that
+a `value` reference names are followed only as the goal of that construction. An object whose
+table has a `nat` node also involves the built-in `Nat`, and one whose table has a `str` node the
+built-ins `String.ofList` and `Char.ofNat`, since Lean's kernel unfolds literals to them.
 
 Each constant is given a **name**:
 
 - a built-in, its Lean name from the first entry of the built-in table that has its reference;
-- `C`, and a construction cited by value or as a lemma, `sha256_<digest>` of its content hash;
-- a construction that fills a hole, and a goal that is an open hole, `hole_sha256_<digest>` of
-  the goal's content hash;
-- the constant that a `def`, `opaque` or `axiom` declares, `sha256_<digest>` of its content hash;
-- a member of a `lean4/inductive` or `lean4/quot` whose content hash has digest `<d>`, a name
+- `C`, and a construction cited by value, `sha256_<digest>` of its link;
+- a cited goal, `goal_sha256_<digest>` of its link, whether the filling assigns it a construction
+  or leaves it open;
+- the constant that a `def`, `opaque` or `axiom` declares, `sha256_<digest>` of its link;
+- a member of a `lean4/inductive` or `lean4/quot` whose link has digest `<d>`, a name
   whose first component is `sha256_<d>`, followed by numeric components and strings:
 
   | Member                                        | Name                 |
@@ -550,14 +542,8 @@ one declaration, whose names are those of its members in order, and each `Quot` 
 declaration of its own.
 
 Composition fails if an object involved is not well-formed, or is missing, or has another
-`spec_lang`; if a reference names an object of the wrong kind; if the filling assigns to a goal a
-construction for another goal or lacks one for a hole; or if the declarations refer to one another
-in a cycle.
-
-Kernel composition **with open holes** is the same, except that a filling may leave a hole open by
-assigning it no construction, and composition does not fail for it: the hole's goal is involved,
-as the table above says, in place of a construction that fills it. Where the filling leaves no hole
-open, it forms exactly the export that kernel composition forms.
+`language`; if a reference names an object of the wrong kind; or if the declarations refer to one
+another in a cycle.
 
 ### 6.3. Export Lines
 
@@ -610,8 +596,8 @@ part's roots reach, in table order, and the expressions that they reach, in tabl
 names of the constructors that its recursors' rules name. An item uses the names and levels and
 expressions in its line before itself. A `lean4/inductive` has one part for its types and
 constructors, with the block's universe parameters, and one for each recursor, whose roots are its
-`ty` and its rules' `rhs`, with its own. The declaration of a construction has a part for its
-goal's `spec` and, unless it is a lemma, one for its `term`, both with the goal's universe
+`ty` and its rules' `rhs`, with its own. The declaration of a construction, or of a cited goal, has a part for
+the goal's `spec` and, unless it is an axiom, one for the term, both with the goal's universe
 parameters. Each `Quot` constant, and every other declaration, has one part, whose roots are
 those of Section 4.1. The items of an export are those that writing its
 declarations in order uses, each numbered when first used.
@@ -621,9 +607,9 @@ and `v` the numbers of its type and value, and every name by its number:
 
 | Declaration                               | Line                                                     |
 | ----------------------------------------- | -------------------------------------------------------- |
-| `lean4/def`, `C`, a construction by value or filling a hole | `{"def":{"all":[c],"hints":H,"levelParams":[n,…],"name":c,"safety":"safe","type":t,"value":v}}` |
+| `lean4/def`, `C`, a construction by value, a filled cited goal | `{"def":{"all":[c],"hints":H,"levelParams":[n,…],"name":c,"safety":"safe","type":t,"value":v}}` |
 | `lean4/opaque`                            | `{"opaque":{"all":[c],"isUnsafe":false,"levelParams":[n,…],"name":c,"type":t,"value":v}}` |
-| `lean4/axiom`, a lemma                    | `{"axiom":{"isUnsafe":false,"levelParams":[n,…],"name":c,"type":t}}` |
+| `lean4/axiom`, an open cited goal         | `{"axiom":{"isUnsafe":false,"levelParams":[n,…],"name":c,"type":t}}` |
 | a `Quot` constant                         | `{"quot":{"kind":K,"levelParams":[n,…],"name":c,"type":t}}` |
 | `lean4/inductive`                         | `{"inductive":{"ctors":[…],"recs":[…],"types":[…]}}`     |
 
@@ -646,31 +632,31 @@ cache a check by the export's hash.
 
 ## 7. Acceptance
 
+A construction `C` is **accepted** against a goal `G` if the conditions of this section hold for
+the composition with the empty filling: every goal that `C` cites is an assumption. This is
+satisfaction relative to its holes ([CORE], Section 7), and is what a checker decides. `C`
+**satisfies** `G` if the conditions hold for a closed filling, each of whose constructions is
+accepted against the goal it is assigned to. A node finds whether a goal is satisfied by checking
+each construction once, against its own goal, and folding.
+
 ### 7.1. Source Constructions
 
-A well-formed complete source-form construction `C` satisfies its source-form goal `G` if and only
-if, for the module `M` that source composition forms for `C`:
+A well-formed source-form construction `C`, with a filling, meets the conditions for a source-form
+goal `G` if and only if, for the module `M` that source composition forms:
 
-1. the release of `C`'s source, elaborating `M` as a file with no `import` command, so that it
+1. the release of `G`'s source, elaborating `M` as a file with no `import` command, so that it
    imports only Lean's prelude, and with every option at its default value, reports no error;
 2. Lean's parser reads `M` as exactly its declarations, one command each, with each `<spec>` the
    type of its definition and each term its value. No spec or term may end its declaration and begin
    another command;
 3. the kernel of that release accepts every declaration of `M`; and
 4. the constant `sha256_<digest>` of `C`'s declaration depends on no axiom other than `propext`,
-   `Quot.sound` and `Classical.choice`, as Lean's `#print axioms` reports.
+   `Quot.sound`, `Classical.choice`, and the axioms `goal_sha256_<digest>` of the open cited
+   goals, as Lean's `#print axioms` reports.
 
-A partial construction, together with a filling, satisfies its goal if and only if the same
-conditions hold for the module that composition forms with that filling.
-
-A partial construction, together with a filling that leaves some or all of its holes open,
-satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if conditions 1 to 3
-hold for the module that source composition with open holes forms with that filling, and
-condition 4 holds with the axioms `hole_sha256_<digest>` of the open holes also allowed.
-
-Note: An open hole is an assumption, as `sorry` is, but a named one: its name is its goal's
-content hash, so the holes that a construction leaves open are exactly the goals in its `holes`,
-each of which can be solved on its own. `sorry` itself stays excluded by condition 4.
+Note: An open cited goal is an assumption, as `sorry` is, but a named one: its name is its goal's
+link, so the goals that a construction leaves open are exactly the goals it links to, each of
+which can be solved on its own. `sorry` itself stays excluded by condition 4.
 
 Note: Condition 4 excludes `sorryAx`, any axiom that a term or a cited construction declares, and
 `Lean.ofReduceBool`, on which `native_decide` rests. Condition 2 means that a construction is one
@@ -678,29 +664,18 @@ definition, and cannot add a command such as `axiom` or `set_option` to the modu
 
 ### 7.2. Kernel Constructions
 
-A well-formed complete kernel-form construction `C` satisfies its kernel-form goal `G` if and only
-if, for the export `X` that kernel composition forms for `C`:
+A well-formed kernel-form construction `C`, with a filling, meets the conditions for a kernel-form
+goal `G` if and only if, for the export `X` that kernel composition forms:
 
 1. Lean's kernel, at a release that the version lists, accepts every declaration of `X`, added in
    the order of `X`, and generates for each inductive block exactly the constructors and
    recursors that `X` declares for it; and
 2. no `lean4/axiom` definition is involved in the composition other than the three axioms of the
-   built-in table.
+   built-in table. The axioms of open cited goals are not `lean4/axiom` definitions.
 
-`C` is **complete in its lemmas** once every lemma involved satisfies its own goal, in turn.
-
-A partial construction, together with a filling, satisfies its goal if and only if the same
-conditions hold for the export that composition forms with that filling.
-
-A partial construction, together with a filling that leaves some or all of its holes open,
-satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same conditions
-hold for the export that kernel composition with open holes forms with that filling. Condition 2
-does not count the axioms of the open holes, which are not `lean4/axiom` definitions.
-
-Note: The definition of `C` has its goal's type, so condition 1 checks that `C`'s term has that
-type. A lemma's statement enters the export as an axiom, and condition 2 does not count it,
-since the lemma is a construction checked on its own. A node relies on `C` once `C` and each of
-its lemmas is accepted.
+Note: The definition of `C` has `G`'s type, so condition 1 checks that `C`'s term has that type.
+A cited goal's statement enters the export as an axiom, and condition 2 does not count it, since
+the goal is closed, or not, on its own.
 
 Note: `leanchecker --from-export` of release `4.35.0` adds declarations in an order of its own that
 follows the constants an expression names, but not the built-ins that its literals involve, so it
@@ -713,14 +688,13 @@ mathematics, as a policy of its own.
 
 Lean's kernel is the reference: a construction satisfies its goal if and only if the kernel of a
 release that the version lists accepts its export. A node MAY check with another kernel, such as
-nanoda or lean4lean ([CORE], Section 4.1), which is correct only as far as it agrees with Lean's
+nanoda or lean4lean ([CORE], Section 4.2), which is correct only as far as it agrees with Lean's
 kernel. A node SHOULD record which kernel accepted each construction ([CORE], Section 11).
 
 ### 7.3. Across Forms
 
 A kernel-form construction `C` satisfies a source-form goal `G` if and only if it satisfies the
-kernel-form goal `K` whose `spec` is the elaborated type of `G` (Section 8.1), with the `context`
-that Section 4.5 requires. A source-form construction satisfies only a source-form goal
+kernel-form goal `K` whose `spec` is the elaborated type of `G` (Section 8.1). A source-form construction satisfies only a source-form goal
 (Section 3.4).
 
 ### 7.4. Kernel Definitions
@@ -734,8 +708,8 @@ export `X` that kernel composition forms for `D`:
 2. no `lean4/axiom` definition is involved in the composition, `D` included, other than the three
    axioms of the built-in table.
 
-As with a construction, a lemma that `D` reaches enters `X` as an axiom of its goal's type, and
-`D` is complete in its lemmas once each of them satisfies its own goal.
+As with a construction, a goal that `D` cites enters `X` as an axiom of its type, and `D` relies on
+each such goal being satisfied.
 
 Note: Condition 2 means that a definition of a new axiom is never accepted, just as a
 construction that involves one is never accepted (Section 7.2). The definitions of the built-in
@@ -755,18 +729,17 @@ The **elaborated type** of a kernel-form goal is its `spec`.
 The elaborated type of a source-form goal is the `lean4/expr` that Section 9 translates from the
 type `T`, and the universe parameters `P`, of the definition `sha256_identity` that the goal's
 release adds to its environment when it elaborates the module formed of the declarations of the
-goal's cited constructions (Section 6.1), followed by
+objects that the goal links to (Section 6.1), followed by
 
 ```
 def sha256_identity : <spec> := sorry
 ```
 
-Elaboration is as Section 7.1 elaborates a module. The constant `sha256_<digest>` of a cited
-construction is translated to the reference `["value", h]`, where `h` is that construction's
-content hash.
+Elaboration is as Section 7.1 elaborates a module, with the empty filling. Each name of the goal's
+text is translated to the reference that its `links` hold for it.
 
 A goal has no elaborated type if elaboration reports an error, for example because the `spec` is
-not a type, or if a cited construction is partial. Such a goal has no identity key, and its
+not a type. Such a goal has no identity key, and its
 identity hash is its content hash ([REUSE], Section 2.2).
 
 ### 8.2. Keys
@@ -788,9 +761,9 @@ place of its index. The key of an expression other than an application is that o
 | `["str", s]`           | `["str", s]`                                           |
 | `["proj", r, i, e]`    | `["proj", ref key of r, i, key of e]`                  |
 
-The **ref key** of `["def", h]`, `["lemma", h]` or `["value", h]` is `h`, as a byte string of its
-multihash, and of `["member", h, i]` is the array `[h, i]`. So a goal that cites a construction
-has the same key whichever way it cites it.
+The **ref key** of `["def", d]` or `["goal", g]` is the hash that `d` or `g` links to, as a byte
+string; of `["value", c, g]` the hash that `c` links to; and of `["member", d, i]` the array of
+the hash that `d` links to and `i`.
 
 An application `e` is `f a1 ... an`, for some `n` of at least 1, where `f` is not an application.
 Its key is:
@@ -815,10 +788,10 @@ by its body: `¬ p` by `p → False`, `a ≠ b` by `a = b → False`, `a > b` by
 ### 8.3. Identity Key
 
 The identity key of a goal with an elaborated type `T` is the encoding, in the profile of [CORE],
-Section 2, of the array
+Section 2, where `language` is the goal's `language` link, of the array
 
 ```
-["lean4/identity", spec_lang, uparams of T, key of T]
+["lean4/identity", language, uparams of T, key of T]
 ```
 
 Its identity hash is the SHA-256 digest of its identity key, encoded as a hash ([REUSE],
@@ -844,12 +817,11 @@ that a recursor's rule names:
    recursors are ordered as Section 4.4 requires, whatever order the environment lists them in.
 3. Every expression is written as a canonical table (Section 4.1), its universe parameters by
    position, and every constant `n` as a reference: the reference of `n` in the built-in table, if
-   it has one; `["self", i]` within its own block; `["def", h]` or `["member", h, i]` for the
-   definition that declares it; and for a theorem's construction `h`, `["lemma", h]` within the
-   type or value of a theorem, and `["value", h]` within a definition.
+   it has one; `["self", i]` within its own block; `["def", d]` or `["member", d, i]` for the
+   definition `d` that declares it; and for a theorem with goal `g` and construction `c`,
+   `["goal", g]` within the type or value of a theorem, and `["value", c, g]` within a
+   definition.
 4. A partial or unsafe declaration, or one that refers to one, has no translation.
-
-The `context` and `deps` of each object are then those that Section 4.5 requires.
 
 Note: The built-in table's own references come from translating the prelude with these rules.
 A declaration that did not change between two releases translates to the same objects, which is
@@ -870,9 +842,9 @@ node. A node that relies on the name of a constant translates the library itself
 preferably Lean's own, and should record which kernel accepted each construction ([CORE],
 Section 11).
 
-**Lemmas.** A construction accepted with its lemmas as statements is no stronger than its lemmas.
-A node should rely on it only once each lemma is accepted, and should revoke what rests on a lemma
-that is refused.
+**Cited goals.** A construction accepted with the goals it cites as assumptions is no stronger
+than those goals. A node should rely on it only once each of them is satisfied, and should reopen
+what rests on a goal whose only construction is refused.
 
 **Axioms.** An accepted construction may rest only on the axioms of Section 7.2. A node that
 permits fewer may impose its own policy, but then rejects constructions that satisfy their goals.
