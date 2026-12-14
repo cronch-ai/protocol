@@ -1,59 +1,93 @@
-//! Source form (spec/languages/lean4.md, "Source Form"): Lean text and the release that
-//! elaborates it, and source composition, which forms the module that the release elaborates.
+//! Source form (spec/languages/lean4.md, "Source Form"): Lean text, the release that elaborates
+//! it and the links its names stand for, and source composition, which forms the module that the
+//! release elaborates.
 
 use super::{read, Form, Version};
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::names::{citation_name, hole_name, references, Composed};
+use crate::names::{
+    check_links, def_name, goal_name, links_value, names, read_links, Composed, Names, Reference,
+};
 use crate::object::{Construction, Goal, Object};
-use crate::wire::map;
+use crate::wire::{self, map, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
+pub const SOURCE: &str = "lean4/source";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Source {
     pub release: String,
     pub text: String,
+    pub links: Vec<Reference>,
 }
 
 impl Source {
     pub fn to_value(&self) -> Value {
-        let text = |s: &str| Value::Text(s.as_bytes().to_vec());
         map(vec![
-            ("type", text("lean4/source")),
-            ("release", text(&self.release)),
-            ("text", text(&self.text)),
+            ("type", wire::text(SOURCE)),
+            ("release", wire::text(&self.release)),
+            ("text", wire::text(&self.text)),
+            ("links", links_value(&self.links)),
         ])
     }
 
-    pub fn encode(&self) -> Vec<u8> {
-        crate::cbor::encode(&self.to_value())
+    pub fn from_value(value: &Value) -> Result<Source, Error> {
+        let mut f = Fields::of(value.clone(), SOURCE)?;
+        let release = wire::to_text(f.required("release")?)?;
+        let text = wire::to_text(f.required("text")?)?;
+        let links = read_links(f.required("links")?)?;
+        f.finish()?;
+        Ok(Source {
+            release,
+            text,
+            links,
+        })
     }
 
-    pub fn from_value(value: &Value) -> Result<Source, Error> {
-        let Value::Map(entries) = value else {
-            return Err(Error::Invalid("a source form that isn't a map"));
-        };
-        let mut release = None;
-        let mut text = None;
-        for (k, v) in entries {
-            let Value::Text(t) = v else {
-                return Err(Error::Invalid("a source form whose fields aren't text"));
-            };
-            let t = String::from_utf8(t.clone()).map_err(|_| Error::NotCanonical)?;
-            match k.as_slice() {
-                b"type" => {}
-                b"release" => release = Some(t),
-                b"text" => text = Some(t),
-                _ => return Err(Error::Invalid("a source form with a key it doesn't have")),
-            }
+    /// The source of `text` for `release`, with the links its names call for: `["goal", g]` for
+    /// each name after `goal_`, and `["value", c, goal_of(c)]` for each other.
+    pub fn of_text(
+        release: &str,
+        text: &str,
+        goal_of: impl Fn(&Hash) -> Option<Hash>,
+    ) -> Result<Source, Error> {
+        let found = names(text.as_bytes(), b"goal_")?;
+        let mut links: Vec<Reference> = found.goals.iter().map(|g| Reference::Goal(*g)).collect();
+        for c in &found.others {
+            let g = goal_of(c).ok_or(Error::Invalid("a construction whose goal is unknown"))?;
+            links.push(Reference::Value(*c, g));
         }
         Ok(Source {
-            release: release.ok_or(Error::Missing("release"))?,
-            text: text.ok_or(Error::Missing("text"))?,
+            release: String::from(release),
+            text: String::from(text),
+            links: read_links(links_value(&links))?,
+        })
+    }
+
+    /// The names of its text, if its `links` hold exactly one reference for each.
+    pub fn names(&self) -> Result<Names, Error> {
+        let found = names(self.text.as_bytes(), b"goal_")?;
+        check_links(&found, &self.links, |r| matches!(r, Reference::Value(..)))?;
+        Ok(found)
+    }
+
+    /// The constructions it cites by value, each with its goal.
+    pub fn values(&self) -> impl Iterator<Item = (Hash, Hash)> + '_ {
+        self.links.iter().filter_map(|r| match r {
+            Reference::Value(c, g) => Some((*c, *g)),
+            _ => None,
+        })
+    }
+
+    /// The goals it cites.
+    pub fn goals(&self) -> impl Iterator<Item = Hash> + '_ {
+        self.links.iter().filter_map(|r| match r {
+            Reference::Goal(g) => Some(*g),
+            _ => None,
         })
     }
 }
@@ -77,56 +111,17 @@ pub fn check_text(text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-fn check(v: &Version, s: &Source) -> Result<(), Error> {
+/// Whether `s` is well-formed source of version `v`.
+pub(crate) fn check(v: &Version, s: &Source) -> Result<(), Error> {
     if v.release(&s.release).is_none() {
         return Err(Error::Invalid("a release that the version doesn't list"));
     }
-    check_text(&s.text)
+    check_text(&s.text)?;
+    s.names().map(|_| ())
 }
 
-pub(crate) fn check_goal(v: &Version, s: &Source, goal: &Goal) -> Result<(), Error> {
-    check(v, s)?;
-    let refs = references(s.text.as_bytes())?;
-    if !refs.holes.is_empty() {
-        return Err(Error::Invalid("a spec that refers to a hole"));
-    }
-    if refs.citations != goal.context {
-        return Err(Error::Invalid(
-            "a spec whose citations aren't its goal's context",
-        ));
-    }
-    Ok(())
-}
-
-pub(crate) fn check_construction(
-    v: &Version,
-    _goal: &Source,
-    term: &Source,
-    construction: &Construction,
-) -> Result<(), Error> {
-    check(v, term)?;
-    for (_, hole) in construction.holes.iter() {
-        if !matches!(read(&hole.spec)?, Form::Source(_)) {
-            return Err(Error::Invalid("a kernel-form hole in a source-form term"));
-        }
-    }
-    let refs = references(term.text.as_bytes())?;
-    let holes: BTreeSet<Hash> = construction.holes.iter().map(|(h, _)| *h).collect();
-    if refs.holes != holes {
-        return Err(Error::Invalid(
-            "a term whose holes aren't its construction's",
-        ));
-    }
-    if refs.citations != construction.deps {
-        return Err(Error::Invalid(
-            "a term whose citations aren't its construction's deps",
-        ));
-    }
-    Ok(())
-}
-
-fn source(bytes: &[u8]) -> Result<Source, Error> {
-    match read(bytes)? {
+fn source(form: &Value) -> Result<Source, Error> {
+    match read(form)? {
         Form::Source(s) => Ok(s),
         Form::Kernel(_) => Err(Error::Invalid("a kernel-form object in source composition")),
     }
@@ -138,28 +133,16 @@ struct Declaration {
     text: String,
 }
 
-fn declaration(
-    name: String,
-    goal: &Goal,
-    construction: &Construction,
-    release: &str,
-) -> Result<Declaration, Error> {
-    let (spec, term) = (source(&goal.spec)?, source(&construction.term)?);
-    if spec.release != release || term.release != release {
-        return Err(Error::Invalid("an object for another release"));
+fn needs(sources: &[&Source]) -> BTreeSet<String> {
+    let mut out = BTreeSet::new();
+    for s in sources {
+        out.extend(s.goals().map(|g| goal_name(&g)));
+        out.extend(s.values().map(|(c, _)| def_name(&c)));
     }
-    let refs = references(term.text.as_bytes())?;
-    let needs = refs
-        .holes
-        .iter()
-        .map(hole_name)
-        .chain(
-            refs.citations
-                .iter()
-                .chain(&goal.context)
-                .map(citation_name),
-        )
-        .collect();
+    out
+}
+
+fn declaration(name: String, spec: &Source, term: &Source) -> Declaration {
     let mut out = String::from("def ");
     out.push_str(&name);
     out.push_str(" : ");
@@ -167,104 +150,137 @@ fn declaration(
     out.push_str(" :=\n");
     out.push_str(&term.text);
     out.push_str("\n\n");
-    Ok(Declaration {
+    Declaration {
+        needs: needs(&[spec, term]),
         name,
-        needs,
         text: out,
-    })
+    }
 }
 
-/// The declaration of an open hole: an axiom of its goal's type.
-fn axiom(name: String, goal: &Goal, release: &str) -> Result<Declaration, Error> {
-    let spec = source(&goal.spec)?;
-    if spec.release != release {
-        return Err(Error::Invalid("an object for another release"));
-    }
+/// The declaration of an open cited goal: an axiom of its type.
+fn axiom(name: String, spec: &Source) -> Declaration {
     let mut out = String::from("axiom ");
     out.push_str(&name);
     out.push_str(" : ");
     out.push_str(&spec.text);
     out.push_str("\n\n");
-    Ok(Declaration {
+    Declaration {
+        needs: needs(&[spec]),
         name,
-        needs: goal.context.iter().map(citation_name).collect(),
         text: out,
-    })
+    }
 }
 
-/// The module that source composition forms for `construction`: `objects` holds the cited
-/// constructions and the goal of each construction, by content hash, and `filling` the content
-/// hash of the construction that fills each hole, by its goal's content hash. Fails if a hole is
-/// open.
+/// The module that source composition forms for `construction` checked against `goal`, with a
+/// closed filling: `objects` holds the goals and constructions that the objects involved link
+/// to, by content hash, and `filling` the content hash of the construction assigned to each cited
+/// goal, by the goal's content hash. Fails if a cited goal is open.
 pub fn module(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<String, Error> {
-    module_with_open_holes(construction, objects, filling)?.complete()
+    module_with_open_goals(construction, goal, objects, filling)?.complete()
 }
 
-/// The module that source composition with open holes forms for `construction`, and the holes it
-/// leaves open: as `module`, but a hole that `filling` doesn't fill is open, and declared as an
-/// axiom of its goal.
-pub fn module_with_open_holes(
-    construction: &Construction,
-    objects: &BTreeMap<Hash, Object>,
+/// The module that source composition forms for `construction` checked against `goal`, and the
+/// cited goals it leaves open: as `module`, but a cited goal that `filling` assigns no
+/// construction is open, and declared as an axiom of its type. With an empty filling, this is the
+/// module of acceptance.
+pub fn module_with_open_goals<'o>(
+    construction: &'o Construction,
+    goal: &'o Goal,
+    objects: &'o BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<Composed<String>, Error> {
-    let goal_of = |c: &Construction| match objects.get(&c.goal) {
-        Some(Object::Goal(g)) => Ok(g.clone()),
-        _ => Err(Error::Invalid("a construction whose goal is missing")),
+    fn goal_at<'a>(objects: &'a BTreeMap<Hash, Object>, h: &Hash) -> Result<&'a Goal, Error> {
+        match objects.get(h) {
+            Some(Object::Goal(g)) => Ok(g),
+            _ => Err(Error::Invalid("a goal that is missing")),
+        }
+    }
+    fn construction_at<'a>(
+        objects: &'a BTreeMap<Hash, Object>,
+        h: &Hash,
+    ) -> Result<&'a Construction, Error> {
+        match objects.get(h) {
+            Some(Object::Construction(c)) => Ok(c),
+            _ => Err(Error::Invalid("a construction that is missing")),
+        }
+    }
+    let v = super::known(&goal.language)?;
+    let release = source(&goal.spec)?.release;
+    let checked = |g: &Goal| -> Result<Source, Error> {
+        if g.language != goal.language {
+            return Err(Error::Invalid("a goal in another language"));
+        }
+        let s = source(&g.spec)?;
+        check(v, &s)?;
+        if s.release != release {
+            return Err(Error::Invalid("an object for another release"));
+        }
+        Ok(s)
     };
-    let construction_at = |h: &Hash| match objects.get(h) {
-        Some(Object::Construction(c)) => Ok(c.clone()),
-        _ => Err(Error::Invalid("a construction that is missing")),
-    };
-    let root_goal = goal_of(construction)?;
-    let release = source(&root_goal.spec)?.release;
+    enum Pending<'a> {
+        /// A definition of a goal's type, with a construction's term as its value.
+        Def(String, &'a Construction, &'a Goal),
+        /// A cited goal: filled, or open.
+        Cited(Hash),
+    }
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
     let mut open: BTreeSet<Hash> = BTreeSet::new();
-    let mut pending: Vec<(String, Construction, Goal)> = vec![(
-        citation_name(&construction.content_hash()),
-        construction.clone(),
-        root_goal.clone(),
+    let mut pending: Vec<Pending> = vec![Pending::Def(
+        def_name(&construction.content_hash()),
+        construction,
+        goal,
     )];
-    while let Some((name, c, goal)) = pending.pop() {
-        if declarations.contains_key(&name) {
-            continue;
+    let refer = |pending: &mut Vec<Pending<'o>>, s: &Source| -> Result<(), Error> {
+        for (c, g) in s.values() {
+            pending.push(Pending::Def(
+                def_name(&c),
+                construction_at(objects, &c)?,
+                goal_at(objects, &g)?,
+            ));
         }
-        super::check_construction(&c, &goal)?;
-        if goal.spec_lang != root_goal.spec_lang {
-            return Err(Error::Invalid("a construction in another language"));
-        }
-        for dep in c.deps.iter().chain(&goal.context) {
-            let cited = construction_at(dep)?;
-            let cited_goal = goal_of(&cited)?;
-            pending.push((citation_name(dep), cited, cited_goal));
-        }
-        for (hole, hole_goal) in c.holes.iter() {
-            match filling.get(hole) {
-                Some(filler) => {
-                    pending.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
+        pending.extend(s.goals().map(Pending::Cited));
+        Ok(())
+    };
+    while let Some(next) = pending.pop() {
+        match next {
+            Pending::Def(name, c, g) => {
+                if declarations.contains_key(&name) {
+                    continue;
                 }
-                None => {
-                    open.insert(*hole);
-                    let name = hole_name(hole);
-                    if !declarations.contains_key(&name) {
-                        if hole_goal.spec_lang != root_goal.spec_lang {
-                            return Err(Error::Invalid("a construction in another language"));
-                        }
-                        for dep in &hole_goal.context {
-                            let cited = construction_at(dep)?;
-                            let cited_goal = goal_of(&cited)?;
-                            pending.push((citation_name(dep), cited, cited_goal));
-                        }
-                        declarations.insert(name.clone(), axiom(name, hole_goal, &release)?);
+                let spec = checked(g)?;
+                let term = source(&c.term)?;
+                check(v, &term)?;
+                if term.release != release {
+                    return Err(Error::Invalid("an object for another release"));
+                }
+                refer(&mut pending, &spec)?;
+                refer(&mut pending, &term)?;
+                declarations.insert(name.clone(), declaration(name, &spec, &term));
+            }
+            Pending::Cited(h) => {
+                let cited_goal = goal_at(objects, &h)?;
+                let name = goal_name(&h);
+                match filling.get(&h) {
+                    Some(filler) => pending.push(Pending::Def(
+                        name,
+                        construction_at(objects, filler)?,
+                        cited_goal,
+                    )),
+                    None if !declarations.contains_key(&name) => {
+                        let spec = checked(cited_goal)?;
+                        refer(&mut pending, &spec)?;
+                        open.insert(h);
+                        declarations.insert(name.clone(), axiom(name, &spec));
                     }
+                    None => {}
                 }
             }
         }
-        declarations.insert(name.clone(), declaration(name, &goal, &c, &release)?);
     }
     let mut placed: BTreeSet<String> = BTreeSet::new();
     let mut out = String::new();
@@ -272,7 +288,9 @@ pub fn module_with_open_holes(
         let next = declarations
             .values()
             .find(|d| !placed.contains(&d.name) && d.needs.is_subset(&placed))
-            .ok_or(Error::Invalid("a composition whose needs form a cycle"))?;
+            .ok_or(Error::Invalid(
+                "a composition whose needs form a cycle, or that is missing a cited goal",
+            ))?;
         out.push_str(&next.text);
         placed.insert(next.name.clone());
     }

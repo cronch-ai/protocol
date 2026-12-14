@@ -12,22 +12,34 @@ use alloc::vec::Vec;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Ref {
+    /// `["def", d]`: the constant that the definition `d` declares.
     Def(Hash),
+    /// `["member", d, i]`: the constant at position `i` of the definition `d`.
     Member(Hash, u64),
-    /// A constant of the definition that holds the reference, by position.
+    /// `["self", i]`: a constant of the definition that holds the reference, by position.
     Own(u64),
-    Lemma(Hash),
-    Value(Hash),
-    Hole(Hash),
+    /// `["goal", g]`: the goal `g`, by its statement.
+    Goal(Hash),
+    /// `["value", c, g]`: the construction `c`, by its value, as a construction of `g`.
+    Value(Hash, Hash),
 }
 
 impl Ref {
+    /// The object whose constant the reference names: a definition, a cited goal, or a
+    /// construction cited by value.
     pub fn hash(&self) -> Option<Hash> {
         match self {
-            Ref::Def(h) | Ref::Member(h, _) | Ref::Lemma(h) | Ref::Value(h) | Ref::Hole(h) => {
-                Some(*h)
-            }
+            Ref::Def(h) | Ref::Member(h, _) | Ref::Goal(h) | Ref::Value(h, _) => Some(*h),
             Ref::Own(_) => None,
+        }
+    }
+
+    /// The objects the reference links to.
+    pub fn links(&self) -> Vec<Hash> {
+        match self {
+            Ref::Def(h) | Ref::Member(h, _) | Ref::Goal(h) => vec![*h],
+            Ref::Value(c, g) => vec![*c, *g],
+            Ref::Own(_) => Vec::new(),
         }
     }
 }
@@ -262,9 +274,9 @@ impl Kernel {
         out
     }
 
-    /// The content hashes of its references.
+    /// The content hashes of the objects it links to.
     pub fn hashes(&self) -> BTreeSet<Hash> {
-        self.refs().iter().filter_map(Ref::hash).collect()
+        self.refs().iter().flat_map(Ref::links).collect()
     }
 
     pub fn has_literal(&self, nat: bool) -> bool {
@@ -633,7 +645,7 @@ pub(crate) fn text(s: &str) -> Value {
 }
 
 fn hash_value(h: &Hash) -> Value {
-    Value::Bytes(h.to_multihash().to_vec())
+    h.to_link()
 }
 
 pub fn ref_value(r: &Ref) -> Value {
@@ -641,9 +653,8 @@ pub fn ref_value(r: &Ref) -> Value {
         Ref::Def(h) => vec![text("def"), hash_value(h)],
         Ref::Member(h, i) => vec![text("member"), hash_value(h), Value::Uint(*i)],
         Ref::Own(i) => vec![text("self"), Value::Uint(*i)],
-        Ref::Lemma(h) => vec![text("lemma"), hash_value(h)],
-        Ref::Value(h) => vec![text("value"), hash_value(h)],
-        Ref::Hole(h) => vec![text("hole"), hash_value(h)],
+        Ref::Goal(g) => vec![text("goal"), hash_value(g)],
+        Ref::Value(c, g) => vec![text("value"), hash_value(c), hash_value(g)],
     })
 }
 
@@ -712,7 +723,7 @@ fn string(v: &Value) -> Result<String, Error> {
 
 fn hash_from(v: &Value) -> Result<Hash, Error> {
     match v {
-        Value::Bytes(b) => Hash::from_multihash(b).ok_or(Error::Invalid("a hash that isn't one")),
+        Value::Link(b) => Hash::from_link(b).ok_or(Error::Invalid("a link that isn't a hash")),
         _ => Err(bad()),
     }
 }
@@ -722,9 +733,8 @@ pub fn ref_from(v: &Value) -> Result<Ref, Error> {
         (b"def", [h]) => Ref::Def(hash_from(h)?),
         (b"member", [h, i]) => Ref::Member(hash_from(h)?, uint(i)?),
         (b"self", [i]) => Ref::Own(uint(i)?),
-        (b"lemma", [h]) => Ref::Lemma(hash_from(h)?),
-        (b"value", [h]) => Ref::Value(hash_from(h)?),
-        (b"hole", [h]) => Ref::Hole(hash_from(h)?),
+        (b"goal", [g]) => Ref::Goal(hash_from(g)?),
+        (b"value", [c, g]) => Ref::Value(hash_from(c)?, hash_from(g)?),
         _ => return Err(Error::Invalid("a reference that isn't one of lean4's")),
     })
 }

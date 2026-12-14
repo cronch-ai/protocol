@@ -7,8 +7,8 @@ use super::kernel::{reach, Expr, Hints, Item, Kernel, Level, Ref};
 use super::{kernel_form, Name, NamePart, Release};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::names::{citation_name, hole_name, Composed};
-use crate::object::{Construction, Object};
+use crate::names::{def_name, goal_name, Composed};
+use crate::object::{Construction, Goal, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
 use alloc::string::{String, ToString};
@@ -16,25 +16,25 @@ use alloc::vec;
 use alloc::vec::Vec;
 use core::fmt::Write;
 
+/// How an object is involved in a composition, by its content hash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    Root,
+    /// The construction `C`, checked against the goal with this content hash.
+    Root(Hash),
+    /// A definition.
     Def,
-    Lemma,
-    Value,
-    /// Filling the hole whose goal has this content hash.
-    Hole(Hash),
-    /// A goal that is an open hole: no construction fills it, so it is an axiom of its type.
+    /// A construction cited by value, as a construction of the goal with this content hash.
+    Value(Hash),
+    /// A cited goal to which the filling assigns the construction with this content hash.
+    Filled(Hash),
+    /// A cited goal that the filling leaves open: an axiom of its type.
     Open,
 }
 
-fn rank(m: Mode) -> u8 {
-    match m {
-        Mode::Root => 4,
-        Mode::Hole(_) | Mode::Open => 3,
-        Mode::Value => 2,
-        Mode::Lemma => 1,
-        Mode::Def => 0,
+impl Mode {
+    /// Whether the constant is named for a cited goal.
+    fn cited(self) -> bool {
+        matches!(self, Mode::Filled(_) | Mode::Open)
     }
 }
 
@@ -60,7 +60,7 @@ fn name_text(n: &Name) -> String {
 
 struct Objects<'a> {
     objects: &'a BTreeMap<Hash, Object>,
-    spec_lang: &'a str,
+    language: Hash,
 }
 
 impl Objects<'_> {
@@ -72,31 +72,34 @@ impl Objects<'_> {
         }
     }
 
-    fn form(&self, spec_lang: &str, bytes: &[u8]) -> Result<Kernel, Error> {
-        if spec_lang != self.spec_lang {
+    fn form(&self, language: &Hash, form: &crate::cbor::Value) -> Result<Kernel, Error> {
+        if *language != self.language {
             return Err(Error::Invalid("an object in another language"));
         }
-        let k = kernel_form(bytes)?;
+        let k = kernel_form(form)?;
         k.check()?;
+        Ok(k)
+    }
+
+    fn goal_form(&self, g: &Goal) -> Result<Kernel, Error> {
+        let k = self.form(&g.language, &g.spec)?;
+        if !matches!(k.item, Item::Expr) {
+            return Err(Error::Invalid("a goal that isn't well-formed"));
+        }
         Ok(k)
     }
 
     fn goal(&self, h: &Hash) -> Result<Kernel, Error> {
         match self.objects.get(h) {
-            Some(Object::Goal(g)) => {
-                let k = self.form(&g.spec_lang, &g.spec)?;
-                if !matches!(k.item, Item::Expr) || g.context != k.hashes() {
-                    return Err(Error::Invalid("a goal that isn't well-formed"));
-                }
-                Ok(k)
-            }
+            Some(Object::Goal(g)) => self.goal_form(g),
             Some(_) => Err(Error::Invalid("a reference to an object of the wrong kind")),
             None => Err(Error::Invalid("an object that is missing")),
         }
     }
 
     fn term(&self, c: &Construction, goal: &Kernel) -> Result<Kernel, Error> {
-        let k = self.form(self.spec_lang, &c.term)?;
+        let k = kernel_form(&c.term)?;
+        k.check()?;
         if !matches!(k.item, Item::Expr) || k.table.uparams != goal.table.uparams {
             return Err(Error::Invalid(
                 "a term that isn't an expression of its goal's",
@@ -108,8 +111,10 @@ impl Objects<'_> {
     fn definition(&self, h: &Hash) -> Result<Kernel, Error> {
         match self.objects.get(h) {
             Some(Object::Definition(d)) => {
-                let k = self.form(&d.spec_lang, &d.body)?;
-                if matches!(k.item, Item::Expr) || d.context != k.hashes() {
+                let k = self.form(&d.language, &d.body)?;
+                if matches!(k.item, Item::Expr)
+                    || k.refs().iter().any(|r| matches!(r, Ref::Goal(_)))
+                {
                     return Err(Error::Invalid("a definition that isn't well-formed"));
                 }
                 Ok(k)
@@ -132,25 +137,25 @@ type Forms = BTreeMap<Hash, (Kernel, Option<Kernel>)>;
 const LITERALS: [(bool, &[&str]); 2] =
     [(true, &["Nat"]), (false, &["String.ofList", "Char.ofNat"])];
 
-/// What a composition is of: a construction, or the definition with a content hash.
+/// What a composition is of: a construction and the goal it is checked against, or the
+/// definition with a content hash.
 #[derive(Clone, Copy)]
 pub enum Root<'a> {
-    Construction(&'a Construction),
+    Construction(&'a Construction, &'a Goal),
     Definition(Hash),
 }
 
 impl Root<'_> {
     fn hash(&self) -> Hash {
         match self {
-            Root::Construction(c) => c.content_hash(),
+            Root::Construction(c, _) => c.content_hash(),
             Root::Definition(h) => *h,
         }
     }
 }
 
-/// The objects involved in composing `construction`, how each is involved, and its forms: a
-/// definition's body, or a construction's goal and, unless it is a lemma, its term; or the goal of
-/// an open hole, one that `filling` doesn't fill.
+/// The objects involved in composing `root`, how each is involved, and its forms: a definition's
+/// body; or the type and, unless it is an open cited goal, the value of a declaration.
 fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
@@ -158,72 +163,45 @@ fn involve(
     builtins: &[Builtin],
 ) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
     let mut all = objects.clone();
-    let mut goals: Vec<(Hash, Object)> = Vec::new();
-    let own = match root {
-        Root::Construction(c) => Some(Object::Construction(c.clone())),
-        Root::Definition(_) => None,
-    };
-    for o in objects.values().chain(own.as_ref()) {
-        if let Object::Construction(c) = o {
-            for (h, g) in c.holes.iter() {
-                goals.push((*h, Object::Goal(g.clone())));
-            }
-        }
-    }
-    for (h, g) in goals {
-        all.entry(h).or_insert(g);
-    }
-    let (spec_lang, start) = match root {
-        Root::Construction(c) => {
+    let (language, start) = match root {
+        Root::Construction(c, g) => {
+            let gh = g.content_hash();
             all.insert(c.content_hash(), Object::Construction(c.clone()));
-            match all.get(&c.goal) {
-                Some(Object::Goal(g)) => (g.spec_lang.clone(), Mode::Root),
-                _ => return Err(Error::Invalid("a construction whose goal is missing")),
-            }
+            all.insert(gh, Object::Goal(g.clone()));
+            (g.language, Mode::Root(gh))
         }
         Root::Definition(h) => match all.get(&h) {
-            Some(Object::Definition(d)) => (d.spec_lang.clone(), Mode::Def),
+            Some(Object::Definition(d)) => (d.language, Mode::Def),
             _ => return Err(Error::Invalid("a definition that is missing")),
         },
     };
     let store = Objects {
         objects: &all,
-        spec_lang: &spec_lang,
+        language,
     };
     let mut modes: BTreeMap<Hash, Mode> = BTreeMap::new();
     let mut forms: Forms = BTreeMap::new();
     let mut stack: Vec<(Hash, Mode)> = vec![(root.hash(), start)];
     while let Some((h, mode)) = stack.pop() {
-        if let Some(p) = modes.get(&h).copied() {
-            if rank(p) >= rank(mode) && (p == Mode::Def) == (mode == Mode::Def) {
-                continue;
-            }
-            if (p == Mode::Def) != (mode == Mode::Def) || p == Mode::Root || mode == Mode::Root {
-                return Err(Error::Invalid("a reference to an object of the wrong kind"));
-            }
+        match modes.get(&h) {
+            Some(p) if *p == mode => continue,
+            Some(_) => return Err(Error::Invalid("a reference to an object of the wrong kind")),
+            None => {}
         }
         modes.insert(h, mode);
-        let (first, second) = if mode == Mode::Def {
-            (store.definition(&h)?, None)
-        } else if mode == Mode::Open {
-            (store.goal(&h)?, None)
-        } else {
-            let c = store.construction(&h)?;
-            let goal = store.goal(&c.goal)?;
-            match all.get(&c.goal) {
-                Some(Object::Goal(g)) => super::check_construction(c, g)?,
-                _ => return Err(Error::Invalid("a construction whose goal is missing")),
+        let (first, second) = match mode {
+            Mode::Def => (store.definition(&h)?, None),
+            Mode::Open => (store.goal(&h)?, None),
+            Mode::Root(g) | Mode::Value(g) => {
+                let goal = store.goal(&g)?;
+                let term = store.term(store.construction(&h)?, &goal)?;
+                (goal, Some(term))
             }
-            if let Mode::Hole(g) = mode {
-                if c.goal != g {
-                    return Err(Error::Invalid("a filling for another goal"));
-                }
+            Mode::Filled(c) => {
+                let goal = store.goal(&h)?;
+                let term = store.term(store.construction(&c)?, &goal)?;
+                (goal, Some(term))
             }
-            let term = match mode {
-                Mode::Lemma => None,
-                _ => Some(store.term(c, &goal)?),
-            };
-            (goal, term)
         };
         for k in core::iter::once(&first).chain(second.as_ref()) {
             for (nat, names) in LITERALS {
@@ -241,10 +219,9 @@ fn involve(
             for r in k.refs() {
                 match r {
                     Ref::Def(x) | Ref::Member(x, _) => stack.push((x, Mode::Def)),
-                    Ref::Lemma(x) => stack.push((x, Mode::Lemma)),
-                    Ref::Value(x) => stack.push((x, Mode::Value)),
-                    Ref::Hole(g) => match filling.get(&g) {
-                        Some(filler) => stack.push((*filler, Mode::Hole(g))),
+                    Ref::Value(c, g) => stack.push((c, Mode::Value(g))),
+                    Ref::Goal(g) => match filling.get(&g) {
+                        Some(filler) => stack.push((g, Mode::Filled(*filler))),
                         None => stack.push((g, Mode::Open)),
                     },
                     Ref::Own(_) => {}
@@ -261,7 +238,7 @@ fn involve(
     Ok((modes, forms))
 }
 
-/// The holes that composition leaves open, by their goals' content hashes.
+/// The cited goals that composition leaves open, by their content hashes.
 fn open(modes: &BTreeMap<Hash, Mode>) -> BTreeSet<Hash> {
     modes
         .iter()
@@ -308,7 +285,7 @@ pub fn export(
 ) -> Result<Composed<String>, Error> {
     let (modes, forms) = involve(root, objects, filling, builtins)?;
     let last = match root {
-        Root::Construction(c) => Some(c.content_hash()),
+        Root::Construction(c, _) => Some(c.content_hash()),
         Root::Definition(_) => None,
     };
     let mut builtin_names: BTreeMap<Ref, Name> = BTreeMap::new();
@@ -319,18 +296,6 @@ pub fn export(
     }
 
     // Names.
-    let mut hole_goal: BTreeMap<Hash, Hash> = BTreeMap::new();
-    for (h, m) in &modes {
-        match m {
-            Mode::Hole(g) => {
-                hole_goal.insert(*h, *g);
-            }
-            Mode::Open => {
-                hole_goal.insert(*h, *h);
-            }
-            _ => {}
-        }
-    }
     let constant_name = |h: &Hash, position: Option<u64>| -> Result<Name, Error> {
         let r = match position {
             None => Ref::Def(*h),
@@ -339,10 +304,10 @@ pub fn export(
         if let Some(n) = builtin_names.get(&r) {
             return Ok(n.clone());
         }
-        if let Some(g) = hole_goal.get(h) {
-            return Ok(vec![NamePart::Str(hole_name(g))]);
+        if modes.get(h).is_some_and(|m| m.cited()) {
+            return Ok(vec![NamePart::Str(goal_name(h))]);
         }
-        let mut n = vec![NamePart::Str(citation_name(h))];
+        let mut n = vec![NamePart::Str(def_name(h))];
         if let Some(i) = position {
             let (k, _) = forms
                 .get(h)
@@ -357,9 +322,9 @@ pub fn export(
     let ref_name = |r: &Ref, own: &Hash| -> Result<Name, Error> {
         match r {
             Ref::Own(i) => constant_name(own, Some(*i)),
-            Ref::Def(h) | Ref::Lemma(h) | Ref::Value(h) => constant_name(h, None),
+            Ref::Def(h) | Ref::Value(h, _) => constant_name(h, None),
             Ref::Member(h, i) => constant_name(h, Some(*i)),
-            Ref::Hole(g) => Ok(vec![NamePart::Str(hole_name(g))]),
+            Ref::Goal(g) => Ok(vec![NamePart::Str(goal_name(g))]),
         }
     };
 
@@ -466,8 +431,9 @@ fn check_kind_refs(
             Ref::Member(h, i) => forms.get(&h).is_some_and(|f| {
                 matches!(f.0.item, Item::Inductive { .. } | Item::Quot { .. }) && i < f.0.members()
             }),
-            Ref::Lemma(h) | Ref::Value(h) => modes.get(&h).is_some_and(|m| *m != Mode::Def),
-            Ref::Own(_) | Ref::Hole(_) => true,
+            Ref::Value(c, g) => modes.get(&c) == Some(&Mode::Value(g)),
+            Ref::Goal(g) => modes.get(&g).is_some_and(|m| m.cited()),
+            Ref::Own(_) => true,
         };
         if !ok {
             return Err(Error::Invalid("a reference to an object of the wrong kind"));

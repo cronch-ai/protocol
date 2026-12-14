@@ -10,7 +10,7 @@ use super::kernel::{
 use super::{Name, NamePart};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::object::{Construction, Definition, Goal, Holes, Object};
+use crate::object::{Construction, Definition, Goal, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -171,15 +171,15 @@ fn list<'a>(v: &'a Json, key: &str) -> Result<&'a [Json], Error> {
         .ok_or(bad("a declaration without a list it needs"))
 }
 
-pub fn translate(x: &Export, spec_lang: &str, builtins: &[Builtin]) -> Result<Translation, Error> {
-    translate_with(x, spec_lang, builtins, &BTreeMap::new())
+pub fn translate(x: &Export, language: &Hash, builtins: &[Builtin]) -> Result<Translation, Error> {
+    translate_with(x, language, builtins, &BTreeMap::new())
 }
 
 /// Translates an export in which the constants of `fixed` are already objects, with these
 /// references, and are not translated again.
 pub fn translate_with(
     x: &Export,
-    spec_lang: &str,
+    language: &Hash,
     builtins: &[Builtin],
     fixed: &BTreeMap<Name, Ref>,
 ) -> Result<Translation, Error> {
@@ -268,7 +268,7 @@ pub fn translate_with(
         if g.names.iter().any(|n| fixed.contains_key(n)) {
             continue;
         }
-        let made = translate_group(x, g, spec_lang, &builtin_refs, &t.refs);
+        let made = translate_group(x, g, language, &builtin_refs, &t.refs);
         match made {
             Ok(Some((objects, refs))) => {
                 t.objects.extend(objects);
@@ -424,7 +424,8 @@ impl Ctx<'_> {
             return Ok(*r);
         }
         match self.refs.get(n) {
-            Some(Ref::Lemma(h)) if self.in_definition => Ok(Ref::Value(*h)),
+            // A theorem is cited by its goal; only a definition names its value.
+            Some(Ref::Value(_, g)) if !self.in_definition => Ok(Ref::Goal(*g)),
             Some(r) => Ok(*r),
             None => Err(Missing),
         }
@@ -590,22 +591,21 @@ fn uparams(x: &Export, v: &Json) -> Result<Vec<Name>, Error> {
 fn translate_group(
     x: &Export,
     g: &Group,
-    spec_lang: &str,
+    language: &Hash,
     builtins: &BTreeMap<Name, Ref>,
     refs: &BTreeMap<Name, Ref>,
 ) -> Result<Made, Error> {
-    match make(x, g, spec_lang, builtins, refs) {
+    match make(x, g, language, builtins, refs) {
         Ok(m) => Ok(m),
         Err(Fail::Missing) => Ok(None),
         Err(Fail::Bad(e)) => Err(e),
     }
 }
 
-fn definition(spec_lang: &str, k: &Kernel) -> (Hash, Object) {
+fn definition(language: &Hash, k: &Kernel) -> (Hash, Object) {
     let d = Definition {
-        spec_lang: spec_lang.into(),
-        body: k.encode(),
-        context: k.hashes(),
+        language: *language,
+        body: k.to_value(),
     };
     (d.content_hash(), Object::Definition(d))
 }
@@ -613,7 +613,7 @@ fn definition(spec_lang: &str, k: &Kernel) -> (Hash, Object) {
 fn make(
     x: &Export,
     g: &Group,
-    spec_lang: &str,
+    language: &Hash,
     builtins: &BTreeMap<Name, Ref>,
     refs: &BTreeMap<Name, Ref>,
 ) -> Result<Made, Fail> {
@@ -655,23 +655,16 @@ fn make(
             let ty = expr(num(v.get("type"))?)?;
             let value = expr(num(v.get("value"))?)?;
             let goal = Goal {
-                spec_lang: spec_lang.into(),
-                spec: ty.encode(),
-                context: ty.hashes(),
+                language: *language,
+                spec: ty.to_value(),
             };
             let c = Construction {
-                goal: goal.content_hash(),
-                term: value.encode(),
-                holes: Holes::default(),
-                deps: value.hashes(),
+                term: value.to_value(),
             };
-            let h = c.content_hash();
+            let (g, h) = (goal.content_hash(), c.content_hash());
             Ok(Some((
-                vec![
-                    (goal.content_hash(), Object::Goal(goal)),
-                    (h, Object::Construction(c)),
-                ],
-                vec![(name(v)?, Ref::Lemma(h))],
+                vec![(g, Object::Goal(goal)), (h, Object::Construction(c))],
+                vec![(name(v)?, Ref::Value(h, g))],
             )))
         }
         "def" | "opaque" | "axiom" => {
@@ -702,7 +695,7 @@ fn make(
                 table: b.finish(ups.len() as u64),
                 item,
             };
-            let (h, o) = definition(spec_lang, &k);
+            let (h, o) = definition(language, &k);
             Ok(Some((vec![(h, o)], vec![(name(v)?, Ref::Def(h))])))
         }
         "quot" => {
@@ -741,7 +734,7 @@ fn make(
                 table: b.finish(0),
                 item: Item::Quot { consts: out },
             };
-            let (h, o) = definition(spec_lang, &k);
+            let (h, o) = definition(language, &k);
             let refs = ctx
                 .own
                 .iter()
@@ -838,7 +831,7 @@ fn make(
                     recs: out_recs,
                 },
             };
-            let (h, o) = definition(spec_lang, &k);
+            let (h, o) = definition(language, &k);
             let refs = members
                 .iter()
                 .enumerate()

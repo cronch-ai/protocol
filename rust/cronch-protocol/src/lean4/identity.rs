@@ -24,14 +24,14 @@ fn key_value(k: &Key) -> Value {
 
 fn ref_key(r: &Ref) -> Option<Value> {
     match r {
-        Ref::Def(h) | Ref::Lemma(h) | Ref::Value(h) => {
+        Ref::Def(h) | Ref::Goal(h) | Ref::Value(h, _) => {
             Some(Value::Bytes(h.to_multihash().to_vec()))
         }
         Ref::Member(h, i) => Some(Value::Array(vec![
             Value::Bytes(h.to_multihash().to_vec()),
             Value::Uint(*i),
         ])),
-        Ref::Own(_) | Ref::Hole(_) => None,
+        Ref::Own(_) => None,
     }
 }
 
@@ -39,10 +39,10 @@ fn builtin(table: &[Builtin], name: &str) -> Option<Ref> {
     table.iter().find(|b| b.name == name).map(|b| b.reference)
 }
 
-/// The identity key of a goal in `spec_lang` whose `spec` is the expression `root` of `t`, or
-/// `None` if it refers to a hole or to a position of its own.
+/// The identity key of a goal in the language `language` whose `spec` is the expression `root`
+/// of `t`, or `None` if it refers to a position of its own.
 pub fn identity_key(
-    spec_lang: &str,
+    language: &Hash,
     builtins: &[Builtin],
     t: &Table,
     root: usize,
@@ -50,7 +50,7 @@ pub fn identity_key(
     let key = keys(builtins, t, root)?;
     Some(cbor::encode(&Value::Array(vec![
         text("lean4/identity"),
-        text(spec_lang),
+        language.to_link(),
         Value::Uint(t.uparams),
         key_value(&key),
     ])))

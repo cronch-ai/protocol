@@ -190,7 +190,11 @@ pub fn check_links(
         let fresh = match r {
             Reference::Goal(g) => goals.insert(*g),
             r if other(r) => others.insert(*r.named()),
-            _ => return Err(Error::Invalid("a reference of a kind this language has no use for")),
+            _ => {
+                return Err(Error::Invalid(
+                    "a reference of a kind this language has no use for",
+                ))
+            }
         };
         if !fresh {
             return Err(Error::Invalid("two references with the same name"));
