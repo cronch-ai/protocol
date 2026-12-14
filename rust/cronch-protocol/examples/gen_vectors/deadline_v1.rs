@@ -1,6 +1,6 @@
 //! The `deadline/v1` vectors.
 
-use super::{carrying, hex, lean_goal, m, nonce, t, u, unhex, Json};
+use super::{carrying, hex, example_goal, m, nonce, t, u, unhex, Json};
 use cronch_protocol::cbor;
 use cronch_protocol::{deadline, Call, Deadline, Envelope, Payload};
 use serde_json::json;
@@ -43,7 +43,7 @@ pub fn vectors() -> Json {
     ];
     let mut out = Vec::new();
     for (name, deadline, required) in valid {
-        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
         deadline.attach(&mut envelope, required);
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();

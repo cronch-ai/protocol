@@ -1,70 +1,73 @@
 //! The `inclusion/v1` vectors.
 
 use super::{
-    arr, b, hex, hole, m, mh, named, nonce, ordered_pair, t, u, with, without, wrong_code, Json,
-    LEAN,
+    arr, b, example_language, form, hex, m, mh, nonce, stated, t, with, without, Json,
 };
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
-use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash, Header, Holes};
+use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash};
 use cronch_protocol::{Object, Outcome, Payload};
 use serde_json::json;
-use std::collections::BTreeSet;
 
-/// `root` depends on `partial`, which has the hole `hole`, whose context has `definition`.
+/// `root` links to `partial`, whose term links to the goal `hole` and another goal; the spec of
+/// `hole` links to `definition`, and every goal and definition links to `language`.
 struct Tree {
+    language: Object,
     definition: Object,
     hole: Object,
     partial: Object,
-    partial_goal: Object,
     root: Object,
 }
 
+/// A term of the example language: text, and the links it refers to.
+fn term(text: &str, refs: Vec<Value>) -> Value {
+    form("expr", vec![("text", t(text)), ("refs", arr(refs))])
+}
+
 fn tree() -> Tree {
+    let language = example_language();
     let definition = Definition {
-        spec_lang: LEAN.into(),
-        body: b"def Sorted : List Nat -> Prop".to_vec(),
-        context: BTreeSet::new(),
+        language: language.content_hash(),
+        body: form("text", vec![("text", t("Sorted : List Nat -> Prop"))]),
     };
     let hole_goal = Goal {
-        spec_lang: LEAN.into(),
-        spec: b"Sorted (merge l r)".to_vec(),
-        context: [definition.content_hash()].into_iter().collect(),
+        language: language.content_hash(),
+        spec: term(
+            "forall l r, Sorted (merge l r)",
+            vec![definition.content_hash().to_link()],
+        ),
     };
-    let partial_goal = hole("\u{2200} l, Sorted (mergeSort l)");
     let partial = Construction {
-        goal: partial_goal.content_hash(),
-        term: b"mergeSort.induct ?merge".to_vec(),
-        holes: [hole_goal.clone(), hole("mergeSort l ~ l")]
-            .into_iter()
-            .collect(),
-        deps: BTreeSet::new(),
+        term: term(
+            "mergeSort.induct ?0 ?1",
+            vec![
+                hole_goal.content_hash().to_link(),
+                stated("forall l, mergeSort l ~ l").content_hash().to_link(),
+            ],
+        ),
     };
     let root = Construction {
-        goal: hole("Sorted (mergeSort [3, 1, 2])").content_hash(),
-        term: b"sorted_mergeSort [3, 1, 2]".to_vec(),
-        holes: Holes::new(),
-        deps: [partial.content_hash()].into_iter().collect(),
+        term: term(
+            "?0 [3, 1, 2]",
+            vec![Object::Construction(partial.clone()).content_hash().to_link()],
+        ),
     };
     Tree {
+        language: Object::Language(language),
         definition: Object::Definition(definition),
         hole: Object::Goal(hole_goal),
         partial: Object::Construction(partial),
-        partial_goal: Object::Goal(partial_goal),
         root: Object::Construction(root),
     }
 }
 
-fn header_value(object: &Object) -> Value {
-    cbor::decode(&object.header()).unwrap()
+/// An item of a path: an object's encoding.
+fn item(object: &Object) -> Value {
+    b(&object.encode())
 }
 
-fn link_value(header: Value, field: &str) -> Value {
-    m(vec![("header", header), ("field", t(field))])
-}
-
-fn proof_value(links: Vec<Value>) -> Value {
-    m(vec![("type", t("inclusion_proof")), ("path", arr(links))])
+fn proof_value(path: Vec<Value>) -> Value {
+    m(vec![("type", t("inclusion_proof")), ("path", arr(path))])
 }
 
 fn proof(chain: &[&Object]) -> Proof {
@@ -73,7 +76,7 @@ fn proof(chain: &[&Object]) -> Proof {
 
 fn proof_vector(name: &str, data: &[u8], subject: &Object, root: &Hash) -> Json {
     let outcome = Proof::decode(data).map_err(|_| "invalid").and_then(|p| {
-        p.verify_root(&Header::from(subject), root)
+        p.verify_root(&subject.content_hash(), root)
             .map_err(|_| "unproven")
     });
     let mut v = json!({
@@ -90,43 +93,29 @@ fn proof_vector(name: &str, data: &[u8], subject: &Object, root: &Hash) -> Json 
     v
 }
 
-fn construction_header(holes: Vec<Value>, deps: Vec<Value>) -> Value {
-    m(vec![
-        ("type", t("construction")),
-        ("goal", mh(&named("goal"))),
-        ("term", mh(&named("term"))),
-        ("holes", arr(holes)),
-        ("deps", arr(deps)),
-    ])
-}
-
 fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
     let Tree {
+        language,
         definition,
         hole,
         partial,
-        partial_goal,
         root,
     } = tree;
     let mut out = Vec::new();
-    let Object::Construction(uses_definition) = root.clone() else {
-        unreachable!()
-    };
     let uses_definition = Object::Construction(Construction {
-        deps: [definition.content_hash()].into_iter().collect(),
-        ..uses_definition
+        term: term("Sorted.nil", vec![definition.content_hash().to_link()]),
     });
     let valid: Vec<(&str, Vec<&Object>)> = vec![
         (
-            "a definition among the dependencies",
+            "a definition that a construction's term links to",
             vec![&uses_definition, definition],
         ),
         ("a hole of a construction", vec![partial, hole]),
-        ("the goal of a construction", vec![partial, partial_goal]),
-        ("a definition in a goal's context", vec![hole, definition]),
-        ("a construction among the dependencies", vec![root, partial]),
+        ("the language of a goal", vec![hole, language]),
+        ("a definition that a goal's spec links to", vec![hole, definition]),
+        ("a construction that a term links to", vec![root, partial]),
         (
-            "three links: a dependency, a hole, a definition in its context",
+            "three links: a construction, its hole, a definition its spec links to",
             vec![root, partial, hole, definition],
         ),
         ("an empty path: the subject is the root", vec![partial]),
@@ -142,152 +131,93 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
         assert_eq!(v["valid"], json!(true), "{name}");
         out.push(v);
     }
-    let h = header_value;
-    let altered = {
-        let Object::Construction(mut c) = partial.clone() else {
-            unreachable!()
-        };
-        c.holes = [
-            self::hole("mergeSort l ~ l"),
-            self::hole("Sorted (merge r l)"),
-        ]
-        .into_iter()
-        .collect();
-        Object::Construction(c)
-    };
-    let impossible = construction_header(vec![mh(&partial.content_hash())], vec![]);
-    let impossible_root = Hash::of(&cbor::encode(&impossible));
-    let mut spec_in_full = h(hole);
-    if let Value::Map(entries) = &mut spec_in_full {
-        for (k, v) in entries.iter_mut() {
-            if k == b"spec" {
-                *v = b(b"Sorted (merge l r)");
-            }
-        }
-    }
-    let (lo, hi) = ordered_pair();
-    let wrong_code = wrong_code(&partial.content_hash());
+    let altered = Object::Construction(Construction {
+        term: term(
+            "mergeSort.induct ?0",
+            vec![stated("forall l r, Sorted (merge r l)").content_hash().to_link()],
+        ),
+    });
+    // The hole's content hash, as a byte string: a hash, but not a link.
+    let as_bytes = Object::Construction(Construction {
+        term: form(
+            "expr",
+            vec![("text", t("mergeSort.induct ?0")), ("refs", arr(vec![mh(&hole.content_hash())]))],
+        ),
+    });
+    let as_bytes_proof = cbor::encode(&proof_value(vec![item(&as_bytes)]));
+    assert_eq!(
+        Proof::decode(&as_bytes_proof).unwrap().verify(&hole.content_hash()),
+        Err(Rejection::NoLink(0))
+    );
+    let mut trailing = partial.encode();
+    trailing.push(0);
     let invalid: Vec<(&str, Value, &Object, Hash, &str)> = vec![
         (
             "wrong root: a valid proof of inclusion in another object",
-            proof_value(vec![link_value(h(partial), "holes")]),
+            proof_value(vec![item(partial)]),
             hole,
             root.content_hash(),
             "unproven",
         ),
         (
-            "wrong hash: the header lists another hole",
-            proof_value(vec![link_value(h(&altered), "holes")]),
+            "no link: the construction links to another hole",
+            proof_value(vec![item(&altered)]),
             hole,
             altered.content_hash(),
             "unproven",
         ),
         (
-            "wrong position: a hole stated as a dependency",
-            proof_value(vec![link_value(h(partial), "deps")]),
+            "no link: the hole's content hash as a byte string, not a link",
+            proof_value(vec![item(&as_bytes)]),
             hole,
-            partial.content_hash(),
+            as_bytes.content_hash(),
             "unproven",
         ),
         (
-            "wrong position: a hole stated as the goal",
-            proof_value(vec![link_value(h(partial), "goal")]),
-            hole,
-            partial.content_hash(),
-            "unproven",
-        ),
-        (
-            "truncated chain: the first link missing",
-            proof_value(vec![
-                link_value(h(partial), "holes"),
-                link_value(h(hole), "context"),
-            ]),
+            "truncated chain: the first object missing",
+            proof_value(vec![item(partial), item(hole)]),
             definition,
             root.content_hash(),
             "unproven",
         ),
         (
-            "truncated chain: a middle link missing",
-            proof_value(vec![
-                link_value(h(root), "deps"),
-                link_value(h(hole), "context"),
-            ]),
+            "truncated chain: a middle object missing",
+            proof_value(vec![item(root), item(hole)]),
             definition,
             root.content_hash(),
             "unproven",
         ),
         (
-            "truncated chain: the last link missing",
-            proof_value(vec![
-                link_value(h(root), "deps"),
-                link_value(h(partial), "holes"),
-            ]),
+            "truncated chain: the last object missing",
+            proof_value(vec![item(root), item(partial)]),
             definition,
             root.content_hash(),
             "unproven",
         ),
         (
-            "wrong kind: a construction among a header's holes",
-            proof_value(vec![link_value(impossible, "holes")]),
-            partial,
-            impossible_root,
-            "unproven",
-        ),
-        (
-            "a link whose header is an object, not a header",
-            proof_value(vec![link_value(spec_in_full, "context")]),
-            definition,
-            hole.content_hash(),
-            "invalid",
-        ),
-        (
-            "a field that the header's kind lacks: holes of a goal",
-            proof_value(vec![link_value(h(hole), "holes")]),
-            definition,
-            hole.content_hash(),
-            "invalid",
-        ),
-        (
-            "a field that is not a reference field: term",
-            proof_value(vec![link_value(h(partial), "term")]),
+            "an object in the path as a nested item, not its encoding",
+            proof_value(vec![cbor::decode(&partial.encode()).unwrap()]),
             hole,
             partial.content_hash(),
             "invalid",
         ),
         (
-            "a header with holes out of order",
-            proof_value(vec![link_value(
-                construction_header(vec![mh(&hi), mh(&lo)], vec![]),
-                "holes",
-            )]),
+            "an encoding that is not an object",
+            proof_value(vec![b(&cbor::encode(&m(vec![("type", t("lemma"))])))]),
             hole,
             partial.content_hash(),
             "invalid",
         ),
         (
-            "a header hash with an unregistered algorithm code",
-            proof_value(vec![link_value(
-                construction_header(vec![], vec![b(&wrong_code)]),
-                "deps",
-            )]),
-            partial,
-            root.content_hash(),
-            "invalid",
-        ),
-        (
-            "a link without its field",
-            proof_value(vec![m(vec![("header", h(partial))])]),
+            "an object's encoding with a trailing byte",
+            proof_value(vec![b(&trailing)]),
             hole,
             partial.content_hash(),
             "invalid",
         ),
         (
-            "a link with an undefined key",
-            proof_value(vec![m(vec![
-                ("header", h(partial)),
-                ("field", t("holes")),
-                ("index", u(0)),
-            ])]),
+            "a path that is not an array",
+            m(vec![("type", t("inclusion_proof")), ("path", item(partial))]),
             hole,
             partial.content_hash(),
             "invalid",
@@ -296,7 +226,7 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
             "a proof with an undefined key",
             m(vec![
                 ("type", t("inclusion_proof")),
-                ("path", arr(vec![link_value(h(partial), "holes")])),
+                ("path", arr(vec![item(partial)])),
                 ("root", mh(&partial.content_hash())),
             ]),
             hole,
@@ -319,14 +249,6 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
         assert_eq!(v["error"], json!(error), "{name}");
         out.push(v);
     }
-    let data = cbor::encode(&proof_value(vec![link_value(
-        construction_header(vec![mh(&partial.content_hash())], vec![]),
-        "holes",
-    )]));
-    assert_eq!(
-        Proof::decode(&data).unwrap().verify(&Header::from(partial)),
-        Err(Rejection::WrongKind(0))
-    );
     out
 }
 
@@ -358,7 +280,7 @@ fn inclusion_request_vectors(tree: &Tree) -> Vec<Json> {
         ),
         (
             "proof where a request is required",
-            proof_value(vec![link_value(header_value(&tree.partial), "holes")]),
+            proof_value(vec![item(&tree.partial)]),
         ),
     ];
     for (name, value) in invalid {

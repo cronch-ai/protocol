@@ -1,6 +1,6 @@
 //! The `signed/v1` vectors.
 
-use super::{add_comm, b, carrying, hex, item, lean_goal, m, nonce, respond, secret_json};
+use super::{complete, b, carrying, hex, item, example_goal, m, nonce, respond, secret_json};
 use super::{secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
@@ -113,7 +113,7 @@ fn replaced(mut envelope: Envelope, data: Signed) -> Envelope {
 }
 
 pub fn vectors() -> Json {
-    let goal = lean_goal();
+    let goal = example_goal();
     let call = || Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     let sign = |mut envelope: Envelope, secret: &SecretKey, audience, required| {
         signed::sign(&mut envelope, secret, audience, required).unwrap();
@@ -139,7 +139,7 @@ pub fn vectors() -> Json {
     let response = sign(
         respond(
             required.request_hash(),
-            Outcome::Object(Object::Construction(add_comm(goal.content_hash()))),
+            Outcome::Object(Object::Construction(complete())),
         ),
         &hybrid_2(),
         Some(key_1),

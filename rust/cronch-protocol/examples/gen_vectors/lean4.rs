@@ -1,28 +1,35 @@
 use super::{hex, Json};
-use cronch_protocol::cbor::{self, Value};
+use cronch_protocol::cbor::Value;
 use cronch_protocol::lean4::builtins::{VERSION_1, VERSION_2};
 use cronch_protocol::lean4::kernel::{Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
 use cronch_protocol::lean4::translate::{self, Export, Translation};
-use cronch_protocol::lean4::{self, citation_name, hole_name, Name, NamePart, Source};
-use cronch_protocol::{Construction, Definition, Goal, Hash, Holes, Object};
+use cronch_protocol::lean4::{self, def_name, goal_name, Name, NamePart, Reference, Source};
+
+use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Object};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 
-pub const LEAN: &str = "lean4@1";
 pub const RELEASE: &str = "4.35.0";
 
-/// Version 2, and its one release.
-pub const LEAN_2: &str = "lean4@2";
+/// The language of version 1.
+pub fn lean() -> Hash {
+    lean4::VERSIONS[0].language_hash()
+}
+
+/// The language of version 2.
+pub fn lean_2() -> Hash {
+    lean4::VERSIONS[1].language_hash()
+}
 
 /// The `lean4` version each export in the pool is translated under: version 1, unless listed.
 const VERSION_2_EXPORTS: [&str; 2] = ["lean4/builtins-2.ndjson", "lean4/eta-partial.ndjson"];
 
-fn spec_lang_of(file: &str) -> &'static str {
+fn language_of(file: &str) -> Hash {
     if VERSION_2_EXPORTS.contains(&file) {
-        LEAN_2
+        lean_2()
     } else {
-        LEAN
+        lean()
     }
 }
 
@@ -32,28 +39,42 @@ fn encoded(object: &Object) -> String {
 
 // --- Source form
 
-fn source(text: &str) -> Vec<u8> {
+/// A source form of `text`, with the links its names call for: a cited goal for each name after
+/// `goal_`, and for each other the construction of `values` it names, by value.
+fn source(text: &str, values: &[(&Construction, &Goal)]) -> Value {
+    let values: BTreeMap<Hash, Hash> = values
+        .iter()
+        .map(|(c, g)| (c.content_hash(), g.content_hash()))
+        .collect();
+    Source::of_text(RELEASE, text, |c| values.get(c).copied())
+        .unwrap()
+        .to_value()
+}
+
+/// A source form of `text`, with `links` as given.
+fn raw_source(text: &str, links: Vec<Reference>) -> Value {
     Source {
         release: RELEASE.into(),
         text: text.into(),
+        links,
     }
-    .encode()
+    .to_value()
 }
 
-fn sgoal(text: &str) -> Goal {
+pub fn sgoal(text: &str) -> Goal {
+    sgoal_citing(text, &[])
+}
+
+fn sgoal_citing(text: &str, values: &[(&Construction, &Goal)]) -> Goal {
     Goal {
-        spec_lang: LEAN.into(),
-        spec: source(text),
-        context: BTreeSet::new(),
+        language: lean(),
+        spec: source(text, values),
     }
 }
 
-fn sconstruction(goal: &Goal, term: &str, holes: Vec<Goal>, deps: Vec<Hash>) -> Construction {
+pub fn sconstruction(term: &str, values: &[(&Construction, &Goal)]) -> Construction {
     Construction {
-        goal: goal.content_hash(),
-        term: source(term),
-        holes: holes.into_iter().collect::<Holes>(),
-        deps: deps.into_iter().collect(),
+        term: source(term, values),
     }
 }
 
@@ -68,7 +89,7 @@ fn goal_vector(name: &str, goal: &Goal) -> Json {
     let mut v =
         json!({ "name": name, "goal": encoded(&Object::Goal(goal.clone())), "valid": valid });
     if valid {
-        v["hole_name"] = json!(hole_name(&goal.content_hash()));
+        v["goal_name"] = json!(goal_name(&goal.content_hash()));
     }
     v
 }
@@ -82,7 +103,7 @@ fn construction_vector(name: &str, goal: &Goal, c: &Construction) -> Json {
         "valid": valid,
     });
     if valid {
-        v["citation_name"] = json!(citation_name(&c.content_hash()));
+        v["def_name"] = json!(def_name(&c.content_hash()));
     }
     v
 }
@@ -95,9 +116,10 @@ fn definition_vector(name: &str, d: &Definition) -> Json {
     })
 }
 
-/// A composition, with the objects it is given: `objects` and the translations of the exports
-/// named in `translations`.
+/// A composition of `construction` checked against `goal`, with the objects it is given: `objects`
+/// and the translations of the exports named in `translations`.
 struct Composition<'a> {
+    goal: Goal,
     construction: Construction,
     objects: Vec<Object>,
     translations: Vec<&'a str>,
@@ -118,15 +140,10 @@ fn composition_vector(
         objects.insert(o.content_hash(), o.clone());
     }
     let filling: BTreeMap<Hash, Hash> = c.filling.iter().copied().collect();
-    let kernel = matches!(
-        objects.get(&c.construction.goal).map(|g| match g {
-            Object::Goal(g) => lean4::read(&g.spec).map(|f| matches!(f, lean4::Form::Kernel(_))),
-            _ => Ok(false),
-        }),
-        Some(Ok(true))
-    );
+    let kernel = matches!(lean4::read(&c.goal.spec), Ok(lean4::Form::Kernel(_)));
     let mut v = json!({
         "name": name,
+        "goal": encoded(&Object::Goal(c.goal.clone())),
         "construction": encoded(&Object::Construction(c.construction.clone())),
         "objects": c.objects.iter().map(encoded).collect::<Vec<_>>(),
         "translations": c.translations,
@@ -135,26 +152,31 @@ fn composition_vector(
     let open = |o: &BTreeSet<Hash>| json!(o.iter().map(|h| h.to_string()).collect::<Vec<_>>());
     if kernel {
         // The release that checks the export: its version's first.
-        let release = match objects.get(&c.construction.goal) {
-            Some(Object::Goal(g)) => lean4::version(&g.spec_lang).unwrap().releases[0].name,
-            _ => RELEASE,
-        };
-        let export =
-            lean4::export_with_open_holes(&c.construction, &objects, &filling, release).ok();
+        let release = lean4::version(&c.goal.language).map_or(RELEASE, |v| v.releases[0].name);
+        let export = lean4::export_with_open_goals(
+            &c.construction,
+            &c.goal,
+            &objects,
+            &filling,
+            release,
+        )
+        .ok();
         assert_eq!(export.is_some(), accepted.is_some(), "{name}");
         v["release"] = json!(release);
         v["export"] = json!(export.as_ref().map(|e| &e.formed));
         if let Some(e) = export {
             v["open"] = open(&e.open);
-            let axioms = lean4::axioms_with_open_holes(&c.construction, &objects, &filling)
-                .unwrap()
-                .formed;
+            let axioms =
+                lean4::axioms_with_open_goals(&c.construction, &c.goal, &objects, &filling)
+                    .unwrap()
+                    .formed;
             v["axioms"] = json!(axioms.iter().map(|h| h.to_string()).collect::<Vec<_>>());
             v["accepted"] = json!(accepted);
         }
     } else {
         let module =
-            lean4::source::module_with_open_holes(&c.construction, &objects, &filling).ok();
+            lean4::source::module_with_open_goals(&c.construction, &c.goal, &objects, &filling)
+                .ok();
         v["module"] = json!(module.as_ref().map(|m| &m.formed));
         if let Some(m) = module {
             v["open"] = open(&m.open);
@@ -264,34 +286,26 @@ fn refl_nat(a: T) -> T {
 
 fn kgoal(t: &Kernel) -> Goal {
     Goal {
-        spec_lang: LEAN.into(),
-        spec: t.encode(),
-        context: t.hashes(),
+        language: lean(),
+        spec: t.to_value(),
     }
 }
 
-fn kconstruction(goal: &Goal, t: &Kernel, holes: Vec<Goal>) -> Construction {
-    let hole_hashes: BTreeSet<Hash> = holes.iter().map(|h| h.content_hash()).collect();
-    Construction {
-        goal: goal.content_hash(),
-        term: t.encode(),
-        holes: holes.into_iter().collect::<Holes>(),
-        deps: t.hashes().difference(&hole_hashes).copied().collect(),
-    }
+fn kconstruction(t: &Kernel) -> Construction {
+    Construction { term: t.to_value() }
 }
 
 fn kdefinition(k: &Kernel) -> Definition {
     Definition {
-        spec_lang: LEAN.into(),
-        body: k.encode(),
-        context: k.hashes(),
+        language: lean(),
+        body: k.to_value(),
     }
 }
 
-fn with_value(k: &Kernel, f: impl FnOnce(&mut Value)) -> Vec<u8> {
+fn with_value(k: &Kernel, f: impl FnOnce(&mut Value)) -> Value {
     let mut v = k.to_value();
     f(&mut v);
-    cbor::encode(&v)
+    v
 }
 
 fn entries(v: &mut Value) -> &mut Vec<(Vec<u8>, Value)> {
@@ -316,17 +330,16 @@ pub fn ref_json(r: &Ref) -> Json {
         Ref::Def(h) => json!(["def", h.to_string()]),
         Ref::Member(h, i) => json!(["member", h.to_string(), i]),
         Ref::Own(i) => json!(["self", i]),
-        Ref::Lemma(h) => json!(["lemma", h.to_string()]),
-        Ref::Value(h) => json!(["value", h.to_string()]),
-        Ref::Hole(h) => json!(["hole", h.to_string()]),
+        Ref::Goal(g) => json!(["goal", g.to_string()]),
+        Ref::Value(c, g) => json!(["value", c.to_string(), g.to_string()]),
     }
 }
 
 pub fn translation(dir: &Path, file: &str) -> Translation {
     let text = std::fs::read_to_string(dir.join(file)).unwrap();
-    let spec_lang = spec_lang_of(file);
-    let builtins = lean4::version(spec_lang).unwrap().builtins;
-    translate::translate(&Export::parse(&text).unwrap(), spec_lang, builtins).unwrap()
+    let language = language_of(file);
+    let builtins = lean4::version(&language).unwrap().builtins;
+    translate::translate(&Export::parse(&text).unwrap(), &language, builtins).unwrap()
 }
 
 fn named(t: &Translation, n: &str) -> Ref {
@@ -335,13 +348,13 @@ fn named(t: &Translation, n: &str) -> Ref {
 }
 
 fn construction_of(t: &Translation, n: &str) -> (Construction, Goal) {
-    let Ref::Lemma(h) = named(t, n) else {
+    let Ref::Value(c, g) = named(t, n) else {
         panic!("{n}")
     };
-    let Object::Construction(c) = &t.objects[&h] else {
+    let Object::Construction(c) = &t.objects[&c] else {
         panic!()
     };
-    let Object::Goal(g) = &t.objects[&c.goal] else {
+    let Object::Goal(g) = &t.objects[&g] else {
         panic!()
     };
     (c.clone(), g.clone())
@@ -355,16 +368,17 @@ fn definition_of(t: &Translation, n: &str) -> Definition {
     d.clone()
 }
 
-fn kernel_of(bytes: &[u8]) -> Kernel {
-    match lean4::read(bytes).unwrap() {
+fn kernel_of(form: &Value) -> Kernel {
+    match lean4::read(form).unwrap() {
         lean4::Form::Kernel(k) => k,
         _ => panic!(),
     }
 }
 
 /// The exports that Lean accepted, by vector name, as `tools/lean4/Check.lean` reports.
-const REJECTED_BY_LEAN: [&str; 2] = [
+const REJECTED_BY_LEAN: [&str; 3] = [
     "a construction whose term doesn't have its goal's type",
+    "a construction that cites a goal, filled by a construction that doesn't satisfy it",
     "a definition whose value doesn't have its type",
 ];
 
@@ -422,7 +436,7 @@ pub fn vectors(dir: &Path) -> Json {
     let g = sgoal(g_spec);
     let h = sgoal(h_spec);
     let k = sgoal(k_spec);
-    let hn = hole_name(&h.content_hash());
+    let hn = goal_name(&h.content_hash());
     out.push(goal_vector("a source goal", &g));
     out.push(goal_vector(
         "a source goal over two lines, with a tab",
@@ -440,346 +454,293 @@ pub fn vectors(dir: &Path) -> Json {
     ] {
         out.push(goal_vector(name, &sgoal(text)));
     }
+    let direct = sconstruction("Nat.add_comm", &[]);
+    let dn = def_name(&direct.content_hash());
+    let source_goal = |spec: Value| Goal {
+        language: lean(),
+        spec,
+    };
     out.push(goal_vector(
-        "a spec that cites a construction not in its context",
-        &sgoal(&format!(
-            "{} = {}",
-            citation_name(&g.content_hash()),
-            citation_name(&g.content_hash())
+        "a spec whose links lack a construction it names",
+        &source_goal(raw_source(&format!("{dn} = {dn}"), vec![])),
+    ));
+    out.push(goal_vector(
+        "links with a construction the spec doesn't name",
+        &source_goal(raw_source(
+            "True",
+            vec![Reference::Value(direct.content_hash(), g.content_hash())],
         )),
     ));
     out.push(goal_vector(
-        "a context with a construction the spec doesn't cite",
-        &Goal {
-            context: [g.content_hash()].into_iter().collect(),
-            ..sgoal("True")
-        },
+        "a `def` reference, which source form has no use for",
+        &source_goal(raw_source(
+            &format!("{dn} = {dn}"),
+            vec![Reference::Def(direct.content_hash())],
+        )),
     ));
     out.push(goal_vector(
-        "a spec that refers to a hole",
-        &sgoal(&format!("{} = 0", hole_name(&g.content_hash()))),
-    ));
-    out.push(goal_vector(
-        "a spec_lang with no version",
+        "a goal in a language that isn't a version of lean4",
         &Goal {
-            spec_lang: "lean4@".into(),
-            ..sgoal("True")
-        },
-    ));
-    out.push(goal_vector(
-        "a spec_lang that names a release",
-        &Goal {
-            spec_lang: "lean4@4.35.0".into(),
-            ..sgoal("True")
-        },
-    ));
-    out.push(goal_vector(
-        "a spec_lang with a version this document doesn't define",
-        &Goal {
-            spec_lang: "lean4@2".into(),
-            ..sgoal("True")
-        },
-    ));
-    out.push(goal_vector(
-        "a spec_lang with a leading zero",
-        &Goal {
-            spec_lang: "lean4@01".into(),
+            language: dafny::language_hash(),
             ..sgoal("True")
         },
     ));
     out.push(goal_vector(
         "a release the version doesn't list",
-        &Goal {
-            spec: Source {
+        &source_goal(
+            Source {
                 release: "4.34.0".into(),
                 text: "True".into(),
+                links: vec![],
             }
-            .encode(),
-            ..sgoal("True")
-        },
+            .to_value(),
+        ),
     ));
     out.push(goal_vector(
-        "a spec that is plain text",
-        &Goal {
-            spec: b"True".to_vec(),
-            ..sgoal("True")
-        },
+        "a release of version 2, under version 1",
+        &source_goal(
+            Source {
+                release: "4.37.0-rc1".into(),
+                text: "True".into(),
+                links: vec![],
+            }
+            .to_value(),
+        ),
+    ));
+    out.push(goal_vector(
+        "a spec in another language's form",
+        &source_goal(
+            dafny::Source::of_text("True")
+                .unwrap()
+                .to_value(dafny::SOURCE),
+        ),
     ));
     out.push(goal_vector(
         "a source form with a key it doesn't have",
-        &Goal {
-            spec: {
-                let mut v = Source {
-                    release: RELEASE.into(),
-                    text: "True".into(),
-                }
-                .to_value();
-                entries(&mut v).push((b"zzzz".to_vec(), Value::Text(b"x".to_vec())));
-                cbor::encode(&v)
-            },
-            ..sgoal("True")
-        },
+        &source_goal({
+            let mut v = sgoal("True").spec;
+            entries(&mut v).push((b"zzzz".to_vec(), Value::Text(b"x".to_vec())));
+            v
+        }),
     ));
     out.push(goal_vector(
         "a source form without its release",
-        &Goal {
-            spec: {
-                let mut v = Source {
-                    release: RELEASE.into(),
-                    text: "True".into(),
-                }
-                .to_value();
-                entries(&mut v).retain(|(k, _)| k != b"release");
-                cbor::encode(&v)
-            },
-            ..sgoal("True")
-        },
+        &source_goal({
+            let mut v = sgoal("True").spec;
+            entries(&mut v).retain(|(k, _)| k != b"release");
+            v
+        }),
     ));
 
-    let direct = sconstruction(&g, "Nat.add_comm", vec![], vec![]);
     out.push(construction_vector(
         "a complete source construction",
         &g,
         &direct,
     ));
     let sketch_term = format!("by\n  intro a b\n  exact {hn} a b");
-    let sketch = sconstruction(&g, &sketch_term, vec![h.clone()], vec![]);
+    let sketch = sconstruction(&sketch_term, &[]);
     out.push(construction_vector(
-        "a partial source construction",
+        "a source construction that cites a goal",
         &g,
         &sketch,
     ));
-    let for_h = sconstruction(&h, "Nat.add_comm", vec![], vec![]);
-    let for_k = sconstruction(&k, "fun p q => Nat.add_comm p q", vec![], vec![]);
+    let for_h = sconstruction("Nat.add_comm", &[]);
+    let for_k = sconstruction("fun p q => Nat.add_comm p q", &[]);
     let (an, bn) = (
-        citation_name(&for_h.content_hash()),
-        citation_name(&for_k.content_hash()),
+        def_name(&for_h.content_hash()),
+        def_name(&for_k.content_hash()),
     );
-    let other_lang = Goal {
-        spec_lang: "lean4@2".into(),
-        ..sgoal(h_spec)
+    let raw = |term: &str, links: Vec<Reference>| Construction {
+        term: raw_source(term, links),
     };
-    let kn = hole_name(&k.content_hash());
     for (name, c) in [
+        ("a term whose links lack a goal it cites", raw(&hn, vec![])),
         (
-            "a term that refers to a hole not in holes",
-            sconstruction(&g, &format!("{kn} {hn}"), vec![h.clone()], vec![]),
-        ),
-        (
-            "holes with a goal the term doesn't refer to",
-            sconstruction(&g, &hn, vec![h.clone(), k.clone()], vec![]),
-        ),
-        (
-            "a term that cites a construction not in deps",
-            sconstruction(
-                &g,
-                &format!("{an} {bn}"),
-                vec![],
-                vec![for_h.content_hash()],
+            "links with a goal the term doesn't cite",
+            raw(
+                &hn,
+                vec![
+                    Reference::Goal(h.content_hash()),
+                    Reference::Goal(k.content_hash()),
+                ],
             ),
         ),
         (
-            "deps with a construction the term doesn't cite",
-            sconstruction(
-                &g,
-                &an,
-                vec![],
-                vec![for_h.content_hash(), for_k.content_hash()],
+            "a term whose links lack a construction it names",
+            raw(
+                &format!("{an} {bn}"),
+                vec![Reference::Value(for_h.content_hash(), h.content_hash())],
             ),
         ),
         (
             "a reference without its digest",
-            sconstruction(&g, "sha256_ is not a name", vec![], vec![]),
+            raw("sha256_ is not a name", vec![]),
         ),
         (
             "a reference with an uppercase digest",
-            sconstruction(
-                &g,
-                &an.to_uppercase().replacen("SHA256_", "sha256_", 1),
-                vec![],
-                vec![],
-            ),
-        ),
-        (
-            "a hole in another language",
-            sconstruction(
-                &g,
-                &hole_name(&other_lang.content_hash()),
-                vec![other_lang.clone()],
-                vec![],
-            ),
-        ),
-        (
-            "a hole that isn't well-formed",
-            sconstruction(
-                &g,
-                &hole_name(&sgoal("True\n").content_hash()),
-                vec![sgoal("True\n")],
-                vec![],
-            ),
+            raw(&an.to_uppercase().replacen("SHA256_", "sha256_", 1), vec![]),
         ),
         (
             "a term that ends with a line feed",
-            sconstruction(&g, "Nat.add_comm\n", vec![], vec![]),
+            sconstruction("Nat.add_comm\n", &[]),
         ),
-        ("an empty term", sconstruction(&g, "", vec![], vec![])),
-        (
-            "a construction for another goal",
-            sconstruction(&h, "Nat.add_comm", vec![], vec![]),
-        ),
+        ("an empty term", sconstruction("", &[])),
     ] {
         out.push(construction_vector(name, &g, &c));
     }
 
     // Source composition.
-    let src = |construction: Construction, objects: Vec<Object>, filling: Vec<(Hash, Hash)>| {
-        Composition {
-            construction,
-            objects,
-            translations: vec![],
-            filling,
-        }
-    };
-    let with_goal = |mut objects: Vec<Object>, goals: &[&Goal]| {
-        objects.extend(goals.iter().map(|g| Object::Goal((*g).clone())));
-        objects
+    let src = |goal: &Goal,
+               construction: &Construction,
+               objects: Vec<Object>,
+               filling: Vec<(Hash, Hash)>| Composition {
+        goal: goal.clone(),
+        construction: construction.clone(),
+        objects,
+        translations: vec![],
+        filling,
     };
     let v = composition_vector(
         "a complete source construction",
-        src(direct.clone(), with_goal(vec![], &[&g]), vec![]),
+        src(&g, &direct, vec![], vec![]),
         &pool,
         None,
     );
-    assert_eq!(
-        v["module"],
-        json!(decl(
-            &citation_name(&direct.content_hash()),
-            g_spec,
-            "Nat.add_comm"
-        ))
-    );
+    assert_eq!(v["module"], json!(decl(&dn, g_spec, "Nat.add_comm")));
     compositions.push(v);
-    let fill_h = sconstruction(&h, "Nat.add_comm", vec![], vec![]);
+    let fill_h = sconstruction("Nat.add_comm", &[]);
     compositions.push(composition_vector(
-        "a partial source construction, filled",
+        "a source construction that cites a goal, filled",
         src(
-            sketch.clone(),
-            with_goal(vec![Object::Construction(fill_h.clone())], &[&g]),
+            &g,
+            &sketch,
+            vec![Object::Goal(h.clone()), Object::Construction(fill_h.clone())],
             vec![(h.content_hash(), fill_h.content_hash())],
         ),
         &pool,
         None,
     ));
-    let citing_term = format!("fun a b => (({an} a b).trans ({bn} b a)).trans ({bn} a b)");
-    let citing = sconstruction(
-        &g,
-        &citing_term,
-        vec![],
-        vec![for_h.content_hash(), for_k.content_hash()],
+    let v = composition_vector(
+        "a source construction that cites a goal, open: the module of acceptance",
+        src(&g, &sketch, vec![Object::Goal(h.clone())], vec![]),
+        &pool,
+        None,
     );
+    assert_eq!(
+        v["module"],
+        json!(format!(
+            "axiom {hn} : {h_spec}\n\n{}",
+            decl(&def_name(&sketch.content_hash()), g_spec, &sketch_term)
+        ))
+    );
+    compositions.push(v);
+    let citing_term = format!("fun a b => (({an} a b).trans ({bn} b a)).trans ({bn} a b)");
+    let citing = sconstruction(&citing_term, &[(&for_h, &h), (&for_k, &k)]);
     compositions.push(composition_vector(
-        "a source construction citing two",
+        "a source construction citing two by value",
         src(
-            citing,
-            with_goal(
-                vec![
-                    Object::Construction(for_h.clone()),
-                    Object::Construction(for_k.clone()),
-                ],
-                &[&g, &h, &k],
-            ),
+            &g,
+            &citing,
+            vec![
+                Object::Construction(for_h.clone()),
+                Object::Construction(for_k.clone()),
+                Object::Goal(h.clone()),
+                Object::Goal(k.clone()),
+            ],
             vec![],
         ),
         &pool,
         None,
     ));
     let program_goal = sgoal("Nat \u{2192} Nat");
-    let program = sconstruction(&program_goal, "fun n => n + 1", vec![], vec![]);
-    let pn = citation_name(&program.content_hash());
-    let value_goal = Goal {
-        context: [program.content_hash()].into_iter().collect(),
-        ..sgoal(&format!("{{ y : Nat // y = {pn} 41 }}"))
-    };
+    let program = sconstruction("fun n => n + 1", &[]);
+    let pn = def_name(&program.content_hash());
+    let value_goal = sgoal_citing(
+        &format!("{{ y : Nat // y = {pn} 41 }}"),
+        &[(&program, &program_goal)],
+    );
     out.push(goal_vector(
-        "a source goal that cites a construction",
+        "a source goal that cites a construction by value",
         &value_goal,
     ));
-    let value = sconstruction(&value_goal, "\u{27e8}42, rfl\u{27e9}", vec![], vec![]);
+    let value = sconstruction("\u{27e8}42, rfl\u{27e9}", &[]);
     compositions.push(composition_vector(
-        "a value of a cited program",
+        "a value of a program cited by value",
         src(
-            value.clone(),
-            with_goal(
-                vec![Object::Construction(program.clone())],
-                &[&value_goal, &program_goal],
-            ),
+            &value_goal,
+            &value,
+            vec![
+                Object::Construction(program.clone()),
+                Object::Goal(program_goal.clone()),
+            ],
             vec![],
         ),
         &pool,
         None,
     ));
-    compositions.push(composition_vector(
-        "a value of a cited program that is missing",
-        src(value, with_goal(vec![], &[&value_goal]), vec![]),
-        &pool,
-        None,
-    ));
-    compositions.push(composition_vector(
-        "a partial source construction, with no filling",
-        src(sketch.clone(), with_goal(vec![], &[&g]), vec![]),
-        &pool,
-        None,
-    ));
-    let for_g = sconstruction(&g, "Nat.add_comm", vec![], vec![]);
-    compositions.push(composition_vector(
-        "a partial source construction, filled by a construction for another goal",
-        src(
-            sketch.clone(),
-            with_goal(vec![Object::Construction(for_g.clone())], &[&g]),
-            vec![(h.content_hash(), for_g.content_hash())],
+    for (name, comp) in [
+        (
+            "a value of a program cited by value that is missing",
+            src(&value_goal, &value, vec![], vec![]),
         ),
-        &pool,
-        None,
-    ));
-    let circular = sconstruction(&h, &hn, vec![h.clone()], vec![]);
-    compositions.push(composition_vector(
-        "a partial source construction, filled by one that needs itself",
-        src(
-            sketch.clone(),
-            with_goal(vec![Object::Construction(circular.clone())], &[&g]),
-            vec![(h.content_hash(), circular.content_hash())],
+        (
+            "a source construction whose cited goal is missing",
+            src(&g, &sketch, vec![], vec![]),
         ),
-        &pool,
-        None,
-    ));
-    let other_release = Goal {
-        spec: Source {
-            release: "4.36.0".into(),
-            text: h_spec.into(),
-        }
-        .encode(),
-        ..h.clone()
-    };
-    let fill_other = Construction {
-        goal: h.content_hash(),
-        term: Source {
-            release: "4.36.0".into(),
-            text: "Nat.add_comm".into(),
-        }
-        .encode(),
-        ..fill_h.clone()
-    };
-    let _ = other_release;
-    compositions.push(composition_vector(
-        "a partial source construction, filled by one for another release",
-        src(
-            sketch.clone(),
-            with_goal(vec![Object::Construction(fill_other.clone())], &[&g]),
-            vec![(h.content_hash(), fill_other.content_hash())],
+        (
+            "a source construction that cites a goal, filled by one that needs itself",
+            {
+                let circular = sconstruction(&hn, &[]);
+                src(
+                    &g,
+                    &sketch,
+                    vec![Object::Goal(h.clone()), Object::Construction(circular.clone())],
+                    vec![(h.content_hash(), circular.content_hash())],
+                )
+            },
         ),
-        &pool,
-        None,
-    ));
+        (
+            "a source construction that cites a goal, filled by one for another release",
+            {
+                let fill_other = Construction {
+                    term: Source {
+                        release: "4.36.0".into(),
+                        text: "Nat.add_comm".into(),
+                        links: vec![],
+                    }
+                    .to_value(),
+                };
+                src(
+                    &g,
+                    &sketch,
+                    vec![Object::Goal(h.clone()), Object::Construction(fill_other.clone())],
+                    vec![(h.content_hash(), fill_other.content_hash())],
+                )
+            },
+        ),
+        ("a source construction that cites a goal in another language", {
+            let other = Goal {
+                language: lean_2(),
+                spec: Source {
+                    release: "4.37.0-rc1".into(),
+                    text: h_spec.into(),
+                    links: vec![],
+                }
+                .to_value(),
+            };
+            let cites = sconstruction(&goal_name(&other.content_hash()), &[]);
+            src(&g, &cites, vec![Object::Goal(other)], vec![])
+        }),
+        ("a source construction that cites a goal that isn't well-formed", {
+            let bad = sgoal("True\n");
+            let cites = sconstruction(&goal_name(&bad.content_hash()), &[]);
+            src(&g, &cites, vec![Object::Goal(bad)], vec![])
+        }),
+    ] {
+        let v = composition_vector(name, comp, &pool, None);
+        assert_eq!(v["module"], Json::Null, "{name}");
+        compositions.push(v);
+    }
 
     // Kernel form: objects that translation made.
     let (t_c, t_g) = construction_of(tests, "t");
@@ -807,7 +768,7 @@ pub fn vectors(dir: &Path) -> Json {
 
     // Kernel form: well-formedness.
     let t_spec = kernel_of(&t_g.spec);
-    let k_goal = |spec: Vec<u8>| Goal {
+    let k_goal = |spec: Value| Goal {
         spec,
         ..t_g.clone()
     };
@@ -820,7 +781,7 @@ pub fn vectors(dir: &Path) -> Json {
                 ls.swap(0, 1);
             }
             k.table.levels = ls;
-            k.encode()
+            k.to_value()
         }),
     ));
     out.push(goal_vector(
@@ -835,7 +796,7 @@ pub fn vectors(dir: &Path) -> Json {
                     _ => {}
                 }
             }
-            k.encode()
+            k.to_value()
         }),
     ));
     out.push(goal_vector(
@@ -844,12 +805,12 @@ pub fn vectors(dir: &Path) -> Json {
             let mut k = t_spec.clone();
             let n = k.table.exprs.len();
             k.table.exprs[0] = Expr::App(n - 1, n - 1);
-            k.encode()
+            k.to_value()
         }),
     ));
     out.push(goal_vector(
         "a kernel goal with a universe parameter it doesn't have",
-        &k_goal(expr(&T::Sort(L::Param(0)), 0).encode()),
+        &k_goal(expr(&T::Sort(L::Param(0)), 0).to_value()),
     ));
     out.push(goal_vector(
         "a kernel goal over a universe parameter",
@@ -887,18 +848,11 @@ pub fn vectors(dir: &Path) -> Json {
         "a kernel goal whose literal has a leading zero",
         &kgoal(&expr(&eq_nat(nat("04"), nat("4")), 0)),
     ));
+    let cited_goal = kgoal(&expr(&eq_nat(nat("4"), nat("4")), 0));
     out.push(goal_vector(
-        "a kernel goal whose context misses a reference",
-        &Goal {
-            context: BTreeSet::new(),
-            ..t_g.clone()
-        },
-    ));
-    let hole_goal = kgoal(&expr(&eq_nat(nat("4"), nat("4")), 0));
-    out.push(goal_vector(
-        "a kernel goal that refers to a hole",
+        "a kernel goal that cites a goal",
         &kgoal(&expr(
-            &T::Const(Ref::Hole(hole_goal.content_hash()), vec![]),
+            &T::Const(Ref::Goal(cited_goal.content_hash()), vec![]),
             0,
         )),
     ));
@@ -911,33 +865,20 @@ pub fn vectors(dir: &Path) -> Json {
         &k_goal(definition_of(builtins, "Nat.add").body),
     ));
     out.push(construction_vector(
-        "a kernel construction whose deps miss a reference",
-        &t_g,
-        &Construction {
-            deps: BTreeSet::new(),
-            ..t_c.clone()
-        },
-    ));
-    out.push(construction_vector(
         "a kernel construction with other universe parameters",
         &t_g,
         &Construction {
             term: {
                 let mut k = kernel_of(&t_c.term);
                 k.table.uparams += 1;
-                k.encode()
+                k.to_value()
             },
-            ..t_c.clone()
         },
     ));
     out.push(construction_vector(
         "a source construction for a kernel goal",
         &t_g,
-        &Construction {
-            term: source("Nat.add_comm"),
-            deps: BTreeSet::new(),
-            ..t_c.clone()
-        },
+        &sconstruction("Nat.add_comm", &[]),
     ));
     let nat_def = definition_of(builtins, "Nat");
     let nat_k = kernel_of(&nat_def.body);
@@ -984,11 +925,16 @@ pub fn vectors(dir: &Path) -> Json {
         }),
     ));
     out.push(definition_vector(
-        "a definition whose context misses a reference",
-        &Definition {
-            context: BTreeSet::new(),
-            ..definition_of(builtins, "Nat.add")
-        },
+        "a definition that cites a goal",
+        &kdefinition(&Kernel {
+            table: {
+                let mut b = TableBuilder::default();
+                term(&mut b, &c("Nat"));
+                term(&mut b, &T::Const(Ref::Goal(cited_goal.content_hash()), vec![]));
+                b.finish(0)
+            },
+            item: Item::Opaque { ty: 0, value: 1 },
+        }),
     ));
     let quot = definition_of(builtins, "Quot");
     out.push(definition_vector(
@@ -1024,13 +970,15 @@ pub fn vectors(dir: &Path) -> Json {
     ));
 
     // Kernel composition, by hand.
-    let ktr = |construction: Construction, objects: Vec<Object>, filling: Vec<(Hash, Hash)>| {
-        Composition {
-            construction,
-            objects,
-            translations: vec!["lean4/builtins.ndjson"],
-            filling,
-        }
+    let ktr = |goal: &Goal,
+               construction: &Construction,
+               objects: Vec<Object>,
+               filling: Vec<(Hash, Hash)>| Composition {
+        goal: goal.clone(),
+        construction: construction.clone(),
+        objects,
+        translations: vec!["lean4/builtins.ndjson"],
+        filling,
     };
     let accepted = |name: &str| Some(!REJECTED_BY_LEAN.contains(&name));
     let mut kernel = |name: &str, comp: Composition| {
@@ -1042,7 +990,7 @@ pub fn vectors(dir: &Path) -> Json {
         0,
     );
     let sum_goal = kgoal(&two_plus_two);
-    let sum = kconstruction(&sum_goal, &expr(&refl_nat(nat("4")), 0), vec![]);
+    let sum = kconstruction(&expr(&refl_nat(nat("4")), 0));
     let string_type = app(
         cl("Eq", vec![one()]),
         vec![
@@ -1069,71 +1017,65 @@ pub fn vectors(dir: &Path) -> Json {
         ],
     );
     let string_goal = kgoal(&expr(&string_type, 0));
-    let string_c = kconstruction(
-        &string_goal,
-        &expr(
-            &app(cl("Eq.refl", vec![one()]), vec![c("String"), T::Str("ab")]),
-            0,
-        ),
-        vec![],
-    );
+    let string_c = kconstruction(&expr(
+        &app(cl("Eq.refl", vec![one()]), vec![c("String"), T::Str("ab")]),
+        0,
+    ));
     kernel(
         "a natural number literal",
-        ktr(sum.clone(), vec![Object::Goal(sum_goal.clone())], vec![]),
+        ktr(&sum_goal, &sum, vec![], vec![]),
     );
     kernel(
         "a string literal",
-        ktr(string_c, vec![Object::Goal(string_goal.clone())], vec![]),
+        ktr(&string_goal, &string_c, vec![], vec![]),
     );
-    let hole_term = expr(&T::Const(Ref::Hole(sum_goal.content_hash()), vec![]), 0);
-    let sketch_k = kconstruction(&sum_goal, &hole_term, vec![sum_goal.clone()]);
+    // A construction that cites the goal it is checked against.
+    let cites_sum = kconstruction(&expr(
+        &T::Const(Ref::Goal(sum_goal.content_hash()), vec![]),
+        0,
+    ));
+    let four_goal = kgoal(&expr(&eq_nat(nat("4"), nat("4")), 0));
+    let sketch_k = kconstruction(&expr(
+        &T::Const(Ref::Goal(four_goal.content_hash()), vec![]),
+        0,
+    ));
+    let four = kconstruction(&expr(&refl_nat(nat("4")), 0));
     kernel(
-        "a partial kernel construction, filled",
+        "a construction that cites a goal, filled",
         ktr(
-            sketch_k.clone(),
+            &sum_goal,
+            &sketch_k,
             vec![
-                Object::Goal(sum_goal.clone()),
-                Object::Construction(sum.clone()),
+                Object::Goal(four_goal.clone()),
+                Object::Construction(four.clone()),
             ],
-            vec![(sum_goal.content_hash(), sum.content_hash())],
+            vec![(four_goal.content_hash(), four.content_hash())],
         ),
     );
     kernel(
-        "a partial kernel construction, with its hole open",
+        "a construction that cites a goal, open: the export of acceptance",
         ktr(
-            sketch_k.clone(),
-            vec![Object::Goal(sum_goal.clone())],
+            &sum_goal,
+            &sketch_k,
+            vec![Object::Goal(four_goal.clone())],
             vec![],
         ),
     );
-    let by_lemma = kconstruction(
-        &sum_goal,
-        &expr(&T::Const(Ref::Lemma(sum.content_hash()), vec![]), 0),
-        vec![],
-    );
-    kernel(
-        "a construction that cites a lemma",
-        ktr(
-            by_lemma.clone(),
-            vec![
-                Object::Goal(sum_goal.clone()),
-                Object::Construction(sum.clone()),
-            ],
+    let by_value = kconstruction(&expr(
+        &T::Const(
+            Ref::Value(four.content_hash(), four_goal.content_hash()),
             vec![],
         ),
-    );
-    let by_value = kconstruction(
-        &sum_goal,
-        &expr(&T::Const(Ref::Value(sum.content_hash()), vec![]), 0),
-        vec![],
-    );
+        0,
+    ));
     kernel(
         "a construction that cites a construction by value",
         ktr(
-            by_value,
+            &sum_goal,
+            &by_value,
             vec![
-                Object::Goal(sum_goal.clone()),
-                Object::Construction(sum.clone()),
+                Object::Goal(four_goal.clone()),
+                Object::Construction(four.clone()),
             ],
             vec![],
         ),
@@ -1190,15 +1132,13 @@ pub fn vectors(dir: &Path) -> Json {
         ),
         0,
     ));
-    let doubled = kconstruction(&double_goal, &expr(&refl_nat(nat("4")), 0), vec![]);
+    let doubled = kconstruction(&expr(&refl_nat(nat("4")), 0));
     kernel(
         "a goal over a definition",
         ktr(
-            doubled.clone(),
-            vec![
-                Object::Goal(double_goal.clone()),
-                Object::Definition(double_d.clone()),
-            ],
+            &double_goal,
+            &doubled,
+            vec![Object::Definition(double_d.clone())],
             vec![],
         ),
     );
@@ -1285,101 +1225,88 @@ pub fn vectors(dir: &Path) -> Json {
         &pool,
     ));
     let false_goal = kgoal(&expr(&eq_nat(nat("2"), nat("3")), 0));
-    let by_axiom = kconstruction(
-        &false_goal,
-        &expr(&T::Const(Ref::Def(cheat_d.content_hash()), vec![]), 0),
-        vec![],
-    );
+    let by_axiom = kconstruction(&expr(
+        &T::Const(Ref::Def(cheat_d.content_hash()), vec![]),
+        0,
+    ));
     kernel(
         "a construction that rests on an axiom of its own",
         ktr(
-            by_axiom,
-            vec![
-                Object::Goal(false_goal.clone()),
-                Object::Definition(cheat_d),
-            ],
+            &false_goal,
+            &by_axiom,
+            vec![Object::Definition(cheat_d)],
             vec![],
         ),
     );
-    let wrong = kconstruction(
-        &kgoal(&expr(
-            &eq_nat(app(c("Nat.add"), vec![nat("2"), nat("2")]), nat("5")),
-            0,
-        )),
-        &expr(&refl_nat(nat("5")), 0),
-        vec![],
-    );
+    let wrong = kconstruction(&expr(&refl_nat(nat("5")), 0));
     let wrong_goal = kgoal(&expr(
         &eq_nat(app(c("Nat.add"), vec![nat("2"), nat("2")]), nat("5")),
         0,
     ));
     kernel(
         "a construction whose term doesn't have its goal's type",
-        ktr(wrong, vec![Object::Goal(wrong_goal)], vec![]),
+        ktr(&wrong_goal, &wrong, vec![], vec![]),
+    );
+    kernel(
+        "a construction that cites a goal, filled by a construction that doesn't satisfy it",
+        ktr(
+            &sum_goal,
+            &sketch_k,
+            vec![
+                Object::Goal(four_goal.clone()),
+                Object::Construction(wrong.clone()),
+            ],
+            vec![(four_goal.content_hash(), wrong.content_hash())],
+        ),
     );
     for (name, comp) in [
         (
             "a goal over a definition that is missing",
-            ktr(doubled, vec![Object::Goal(double_goal)], vec![]),
+            Composition {
+                translations: vec![],
+                ..ktr(&double_goal, &doubled, vec![], vec![])
+            },
         ),
         (
-            "a partial kernel construction, filled by a construction for another goal",
+            "a construction that cites a goal, filled by itself",
             ktr(
-                sketch_k.clone(),
-                vec![
-                    Object::Goal(sum_goal.clone()),
-                    Object::Goal(string_goal.clone()),
-                    Object::Construction(kconstruction(
-                        &string_goal,
-                        &expr(
-                            &app(cl("Eq.refl", vec![one()]), vec![c("String"), T::Str("ab")]),
-                            0,
-                        ),
-                        vec![],
-                    )),
-                ],
-                vec![(
-                    sum_goal.content_hash(),
-                    kconstruction(
-                        &string_goal,
-                        &expr(
-                            &app(cl("Eq.refl", vec![one()]), vec![c("String"), T::Str("ab")]),
-                            0,
-                        ),
-                        vec![],
-                    )
-                    .content_hash(),
-                )],
+                &sum_goal,
+                &cites_sum,
+                vec![Object::Goal(sum_goal.clone())],
+                vec![(sum_goal.content_hash(), cites_sum.content_hash())],
             ),
         ),
         (
-            "a partial kernel construction, filled by itself",
-            ktr(
-                sketch_k.clone(),
-                vec![Object::Goal(sum_goal.clone())],
-                vec![(sum_goal.content_hash(), sketch_k.content_hash())],
-            ),
+            "a construction whose cited goal is missing",
+            ktr(&sum_goal, &sketch_k, vec![], vec![]),
         ),
         (
-            "a lemma that is missing",
+            "a construction cited by value that is missing",
             ktr(
-                by_lemma.clone(),
-                vec![Object::Goal(sum_goal.clone())],
+                &sum_goal,
+                &by_value,
+                vec![Object::Goal(four_goal.clone())],
                 vec![],
             ),
         ),
         (
             "a def reference to a construction",
             ktr(
-                kconstruction(
-                    &sum_goal,
-                    &expr(&T::Const(Ref::Def(sum.content_hash()), vec![]), 0),
-                    vec![],
-                ),
-                vec![
-                    Object::Goal(sum_goal.clone()),
-                    Object::Construction(sum.clone()),
-                ],
+                &sum_goal,
+                &kconstruction(&expr(
+                    &T::Const(Ref::Def(four.content_hash()), vec![]),
+                    0,
+                )),
+                vec![Object::Construction(four.clone())],
+                vec![],
+            ),
+        ),
+        (
+            "a cited goal in source form",
+            ktr(
+                &sum_goal,
+                &kconstruction(&expr(&T::Const(Ref::Goal(g.content_hash()), vec![]), 0)),
+                vec![Object::Goal(g.clone())],
                 vec![],
             ),
         ),
@@ -1389,8 +1316,9 @@ pub fn vectors(dir: &Path) -> Json {
 
     // Kernel composition of translated theorems.
     for n in ["p1", "p3", "p4", "p6", "p7", "p8", "p9", "t"] {
-        let (c, _) = construction_of(tests, n);
+        let (c, g) = construction_of(tests, n);
         let comp = Composition {
+            goal: g,
             construction: c,
             objects: vec![],
             translations: vec!["lean4/tests.ndjson"],
@@ -1407,10 +1335,11 @@ pub fn vectors(dir: &Path) -> Json {
     // Version 2: a theorem whose export only 4.37.0-rc1's kernel accepts (EtaPartial.lean). 4.35.0's
     // kernel rejects the same export, which is why 4.37.0-rc1 is a version of its own.
     let (c, g) = construction_of(&pool["lean4/eta-partial.ndjson"], "eta_partial");
-    assert_eq!(g.spec_lang, LEAN_2);
+    assert_eq!(g.language, lean_2());
     compositions.push(composition_vector(
         "eta for a partly applied structure constructor, under version 2",
         Composition {
+            goal: g,
             construction: c,
             objects: vec![],
             translations: vec!["lean4/eta-partial.ndjson"],
@@ -1426,7 +1355,7 @@ pub fn vectors(dir: &Path) -> Json {
         .map(|(file, t)| {
             json!({
                 "export": file,
-                "spec_lang": spec_lang_of(file),
+                "language": language_of(file).to_string(),
                 "objects": t.objects.keys().map(|h| h.to_string()).collect::<Vec<_>>(),
                 "refs": t.refs.iter().map(|(n, r)| (dotted(n), ref_json(r))).collect::<serde_json::Map<_, _>>(),
                 "untranslated": t.untranslated.iter().map(dotted).collect::<Vec<_>>(),

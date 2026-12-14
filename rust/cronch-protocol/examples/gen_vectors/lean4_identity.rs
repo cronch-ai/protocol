@@ -1,10 +1,10 @@
-use super::lean4::{ref_json, translation, LEAN};
+use super::lean4::{lean, ref_json, sconstruction, sgoal, translation};
 use super::{hex, Json};
 use cronch_protocol::lean4::builtins::VERSION_1;
 use cronch_protocol::lean4::kernel::Ref;
 use cronch_protocol::lean4::translate::{self, Export};
-use cronch_protocol::lean4::{self, Name, NamePart, Source};
-use cronch_protocol::{Construction, Goal, Holes, Object};
+use cronch_protocol::lean4::{self, def_name, Name, NamePart};
+use cronch_protocol::{Construction, Goal, Object};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -13,38 +13,23 @@ fn name(n: &str) -> Name {
     n.split('.').map(|p| NamePart::Str(p.into())).collect()
 }
 
-/// The source construction that `IdentityCites.lean` cites: `fun n => n + 1`, for `Nat → Nat`.
+/// The goal of the construction that `IdentityCites.lean` cites: `Nat → Nat`.
+fn program_goal() -> Goal {
+    sgoal("Nat \u{2192} Nat")
+}
+
+/// The source construction that `IdentityCites.lean` cites: `fun n => n + 1`.
 fn program() -> Construction {
-    let source = |text: &str| {
-        Source {
-            release: "4.35.0".into(),
-            text: text.into(),
-        }
-        .encode()
-    };
-    let goal = Goal {
-        spec_lang: LEAN.into(),
-        spec: source("Nat \u{2192} Nat"),
-        context: BTreeSet::new(),
-    };
-    Construction {
-        goal: goal.content_hash(),
-        term: source("fun n => n + 1"),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    }
+    sconstruction("fun n => n + 1", &[])
 }
 
 pub fn vectors(dir: &Path) -> Json {
     let tests = translation(dir, "lean4/tests.ndjson");
     let goal_of = |n: &str| -> Goal {
-        let Ref::Lemma(h) = tests.refs[&name(n)] else {
+        let Ref::Value(_, g) = tests.refs[&name(n)] else {
             panic!("{n}")
         };
-        let Object::Construction(c) = &tests.objects[&h] else {
-            panic!()
-        };
-        let Object::Goal(g) = &tests.objects[&c.goal] else {
+        let Object::Goal(g) = &tests.objects[&g] else {
             panic!()
         };
         g.clone()
@@ -82,23 +67,33 @@ pub fn vectors(dir: &Path) -> Json {
     assert_eq!(distinct.len(), groups.len());
 
     let mut sources = Vec::new();
+    let cited = def_name(&program().content_hash());
     for (file, spec, fixed, same_as) in [
-        ("lean4/identity-gt.ndjson", "(3 : Nat) > 2", BTreeMap::new(), Some("id_gt")),
+        (
+            "lean4/identity-gt.ndjson",
+            "(3 : Nat) > 2".to_string(),
+            BTreeMap::new(),
+            Some("id_gt"),
+        ),
         (
             "lean4/identity-cites.ndjson",
-            "{ y : Nat // y = sha256_6323689ed8374beb6a7119726a9aa85044cf56d8c6ccb73ab144ab47036de62a 41 }",
+            format!("{{ y : Nat // y = {cited} 41 }}"),
             BTreeMap::from([(
-                lean4::citation_name(&program().content_hash()),
-                Ref::Value(program().content_hash()),
+                def_name(&program().content_hash()),
+                Ref::Value(program().content_hash(), program_goal().content_hash()),
             )]),
             None,
         ),
     ] {
-        let x = Export::parse(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
+        let export = std::fs::read_to_string(dir.join(file)).unwrap();
+        for n in fixed.keys() {
+            assert!(export.contains(n.as_str()), "{file} names {n}");
+        }
+        let x = Export::parse(&export).unwrap();
         let fixed_names: BTreeMap<Name, Ref> = fixed.iter().map(|(n, r)| (name(n), *r)).collect();
-        let t = translate::translate_with(&x, LEAN, &VERSION_1, &fixed_names).unwrap();
+        let t = translate::translate_with(&x, &lean(), &VERSION_1, &fixed_names).unwrap();
         let ty = translate::declared_type(&x, &t, &VERSION_1, &name("sha256_identity")).unwrap();
-        let key = lean4::identity_key_of(LEAN, &ty).unwrap();
+        let key = lean4::identity_key_of(&lean(), &ty).unwrap();
         let identity = cronch_protocol::Hash::of(&key).to_string();
         if let Some(n) = same_as {
             assert_eq!(identity, lean4::identity(&goal_of(n)).unwrap().to_string());

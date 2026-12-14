@@ -1,6 +1,6 @@
 use super::{
-    add_comm, arr, b, envelope_fields, hex, hole, lean_goal, m, mh, named, nonce, ordered_pair,
-    respond, t, wrong_code, Json, LEAN,
+    arr, b, complete, envelope_fields, example_goal, hex, m, mh, named, nonce, ordered_pair,
+    partial, respond, stated, t, wrong_code, Json,
 };
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::reuse::{self, Lookup, Matches};
@@ -10,12 +10,12 @@ use serde_json::json;
 use std::collections::BTreeSet;
 
 fn renamed_goal() -> Goal {
-    hole("\u{2200} (x y : Nat), x + y = y + x")
+    stated("forall x y, x + y = y + x")
 }
 
 pub fn vectors() -> Json {
     // Under a normalization that renames bound variables, both goals have this identity hash.
-    let identity = lean_goal().content_hash();
+    let identity = example_goal().content_hash();
     let lookup = Lookup { identity }.envelope(nonce());
     let mut with_budget = Lookup { identity }.envelope(nonce());
     let calls = [(cronch_protocol::budget::CALLS.to_string(), 0)]
@@ -25,13 +25,8 @@ pub fn vectors() -> Json {
         .unwrap()
         .attach(&mut with_budget, false, &[]);
     let constructions: BTreeSet<_> = [
-        add_comm(renamed_goal().content_hash()),
-        Construction {
-            goal: lean_goal().content_hash(),
-            term: b"Nat.rec ?base ?step".to_vec(),
-            holes: [hole("\u{2200} b, 0 + b = b + 0")].into_iter().collect(),
-            deps: BTreeSet::new(),
-        },
+        complete(),
+        partial(),
     ]
     .iter()
     .map(Construction::content_hash)
@@ -89,7 +84,7 @@ pub fn vectors() -> Json {
             call(vec![
                 ("type", t(reuse::LOOKUP)),
                 ("identity", mh(&lo)),
-                ("spec_lang", t(LEAN)),
+                ("language", super::example_language().content_hash().to_link()),
             ]),
         ),
         (
@@ -136,7 +131,7 @@ pub fn vectors() -> Json {
     ];
 
     let fetch = Envelope::new(nonce(), Payload::Call(Call::Fetch(identity)));
-    let construction = Object::Construction(add_comm(renamed_goal().content_hash()));
+    let construction = Object::Construction(complete());
     let exchanges = vec![
         (
             "matches in answer to a lookup",

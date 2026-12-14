@@ -1,13 +1,12 @@
 use super::{
-    b, effect_signature, hex, item, lean_goal, mh, named, nonce, respond, secret_json, secret_key,
+    b, effect_signature, hex, item, example_goal, mh, nonce, respond, secret_json, secret_key,
     t, u, Json,
 };
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};
-use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure};
-use cronch_protocol::{Holes, Key, Object, Outcome, Payload, Reason, SecretKey};
+use cronch_protocol::{signed, Call, Envelope, Extension, Failure};
+use cronch_protocol::{Key, Object, Outcome, Payload, Reason, SecretKey};
 use serde_json::json;
-use std::collections::BTreeSet;
 
 /// RFC 8032's test keys 1, 2 and 3: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
 const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
@@ -326,14 +325,9 @@ pub fn vectors() -> Json {
         fields = replace(fields, "response", Some(b(b"sent: message 9999")));
         receipt_with(fields)
     };
-    let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+    let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
     let other = receipt(&solve, None);
-    let construction = Object::Construction(Construction {
-        goal: named("a goal"),
-        term: b"t".to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    });
+    let construction = Object::Construction(super::complete());
     let exchanges: Vec<(&str, &Envelope, Envelope, Vec<_>, Option<&str>)> = vec![
         (
             "a receipt",

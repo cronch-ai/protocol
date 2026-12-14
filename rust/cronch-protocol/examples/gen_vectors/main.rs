@@ -8,7 +8,6 @@ mod dafny;
 mod deadline_v1;
 mod exchange_v1;
 mod execution_v1;
-mod forms;
 mod http;
 mod inclusion_v1;
 mod jobs_v1;
@@ -23,9 +22,9 @@ mod verus;
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::hash::MULTIHASH_LEN;
 use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
-use cronch_protocol::{Holes, Object, Outcome, Payload, Reason, Response};
+use cronch_protocol::{Language, Object, Outcome, Payload, Reason, Response};
 use serde_json::{json, Value as Json};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::path::Path;
 
 /// The private keys of `ed25519` and `ml_dsa_65`, each a 32-byte seed in hex.
@@ -154,6 +153,10 @@ fn cbor_vectors() -> Json {
             "a2616101616202",
         ),
         ("map, shorter key before longer key", "a261620162616102"),
+        (
+            "link: tag 42, the identity prefix, CIDv1, dag-cbor and a SHA2-256 multihash",
+            "d82a58250001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
     ];
     let invalid: Vec<(&str, &str)> = vec![
         ("empty input", ""),
@@ -168,6 +171,31 @@ fn cbor_vectors() -> Json {
         ("length not in its shortest form", "5800"),
         ("negative integer", "20"),
         ("tag", "c000"),
+        ("tag 42 around a text string", "d82a6161"),
+        (
+            "tag 42 around a multihash, without the CID prefix",
+            "d82a58221220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        (
+            "tag 42 without the identity multibase prefix",
+            "d82a582401711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        (
+            "tag 42 with the raw codec, not dag-cbor",
+            "d82a58250001551220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        (
+            "tag 42 with a SHA2-512 multihash code",
+            "d82a58250001711320ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
+        (
+            "tag 42 a byte short",
+            "d82a58240001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f200",
+        ),
+        (
+            "tag 43 around a link's bytes",
+            "d82b58250001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+        ),
         ("half-precision float", "f93c00"),
         ("false", "f4"),
         ("true", "f5"),
@@ -220,104 +248,147 @@ fn cbor_vectors() -> Json {
     })
 }
 
-const LEAN: &str = "lean4@4.35.0";
-const EFFECT_SIG: &str = "effect-sig@1";
-const ADD_COMM: &str = "Nat.add_comm";
+// --- Core objects: a language L, a definition D, a goal G whose spec links to D, a goal H, and
+// constructions for G, one of them partial with H as its hole (spec/core.md, Section 4).
 
-fn lean_goal() -> Goal {
-    hole("\u{2200} (a b : Nat), a + b = b + a")
+/// A language that only the vectors use. Its rules are a stand-in.
+pub fn example_language() -> Language {
+    Language {
+        name: "example".into(),
+        rules: b"example, a language of the vectors only".to_vec(),
+    }
 }
 
-fn hole(spec: &str) -> Goal {
+/// The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+pub fn effects_language() -> Language {
+    Language {
+        name: "effects".into(),
+        rules: b"effects, version 1, as specified by spec/languages/effects.md".to_vec(),
+    }
+}
+
+fn example() -> Hash {
+    example_language().content_hash()
+}
+
+/// A form of the example language: a map whose `type` is `example/<name>`.
+fn form(name: &str, mut entries: Vec<(&str, Value)>) -> Value {
+    let ty = format!("example/{name}");
+    entries.push(("type", t(&ty)));
+    m(entries)
+}
+
+/// A goal stated in the example language, as text.
+pub fn stated(text: &str) -> Goal {
     Goal {
-        spec_lang: LEAN.into(),
-        spec: spec.as_bytes().to_vec(),
-        context: BTreeSet::new(),
+        language: example(),
+        spec: form("text", vec![("text", t(text))]),
+    }
+}
+
+/// A partial construction: its term links to one goal, its hole.
+pub fn partial() -> Construction {
+    Construction {
+        term: form(
+            "expr",
+            vec![
+                ("text", t("Nat.rec ?0 add_succ")),
+                ("refs", arr(vec![stated("forall b, 0 + b = b + 0").content_hash().to_link()])),
+            ],
+        ),
+    }
+}
+
+/// The goal of most vectors.
+pub fn example_goal() -> Goal {
+    stated("forall a b, a + b = b + a")
+}
+
+/// A complete construction, with no links.
+pub fn complete() -> Construction {
+    Construction {
+        term: form("text", vec![("text", t("add_comm"))]),
     }
 }
 
 fn effect_signature() -> Definition {
     Definition {
-        spec_lang: EFFECT_SIG.into(),
-        body: b"sendEmail : Email -> Unit".to_vec(),
-        context: BTreeSet::new(),
+        language: example(),
+        body: form("text", vec![("text", t("sendEmail : Email -> Unit"))]),
     }
 }
 
-/// A complete construction for `goal`, with no dependencies.
-fn add_comm(goal: Hash) -> Construction {
-    Construction {
-        goal,
-        term: ADD_COMM.as_bytes().to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    }
+/// The objects of the figure in spec/core.md, Section 4.
+fn figure() -> (Definition, Goal, Goal, Construction) {
+    let d = Definition {
+        language: example(),
+        body: form("text", vec![("text", t("Sorted : List Nat -> Prop"))]),
+    };
+    let g = Goal {
+        language: example(),
+        spec: form(
+            "expr",
+            vec![
+                ("text", t("forall l, Sorted (sort l)")),
+                ("refs", arr(vec![d.content_hash().to_link()])),
+            ],
+        ),
+    };
+    let h = stated("forall a l, Sorted l -> Sorted (insert a l)");
+    let c = Construction {
+        term: form(
+            "expr",
+            vec![
+                ("text", t("List.rec sorted_nil ?0")),
+                (
+                    "refs",
+                    arr(vec![h.content_hash().to_link(), d.content_hash().to_link()]),
+                ),
+            ],
+        ),
+    };
+    (d, g, h, c)
 }
 
 fn objects() -> Vec<(&'static str, Object)> {
-    let goal = lean_goal();
-    let with_context = Goal {
-        spec_lang: LEAN.into(),
-        spec: b"Sorted (mergeSort l)".to_vec(),
-        context: [named("Sorted"), named("mergeSort")].into_iter().collect(),
-    };
-    let partial = Construction {
-        goal: goal.content_hash(),
-        term: b"Nat.rec ?base ?step".to_vec(),
-        holes: [
-            hole("\u{2200} b, 0 + b = b + 0"),
-            hole("\u{2200} n b, n + b = b + n \u{2192} (n+1) + b = b + (n+1)"),
-        ]
-        .into_iter()
-        .collect(),
-        deps: BTreeSet::new(),
-    };
-    let complete = Construction {
-        deps: [named(ADD_COMM)].into_iter().collect(),
-        ..add_comm(goal.content_hash())
-    };
-    let definition = Definition {
-        spec_lang: EFFECT_SIG.into(),
-        body: b"readSheet : SheetId -> Rows".to_vec(),
-        context: BTreeSet::new(),
-    };
-    let empty = Goal {
-        spec_lang: "x".into(),
-        spec: vec![],
-        context: BTreeSet::new(),
-    };
+    let (d, g, h, c) = figure();
     vec![
-        ("goal", Object::Goal(goal)),
-        ("goal with a context, in order", Object::Goal(with_context)),
-        ("goal with an empty spec", Object::Goal(empty)),
+        ("language", Object::Language(example_language())),
         (
-            "partial construction, two holes",
-            Object::Construction(partial),
+            "the effects language, version 1",
+            Object::Language(effects_language()),
         ),
+        ("goal", Object::Goal(example_goal())),
+        ("definition D", Object::Definition(d)),
+        ("goal G, whose spec links to D", Object::Goal(g)),
+        ("goal H", Object::Goal(h)),
+        ("construction C, partial: its term links to H and D", Object::Construction(c)),
+        ("complete construction, no links", Object::Construction(complete())),
+        ("definition", Object::Definition(effect_signature())),
         (
-            "complete construction, one dependency",
-            Object::Construction(complete),
+            "goal whose spec holds every kind of item",
+            Object::Goal(Goal {
+                language: example(),
+                spec: form(
+                    "any",
+                    vec![
+                        ("uint", u(7)),
+                        ("bytes", b(&[1, 2])),
+                        ("text", t("ü")),
+                        ("array", arr(vec![u(0), arr(vec![])])),
+                        ("map", m(vec![("b", u(1)), ("aa", u(2))])),
+                    ],
+                ),
+            }),
         ),
-        ("definition", Object::Definition(definition)),
     ]
 }
 
-/// A goal as a value, built by hand.
-fn goal_value(g: &Goal) -> Value {
-    m(vec![
-        ("type", t("goal")),
-        ("spec_lang", t(&g.spec_lang)),
-        ("spec", b(&g.spec)),
-        ("context", arr(g.context.iter().map(mh).collect())),
-    ])
-}
-
-fn goal_fields(context: Value) -> Vec<(&'static str, Value)> {
+fn goal_fields() -> Vec<(&'static str, Value)> {
     vec![
         ("type", t("goal")),
-        ("spec_lang", t(LEAN)),
-        ("spec", b(b"True")),
-        ("context", context),
+        ("language", example().to_link()),
+        ("spec", form("text", vec![("text", t("True"))])),
     ]
 }
 
@@ -337,103 +408,106 @@ fn with(
 }
 
 fn invalid_objects() -> Vec<(&'static str, Value)> {
-    let (lo, hi) = ordered_pair();
-    let wrong_code = wrong_code(&lo);
-    let short = &lo.to_multihash()[..33];
-    let (early, late) = {
-        let mut pair = [hole("p"), hole("q")];
-        pair.sort_by_key(Goal::content_hash);
-        let [a, b] = pair;
-        (a, b)
+    let lo = named("a");
+    let language = |name: Value, rules: Value| {
+        m(vec![("type", t("language")), ("name", name), ("rules", rules)])
     };
-    let construction = |holes: Value| {
-        m(vec![
+    let construction = |extra: Vec<(&'static str, Value)>| {
+        let mut fields = vec![
             ("type", t("construction")),
-            ("goal", mh(&lo)),
-            ("term", b(b"t")),
-            ("holes", holes),
-            ("deps", arr(vec![])),
-        ])
+            ("term", form("text", vec![("text", t("t"))])),
+        ];
+        fields.extend(extra);
+        m(fields)
     };
     vec![
+        ("language with an empty name", language(t(""), b(b"r"))),
+        ("language whose rules are text", language(t("x"), t("r"))),
         (
-            "context out of order",
-            m(goal_fields(arr(vec![mh(&hi), mh(&lo)]))),
+            "language without its rules",
+            m(vec![("type", t("language")), ("name", t("x"))]),
         ),
         (
-            "context with a repeat",
-            m(goal_fields(arr(vec![mh(&lo), mh(&lo)]))),
+            "goal whose language is a hash, not a link",
+            m(with(goal_fields(), "language", mh(&lo))),
         ),
         (
-            "hash with an unregistered algorithm code",
-            m(goal_fields(arr(vec![b(&wrong_code)]))),
+            "goal whose language is a name",
+            m(with(goal_fields(), "language", t("example"))),
         ),
-        ("hash a byte short", m(goal_fields(arr(vec![b(short)])))),
-        (
-            "hash as text",
-            m(goal_fields(arr(vec![t(&lo.to_string())]))),
-        ),
-        (
-            "goal without its spec",
-            m(without(goal_fields(arr(vec![])), "spec")),
-        ),
-        (
-            "goal without its type",
-            m(without(goal_fields(arr(vec![])), "type")),
-        ),
+        ("goal without its spec", m(without(goal_fields(), "spec"))),
+        ("goal without its type", m(without(goal_fields(), "type"))),
         (
             "goal with an undefined key",
-            m(with(goal_fields(arr(vec![])), "note", t("hi"))),
+            m(with(goal_fields(), "note", t("hi"))),
         ),
         (
-            "goal with an empty spec_lang",
-            m(with(goal_fields(arr(vec![])), "spec_lang", t(""))),
+            "goal with a context, which links replace",
+            m(with(goal_fields(), "context", arr(vec![]))),
         ),
         (
             "goal whose spec is text",
-            m(with(goal_fields(arr(vec![])), "spec", t("True"))),
+            m(with(goal_fields(), "spec", t("True"))),
+        ),
+        (
+            "goal whose spec is a byte string",
+            m(with(goal_fields(), "spec", b(b"True"))),
+        ),
+        (
+            "goal whose spec has no type",
+            m(with(goal_fields(), "spec", m(vec![("text", t("True"))]))),
+        ),
+        (
+            "goal whose spec's type is empty",
+            m(with(goal_fields(), "spec", m(vec![("type", t(""))]))),
+        ),
+        (
+            "goal whose spec's type is a byte string",
+            m(with(goal_fields(), "spec", m(vec![("type", b(b"example/text"))]))),
+        ),
+        (
+            "goal whose spec is a link",
+            m(with(goal_fields(), "spec", lo.to_link())),
         ),
         (
             "unknown type",
-            m(with(goal_fields(arr(vec![])), "type", t("lemma"))),
+            m(with(goal_fields(), "type", t("lemma"))),
         ),
         ("not a map", arr(vec![t("goal")])),
         (
-            "construction whose hole is a hash",
-            construction(arr(vec![mh(&lo)])),
+            "construction with a goal, which it no longer names",
+            construction(vec![("goal", lo.to_link())]),
         ),
         (
-            "construction with holes out of order",
-            construction(arr(vec![goal_value(&late), goal_value(&early)])),
+            "construction with holes, which its links replace",
+            construction(vec![("holes", arr(vec![]))]),
         ),
         (
-            "construction with a repeated hole",
-            construction(arr(vec![goal_value(&early), goal_value(&early)])),
-        ),
-        (
-            "construction with a hole that is not a goal",
-            construction(arr(vec![m(vec![
+            "definition without its language",
+            m(vec![
                 ("type", t("definition")),
-                ("spec_lang", t("x")),
-                ("body", b(b"")),
-                ("context", arr(vec![])),
-            ])])),
+                ("body", form("text", vec![("text", t("x"))])),
+            ]),
         ),
     ]
+}
+
+fn link_texts(o: &Object) -> Vec<String> {
+    o.links().iter().map(Hash::to_string).collect()
 }
 
 fn object_vectors() -> Json {
     let mut out = Vec::new();
     for (name, object) in objects() {
         let bytes = object.encode();
-        let header = object.header();
         assert_eq!(Object::decode(&bytes).as_ref(), Ok(&object));
+        assert_eq!(object.content_hash(), Hash::of(&bytes));
         out.push(json!({
             "name": name,
             "hex": hex(&bytes),
             "valid": true,
-            "header": hex(&header),
             "hash": object.content_hash().to_string(),
+            "links": link_texts(&object),
         }));
     }
     for (name, value) in invalid_objects() {
@@ -445,16 +519,16 @@ fn object_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false }));
     }
     json!({
-        "description": "Objects (spec/core.md, Sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `header` is the encoding of its header, and `hash` is its content hash, the SHA-256 digest of `header`. An invalid vector is well-formed in the encoding profile but is not a valid object, and MUST be rejected.",
+        "description": "Objects (spec/core.md, Sections 3 and 4). A valid vector decodes as an object and re-encodes to the same bytes; `hash` is its content hash, the SHA-256 digest of those bytes, in its text representation, and `links` are the content hashes of its links, in the order they occur, without repeats. An invalid vector is well-formed in the encoding profile but is not a valid object, and MUST be rejected.",
         "vectors": out,
     })
 }
 
 fn envelopes() -> Vec<(&'static str, Envelope)> {
-    let goal = lean_goal();
+    let goal = example_goal();
     let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     let request = solve.request_hash();
-    let complete = add_comm(goal.content_hash());
+    let complete = complete();
     let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
     // Namespaces `example-*` that no specification defines, so that their data is opaque to
     // every implementation.
@@ -912,7 +986,7 @@ fn message_vectors() -> Json {
 
 /// A call carrying `data` under `namespace`.
 fn carrying(namespace: &str, data: Vec<u8>) -> Envelope {
-    let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+    let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
     envelope.ext.insert(namespace.to_string(), data);
     envelope
 }
@@ -927,7 +1001,6 @@ fn main() {
     std::fs::create_dir_all(&dir).unwrap();
     write(&dir, "cbor.json", cbor_vectors());
     write(&dir, "objects.json", object_vectors());
-    write(&dir, "forms.json", forms::vectors());
     write(&dir, "messages.json", message_vectors());
     write(&dir, "budget-v1.json", budget_v1::vectors());
     write(&dir, "deadline-v1.json", deadline_v1::vectors());
