@@ -3,7 +3,7 @@
 use super::{arr, b, hex, m, t, u, unhex, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::http::Descriptor;
-use cronch_protocol::Key;
+use cronch_protocol::{Hash, Key};
 use serde_json::json;
 use std::collections::BTreeSet;
 
@@ -13,17 +13,12 @@ fn texts(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-fn descriptor(
-    endpoint: &str,
-    extensions: &[&str],
-    spec_langs: &[&str],
-    keys: &[Key],
-) -> Descriptor {
+fn descriptor(endpoint: &str, extensions: &[&str], languages: &[Hash], keys: &[Key]) -> Descriptor {
     Descriptor::new(
         endpoint.to_string(),
         BTreeSet::from([1]),
         texts(extensions),
-        texts(spec_langs),
+        languages.iter().copied().collect(),
         keys.iter().copied().collect(),
     )
     .unwrap()
@@ -36,7 +31,7 @@ fn by_hand(changes: Vec<(&str, Option<Value>)>) -> Vec<u8> {
         ("endpoint", t(ENDPOINT)),
         ("versions", arr(vec![u(1)])),
         ("extensions", arr(vec![t("budget/v1")])),
-        ("spec_langs", arr(vec![t("lean4@4.35.0")])),
+        ("languages", arr(vec![super::lean4::lean().to_link()])),
         ("keys", arr(vec![])),
     ];
     for (key, value) in changes {
@@ -63,7 +58,7 @@ pub fn vectors() -> Json {
             descriptor(
                 "https://node.example/cronch",
                 &["budget/v1", "deadline/v1", "signed/v1"],
-                &["lean4@4.35.0"],
+                &[super::lean4::lean()],
                 &[key_a],
             ),
         ),
@@ -72,7 +67,11 @@ pub fn vectors() -> Json {
             descriptor(
                 "https://node.example:8443/",
                 &["jobs/v1", "reuse/v1", "budget/v1", "inclusion/v1"],
-                &["lean4@4.9.0", "lean4@4.35.0"],
+                &[
+                    super::lean4::lean(),
+                    super::lean4::lean_2(),
+                    super::example_language().content_hash(),
+                ],
                 &[key_b, key_a],
             ),
         ),
@@ -135,8 +134,38 @@ pub fn vectors() -> Json {
             by_hand(vec![("extensions", Some(arr(vec![t("budget")])))]),
         ),
         (
-            "an empty spec_lang",
-            by_hand(vec![("spec_langs", Some(arr(vec![t("")])))]),
+            "a language by name",
+            by_hand(vec![("languages", Some(arr(vec![t("lean4")])))]),
+        ),
+        (
+            "a language by its content hash as a byte string, not a link",
+            by_hand(vec![(
+                "languages",
+                Some(arr(vec![b(&super::lean4::lean().to_multihash())])),
+            )]),
+        ),
+        ("languages out of order", {
+            let mut links = vec![
+                super::lean4::lean().to_link(),
+                super::lean4::lean_2().to_link(),
+            ];
+            links.sort_by_key(|l| cbor::encode(l));
+            links.reverse();
+            by_hand(vec![("languages", Some(arr(links)))])
+        }),
+        (
+            "a language repeated",
+            by_hand(vec![(
+                "languages",
+                Some(arr(vec![
+                    super::lean4::lean().to_link(),
+                    super::lean4::lean().to_link(),
+                ])),
+            )]),
+        ),
+        (
+            "spec_langs, the old name",
+            by_hand(vec![("spec_langs", Some(arr(vec![t("lean4@4.35.0")])))]),
         ),
         (
             "a key of 31 bytes",
@@ -179,7 +208,7 @@ pub fn vectors() -> Json {
             "endpoint": d.endpoint(),
             "versions": d.versions(),
             "extensions": d.extensions(),
-            "spec_langs": d.spec_langs(),
+            "languages": d.languages().iter().map(Hash::to_string).collect::<Vec<_>>(),
             "keys": keys,
         }));
     }
@@ -188,7 +217,7 @@ pub fn vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": "invalid" }));
     }
     json!({
-        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `spec_langs` and `keys` (each key as hex), the lists as sets. A receiver MUST reject an invalid vector; `error` is `invalid`.",
+        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `languages` (each as the text form of its link) and `keys` (each key as hex), the lists as sets. A receiver MUST reject an invalid vector; `error` is `invalid`.",
         "vectors": out,
     })
 }

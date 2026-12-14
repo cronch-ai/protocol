@@ -1,22 +1,43 @@
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::{accept, Call, Construction, Envelope, Goal, Hash, Holes, Mismatch, Object};
+use cronch_protocol::{
+    accept, Call, Construction, Envelope, Goal, Hash, Language, Mismatch, Object,
+};
 use cronch_protocol::{Outcome, Payload, Response};
 use std::collections::BTreeSet;
 
-fn goal(spec: &str) -> Goal {
-    Goal {
-        spec_lang: "lean4@4.35.0".into(),
-        spec: spec.as_bytes().to_vec(),
-        context: BTreeSet::new(),
+fn text(s: &str) -> Value {
+    Value::Text(s.as_bytes().to_vec())
+}
+
+/// A form of a test language: `{"text": t, "type": "test/expr", "links": [...]}`.
+fn form(t: &str, links: &[Hash]) -> Value {
+    Value::Map(vec![
+        (b"text".to_vec(), text(t)),
+        (b"type".to_vec(), text("test/expr")),
+        (
+            b"links".to_vec(),
+            Value::Array(links.iter().map(Hash::to_link).collect()),
+        ),
+    ])
+}
+
+fn test_language() -> Language {
+    Language {
+        name: "test".into(),
+        rules: b"a language of these tests only".to_vec(),
     }
 }
 
-fn construction_for(g: &Goal) -> Construction {
+fn goal(spec: &str) -> Goal {
+    Goal {
+        language: test_language().content_hash(),
+        spec: form(spec, &[]),
+    }
+}
+
+fn construction(term: &str) -> Construction {
     Construction {
-        goal: g.content_hash(),
-        term: b"rfl".to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
+        term: form(term, &[]),
     }
 }
 
@@ -52,21 +73,20 @@ fn hash_text_form() {
     );
 }
 
+/// A construction names no goal, so the envelope can't tell which goal it is for: whether it is
+/// one for the goal asked is the language's to decide.
 #[test]
-fn accepts_a_construction_for_the_goal_asked() {
+fn accepts_a_construction_in_answer_to_solve() {
     let g = goal("1 = 1");
     let request = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(g.clone())));
     let ok = respond(
         &request,
-        Outcome::Object(Object::Construction(construction_for(&g))),
+        Outcome::Object(Object::Construction(construction("rfl"))),
     );
     assert!(accept(&request, &ok).is_ok());
 
-    let other = respond(
-        &request,
-        Outcome::Object(Object::Construction(construction_for(&goal("2 = 2")))),
-    );
-    assert_eq!(accept(&request, &other), Err(Mismatch::OtherGoal));
+    let a_goal = respond(&request, Outcome::Object(Object::Goal(g)));
+    assert_eq!(accept(&request, &a_goal), Err(Mismatch::WrongKind));
 
     let not_found = respond(&request, Outcome::NotFound);
     assert_eq!(accept(&request, &not_found), Err(Mismatch::WrongKind));
@@ -87,79 +107,53 @@ fn accepts_only_the_object_fetched() {
     assert!(accept(&request, &respond(&request, Outcome::NotFound)).is_ok());
 }
 
-/// A part is shown to be in an object by the object's header alone: the header hashes to the
-/// object's hash, and holds the part's hash.
+/// An object's links are the hashes of the objects it refers to, found in its encoding: each
+/// once, in the order they are first encoded.
 #[test]
-fn headers_prove_parts() {
-    let hole = goal("0 + b = b + 0");
-    let big_term = vec![0x55; 1 << 20];
-    let c = Construction {
-        goal: goal("a + b = b + a").content_hash(),
-        term: big_term.clone(),
-        holes: [hole.clone()].into_iter().collect(),
-        deps: BTreeSet::new(),
-    };
-    let header = c.header();
-    assert!(header.len() < 300, "a header doesn't grow with the term");
-    assert_eq!(Hash::of(&header), c.content_hash());
-    let Some(Value::Map(fields)) = cbor::decode(&header) else {
-        panic!("a header is a map")
-    };
-    let field = |name: &str| {
-        fields
-            .iter()
-            .find(|(k, _)| k == name.as_bytes())
-            .map(|(_, v)| v)
-    };
-    assert_eq!(
-        field("term"),
-        Some(&Value::Bytes(Hash::of(&big_term).to_multihash().to_vec()))
-    );
-    assert_eq!(
-        field("holes"),
-        Some(&Value::Array(vec![Value::Bytes(
-            hole.content_hash().to_multihash().to_vec()
-        )]))
-    );
-}
-
-/// Holes are a set: the order they were collected in, and repeats, do not change the hash.
-#[test]
-fn holes_are_identified_by_content_hash() {
+fn links_are_found_in_the_encoding() {
     let (p, q) = (goal("p"), goal("q"));
-    let make = |holes: Holes| Construction {
-        goal: goal("p -> q").content_hash(),
-        term: b"t".to_vec(),
-        holes,
-        deps: BTreeSet::new(),
+    let (ph, qh) = (p.content_hash(), q.content_hash());
+    let c = Construction {
+        term: form("t", &[qh, ph, qh]),
     };
-    let forward = make([p.clone(), q.clone()].into_iter().collect());
-    let backward = make([q.clone(), p.clone(), q.clone()].into_iter().collect());
-    assert_eq!(forward.holes.len(), 2);
-    assert_eq!(forward.encode(), backward.encode());
-    assert_eq!(forward.content_hash(), backward.content_hash());
-    assert_eq!(forward.holes.get(&p.content_hash()), Some(&p));
+    let object = Object::Construction(c.clone());
+    assert_eq!(object.links(), vec![qh, ph]);
+    assert_eq!(Hash::of(&object.encode()), c.content_hash());
+    // A goal links to its language.
+    assert_eq!(
+        Object::Goal(p.clone()).links(),
+        vec![test_language().content_hash()]
+    );
+    // The hash of a linked object, as a byte string, is not a link.
+    let as_bytes = Construction {
+        term: Value::Map(vec![
+            (b"text".to_vec(), text("t")),
+            (b"type".to_vec(), text("test/expr")),
+            (
+                b"links".to_vec(),
+                Value::Array(vec![Value::Bytes(ph.to_multihash().to_vec())]),
+            ),
+        ]),
+    };
+    assert!(Object::Construction(as_bytes).links().is_empty());
 }
 
 #[test]
 fn changing_any_part_changes_the_hash() {
-    let g = goal("p");
-    let base = construction_for(&g);
-    let mut term = base.clone();
-    term.term = b"rfl'".to_vec();
-    let mut holes = base.clone();
-    holes.holes = [goal("q")].into_iter().collect();
-    let mut deps = base.clone();
-    deps.deps.insert(Hash::of(b"lemma"));
-    let hashes: BTreeSet<Hash> = [&base, &term, &holes, &deps]
+    let base = goal("p");
+    let mut spec = base.clone();
+    spec.spec = form("p ", &[]);
+    let mut language = base.clone();
+    language.language = Hash::of(b"another language");
+    let mut links = base.clone();
+    links.spec = form("p", &[construction("rfl").content_hash()]);
+    let hashes: BTreeSet<Hash> = [&base, &spec, &language, &links]
         .iter()
-        .map(|c| c.content_hash())
+        .map(|g| g.content_hash())
         .collect();
     assert_eq!(hashes.len(), 4);
 }
 
-/// The typed layer is not verified, so fuzz it: no input may panic, and whatever decodes must
-/// re-encode to the same bytes.
 #[test]
 fn no_input_panics() {
     let mut seeds: Vec<Vec<u8>> = Vec::new();
@@ -395,12 +389,12 @@ fn requirements() {
 fn descriptors() {
     use cronch_protocol::http::Descriptor;
     let set = |items: &[&str]| items.iter().map(|s| s.to_string()).collect::<BTreeSet<_>>();
-    let make = |endpoint: &str, versions: &[u64], extensions: &[&str], langs: &[&str]| {
+    let make = |endpoint: &str, versions: &[u64], extensions: &[&str], langs: &[Hash]| {
         Descriptor::new(
             endpoint.to_string(),
             versions.iter().copied().collect(),
             set(extensions),
-            set(langs),
+            langs.iter().copied().collect(),
             BTreeSet::new(),
         )
     };
@@ -408,7 +402,7 @@ fn descriptors() {
         "https://node.example/",
         &[1],
         &["jobs/v1", "budget/v1"],
-        &["lean4@4.35.0"],
+        &[test_language().content_hash()],
     )
     .unwrap();
     assert_eq!(Descriptor::decode(&d.encode()), Ok(d));
@@ -416,14 +410,14 @@ fn descriptors() {
     assert!(make("https://", &[1], &[], &[]).is_none());
     assert!(make("https://node.example/", &[], &[], &[]).is_none());
     assert!(make("https://node.example/", &[1], &["jobs"], &[]).is_none());
-    assert!(make("https://node.example/", &[1], &[], &[""]).is_none());
 }
 
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4_kernel_forms() {
     use cronch_protocol::lean4::kernel::{Expr, Item, Kernel, Level, Table};
-    use cronch_protocol::lean4::{self, identity_key_of};
+    use cronch_protocol::lean4::{self, identity_key_of, VERSIONS};
+    let (v1, v2) = (VERSIONS[0].language_hash(), VERSIONS[1].language_hash());
     // `∀ (α : Sort u), α → α`, the identity on `Sort u`, as its canonical table.
     let id = Kernel {
         table: Table {
@@ -441,16 +435,16 @@ fn lean4_kernel_forms() {
     };
     assert_eq!(id.check(), Ok(()));
     assert_eq!(
-        lean4::read(&id.encode()),
+        lean4::read(&id.to_value()),
         Ok(lean4::Form::Kernel(id.clone()))
     );
-    let key = identity_key_of("lean4@1", &id).unwrap();
-    assert_ne!(identity_key_of("lean4@2", &id), Some(key));
+    let key = identity_key_of(&v1, &id).unwrap();
+    assert_ne!(identity_key_of(&v2, &id), Some(key));
     // A universe parameter the type doesn't have.
     let mut fewer = id.clone();
     fewer.table.uparams = 0;
     assert!(fewer.check().is_err());
-    assert_eq!(identity_key_of("lean4@1", &fewer), None);
+    assert_eq!(identity_key_of(&v1, &fewer), None);
     // An expression that refers to one after it.
     let mut forward = id.clone();
     forward.table.exprs[0] = Expr::Forall(1, 4);
@@ -465,5 +459,5 @@ fn lean4_kernel_forms() {
         item: Item::Expr,
     };
     assert!(empty.check().is_err());
-    assert_eq!(identity_key_of("lean4@1", &empty), None);
+    assert_eq!(identity_key_of(&v1, &empty), None);
 }
