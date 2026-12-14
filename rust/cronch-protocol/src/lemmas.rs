@@ -377,4 +377,37 @@ pub proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
     }
 }
 
+pub(crate) proof fn lemma_wf_items_index(xs: Seq<SValue>, d: nat)
+    requires
+        wf_items(xs, d),
+    ensures
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] wf(xs[i], d),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_wf_items_index(xs.drop_first(), d);
+        assert forall|i: int| 0 <= i < xs.len() implies #[trigger] wf(xs[i], d) by {
+            if i > 0 {
+                assert(xs[i] == xs.drop_first()[i - 1]);
+            }
+        }
+    }
+}
+
+pub(crate) proof fn lemma_wf_items_all(xs: Seq<SValue>, d: nat)
+    requires
+        forall|i: int| 0 <= i < xs.len() ==> #[trigger] wf(xs[i], d),
+    ensures
+        wf_items(xs, d),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        assert(wf(xs[0], d));
+        assert forall|i: int| 0 <= i < xs.len() - 1 implies #[trigger] wf(xs.drop_first()[i], d) by {
+            assert(xs.drop_first()[i] == xs[i + 1]);
+        }
+        lemma_wf_items_all(xs.drop_first(), d);
+    }
+}
+
 } // verus!

@@ -28,7 +28,7 @@ use crate::cbor::{self, Value};
 use crate::cbor::{theorems::theorem_injective, value::*};
 use crate::error::Error;
 #[cfg(verus_only)]
-use crate::hash::multihash;
+use crate::hash::{multihash, spec_hash_of};
 use crate::hash::Hash;
 #[cfg(verus_only)]
 use crate::lemmas::*;
@@ -53,6 +53,7 @@ verus! {
 
 broadcast use {
     crate::hash::lemma_hash_obeys_cmp,
+    crate::hash::lemma_spec_hash_of,
     crate::hash::lemma_hash_view_injective,
     crate::hash::lemma_hash_len,
 };
@@ -722,8 +723,13 @@ impl Object {
     pub fn content_hash(&self) -> (h: Hash)
         ensures
             h@ == object_hash(self@),
+            h == hash_of(self@),
     {
-        Hash::of(self.encode().as_slice())
+        let h = Hash::of(self.encode().as_slice());
+        proof {
+            assert(h@ == hash_of(self@)@);
+        }
+        h
     }
 
     pub fn decode(bytes: &[u8]) -> (r: Result<Object, Error>)
@@ -933,9 +939,214 @@ impl Object {
 }
 
 // ---------------------------------------------------------------------------------------
+// Links (core.md, Section 4: the links of an object are the tag 42 items it contains)
+
+/// `v` is `t`, or holds `t` at any depth.
+pub open spec fn contains(v: SValue, t: SValue) -> bool
+    decreases v,
+{
+    v == t || match v {
+        SValue::Array(xs) => items_contain(xs, t),
+        SValue::Map(es) => entries_contain(es, t),
+        _ => false,
+    }
+}
+
+pub open spec fn items_contain(xs: Seq<SValue>, t: SValue) -> bool
+    decreases xs,
+{
+    xs.len() > 0 && (contains(xs[0], t) || items_contain(xs.drop_first(), t))
+}
+
+pub open spec fn entries_contain(es: Seq<(Seq<u8>, SValue)>, t: SValue) -> bool
+    decreases es,
+{
+    es.len() > 0 && (contains(es[0].1, t) || entries_contain(es.drop_first(), t))
+}
+
+/// An object links to the object whose content hash is `h`.
+pub open spec fn links_to(o: SObject, h: Hash) -> bool {
+    contains(object_sv(o), link_sv(h))
+}
+
+pub proof fn lemma_items_contain(xs: Seq<SValue>, t: SValue)
+    ensures
+        items_contain(xs, t) <==> exists|i: int| 0 <= i < xs.len() && #[trigger] contains(xs[i], t),
+    decreases xs.len(),
+{
+    if xs.len() > 0 {
+        lemma_items_contain(xs.drop_first(), t);
+        if items_contain(xs, t) && !contains(xs[0], t) {
+            let i = choose|i: int| 0 <= i < xs.len() - 1 && #[trigger] contains(xs.drop_first()[i], t);
+            assert(xs.drop_first()[i] == xs[i + 1]);
+        }
+        if exists|i: int| 0 <= i < xs.len() && #[trigger] contains(xs[i], t) {
+            let i = choose|i: int| 0 <= i < xs.len() && #[trigger] contains(xs[i], t);
+            if i > 0 {
+                assert(xs.drop_first()[i - 1] == xs[i]);
+            }
+        }
+    }
+}
+
+pub proof fn lemma_entries_contain(es: Seq<(Seq<u8>, SValue)>, t: SValue)
+    ensures
+        entries_contain(es, t) <==> exists|i: int| 0 <= i < es.len() && #[trigger] contains(es[i].1, t),
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        lemma_entries_contain(es.drop_first(), t);
+        if entries_contain(es, t) && !contains(es[0].1, t) {
+            let i = choose|i: int| 0 <= i < es.len() - 1 && #[trigger] contains(es.drop_first()[i].1, t);
+            assert(es.drop_first()[i] == es[i + 1]);
+        }
+        if exists|i: int| 0 <= i < es.len() && #[trigger] contains(es[i].1, t) {
+            let i = choose|i: int| 0 <= i < es.len() && #[trigger] contains(es[i].1, t);
+            if i > 0 {
+                assert(es.drop_first()[i - 1] == es[i]);
+            }
+        }
+    }
+}
+
+/// Whether `value` contains a link to `h`.
+#[verifier::loop_isolation(false)]
+pub fn contains_link(value: &Value, h: &Hash) -> (r: bool)
+    ensures
+        r == contains(view_value(*value), link_sv(*h)),
+    decreases value,
+{
+    let ghost t = link_sv(*h);
+    match value {
+        Value::Link(b) => {
+            let l = wire::link(h);
+            match &l {
+                Value::Link(lb) => wire::bytes_eq(b.as_slice(), lb.as_slice()),
+                _ => false,
+            }
+        },
+        Value::Array(items) => {
+            proof {
+                lemma_view_items_index(items@);
+                lemma_items_contain(view_items(items@), t);
+            }
+            let mut i: usize = 0;
+            while i < items.len()
+                invariant
+                    i <= items.len(),
+                    forall|j: int| 0 <= j < i ==> !contains(view_value(#[trigger] items@[j]), t),
+                decreases items.len() - i,
+            {
+                proof {
+                    vstd::std_specs::vec::axiom_vec_index_decreases(*items, i as int);
+                    assert(*items == value->Array_0);
+                    assert(decreases_to!(*value => *items));
+                    assert(decreases_to!(*value => items[i as int]));
+                }
+                if contains_link(&items[i], h) {
+                    proof {
+                        assert(view_items(items@)[i as int] == view_value(items@[i as int]));
+                    }
+                    return true;
+                }
+                i = i + 1;
+            }
+            proof {
+                assert forall|j: int| 0 <= j < view_items(items@).len() implies !#[trigger] contains(
+                    view_items(items@)[j],
+                    t,
+                ) by {
+                    assert(!contains(view_value(items@[j]), t));
+                }
+            }
+            false
+        },
+        Value::Map(entries) => {
+            proof {
+                lemma_view_entries_index(entries@);
+                lemma_entries_contain(view_entries(entries@), t);
+            }
+            let mut i: usize = 0;
+            while i < entries.len()
+                invariant
+                    i <= entries.len(),
+                    forall|j: int|
+                        0 <= j < i ==> !contains(view_value(#[trigger] entries@[j].1), t),
+                decreases entries.len() - i,
+            {
+                proof {
+                    vstd::std_specs::vec::axiom_vec_index_decreases(*entries, i as int);
+                    assert(*entries == value->Map_0);
+                    assert(decreases_to!(*value => *entries));
+                    assert(decreases_to!(*entries => entries[i as int]));
+                    assert(decreases_to!(entries[i as int] => entries[i as int].1));
+                    assert(decreases_to!(*value => entries[i as int].1));
+                }
+                if contains_link(&entries[i].1, h) {
+                    proof {
+                        assert(view_entries(entries@)[i as int].1 == view_value(entries@[i as int].1));
+                    }
+                    return true;
+                }
+                i = i + 1;
+            }
+            proof {
+                assert forall|j: int| 0 <= j < view_entries(entries@).len() implies !#[trigger] contains(
+                    view_entries(entries@)[j].1,
+                    t,
+                ) by {
+                    assert(!contains(view_value(entries@[j].1), t));
+                }
+            }
+            false
+        },
+        _ => false,
+    }
+}
+
+impl Object {
+    /// Whether this object links to the object whose content hash is `h`.
+    pub fn links_to(&self, h: &Hash) -> (r: bool)
+        ensures
+            r == links_to(self@, *h),
+    {
+        contains_link(&self.to_value(), h)
+    }
+
+    /// A copy of the object, if it is well formed.
+    pub fn copy(&self) -> (r: Option<Object>)
+        ensures
+            r matches Some(x) ==> wf_object(x@) && enc(object_sv(x@)) == enc(object_sv(self@)),
+            wf_object(self@) ==> (r matches Some(x) && x@ == self@),
+    {
+        match Object::decode(self.encode().as_slice()) {
+            Ok(o) => Some(o),
+            Err(_) => None,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Distinct objects have distinct content hashes
 
+/// The content hash of an object, as a hash.
+pub open spec fn hash_of(o: SObject) -> Hash {
+    spec_hash_of(enc(object_sv(o)))
+}
+
 impl Goal {
+    /// The content hash: the SHA-256 digest of the goal's encoding.
+    pub fn content_hash(&self) -> (h: Hash)
+        ensures
+            h == hash_of(SObject::Goal(self@)),
+    {
+        let h = Hash::of(cbor::encode(&self.to_value()).as_slice());
+        proof {
+            assert(h@ == hash_of(SObject::Goal(self@))@);
+        }
+        h
+    }
+
     /// The goal as a value: what a `solve` call carries.
     pub(crate) fn to_value(&self) -> (v: Value)
         ensures
@@ -1000,7 +1211,7 @@ pub(crate) proof fn lemma_multihash_injective(a: Seq<u8>, b: Seq<u8>)
 }
 
 /// Objects with the same value are the same object.
-proof fn lemma_object_sv_injective(a: SObject, b: SObject)
+pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
     requires
         object_sv(a) == object_sv(b),
     ensures
@@ -1067,9 +1278,6 @@ impl Goal {
         }
     }
 
-    pub fn content_hash(&self) -> Hash {
-        Object::Goal(self.clone()).content_hash()
-    }
 }
 
 impl Construction {

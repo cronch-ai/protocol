@@ -13,9 +13,9 @@ inclusion-request = {
   "root": hash,
 }
 
-; Carried by a message that has a subject (inclusion-v1.md, Sections 3 and 5): the objects on
-; the path from the root, without the subject.
+; Carried by a message that has a subject (inclusion-v1.md, Sections 3 and 5): the encodings of the
+; objects on the path from the root, without the subject.
 inclusion-proof = {
   "type": "inclusion_proof",
-  "path": [* object],
+  "path": [* bytes .cbor object],
 }

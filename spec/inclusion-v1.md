@@ -92,19 +92,19 @@ hole of a construction, to show to the responder which construction the goal bel
 ```cddl
 inclusion-proof = {
   "type": "inclusion_proof",
-  "path": [* object],
+  "path": [* bytes .cbor object],
 }
 ```
 
 `path`
-: The objects on the path, starting with the root, and without the subject. A proof whose `path`
-  is empty shows that the subject is the root.
+: The encodings of the objects on the path, starting with the root, and without the subject. A
+  proof whose `path` is empty shows that the subject is the root.
 
-Each object in a proof MUST conform to [CORE].
+Each item of `path` MUST be the encoding of an object that conforms to [CORE].
 
-Note: Since every object is decoded in the encoding profile, the encoding of each object is the
-sequence of bytes that represents it in the proof, and its content hash is the SHA-256 digest of
-those bytes.
+Note: The content hash of each object is the SHA-256 digest of its item's bytes. Each object is
+carried as its encoding, rather than as a nested item, so that an object nested as deeply as
+[CORE], Section 2, permits can be carried in a proof.
 
 ### 3.2. Verification
 

@@ -1,7 +1,7 @@
 use crate::cbor::Value;
 use crate::hash::Hash;
 use crate::message::{Extension, Reason};
-use crate::object::{Goal, Holes};
+use crate::object::Goal;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
@@ -27,19 +27,6 @@ impl<'de> Deserialize<'de> for Hash {
 #[serde(tag = "type", rename_all = "snake_case")]
 enum Tagged<G> {
     Goal(G),
-}
-
-impl Serialize for Holes {
-    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(self.iter().map(|(_, goal)| Tagged::Goal(goal)))
-    }
-}
-
-impl<'de> Deserialize<'de> for Holes {
-    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Holes, D::Error> {
-        let holes = Vec::<Tagged<Goal>>::deserialize(d)?;
-        Ok(holes.into_iter().map(|Tagged::Goal(goal)| goal).collect())
-    }
 }
 
 /// Any reason that isn't one of the core's is read as an extension's. Encoding checks it.
