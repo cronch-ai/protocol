@@ -3,7 +3,7 @@
 
 Implements the specifications in spec/ from the text alone, using only the Python standard library
 and sharing no code with the reference implementation: a strict decoder for the encoding profile,
-validation of objects and messages, headers and content hashes, the extension data, the HTTP
+validation of objects and messages, links and content hashes, the extension data, the HTTP
 transport's node descriptors, Merkle trees and checkpoints (C2SP and
 https://www.rfc-editor.org/rfc/rfc9162), the rules of the Lean 4 language definition that bytes can
 show, Ed25519 (https://www.rfc-editor.org/rfc/rfc8032) with the strict verification signed/v1
@@ -3350,11 +3350,6 @@ VERUS_EXCLUDED = {
     "include_bytes", "include_str", "macro_rules", "mod", "naked_asm", "option_env", "unsafe",
     "verus",
 }
-VERUS_KEYWORDS = ("fn", "proof fn", "spec fn")
-VERUS_START = (
-    "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\n"
-)
-
 
 def verus_text(b):
     try:
@@ -3373,229 +3368,6 @@ def verus_text(b):
         raise Invalid("Verus text with an excluded word")
     return text
 
-
-def verus_keyword(text):
-    """The keyword that `text` begins with, directly followed by `(`, or None."""
-    return next((k for k in VERUS_KEYWORDS if text.startswith(k + "(")), None)
-
-
-def verus_language(m):
-    if not (m["spec_lang"].startswith("verus@") and len(m["spec_lang"]) > len("verus@")):
-        raise Invalid("an object that is not in verus")
-
-
-def verus_cites_only(text, context):
-    holes, citations = lean_references(text)
-    if holes:
-        raise Invalid("a spec or body that refers to a hole")
-    if citations != set(context):
-        raise Invalid("citations that are not the context")
-
-
-def verus_goal(m):
-    verus_language(m)
-    text = verus_text(m["spec"])
-    if verus_keyword(text) not in ("fn", "proof fn"):
-        raise Invalid("a spec that does not begin with fn( or proof fn(")
-    verus_cites_only(m["spec"], m["context"])
-
-
-def verus_definition(m):
-    verus_language(m)
-    text = verus_text(m["body"])
-    if verus_keyword(text) != "spec fn":
-        raise Invalid("a body that does not begin with spec fn(")
-    verus_cites_only(m["body"], m["context"])
-
-
-def verus_construction(c, goal):
-    verus_goal(goal)
-    if c["goal"] != content_hash(goal):
-        raise Invalid("a construction for another goal")
-    term = verus_text(c["term"])
-    if not (term.startswith("{") and term.endswith("}")):
-        raise Invalid("a term that is not a block")
-    for hole in c["holes"]:
-        verus_goal(hole)
-        if hole["spec_lang"] != goal["spec_lang"]:
-            raise Invalid("a hole in another language")
-    holes, citations = lean_references(c["term"])
-    if holes != {content_hash(h) for h in c["holes"]}:
-        raise Invalid("references to holes that are not the construction's holes")
-    if not set(c["deps"]) <= citations:
-        raise Invalid("deps that the term does not cite")
-    if not citations <= set(c["deps"]) | set(goal["context"]):
-        raise Invalid("a citation in neither deps nor the goal's context")
-
-
-def verus_named(text, name):
-    keyword = verus_keyword(text)
-    return f"{keyword} {name}{text[len(keyword):]}"
-
-
-def verus_needs(*texts):
-    needs = set()
-    for text in texts:
-        holes, citations = lean_references(text)
-        needs |= {lean_name("hole_sha256_", h) for h in holes}
-        needs |= {lean_name("sha256_", h) for h in citations}
-    return needs
-
-
-def verus_module(c, goal, objects, filling):
-    """The module that composition with open holes forms and the sorted hashes of the goals of the
-    holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill is open,
-    and declared as a function whose contract Verus assumes."""
-    language = goal["spec_lang"]
-    declarations = {}  # name -> (needs, text)
-    open_holes = set()
-    functions = [(lean_name("sha256_", content_hash(c)), c, goal)]
-    definitions = []
-    try:
-        while functions:
-            name, construction, its_goal = functions.pop()
-            if name in declarations:
-                continue
-            verus_construction(construction, its_goal)
-            if its_goal["spec_lang"] != language:
-                return None
-            for dep in construction["deps"]:
-                cited = objects[dep]
-                if "term" not in cited:
-                    definitions.append(dep)
-                    continue
-                functions.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
-            definitions += its_goal["context"]
-            for hole in construction["holes"]:
-                h = content_hash(hole)
-                definitions += hole["context"]
-                if h in filling:
-                    functions.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
-                    continue
-                open_holes.add(h)
-                hole_name = lean_name("hole_sha256_", h)
-                if hole_name not in declarations:
-                    text = ("#[verifier::external_body]\n"
-                            f"{verus_named(hole['spec'].decode(), hole_name)}\n{{ unimplemented!() }}\n\n")
-                    declarations[hole_name] = (verus_needs(hole["spec"]), text)
-            spec, term = its_goal["spec"].decode(), construction["term"].decode()
-            text = f"{verus_named(spec, name)}\n{term}\n\n"
-            declarations[name] = (verus_needs(its_goal["spec"], construction["term"]), text)
-        verus_declare_definitions(declarations, definitions, objects, language)
-    except (Invalid, KeyError):
-        return None
-    module = verus_place(declarations)
-    return None if module is None else (module, sorted(open_holes))
-
-
-def verus_definition_module(d, objects):
-    """A definition's own module, or None if composition fails."""
-    declarations = {}
-    try:
-        verus_declare_definitions(
-            declarations, [content_hash(d)], {**objects, content_hash(d): d}, d["spec_lang"]
-        )
-    except (Invalid, KeyError):
-        return None
-    return verus_place(declarations)
-
-
-def verus_declare_definitions(declarations, definitions, objects, language):
-    """Declares each definition in `definitions` and those they cite, recursively."""
-    while definitions:
-        h = definitions.pop()
-        name = lean_name("sha256_", h)
-        if name in declarations:
-            continue
-        d = objects[h]
-        if "body" not in d or "term" in d:
-            raise Invalid("a definition that names a construction")
-        verus_definition(d)
-        if d["spec_lang"] != language:
-            raise Invalid("a definition in another language")
-        definitions += d["context"]
-        text = f"{verus_named(d['body'].decode(), name)}\n\n"
-        declarations[name] = (verus_needs(d["body"]), text)
-
-
-def verus_place(declarations):
-    """The module of `declarations`, each placed once its needs are, or None for a cycle."""
-    module, placed = VERUS_START, set()
-    while len(placed) < len(declarations):
-        ready = sorted(
-            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
-        )
-        if not ready:
-            return None
-        module += declarations[ready[0]][1]
-        placed.add(ready[0])
-    return module + "}\n"
-
-
-def run_verus(directory):
-    failures, vectors = [], json.loads((directory / "verus.json").read_text())["vectors"]
-    for v in vectors:
-        name = f"verus.json: {v['name']}"
-        try:
-            if "definition" in v:
-                d = decode(bytes.fromhex(v["definition"]))
-                check_object(d)
-                try:
-                    verus_definition(d)
-                    valid = True
-                except Invalid:
-                    valid = False
-                if valid != v["valid"]:
-                    failures.append(f"{name}: valid is {valid}")
-                elif valid and lean_name("sha256_", content_hash(d)) != v["citation_name"]:
-                    failures.append(f"{name}: citation name")
-                elif "module" in v:
-                    objects = {}
-                    for hex_object in v["objects"]:
-                        o = decode(bytes.fromhex(hex_object))
-                        check_object(o)
-                        objects[content_hash(o)] = o
-                    if verus_definition_module(d, objects) != v["module"]:
-                        failures.append(f"{name}: module")
-                continue
-            goal = decode(bytes.fromhex(v["goal"]))
-            check_object(goal)
-            construction = None
-            if "construction" in v:
-                construction = decode(bytes.fromhex(v["construction"]))
-                check_object(construction)
-            try:
-                if construction is None:
-                    verus_goal(goal)
-                else:
-                    verus_construction(construction, goal)
-                valid = True
-            except Invalid:
-                valid = False
-            if valid != v["valid"]:
-                failures.append(f"{name}: valid is {valid}")
-                continue
-            if not valid:
-                continue
-            if construction is None:
-                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
-                    failures.append(f"{name}: hole name")
-                continue
-            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
-                failures.append(f"{name}: citation name")
-            objects = {}
-            for hex_object in v["objects"]:
-                o = decode(bytes.fromhex(hex_object))
-                check_object(o)
-                objects[content_hash(o)] = o
-            objects[content_hash(goal)] = goal
-            filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
-            module = verus_module(construction, goal, objects, filling)
-            if composed(module) != (v["module"], v.get("open")):
-                failures.append(f"{name}: module")
-        except Invalid as e:
-            failures.append(f"{name}: {e}")
-    return len(vectors), failures
 
 # --- The Rocq language definition (spec/languages/rocq.md)
 
@@ -3616,34 +3388,64 @@ def rocq_text(text):
     return text
 
 
-def rocq_source(b):
-    """A `spec` or `term` as (imports, text)."""
-    if form(b) is None:
-        try:
-            return [], rocq_text(b.decode("utf-8"))
-        except UnicodeDecodeError:
-            raise Invalid("Rocq text that is not UTF-8")
-    value = decode(b)
-    if value["type"] != "rocq/source" or set(value) != {"type", "imports", "text"}:
-        raise Invalid("not the typed form rocq/source")
-    imports, text = value["imports"], value["text"]
-    if not isinstance(imports, list) or not all(isinstance(h, bytes) and len(h) == 34 and h[:2] == b"\x12\x20" for h in imports):
-        raise Invalid("imports that are not hashes")
-    if not imports or len(set(imports)) != len(imports):
-        raise Invalid("imports that are empty or repeat")
-    if not isinstance(text, str):
+def rocq_names(text):
+    """The digests that a text names, as hashes (Section 3.7): those of cited goals, written
+    `hole_sha256_`, and the others."""
+    b = text.encode()
+    goals, values = set(), set()
+    for match in LEAN_NAME.finditer(b):
+        digest = LEAN_DIGEST.match(b, match.end())
+        if digest is None:
+            raise Invalid("a name without a digest")
+        h = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        (goals if b[: match.start()].endswith(b"hole_") else values).add(h)
+    return goals, values
+
+
+def rocq_link_list(items, what):
+    if not isinstance(items, list) or not all(isinstance(x, Link) for x in items):
+        raise Invalid(f"{what} that are not links")
+    return [x.hash for x in items]
+
+
+def rocq_source(value):
+    """A `spec` or `term` as (imports, text, links) (Section 3.2)."""
+    if not isinstance(value, dict) or value.get("type") != "rocq/source":
+        raise Invalid("a form that isn't rocq/source")
+    if set(value) != {"type", "imports", "text", "links"}:
+        raise Invalid("a source form without exactly its keys")
+    imports = rocq_link_list(value["imports"], "imports")
+    if len(set(imports)) != len(imports):
+        raise Invalid("imports that repeat")
+    if not isinstance(value["text"], str):
         raise Invalid("text that is not text")
-    return imports, rocq_text(text)
+    text = rocq_text(value["text"])
+    refs = value["links"]
+    if not isinstance(refs, list):
+        raise Invalid("links that are not a list")
+    for r in refs:
+        lean_source_ref(r)
+    ascending(refs)
+    goals, values = rocq_names(text)
+    cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
+    cited_values = [r[1].hash for r in refs if r[0] == "value"]
+    if set(cited_goals) != goals or len(cited_goals) != len(goals):
+        raise Invalid("links whose goals aren't the text's cited goals")
+    if set(cited_values) != values or len(cited_values) != len(values):
+        raise Invalid("links whose values aren't the text's")
+    return imports, text, refs
 
 
-def rocq_file(b):
-    """A definition's `body` as (path, text)."""
-    if form(b) != "rocq/file":
+def rocq_file(value):
+    """A definition's `body` as (path, text, requires) (Section 3.5)."""
+    if not isinstance(value, dict) or value.get("type") != "rocq/file":
         raise Invalid("a body that is not rocq/file")
-    value = decode(b)
-    if set(value) != {"type", "path", "text"} or not isinstance(value["path"], str) or not isinstance(value["text"], str):
-        raise Invalid("not the typed form rocq/file")
+    if set(value) != {"type", "path", "text", "requires"}:
+        raise Invalid("a file form without exactly its keys")
+    if not isinstance(value["path"], str) or not isinstance(value["text"], str):
+        raise Invalid("a path or text that is not text")
     path, text = value["path"], value["text"]
+    requires = rocq_link_list(value["requires"], "requires")
     parts = path.split(".")
     if len(parts) < 2 or not all(ROCQ_IDENTIFIER.match(p) for p in parts) or parts[0] in ROCQ_RESERVED:
         raise Invalid("a path a library file cannot have")
@@ -3651,23 +3453,30 @@ def rocq_file(b):
         raise Invalid("a file text that is empty or has a control character")
     if "sha256_" in text:
         raise Invalid("a file text with sha256_")
-    return path, text
+    if any(not a < b for a, b in zip(requires, requires[1:])):
+        raise Invalid("requires not in strictly ascending order")
+    return path, text, requires
+
+
+ROCQ_LANGUAGE = {
+    "type": "language",
+    "name": "rocq",
+    "rules": b"rocq, as specified by spec/languages/rocq.md",
+}
+ROCQ_HASH = content_hash(ROCQ_LANGUAGE)
 
 
 def rocq_language(m):
-    if not (m["spec_lang"].startswith("rocq@") and len(m["spec_lang"]) > len("rocq@")):
+    if m["language"] != Link(ROCQ_HASH):
         raise Invalid("an object that is not in rocq")
 
 
 def rocq_goal(m):
     rocq_language(m)
-    imports, text = rocq_source(m["spec"])
-    holes, citations = lean_references(text.encode())
-    if holes:
-        raise Invalid("a spec that refers to a hole")
-    if set(imports) & citations or set(imports) | citations != set(m["context"]):
-        raise Invalid("a context that is not the spec's imports and citations")
-    return imports, text
+    imports, text, refs = rocq_source(m["spec"])
+    if any(r[0] == "goal" for r in refs):
+        raise Invalid("a spec that cites a goal")
+    return imports, text, refs
 
 
 def rocq_definition(m):
@@ -3675,146 +3484,128 @@ def rocq_definition(m):
     return rocq_file(m["body"])
 
 
-def rocq_construction(c, goal):
-    rocq_goal(goal)
-    if c["goal"] != content_hash(goal):
-        raise Invalid("a construction for another goal")
-    imports, text = rocq_source(c["term"])
-    for hole in c["holes"]:
-        rocq_goal(hole)
-        if hole["spec_lang"] != goal["spec_lang"]:
-            raise Invalid("a hole in another language")
-    holes, citations = lean_references(text.encode())
-    deps = set(c["deps"])
-    if holes != {content_hash(h) for h in c["holes"]}:
-        raise Invalid("references to holes that are not the construction's holes")
-    if not set(imports) <= deps:
-        raise Invalid("an import not in deps")
-    if not citations <= deps | set(goal["context"]):
-        raise Invalid("a citation in neither deps nor the goal's context")
-    if not deps <= set(imports) | citations:
-        raise Invalid("deps the term neither imports nor cites")
-    return imports, text
+def rocq_construction(c):
+    return rocq_source(c["term"])
 
 
 def rocq_compose(language, objects, filling, root):
-    """The files that composition forms, in order, as {"path", "contents"}, and the hashes of the
-    open holes. `root` adds the first file and returns its logical path."""
-    files = {}  # logical path -> (needs, path, contents)
-    paths = {}  # library path -> hash
-    open_holes = set()
+    """The files that composition forms (Section 4), in order, as {"path", "contents"}, and the
+    sorted hashes of the cited goals left open. `root` forms the first file."""
+    files = {}  # file path -> (needs, contents)
+    paths = {}  # logical path -> definition hash
+    open_goals = set()
 
     def requires(names):
         return "".join(f"Require Import {n}.\n" for n in names)
 
+    def at(h, kind):
+        o = objects.get(h)
+        if o is None or o["type"] != kind:
+            raise Invalid(f"a link that names no {kind} where one belongs")
+        return o
+
     def library(h):
-        d = objects[h]
-        if d.get("type") != "definition" or d["spec_lang"] != language:
-            raise Invalid("an import that is not a definition in the language")
-        path, text = rocq_definition(d)
+        d = at(h, "definition")
+        if d["language"] != Link(language):
+            raise Invalid("a definition in another language")
+        path, text, required = rocq_definition(d)
         if path in paths:
             if paths[path] != h:
                 raise Invalid("two definitions with the same path")
             return path
         paths[path] = h
-        files[path] = None
-        needs = [library(x) for x in d["context"]]
-        files[path] = (set(needs), path.replace(".", "/") + ".v", text)
+        needs = {library(x) for x in required}
+        files[path.replace(".", "/") + ".v"] = (needs, text)
         return path
+
+    def referred(refs):
+        out = []
+        for r in refs:
+            if r[0] == "value":
+                c, g = r[1].hash, r[2].hash
+                out.append(construction_file(lean_name("sha256_", c), at(c, "construction"), at(g, "goal")))
+        for r in refs:
+            if r[0] == "goal":
+                out.append(hole_file(r[1].hash))
+        return sorted(out)
 
     def goal_file(g):
         name = lean_name("goal_sha256_", content_hash(g))
-        if name in files:
+        if name + ".v" in files:
             return name
-        files[name] = None
-        if g["spec_lang"] != language:
+        if g["language"] != Link(language):
             raise Invalid("a goal in another language")
-        imports, text = rocq_goal(g)
-        _, citations = lean_references(text.encode())
+        imports, text, refs = rocq_goal(g)
+        files[name + ".v"] = (set(), "")
         lines = [library(i) for i in imports]
-        cited = [construction_file(lean_name("sha256_", h), objects[h], None) for h in sorted(citations)]
-        files[name] = (set(lines) | set(cited), name + ".v",
-                       requires(lines) + requires(sorted(cited)) + f"Definition {name} :=\n{text}.\n")
+        cited = referred(refs)
+        files[name + ".v"] = (set(lines) | set(cited),
+                              requires(lines) + requires(cited) + f"Definition {name} :=\n{text}.\n")
         return name
 
-    def construction_file(name, c, hole):
-        if name in files:
+    def construction_file(name, c, goal):
+        if name + ".v" in files:
             return name
-        if c.get("type") != "construction":
-            raise Invalid("a citation that is not a construction")
-        goal = hole if hole is not None else objects[c["goal"]]
-        if c["goal"] != content_hash(goal):
-            raise Invalid("a filling for another goal")
-        files[name] = None
-        imports, text = rocq_construction(c, goal)
-        spec_imports, _ = rocq_source(goal["spec"])
+        imports, text, refs = rocq_construction(c)
+        files[name + ".v"] = (set(), "")
         type_name = goal_file(goal)
+        spec_imports, _, _ = rocq_goal(goal)
         lines = [library(i) for i in spec_imports] + [library(i) for i in imports]
-        holes, citations = lean_references(text.encode())
-        referred = [construction_file(lean_name("sha256_", h), objects[h], None) for h in citations]
-        referred += [hole_file(h) for h in holes]
-        files[name] = (set(lines) | {type_name} | set(referred), name + ".v",
-                       requires(lines) + requires([type_name]) + requires(sorted(referred))
-                       + f"Definition {name} : {type_name} :=\n{text}.\n")
+        cited = referred(refs)
+        files[name + ".v"] = (set(lines) | {type_name} | set(cited),
+                              requires(lines) + requires([type_name]) + requires(cited)
+                              + f"Definition {name} : {type_name} :=\n{text}.\n")
         return name
-
-    hole_goals = {}
 
     def hole_file(h):
         name = lean_name("hole_sha256_", h)
-        if name in files:
+        if name + ".v" in files:
             return name
-        hole = hole_goals[h]
+        goal = at(h, "goal")
         if h in filling:
-            return construction_file(name, objects[filling[h]], hole)
-        open_holes.add(h)
-        type_name = goal_file(hole)
-        files[name] = ({type_name}, name + ".v",
-                       requires([type_name]) + f"Axiom {name} : {type_name}.\n")
+            return construction_file(name, at(filling[h], "construction"), goal)
+        open_goals.add(h)
+        type_name = goal_file(goal)
+        files[name + ".v"] = ({type_name}, requires([type_name]) + f"Axiom {name} : {type_name}.\n")
         return name
 
-    def collect_holes(c):
-        for x in c["holes"]:
-            hole_goals[content_hash(x)] = x
-
-    for o in list(objects.values()):
-        if o.get("type") == "construction":
-            collect_holes(o)
-    root(library, construction_file, collect_holes)
+    root(library, construction_file)
     placed, out = set(), []
     while len(out) < len(files):
-        ready = sorted((path, logical) for logical, (needs, path, _) in files.items()
-                       if logical not in placed and needs <= placed)
+        ready = sorted(p for p, (needs, _) in files.items()
+                       if p[:-2].replace("/", ".") not in placed and needs <= placed)
         if not ready:
             return None
-        path, logical = ready[0]
-        out.append({"path": path, "contents": files[logical][2]})
-        placed.add(logical)
-    return out, sorted(open_holes)
+        out.append({"path": ready[0], "contents": files[ready[0]][1]})
+        placed.add(ready[0][:-2].replace("/", "."))
+    return out, sorted(open_goals)
 
 
 def rocq_files(c, goal, objects, filling):
-    def root(library, construction_file, collect_holes):
-        collect_holes(c)
-        construction_file(lean_name("sha256_", content_hash(c)), c, None)
+    def root(library, construction_file):
+        construction_file(lean_name("sha256_", content_hash(c)), c, goal)
     try:
-        return rocq_compose(goal["spec_lang"], objects, filling, root)
+        rocq_goal(goal)
+        return rocq_compose(ROCQ_HASH, objects, filling, root)
     except (Invalid, KeyError, TypeError):
         return None
 
 
 def rocq_definition_files(d, objects):
-    def root(library, construction_file, collect_holes):
+    def root(library, construction_file):
         library(content_hash(d))
     try:
-        result = rocq_compose(d["spec_lang"], {**objects, content_hash(d): d}, {}, root)
+        result = rocq_compose(ROCQ_HASH, {**objects, content_hash(d): d}, {}, root)
     except (Invalid, KeyError, TypeError):
         return None
     return None if result is None else result[0]
 
 
 def run_rocq(directory):
-    failures, vectors = [], json.loads((directory / "rocq.json").read_text())["vectors"]
+    data = json.loads((directory / "rocq.json").read_text())
+    failures, vectors = [], data["vectors"]
+    if bytes.fromhex(data["language"]) != encode(ROCQ_LANGUAGE) or data["language_hash"] != text_form(ROCQ_HASH):
+        failures.append("rocq.json: the language")
 
     def objects_of(v):
         objects = {}
@@ -3824,52 +3615,48 @@ def run_rocq(directory):
             objects[content_hash(o)] = o
         return objects
 
+    def valid(check, *args):
+        try:
+            check(*args)
+            return True
+        except Invalid:
+            return False
+
     for v in vectors:
         name = f"rocq.json: {v['name']}"
         try:
             if "definition" in v:
                 d = decode(bytes.fromhex(v["definition"]))
                 check_object(d)
-                try:
-                    rocq_definition(d)
-                    valid = True
-                except Invalid:
-                    valid = False
-                if valid != v["valid"]:
-                    failures.append(f"{name}: valid is {valid}")
+                ok = valid(rocq_definition, d)
+                if ok != v["valid"]:
+                    failures.append(f"{name}: valid is {ok}")
                 elif "files" in v and rocq_definition_files(d, objects_of(v)) != v["files"]:
                     failures.append(f"{name}: files")
                 continue
             goal = decode(bytes.fromhex(v["goal"]))
             check_object(goal)
-            construction = None
-            if "construction" in v:
-                construction = decode(bytes.fromhex(v["construction"]))
-                check_object(construction)
-            try:
-                if construction is None:
-                    rocq_goal(goal)
-                else:
-                    rocq_construction(construction, goal)
-                valid = True
-            except Invalid:
-                valid = False
-            if valid != v["valid"]:
-                failures.append(f"{name}: valid is {valid}")
+            if "construction" not in v:
+                ok = valid(rocq_goal, goal)
+                if ok != v["valid"]:
+                    failures.append(f"{name}: valid is {ok}")
+                elif ok:
+                    h = content_hash(goal)
+                    if (lean_name("goal_sha256_", h), lean_name("hole_sha256_", h)) != (v["goal_name"], v["hole_name"]):
+                        failures.append(f"{name}: names")
                 continue
-            if not valid:
+            construction = decode(bytes.fromhex(v["construction"]))
+            check_object(construction)
+            ok = valid(rocq_construction, construction)
+            if ok != v["valid"]:
+                failures.append(f"{name}: valid is {ok}")
                 continue
-            if construction is None:
-                h = content_hash(goal)
-                if (lean_name("goal_sha256_", h), lean_name("hole_sha256_", h)) != (v["goal_name"], v["hole_name"]):
-                    failures.append(f"{name}: names")
+            if not ok:
                 continue
-            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
-                failures.append(f"{name}: citation name")
-            objects = objects_of(v)
-            objects[content_hash(goal)] = goal
+            if lean_name("sha256_", content_hash(construction)) != v["def_name"]:
+                failures.append(f"{name}: def name")
             filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
-            if composed(rocq_files(construction, goal, objects, filling)) != (v["files"], v.get("open")):
+            if composed(rocq_files(construction, goal, objects_of(v), filling)) != (v["files"], v.get("open")):
                 failures.append(f"{name}: files")
         except Invalid as e:
             failures.append(f"{name}: {e}")
@@ -3880,7 +3667,6 @@ def run_rocq(directory):
 
 
 DAFNY_EXCLUDED = {"assume", "expect", "import", "include", "module", "print"}
-DAFNY_KEYWORDS = ("method", "lemma", "function", "predicate", "ghost function", "ghost predicate")
 
 
 def dafny_text(b):
@@ -3907,229 +3693,261 @@ def dafny_text(b):
     return text
 
 
-def dafny_keyword(text):
-    """The keyword that `text` begins with, directly followed by `(`, or None."""
-    return next((k for k in DAFNY_KEYWORDS if text.startswith(k + "(")), None)
+# --- Languages of text with a table of links: verus and dafny (spec/languages/verus.md and dafny.md)
 
 
-def dafny_language(m):
-    if not (m["spec_lang"].startswith("dafny@") and len(m["spec_lang"]) > len("dafny@")):
-        raise Invalid("an object that is not in dafny")
+class TextLanguage:
+    """A language whose forms are text and a table of `goal` and `def` links (Section 3 of each):
+    `check` checks its text, `goal_keywords` and `definition_keywords` are the keywords a spec and
+    a body begin with, `open_declaration` declares an open cited goal from its spec, and `start`
+    and `end` enclose the module."""
 
+    def __init__(self, name, check, goal_keywords, definition_keywords, open_declaration, start="", end=""):
+        self.name = name
+        self.check = check
+        self.goal_keywords = goal_keywords
+        self.definition_keywords = definition_keywords
+        self.keywords = goal_keywords + definition_keywords
+        self.open_declaration = open_declaration
+        self.start, self.end = start, end
+        self.language = {
+            "type": "language",
+            "name": name,
+            "rules": f"{name}, as specified by spec/languages/{name}.md".encode(),
+        }
+        self.hash = content_hash(self.language)
 
-def dafny_cites_only(text, context):
-    holes, citations = lean_references(text)
-    if holes:
-        raise Invalid("a spec or body that refers to a hole")
-    if citations != set(context):
-        raise Invalid("citations that are not the context")
+    def keyword(self, text):
+        """The keyword that `text` begins with, directly followed by `(`, or None."""
+        return next((k for k in sorted(self.keywords, key=len, reverse=True) if text.startswith(k + "(")), None)
 
+    def named(self, text, name):
+        keyword = self.keyword(text)
+        return f"{keyword} {name}{text[len(keyword):]}"
 
-def dafny_goal(m):
-    dafny_language(m)
-    text = dafny_text(m["spec"])
-    if dafny_keyword(text) not in ("method", "lemma"):
-        raise Invalid("a spec that does not begin with method( or lemma(")
-    if "modifies" in re.findall(r"[A-Za-z0-9_]+", text):
-        raise Invalid("a spec with modifies")
-    dafny_cites_only(m["spec"], m["context"])
+    def source(self, form):
+        """A form's (text, links), if it is well-formed (Sections 3.1, 3.5 and 3.6)."""
+        if not isinstance(form, dict) or form.get("type") != f"{self.name}/source":
+            raise Invalid(f"a form that isn't {self.name}/source")
+        if set(form) != {"type", "text", "links"}:
+            raise Invalid("a source form without exactly its keys")
+        if not isinstance(form["text"], str):
+            raise Invalid("text that is not text")
+        text = self.check(form["text"].encode())
+        refs = form["links"]
+        if not isinstance(refs, list):
+            raise Invalid("links that are not a list")
+        for r in refs:
+            if not (isinstance(r, list) and len(r) == 2 and r[0] in ("goal", "def") and isinstance(r[1], Link)):
+                raise Invalid("a link that is neither a goal nor a def reference")
+        ascending(refs)
+        goals, defs = lean_names(text)
+        cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
+        cited_defs = [r[1].hash for r in refs if r[0] == "def"]
+        if set(cited_goals) != goals or len(cited_goals) != len(goals):
+            raise Invalid("links whose goals aren't the text's cited goals")
+        if set(cited_defs) != defs or len(cited_defs) != len(defs):
+            raise Invalid("links whose definitions aren't the text's")
+        return text, refs
 
+    def check_language(self, m):
+        if m["language"] != Link(self.hash):
+            raise Invalid(f"an object that is not in {self.name}")
 
-def dafny_definition(m):
-    dafny_language(m)
-    text = dafny_text(m["body"])
-    if dafny_keyword(text) not in ("function", "predicate", "ghost function", "ghost predicate"):
-        raise Invalid("a body that does not begin with a function's keyword")
-    dafny_cites_only(m["body"], m["context"])
+    def goal(self, m):
+        self.check_language(m)
+        text, refs = self.source(m["spec"])
+        if self.keyword(text) not in self.goal_keywords:
+            raise Invalid("a spec that does not begin with a goal's keyword")
+        if self.name == "dafny" and "modifies" in re.findall(r"[A-Za-z0-9_]+", text):
+            raise Invalid("a spec with modifies")
+        if any(r[0] == "goal" for r in refs):
+            raise Invalid("a spec that cites a goal")
+        return text, refs
 
+    def definition(self, m):
+        self.check_language(m)
+        text, refs = self.source(m["body"])
+        if self.keyword(text) not in self.definition_keywords:
+            raise Invalid("a body that does not begin with a definition's keyword")
+        if any(r[0] == "goal" for r in refs):
+            raise Invalid("a body that cites a goal")
+        return text, refs
 
-def dafny_construction(c, goal):
-    dafny_goal(goal)
-    if c["goal"] != content_hash(goal):
-        raise Invalid("a construction for another goal")
-    term = dafny_text(c["term"])
-    if not (term.startswith("{") and term.endswith("}")):
-        raise Invalid("a term that is not a block")
-    for hole in c["holes"]:
-        dafny_goal(hole)
-        if hole["spec_lang"] != goal["spec_lang"]:
-            raise Invalid("a hole in another language")
-    holes, citations = lean_references(c["term"])
-    if holes != {content_hash(h) for h in c["holes"]}:
-        raise Invalid("references to holes that are not the construction's holes")
-    if not set(c["deps"]) <= citations:
-        raise Invalid("deps that the term does not cite")
-    if not citations <= set(c["deps"]) | set(goal["context"]):
-        raise Invalid("a citation in neither deps nor the goal's context")
+    def construction(self, c):
+        text, refs = self.source(c["term"])
+        if not (text.startswith("{") and text.endswith("}")):
+            raise Invalid("a term that is not a block")
+        return text, refs
 
+    @staticmethod
+    def needs(*sources):
+        return {lean_name("goal_sha256_" if r[0] == "goal" else "sha256_", r[1].hash) for s in sources for r in s[1]}
 
-def dafny_named(text, name):
-    keyword = dafny_keyword(text)
-    return f"{keyword} {name}{text[len(keyword):]}"
+    def compose(self, objects, filling, roots):
+        """The declarations of the objects that `roots` involve, as Section 4 gives them: name ->
+        (needs, text), and the cited goals left open."""
+        declarations, open_goals = {}, set()
 
+        def at(h, kind):
+            o = objects.get(h)
+            if o is None or o["type"] != kind:
+                raise Invalid(f"a {kind} that is missing")
+            return o
 
-def dafny_needs(*texts):
-    needs = set()
-    for text in texts:
-        holes, citations = lean_references(text)
-        needs |= {lean_name("hole_sha256_", h) for h in holes}
-        needs |= {lean_name("sha256_", h) for h in citations}
-    return needs
-
-
-def dafny_module(c, goal, objects, filling):
-    """The module that composition with open holes forms and the sorted hashes of the goals of the
-    holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill is open,
-    and declared as a method or lemma with no body, whose contract Dafny assumes."""
-    language = goal["spec_lang"]
-    declarations = {}  # name -> (needs, text)
-    open_holes = set()
-    functions = [(lean_name("sha256_", content_hash(c)), c, goal)]
-    definitions = []
-    try:
-        while functions:
-            name, construction, its_goal = functions.pop()
-            if name in declarations:
-                continue
-            dafny_construction(construction, its_goal)
-            if its_goal["spec_lang"] != language:
-                return None
-            for dep in construction["deps"]:
-                cited = objects[dep]
-                if "term" not in cited:
-                    definitions.append(dep)
+        todo = list(roots)
+        while todo:
+            item = todo.pop()
+            if item[0] == "def":
+                h = item[1]
+                name = lean_name("sha256_", h)
+                if name in declarations:
                     continue
-                functions.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
-            definitions += its_goal["context"]
-            for hole in construction["holes"]:
-                h = content_hash(hole)
-                definitions += hole["context"]
+                body = self.definition(at(h, "definition"))
+                declarations[name] = (self.needs(body), f"{self.named(body[0], name)}\n\n")
+                todo += [(r[0], r[1].hash) for r in body[1]]
+            elif item[0] == "construction":
+                _, name, c, g = item
+                if name in declarations:
+                    continue
+                spec, term = self.goal(g), self.construction(c)
+                declarations[name] = (self.needs(spec, term), f"{self.named(spec[0], name)}\n{term[0]}\n\n")
+                todo += [(r[0], r[1].hash) for r in spec[1] + term[1]]
+            else:
+                h = item[1]
+                g = at(h, "goal")
+                name = lean_name("goal_sha256_", h)
                 if h in filling:
-                    functions.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
-                    continue
-                open_holes.add(h)
-                hole_name = lean_name("hole_sha256_", h)
-                if hole_name not in declarations:
-                    text = f"{dafny_named(hole['spec'].decode(), '{:axiom} ' + hole_name)}\n\n"
-                    declarations[hole_name] = (dafny_needs(hole["spec"]), text)
-            spec, term = its_goal["spec"].decode(), construction["term"].decode()
-            text = f"{dafny_named(spec, name)}\n{term}\n\n"
-            declarations[name] = (dafny_needs(its_goal["spec"], construction["term"]), text)
-        dafny_declare_definitions(declarations, definitions, objects, language)
-    except (Invalid, KeyError):
-        return None
-    module = dafny_place(declarations)
-    return None if module is None else (module, sorted(open_holes))
+                    todo.append(("construction", name, at(filling[h], "construction"), g))
+                elif name not in declarations:
+                    spec = self.goal(g)
+                    open_goals.add(h)
+                    declarations[name] = (self.needs(spec), self.open_declaration(self, spec[0], name))
+                    todo += [(r[0], r[1].hash) for r in spec[1]]
+        return declarations, open_goals
 
+    def place(self, declarations):
+        """The module of `declarations`, each placed once its needs are, or None for a cycle."""
+        module, placed = self.start, set()
+        while len(placed) < len(declarations):
+            ready = sorted(
+                n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+            )
+            if not ready:
+                return None
+            module += declarations[ready[0]][1]
+            placed.add(ready[0])
+        return module + self.end
 
-def dafny_definition_module(d, objects):
-    """A definition's own module, or None if composition fails."""
-    declarations = {}
-    try:
-        dafny_declare_definitions(
-            declarations, [content_hash(d)], {**objects, content_hash(d): d}, d["spec_lang"]
-        )
-    except (Invalid, KeyError):
-        return None
-    return dafny_place(declarations)
-
-
-def dafny_declare_definitions(declarations, definitions, objects, language):
-    """Declares each definition in `definitions` and those they cite, recursively."""
-    while definitions:
-        h = definitions.pop()
-        name = lean_name("sha256_", h)
-        if name in declarations:
-            continue
-        d = objects[h]
-        if "body" not in d or "term" in d:
-            raise Invalid("a definition that names a construction")
-        dafny_definition(d)
-        if d["spec_lang"] != language:
-            raise Invalid("a definition in another language")
-        definitions += d["context"]
-        text = f"{dafny_named(d['body'].decode(), name)}\n\n"
-        declarations[name] = (dafny_needs(d["body"]), text)
-
-
-def dafny_place(declarations):
-    """The module of `declarations`, each placed once its needs are, or None for a cycle."""
-    module, placed = "", set()
-    while len(placed) < len(declarations):
-        ready = sorted(
-            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
-        )
-        if not ready:
+    def module(self, c, goal, objects, filling):
+        """The module that composition forms and the sorted hashes of the cited goals it leaves
+        open, or None if composition fails."""
+        try:
+            self.goal(goal)
+            root = ("construction", lean_name("sha256_", content_hash(c)), c, goal)
+            declarations, open_goals = self.compose(objects, filling, [root])
+        except (Invalid, KeyError):
             return None
-        module += declarations[ready[0]][1]
-        placed.add(ready[0])
-    return module
+        module = self.place(declarations)
+        return None if module is None else (module, sorted(open_goals))
+
+    def definition_module(self, d, objects):
+        """A definition's own module, or None if composition fails."""
+        try:
+            declarations, _ = self.compose({**objects, content_hash(d): d}, {}, [("def", content_hash(d))])
+        except (Invalid, KeyError):
+            return None
+        return self.place(declarations)
+
+    def run(self, directory):
+        file = f"{self.name}.json"
+        data = json.loads((directory / file).read_text())
+        failures, vectors = [], data["vectors"]
+        if bytes.fromhex(data["language"]) != encode(self.language) or data["language_hash"] != text_form(self.hash):
+            failures.append(f"{file}: the language")
+
+        def objects_of(v):
+            out = {}
+            for hex_object in v.get("objects", []):
+                o = decode(bytes.fromhex(hex_object))
+                check_object(o)
+                out[content_hash(o)] = o
+            return out
+
+        def valid(check, *args):
+            try:
+                check(*args)
+                return True
+            except Invalid:
+                return False
+
+        for v in vectors:
+            name = f"{file}: {v['name']}"
+            try:
+                if "definition" in v:
+                    d = decode(bytes.fromhex(v["definition"]))
+                    check_object(d)
+                    ok = valid(self.definition, d)
+                    if ok != v["valid"]:
+                        failures.append(f"{name}: valid is {ok}")
+                    elif ok and lean_name("sha256_", content_hash(d)) != v["def_name"]:
+                        failures.append(f"{name}: def name")
+                    elif "module" in v and self.definition_module(d, objects_of(v)) != v["module"]:
+                        failures.append(f"{name}: module")
+                    continue
+                goal = decode(bytes.fromhex(v["goal"]))
+                check_object(goal)
+                if "construction" not in v:
+                    ok = valid(self.goal, goal)
+                    if ok != v["valid"]:
+                        failures.append(f"{name}: valid is {ok}")
+                    elif ok and lean_name("goal_sha256_", content_hash(goal)) != v["goal_name"]:
+                        failures.append(f"{name}: goal name")
+                    continue
+                c = decode(bytes.fromhex(v["construction"]))
+                check_object(c)
+                ok = valid(self.construction, c)
+                if ok != v["valid"]:
+                    failures.append(f"{name}: valid is {ok}")
+                    continue
+                if not ok:
+                    continue
+                if lean_name("sha256_", content_hash(c)) != v["def_name"]:
+                    failures.append(f"{name}: def name")
+                filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
+                if composed(self.module(c, goal, objects_of(v), filling)) != (v["module"], v.get("open")):
+                    failures.append(f"{name}: module")
+            except Invalid as e:
+                failures.append(f"{name}: {e}")
+        return len(vectors), failures
+
+
+VERUS = TextLanguage(
+    "verus",
+    lambda b: verus_text(b),
+    ("fn", "proof fn"),
+    ("spec fn",),
+    lambda lang, spec, name: f"#[verifier::external_body]\n{lang.named(spec, name)}\n{{ unimplemented!() }}\n\n",
+    "#![no_std]\nextern crate alloc;\nuse alloc::vec::Vec;\nuse vstd::prelude::*;\n\nverus! {\n\n",
+    "}\n",
+)
+
+
+DAFNY = TextLanguage(
+    "dafny",
+    lambda b: dafny_text(b),
+    ("method", "lemma"),
+    ("function", "predicate", "ghost function", "ghost predicate"),
+    lambda lang, spec, name: f"{lang.named(spec, '{:axiom} ' + name)}\n\n",
+)
+
+
+def run_verus(directory):
+    return VERUS.run(directory)
 
 
 def run_dafny(directory):
-    failures, vectors = [], json.loads((directory / "dafny.json").read_text())["vectors"]
-    for v in vectors:
-        name = f"dafny.json: {v['name']}"
-        try:
-            if "definition" in v:
-                d = decode(bytes.fromhex(v["definition"]))
-                check_object(d)
-                try:
-                    dafny_definition(d)
-                    valid = True
-                except Invalid:
-                    valid = False
-                if valid != v["valid"]:
-                    failures.append(f"{name}: valid is {valid}")
-                elif valid and lean_name("sha256_", content_hash(d)) != v["citation_name"]:
-                    failures.append(f"{name}: citation name")
-                elif "module" in v:
-                    objects = {}
-                    for hex_object in v["objects"]:
-                        o = decode(bytes.fromhex(hex_object))
-                        check_object(o)
-                        objects[content_hash(o)] = o
-                    if dafny_definition_module(d, objects) != v["module"]:
-                        failures.append(f"{name}: module")
-                continue
-            goal = decode(bytes.fromhex(v["goal"]))
-            check_object(goal)
-            construction = None
-            if "construction" in v:
-                construction = decode(bytes.fromhex(v["construction"]))
-                check_object(construction)
-            try:
-                if construction is None:
-                    dafny_goal(goal)
-                else:
-                    dafny_construction(construction, goal)
-                valid = True
-            except Invalid:
-                valid = False
-            if valid != v["valid"]:
-                failures.append(f"{name}: valid is {valid}")
-                continue
-            if not valid:
-                continue
-            if construction is None:
-                if lean_name("hole_sha256_", content_hash(goal)) != v["hole_name"]:
-                    failures.append(f"{name}: hole name")
-                continue
-            if lean_name("sha256_", content_hash(construction)) != v["citation_name"]:
-                failures.append(f"{name}: citation name")
-            objects = {}
-            for hex_object in v["objects"]:
-                o = decode(bytes.fromhex(hex_object))
-                check_object(o)
-                objects[content_hash(o)] = o
-            objects[content_hash(goal)] = goal
-            filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
-            module = dafny_module(construction, goal, objects, filling)
-            if composed(module) != (v["module"], v.get("open")):
-                failures.append(f"{name}: module")
-        except Invalid as e:
-            failures.append(f"{name}: {e}")
-    return len(vectors), failures
+    return DAFNY.run(directory)
 
 
 # --- common effect signatures (spec/signatures.md)
@@ -4223,6 +4041,14 @@ def schema_valid(schema, value):
     return True
 
 
+# The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+EFFECTS_LANGUAGE = {
+    "type": "language",
+    "name": "effects",
+    "rules": b"effects, version 1, as specified by spec/languages/effects.md",
+}
+
+
 def run_signatures(directory):
     failures = []
     vectors = json.loads((directory / "signatures.json").read_text())["signatures"]
@@ -4233,11 +4059,11 @@ def run_signatures(directory):
             b = bytes.fromhex(v["definition"])
             d = decode(b)
             check_object(d)
-            if d["type"] != "definition" or d["spec_lang"] != "effects@1" or d["context"] != []:
-                raise Invalid("not an effects@1 definition with an empty context")
+            if d["type"] != "definition" or d["language"] != Link(content_hash(EFFECTS_LANGUAGE)):
+                raise Invalid("not a definition in effects, version 1")
             if text_form(content_hash(d)) != v["content_hash"]:
                 failures.append(f"{name}: content hash")
-            body = decode(d["body"])
+            body = d["body"]
             if sorted(body) != ["cddl", "operations", "type"] or body["type"] != "effects/signature":
                 raise Invalid("not the typed form effects/signature")
             cddl, operations = sections[v["name"]]
