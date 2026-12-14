@@ -84,7 +84,7 @@ Reference
   object (Section 4.2).
 
 Cited goal
-: A goal that a construction or a definition links to. Checking assumes it (Section 7).
+: A goal that a goal or a construction links to. Checking assumes it (Section 7).
 
 Built-in
 : A constant that Lean's kernel recognizes by its name, or that this document names, listed in
@@ -403,7 +403,9 @@ recursors of the nested occurrences in the order that Lean's kernel numbers them
 The `consts` of a `lean4/quot` are, in order, `Quot` with 1 universe parameter, `Quot.mk` with 1,
 `Quot.lift` with 2 and `Quot.ind` with 1.
 
-A definition's links are those of its references other than `self`.
+A definition's links are those of its references other than `self`. A definition MUST NOT have
+a `goal` reference: it cites a theorem by value (Section 5), so that its acceptance rests on no
+assumption.
 
 Note: Every declaration is safe: Lean's `partial` and `unsafe` declarations have no kernel form.
 A definition whose value refers to itself is a recursor's application, as Lean's kernel requires.
@@ -420,7 +422,8 @@ A kernel-form object is well-formed if:
 3. for a goal: its `spec` is a `lean4/expr`;
 4. for a construction: its `term` is a `lean4/expr`, with the `uparams` of the goal it is checked
    against if that goal is in kernel form; and
-5. for a definition: Section 4.4, and `self` references only to positions the definition has.
+5. for a definition: Section 4.4, no `goal` reference, and `self` references only to positions
+   the definition has.
 
 A `def` reference names a `lean4/def`, `lean4/opaque` or `lean4/axiom` definition; a `member`
 reference a `lean4/inductive` or `lean4/quot` definition; a `goal` reference a goal; and a `value`
@@ -707,9 +710,6 @@ export `X` that kernel composition forms for `D`:
    recursors that `X` declares for it; and
 2. no `lean4/axiom` definition is involved in the composition, `D` included, other than the three
    axioms of the built-in table.
-
-As with a construction, a goal that `D` cites enters `X` as an axiom of its type, and `D` relies on
-each such goal being satisfied.
 
 Note: Condition 2 means that a definition of a new axiom is never accepted, just as a
 construction that involves one is never accepted (Section 7.2). The definitions of the built-in

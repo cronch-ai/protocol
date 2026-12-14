@@ -1,4 +1,4 @@
-use super::{arr, carrying, hex, lean_goal, m, named, nonce, respond, t, u, unhex, Json};
+use super::{arr, carrying, hex, example_goal, m, named, nonce, respond, t, u, unhex, Json};
 use cronch_protocol::budget::{self, Detail, Exhausted};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{Budget, Call, Envelope, Failure, Outcome, Payload, Reason};
@@ -142,7 +142,7 @@ pub fn vectors() -> Json {
     ];
     let mut out = Vec::new();
     for (name, budget, required, units) in valid {
-        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
         budget.attach(&mut envelope, required, units);
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();

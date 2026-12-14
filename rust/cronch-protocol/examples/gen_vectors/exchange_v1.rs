@@ -1,16 +1,14 @@
 use super::{
-    arr, b, hex, item, lean_goal, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
+    b, hex, item, example_goal, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
 };
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::exchange::{self, Discard, Dispute, Offer, OpenError, Sealed, ValidityProof};
 use cronch_protocol::exchange::{Ruling, Verdict};
-use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure, Goal, Hash};
-use cronch_protocol::{
-    Holes, Key, Object, Outcome, Payload, Reason, Response, SecretKey, Signatures,
-};
+use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure, Hash};
+use cronch_protocol::{Key, Object, Outcome, Payload, Reason, Response, SecretKey, Signatures};
 use serde_json::json;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 /// RFC 8032's test keys 1, 2 and 3: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
 const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
@@ -18,7 +16,7 @@ const SOLVER: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4f
 const ARBITER: &str = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 
 const USD: &str = cronch_protocol::budget::MICRO_USD;
-const TERM: &[u8] = b"fun a b => Nat.add_comm a b";
+const TERM: &str = "fun a b => Nat.add_comm a b";
 const KEY: [u8; 32] = [0x42; 32];
 
 fn secret(hex: &str) -> SecretKey {
@@ -29,6 +27,13 @@ fn key_of(hex: &str) -> Key {
     signed::public_key(&secret(hex))
 }
 
+/// The construction being sold: complete, with no links.
+fn sold() -> Construction {
+    Construction {
+        term: super::form("text", vec![("text", t(TERM))]),
+    }
+}
+
 fn price() -> BTreeMap<String, u64> {
     BTreeMap::from([(USD.to_string(), 2_500_000)])
 }
@@ -37,7 +42,7 @@ fn offer(arbiter: Option<Key>) -> Envelope {
     Offer::new(price(), arbiter)
         .unwrap()
         .envelope(
-            lean_goal(),
+            example_goal(),
             nonce(),
             &secret(REQUESTER),
             Some(key_of(SOLVER)),
@@ -51,49 +56,31 @@ fn sealed_response(offer: &Envelope, sealed: &Sealed) -> Envelope {
         .unwrap()
 }
 
-/// Encrypts `plaintext` under a header that claims the term `term`, whatever `plaintext` is.
-fn seal_raw(key: &[u8; 32], goal: Hash, term: Hash, plaintext: &[u8]) -> Sealed {
-    let claimed = Sealed::new(goal, term, vec![0; 16], Hash::of(key), None, None).unwrap();
+/// Encrypts `plaintext` as a sealed construction that claims the content hash `claimed`,
+/// whatever `plaintext` is.
+fn seal_raw(key: &[u8; 32], claimed: Hash, plaintext: &[u8]) -> Sealed {
     let mut ciphertext = plaintext.to_vec();
     let tag = ChaCha20Poly1305::new(&(*key).into())
         .encrypt_inout_detached(
             &Nonce::from([0; 12]),
-            &claimed.content_hash().to_multihash(),
+            &claimed.to_multihash(),
             ciphertext.as_mut_slice().into(),
         )
         .unwrap();
     ciphertext.extend_from_slice(&tag);
-    Sealed::new(goal, term, ciphertext, Hash::of(key), None, None).unwrap()
+    Sealed::new(claimed, ciphertext, Hash::of(key), None, None).unwrap()
 }
 
 /// `sealed` with its ciphertext's first byte flipped.
 fn tampered(sealed: &Sealed) -> Sealed {
     let mut ciphertext = sealed.ciphertext().to_vec();
     ciphertext[0] ^= 1;
-    Sealed::new(
-        *sealed.goal(),
-        *sealed.term(),
-        ciphertext,
-        *sealed.lock(),
-        None,
-        None,
-    )
-    .unwrap()
-}
-
-fn header_value(goal: &Hash, term: &Hash) -> Value {
-    m(vec![
-        ("type", t("construction")),
-        ("goal", mh(goal)),
-        ("term", mh(term)),
-        ("holes", arr(vec![])),
-        ("deps", arr(vec![])),
-    ])
+    Sealed::new(*sealed.content_hash(), ciphertext, *sealed.lock(), None, None).unwrap()
 }
 
 fn sealed_fields(s: &Sealed) -> Vec<(&'static str, Value)> {
     vec![
-        ("header", header_value(s.goal(), s.term())),
+        ("construction", mh(s.content_hash())),
         ("ciphertext", b(s.ciphertext())),
         ("lock", mh(s.lock())),
     ]
@@ -158,7 +145,7 @@ fn offer_with(data: Vec<u8>, payload: Payload, require: bool, sign: Option<bool>
 }
 
 fn solve() -> Payload {
-    Payload::Call(Call::Solve(lean_goal()))
+    Payload::Call(Call::Solve(example_goal()))
 }
 
 fn offer_value(price: Value) -> Vec<u8> {
@@ -206,13 +193,12 @@ fn open_error(e: OpenError) -> &'static str {
     match e {
         OpenError::Lock => "lock",
         OpenError::Tag => "tag",
-        OpenError::Term => "term",
+        OpenError::Construction => "construction",
     }
 }
 
 fn discard_kind(d: &Discard) -> &'static str {
     match d {
-        Discard::OtherGoal => "goal",
         Discard::OtherExchange => "exchange",
         Discard::BadSignature => "signature",
         Discard::Mismatch(_) | Discard::Invalid(_) => "mismatch",
@@ -220,17 +206,15 @@ fn discard_kind(d: &Discard) -> &'static str {
 }
 
 pub fn vectors() -> Json {
-    let goal = lean_goal().content_hash();
     let arbiter = key_of(ARBITER);
     let call = offer(Some(arbiter));
     let bare = offer(None);
-    let sealed = exchange::seal(&KEY, goal, TERM);
+    let sealed = exchange::seal(&KEY, &sold()).unwrap();
     let response = sealed_response(&call, &sealed);
     let proven = {
-        let s = exchange::seal(&KEY, goal, TERM);
+        let s = exchange::seal(&KEY, &sold()).unwrap();
         Sealed::new(
-            *s.goal(),
-            *s.term(),
+            *s.content_hash(),
             s.ciphertext().to_vec(),
             *s.lock(),
             Some("https://payments.example/incoming/1".into()),
@@ -245,7 +229,7 @@ pub fn vectors() -> Json {
     let ruling = exchange::sign_ruling(
         &secret(ARBITER),
         call.request_hash(),
-        sealed.content_hash(),
+        *sealed.content_hash(),
         Verdict::Valid,
     )
     .unwrap();
@@ -276,7 +260,7 @@ pub fn vectors() -> Json {
             )
             .unwrap()
             .envelope(
-                lean_goal(),
+                example_goal(),
                 nonce(),
                 &secret(REQUESTER),
                 Some(key_of(SOLVER)),
@@ -386,38 +370,27 @@ pub fn vectors() -> Json {
             ),
         ),
         (
-            "a sealed construction with a hole",
+            "a sealed construction whose construction is a link, not a hash",
             signed_result(
                 &call,
                 exchange::SEALED,
                 with(
                     sealed_fields(&sealed),
-                    "header",
-                    Some(m(vec![
-                        ("type", t("construction")),
-                        ("goal", mh(&goal)),
-                        ("term", mh(sealed.term())),
-                        ("holes", arr(vec![mh(&named("a hole"))])),
-                        ("deps", arr(vec![])),
-                    ])),
+                    "construction",
+                    Some(sealed.content_hash().to_link()),
                 ),
                 true,
             ),
         ),
         (
-            "a sealed construction whose header is a goal's",
+            "a sealed construction with a header, which its content hash replaces",
             signed_result(
                 &call,
                 exchange::SEALED,
                 with(
                     sealed_fields(&sealed),
                     "header",
-                    Some(m(vec![
-                        ("type", t("goal")),
-                        ("spec_lang", t("lean4@4.35.0")),
-                        ("spec", mh(&named("a spec"))),
-                        ("context", arr(vec![])),
-                    ])),
+                    Some(m(vec![("type", t("construction"))])),
                 ),
                 true,
             ),
@@ -544,7 +517,16 @@ pub fn vectors() -> Json {
     ];
 
     let garbage = tampered(&sealed);
-    let mismatched = seal_raw(&KEY, goal, Hash::of(b"some other term"), TERM);
+    let plaintext = Object::Construction(sold()).encode();
+    let mismatched = seal_raw(&KEY, Hash::of(b"some other construction"), &plaintext);
+    let linked = {
+        let plaintext = Object::Construction(super::partial()).encode();
+        seal_raw(&KEY, Hash::of(&plaintext), &plaintext)
+    };
+    let not_construction = {
+        let plaintext = Object::Goal(example_goal()).encode();
+        seal_raw(&KEY, Hash::of(&plaintext), &plaintext)
+    };
     let openings: Vec<(&str, &Sealed, [u8; 32], Option<&str>)> = vec![
         ("the sealed construction's own key", &sealed, KEY, None),
         ("a sealed construction with a proof", &proven, KEY, None),
@@ -556,22 +538,25 @@ pub fn vectors() -> Json {
             Some("tag"),
         ),
         (
-            "a term whose digest isn't the header's",
+            "a plaintext whose digest isn't the sealed content hash",
             &mismatched,
             KEY,
-            Some("term"),
+            Some("construction"),
+        ),
+        (
+            "a construction with a link",
+            &linked,
+            KEY,
+            Some("construction"),
+        ),
+        (
+            "a plaintext that is a goal, not a construction",
+            &not_construction,
+            KEY,
+            Some("construction"),
         ),
     ];
 
-    let other_goal = Goal {
-        spec_lang: lean_goal().spec_lang,
-        spec: b"True".to_vec(),
-        context: BTreeSet::new(),
-    };
-    let for_other_goal = sealed_response(
-        &call,
-        &exchange::seal(&KEY, other_goal.content_hash(), TERM),
-    );
     let plain_solve = Envelope::new(nonce(), solve());
     let unsolicited = sealed_response(&plain_solve, &sealed);
     let altered = {
@@ -582,12 +567,7 @@ pub fn vectors() -> Json {
         r.result = tampered(&sealed).to_outcome();
         e
     };
-    let construction = Object::Construction(Construction {
-        goal,
-        term: TERM.to_vec(),
-        holes: Holes::new(),
-        deps: BTreeSet::new(),
-    });
+    let construction = Object::Construction(sold());
     let ruling_reply = |r: &Ruling| respond(dispute.request_hash(), r.to_outcome());
     let exchanges: Vec<(&str, &Envelope, Envelope, Option<&str>)> = vec![
         ("a sealed construction", &call, response.clone(), None),
@@ -596,12 +576,6 @@ pub fn vectors() -> Json {
             &call,
             respond(call.request_hash(), Outcome::Object(construction)),
             None,
-        ),
-        (
-            "a sealed construction for another goal",
-            &call,
-            for_other_goal,
-            Some("goal"),
         ),
         (
             "a sealed construction for a solve that isn't an offer",
@@ -629,7 +603,7 @@ pub fn vectors() -> Json {
                 &exchange::sign_ruling(
                     &secret(ARBITER),
                     bare.request_hash(),
-                    sealed.content_hash(),
+                    *sealed.content_hash(),
                     Verdict::Valid,
                 )
                 .unwrap(),
@@ -657,7 +631,7 @@ pub fn vectors() -> Json {
                 &exchange::sign_ruling(
                     &secret(SOLVER),
                     call.request_hash(),
-                    sealed.content_hash(),
+                    *sealed.content_hash(),
                     Verdict::Valid,
                 )
                 .unwrap(),
@@ -696,9 +670,9 @@ pub fn vectors() -> Json {
             Some(Some("tag")),
         ),
         (
-            "a term whose digest isn't the header's",
+            "a plaintext whose digest isn't the sealed content hash",
             dispute_envelope(&call, &mismatched_response, KEY, REQUESTER),
-            Some(Some("term")),
+            Some(Some("construction")),
         ),
         (
             "a key that isn't the sealed construction's",
@@ -795,9 +769,8 @@ pub fn vectors() -> Json {
             Ok(c) => {
                 assert_eq!(
                     Object::Construction(c.clone()).content_hash(),
-                    s.content_hash()
+                    *s.content_hash()
                 );
-                v["term"] = json!(hex(&c.term));
                 v["construction"] = json!(s.content_hash().to_string());
             }
             Err(e) => v["error"] = json!(open_error(e)),
@@ -851,7 +824,7 @@ pub fn vectors() -> Json {
                 v["request"] = json!(evidence.request.to_string());
                 v["construction"] = json!(evidence.construction.to_string());
                 match evidence.opened {
-                    Ok(c) => v["term"] = json!(hex(&c.term)),
+                    Ok(c) => assert_eq!(&Object::Construction(c).content_hash(), &evidence.construction),
                     Err(e) => v["opening"] = json!(open_error(e)),
                 }
             }
@@ -861,7 +834,7 @@ pub fn vectors() -> Json {
         out.push(v);
     }
     json!({
-        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. A vector of kind `message` is an offer, a dispute, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; and a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the term `term`, and the construction has the content hash `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `term` if the plaintext's digest is not the header's `term`. A vector of kind `exchange` is a response, in `hex`, to the offer or dispute in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, `goal` if a sealed construction is for another goal, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields the term `term`, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
+        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. A vector of kind `message` is an offer, a dispute, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; and a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the construction whose content hash is `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `construction` if the plaintext's digest is not the sealed content hash, or the plaintext is not the encoding of a construction without links. A vector of kind `exchange` is a response, in `hex`, to the offer or dispute in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields that construction, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
         "vectors": out,
     })
 }

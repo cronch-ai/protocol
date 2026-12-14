@@ -1,9 +1,8 @@
 //! The common effect signatures (spec/signatures.md): their encodings and content hashes.
 
 use super::{hex, m, t, Json};
-use cronch_protocol::{cbor, Definition, Object};
+use cronch_protocol::{Definition, Object};
 use serde_json::json;
-use std::collections::BTreeSet;
 
 /// A signature: its name, its `cddl` lines, and its operations as (name, args, response, safety).
 type Signature = (
@@ -130,15 +129,14 @@ pub fn vectors() -> Json {
                     )
                 })
                 .collect());
-            let body = cbor::encode(&m(vec![
+            let body = m(vec![
                 ("type", t("effects/signature")),
                 ("cddl", t(&cddl)),
                 ("operations", operations),
-            ]));
+            ]);
             let definition = Object::Definition(Definition {
-                spec_lang: "effects@1".into(),
+                language: super::effects_language().content_hash(),
                 body,
-                context: BTreeSet::new(),
             });
             let bytes = definition.encode();
             assert_eq!(Object::decode(&bytes).unwrap(), definition, "{name}");
@@ -150,7 +148,7 @@ pub fn vectors() -> Json {
         })
         .collect();
     json!({
-        "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `spec_lang` is `effects@1`, whose `body` is the typed form `effects/signature` that its section gives, and whose `context` is empty; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line. Each vector in `generate` is a `schema` and a `value` of a response to `llm`'s `generate`, both JSON text: `valid` is whether `value` is a JSON value valid against `schema`, that is, whether a runner resumes a machine with the response.",
+        "description": "The common effect signatures (spec/signatures.md). For each, `definition` is the hex of the encoding of the definition whose `language` links to the `effects` language of version 1 (its content hash is in `objects.json`), and whose `body` is the form `effects/signature` that its section gives; `content_hash` is its content hash, by which a grant and a perform name it. Its `cddl` is the text of the CDDL block of its section, with a line feed after each line. Each vector in `generate` is a `schema` and a `value` of a response to `llm`'s `generate`, both JSON text: `valid` is whether `value` is a JSON value valid against `schema`, that is, whether a runner resumes a machine with the response.",
         "signatures": signatures,
         "generate": generate(),
     })

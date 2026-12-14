@@ -1,5 +1,5 @@
 use super::{
-    add_comm, b, carrying, envelope_fields, hex, lean_goal, m, mh, named, nonce, respond, t, u,
+    complete, b, carrying, envelope_fields, hex, example_goal, m, mh, named, nonce, respond, t, u,
     Json,
 };
 use cronch_protocol::cbor::{self, Value};
@@ -17,12 +17,12 @@ fn failure(reason: Reason, detail: Option<&[u8]>) -> Failure {
 
 pub fn vectors() -> Json {
     let id = JobId::new((0xa0u8..0xb0).collect()).unwrap();
-    let solve = jobs::solve_accepting_job(nonce(), lean_goal());
-    let plain_solve = Envelope::new(nonce(), Payload::Call(Call::Solve(lean_goal())));
+    let solve = jobs::solve_accepting_job(nonce(), example_goal());
+    let plain_solve = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
     let call = |c: JobCall| Envelope::new(nonce(), Payload::Call(c.to_call()));
     let poll = call(JobCall::Poll(id.clone()));
     let cancel = call(JobCall::Cancel(id.clone()));
-    let head = add_comm(lean_goal().content_hash());
+    let head = complete();
     let head_hash = head.content_hash();
     let status = |s: Status| JobResult::Status(s).to_outcome();
     let job = JobResult::Job(id.clone()).to_outcome();
@@ -169,7 +169,7 @@ pub fn vectors() -> Json {
                 ("state", t("done")),
                 (
                     "failure",
-                    cbor::decode(&Object::Goal(lean_goal()).encode()).unwrap(),
+                    cbor::decode(&Object::Goal(example_goal()).encode()).unwrap(),
                 ),
             ]),
         ),

@@ -13,7 +13,7 @@ pub mod translate;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-pub use crate::names::{def_name, goal_name, Composed};
+pub use crate::names::{def_name, goal_name, Composed, Reference};
 use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
