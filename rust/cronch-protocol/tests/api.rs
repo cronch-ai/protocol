@@ -461,3 +461,53 @@ fn lean4_kernel_forms() {
     assert!(empty.check().is_err());
     assert_eq!(identity_key_of(&v1, &empty), None);
 }
+
+/// Bo splits `double_even` leaving `n + n = 2 * n` as a `sorry` (vectors/lean4/Holes.lean). The
+/// `sorry` becomes a hole whose goal is the goal of `two_mul_step`, the same step stated on its
+/// own, so Cy's proof of it closes Bo's hole. The split answers `double_even`'s goal, and no
+/// construction made from a `sorry` refers to `sorryAx`. A pure program whose evidence leaves the
+/// same step needs the same goal.
+#[test]
+#[cfg(feature = "lean4")]
+fn a_sorry_is_a_hole_whose_goal_is_the_step_stated_alone() {
+    use cronch_protocol::lean4::kernel::{Kernel, Ref};
+    use cronch_protocol::lean4::translate::{translate, Export};
+    use cronch_protocol::lean4::{NamePart, VERSIONS};
+    use cronch_protocol::Object;
+
+    let text = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/lean4/holes.ndjson"),
+    )
+    .unwrap();
+    let v = &VERSIONS[0];
+    let t = translate(
+        &Export::parse(&text).unwrap(),
+        &v.language_hash(),
+        v.builtins,
+    )
+    .unwrap();
+    let value = |n: &str| match t.refs[&vec![NamePart::Str(n.into())]] {
+        Ref::Value(c, g) => (c, g),
+        r => panic!("{n}: {r:?}"),
+    };
+    let needs = |c| match &t.objects[&c] {
+        Object::Construction(c) => Kernel::from_value(&c.term).unwrap().refs(),
+        o => panic!("{o:?}"),
+    };
+    let (split, split_goal) = value("double_even_split");
+    let (_, double_even) = value("double_even");
+    let (_, step) = value("two_mul_step");
+    assert_eq!(split_goal, double_even);
+    assert!(needs(split).contains(&Ref::Goal(step)));
+    // The pure program `double` whose evidence leaves the same step needs the same goal.
+    assert!(needs(value("double_program").0).contains(&Ref::Goal(step)));
+    let sorry = t.refs[&vec![NamePart::Str("sorryAx".into())]];
+    for n in [
+        "double_even",
+        "four_even",
+        "double_even_split",
+        "double_program",
+    ] {
+        assert!(!needs(value(n).0).contains(&sorry), "{n}");
+    }
+}

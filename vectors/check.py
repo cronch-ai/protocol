@@ -2470,9 +2470,10 @@ class LeanMissing(Exception):
 class LeanTable:
     """Builds a canonical table from an export's expressions, a part at a time."""
 
-    def __init__(self, ex, resolve):
+    def __init__(self, ex, resolve, holes=()):
         self.names, self.xlevels, self.xexprs = ex[0], ex[1], ex[2]
         self.resolve = resolve
+        self.holes = holes
         self.levels, self.level_at, self.exprs, self.expr_at = [], {}, [], {}
         self.part([])
 
@@ -2540,6 +2541,10 @@ class LeanTable:
                 node = ["str", v]
             elif kind == "proj":
                 node = ["proj", self.resolve(self.names[v["typeName"]]), v["idx"], at("struct")]
+            elif kind == "hole":
+                goal, ups = self.holes[v]
+                ls = [self.add(self.levels, self.level_at, ["param", self.uparams.index(self.names[u])]) for u in ups]
+                node = ["const", ["goal", goal], ls]
             else:
                 raise Invalid(f"an expression of kind {kind}")
             self.expr_memo[k] = self.add(self.exprs, self.expr_at, node)
@@ -2551,6 +2556,190 @@ class LeanTable:
 
 def lean_definition_object(body, language):
     return {"type": "definition", "language": language, "body": body}
+
+
+class LeanHoles:
+    """The holes of a theorem's value (spec/languages/lean4.md, Translation): each `sorryAx T s`
+    applied to further arguments becomes the goal `forall xs, T` applied to `xs`, the enclosing
+    binders that `T` uses (and those their types use), outermost first. A labeled `sorry`,
+    `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`."""
+
+    def __init__(self, ex):
+        names, levels, exprs, decls = ex
+        self.names, self.levels, self.base = names, levels, exprs
+        self.extra = {}
+        self.ex = (names, levels, _Overlay(self.extra, exprs), decls)
+        self.next = max(exprs, default=-1) + 1
+        self.made, self.sorry_memo, self.loose_memo = [], {}, {}
+
+    def get(self, e):
+        return self.extra[e] if e in self.extra else self.base[e]
+
+    def mk(self, kind, v):
+        e, self.next = self.next, self.next + 1
+        self.extra[e] = (kind, v)
+        return e
+
+    def named(self, e, name):
+        kind, v = self.get(e)
+        if kind == "mdata":
+            return self.named(v["expr"], name)
+        return kind == "const" and self.names[v["name"]] == name
+
+    @staticmethod
+    def kids(kind, v):
+        keys = {"app": ("fn", "arg"), "lam": ("type", "body"), "forallE": ("type", "body"),
+                "letE": ("type", "value", "body"), "proj": ("struct",), "mdata": ("expr",)}.get(kind, ())
+        return [v[k] for k in keys]
+
+    def has_sorry(self, root):
+        stack = [(root, False)]
+        while stack:
+            e, done = stack.pop()
+            if e in self.sorry_memo:
+                continue
+            kind, v = self.get(e)
+            kids = self.kids(kind, v)
+            if not done:
+                stack.append((e, True))
+                stack.extend((k, False) for k in kids)
+                continue
+            self.sorry_memo[e] = self.named(e, ("sorryAx",)) or any(self.sorry_memo[k] for k in kids)
+        return self.sorry_memo[root]
+
+    def loose(self, e):
+        if e not in self.loose_memo:
+            kind, v = self.get(e)
+            under = lambda s: {i - 1 for i in s if i > 0}
+            if kind == "bvar":
+                out = {v}
+            elif kind in ("lam", "forallE"):
+                out = self.loose(v["type"]) | under(self.loose(v["body"]))
+            elif kind == "letE":
+                out = self.loose(v["type"]) | self.loose(v["value"]) | under(self.loose(v["body"]))
+            else:
+                out = set().union(*(self.loose(k) for k in self.kids(kind, v)))
+            self.loose_memo[e] = out
+        return self.loose_memo[e]
+
+    def remap(self, e, depth, f):
+        if all(i < depth for i in self.loose(e)):
+            return e
+        kind, v = self.get(e)
+        if kind == "bvar":
+            return self.mk("bvar", f(v - depth) + depth)
+        if kind == "mdata":
+            return self.remap(v["expr"], depth, f)
+        if kind == "app":
+            return self.mk("app", {"fn": self.remap(v["fn"], depth, f), "arg": self.remap(v["arg"], depth, f)})
+        if kind in ("lam", "forallE"):
+            return self.mk(kind, {"type": self.remap(v["type"], depth, f), "body": self.remap(v["body"], depth + 1, f)})
+        if kind == "letE":
+            return self.mk("letE", {"type": self.remap(v["type"], depth, f), "value": self.remap(v["value"], depth, f),
+                                    "body": self.remap(v["body"], depth + 1, f)})
+        if kind == "proj":
+            return self.mk("proj", {**v, "struct": self.remap(v["struct"], depth, f)})
+        return e
+
+    def params(self, root):
+        seen, stack, levels = set(), [root], []
+        while stack:
+            e = stack.pop()
+            if e in seen:
+                continue
+            seen.add(e)
+            kind, v = self.get(e)
+            if kind == "sort":
+                levels.append(v)
+            elif kind == "const":
+                levels.extend(v["us"])
+            else:
+                stack.extend(self.kids(kind, v))
+        out = set()
+        while levels:
+            l = self.levels[levels.pop()]
+            if l[0] == "param":
+                out.add(l[1])
+            elif l[0] != "zero":
+                levels.extend(l[1:])
+        return out
+
+    def labeled(self, ty):
+        kind, v = self.get(ty)
+        if kind == "mdata":
+            return self.labeled(v["expr"])
+        if kind == "forallE" and self.named(v["type"], ("Lean", "Name")) and 0 not in self.loose(v["body"]):
+            return self.remap(v["body"], 0, lambda i: i - 1)
+        return None
+
+    def hole(self, t, binders):
+        d = len(binders)
+        used, work = set(), [d - 1 - i for i in self.loose(t)]
+        while work:
+            p = work.pop()
+            if p not in used:
+                used.add(p)
+                work += [p - 1 - i for i in self.loose(binders[p])]
+        xs = sorted(used)
+        at = {p: l for l, p in enumerate(xs)}
+        m = len(xs)
+        spec = self.remap(t, 0, lambda i: m - 1 - at[d - 1 - i])
+        for k in reversed(range(m)):
+            p = xs[k]
+            ty = self.remap(binders[p], 0, lambda i, k=k, p=p: k - 1 - at[p - 1 - i])
+            spec = self.mk("forallE", {"type": ty, "body": spec})
+        self.made.append((spec, self.params(spec)))
+        out = self.mk("hole", len(self.made) - 1)
+        for p in xs:
+            out = self.mk("app", {"fn": out, "arg": self.mk("bvar", d - 1 - p)})
+        return out
+
+    def rewrite(self, e, binders):
+        if not self.has_sorry(e):
+            return e
+        kind, v = self.get(e)
+        if kind == "app":
+            head, args = e, []
+            while self.get(head)[0] == "app":
+                args.append(self.get(head)[1]["arg"])
+                head = self.get(head)[1]["fn"]
+            args.reverse()
+            if self.named(head, ("sorryAx",)) and len(args) >= 2:
+                ty, rest = args[0], args[2:]
+                t = self.labeled(ty)
+                if t is not None and rest:
+                    ty, rest = t, rest[1:]
+                out = self.hole(ty, binders)
+                for r in rest:
+                    out = self.mk("app", {"fn": out, "arg": self.rewrite(r, binders)})
+                return out
+            return self.mk("app", {"fn": self.rewrite(v["fn"], binders), "arg": self.rewrite(v["arg"], binders)})
+        if kind in ("lam", "forallE"):
+            t2 = self.rewrite(v["type"], binders)
+            b2 = self.rewrite(v["body"], binders + [v["type"]])
+            return self.mk(kind, {"type": t2, "body": b2})
+        if kind == "letE":
+            return self.mk("letE", {"type": self.rewrite(v["type"], binders), "value": self.rewrite(v["value"], binders),
+                                    "body": self.rewrite(v["body"], binders + [v["type"]])})
+        if kind == "proj":
+            return self.mk("proj", {**v, "struct": self.rewrite(v["struct"], binders)})
+        if kind == "mdata":
+            return self.rewrite(v["expr"], binders)
+        return e
+
+
+class _Overlay(dict):
+    """The expressions of an export, with those that making holes adds."""
+
+    def __init__(self, extra, base):
+        super().__init__()
+        self.extra, self.base = extra, base
+
+    def __getitem__(self, k):
+        return self.extra[k] if k in self.extra else self.base[k]
+
+    def __contains__(self, k):
+        return k in self.extra or k in self.base
 
 
 def lean_translate(ex, language, fixed=None):
@@ -2663,14 +2852,26 @@ def lean_translate(ex, language, fixed=None):
                 t = LeanTable(ex, resolver({}, False))
                 t.part(v["levelParams"])
                 t.expr(v["type"])
-                spec = t.form("lean4/expr", ups)
-                t = LeanTable(ex, resolver({}, False))
+                goal = {"type": "goal", "language": language, "spec": t.form("lean4/expr", ups)}
+                made = {content_hash(goal): goal}
+                # Each `sorry` in the value becomes a hole: a goal of its own.
+                h = LeanHoles(ex)
+                root = h.rewrite(v["value"], [])
+                holes = []
+                for spec, used in h.made:
+                    hole_ups = [u for u in v["levelParams"] if u in used]
+                    t = LeanTable(h.ex, resolver({}, False))
+                    t.part(hole_ups)
+                    t.expr(spec)
+                    hole = {"type": "goal", "language": language, "spec": t.form("lean4/expr", len(hole_ups))}
+                    made[content_hash(hole)] = hole
+                    holes.append((Link(content_hash(hole)), hole_ups))
+                t = LeanTable(h.ex, resolver({}, False), holes)
                 t.part(v["levelParams"])
-                t.expr(v["value"])
+                t.expr(root)
                 term = t.form("lean4/expr", ups)
-                goal = {"type": "goal", "language": language, "spec": spec}
                 c = {"type": "construction", "term": term}
-                made = {content_hash(goal): goal, content_hash(c): c}
+                made[content_hash(c)] = c
                 new_refs = {names[v["name"]]: ["value", Link(content_hash(c)), Link(content_hash(goal))]}
             elif kind in ("def", "opaque", "axiom"):
                 t = LeanTable(ex, resolver({}, True))
