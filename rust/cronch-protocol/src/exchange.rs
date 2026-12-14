@@ -1,12 +1,11 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::header::Header;
 use crate::message::{Call, Envelope, Extension, Outcome, Payload};
-use crate::object::{decode_value, Construction};
+use crate::object::{decode_value, Construction, Object};
 use crate::signed::{self, Key, Signatures};
 use crate::wire::{self, Fields};
-use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -88,19 +87,18 @@ impl Offer {
     }
 }
 
-/// A proof, in a system the requester may or may not trust, that a sealed term satisfies its goal.
+/// A proof, in a system the requester may or may not trust, that a sealed construction satisfies the offer's goal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidityProof {
     pub system: String,
     pub proof: Vec<u8>,
 }
 
-/// A solver's answer to an offer: a construction's header, and its term encrypted under a key
-/// whose digest is the lock.
+/// A solver's answer to an offer: the content hash of a construction, and the construction's
+/// encoding encrypted under a key whose digest is the lock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sealed {
-    goal: Hash,
-    term: Hash,
+    construction: Hash,
     ciphertext: Vec<u8>,
     lock: Hash,
     pay_to: Option<String>,
@@ -109,8 +107,7 @@ pub struct Sealed {
 
 impl Sealed {
     pub fn new(
-        goal: Hash,
-        term: Hash,
+        construction: Hash,
         ciphertext: Vec<u8>,
         lock: Hash,
         pay_to: Option<String>,
@@ -121,8 +118,7 @@ impl Sealed {
             .is_none_or(|p| !p.system.is_empty() && !p.proof.is_empty());
         let ok = ciphertext.len() >= TAG_LEN && pay_to.as_ref().is_none_or(|u| !u.is_empty());
         (ok && proof_ok).then_some(Sealed {
-            goal,
-            term,
+            construction,
             ciphertext,
             lock,
             pay_to,
@@ -130,11 +126,9 @@ impl Sealed {
         })
     }
 
-    pub fn goal(&self) -> &Hash {
-        &self.goal
-    }
-    pub fn term(&self) -> &Hash {
-        &self.term
+    /// The content hash of the construction being sold.
+    pub fn content_hash(&self) -> &Hash {
+        &self.construction
     }
     pub fn ciphertext(&self) -> &[u8] {
         &self.ciphertext
@@ -149,24 +143,9 @@ impl Sealed {
         self.proof.as_ref()
     }
 
-    pub fn header(&self) -> Header {
-        Header::Construction {
-            goal: self.goal,
-            term: self.term,
-            holes: BTreeSet::new(),
-            deps: BTreeSet::new(),
-        }
-    }
-
-    /// The content hash of the construction being sold.
-    pub fn content_hash(&self) -> Hash {
-        self.header().content_hash()
-    }
-
     pub fn to_outcome(&self) -> Outcome {
-        let header = cbor::decode(&self.header().encode()).unwrap_or(Value::Uint(0));
         let mut fields = vec![
-            ("header", header),
+            ("construction", wire::hash(&self.construction)),
             ("ciphertext", wire::bytes(&self.ciphertext)),
             ("lock", wire::hash(&self.lock)),
         ];
@@ -187,27 +166,13 @@ impl Sealed {
         let Some(mut f) = fields_of(outcome, SEALED)? else {
             return Ok(None);
         };
-        let header = Header::decode(&cbor::encode(&f.required("header")?))?;
-        let Header::Construction {
-            goal,
-            term,
-            holes,
-            deps,
-        } = header
-        else {
-            return Err(Error::Invalid(
-                "a sealed header that isn't a construction's",
-            ));
-        };
-        if !holes.is_empty() || !deps.is_empty() {
-            return Err(Error::Invalid("a sealed construction with holes or deps"));
-        }
+        let construction = wire::to_hash(&f.required("construction")?)?;
         let ciphertext = wire::to_bytes(f.required("ciphertext")?)?;
         let lock = wire::to_hash(&f.required("lock")?)?;
         let pay_to = f.optional("pay_to").map(wire::to_text).transpose()?;
         let proof = f.optional("proof").map(to_proof).transpose()?;
         f.finish()?;
-        Sealed::new(goal, term, ciphertext, lock, pay_to, proof)
+        Sealed::new(construction, ciphertext, lock, pay_to, proof)
             .map(Some)
             .ok_or(Error::Invalid(
                 "a ciphertext shorter than its tag, or an empty pay_to or proof",
@@ -233,35 +198,40 @@ pub enum OpenError {
     Lock,
     /// The tag does not verify.
     Tag,
-    /// The plaintext's digest is not the header's `term`.
-    Term,
+    /// The plaintext's digest is not the sealed content hash, or the plaintext is not the
+    /// encoding of a construction without links.
+    Construction,
 }
 
 fn nonce() -> Nonce {
     Nonce::from([0; 12])
 }
 
-/// Seals `term`, a term for `goal`, under `key`, which must be fresh and random.
-pub fn seal(key: &[u8; KEY_LEN], goal: Hash, term: &[u8]) -> Sealed {
-    let term_hash = Hash::of(term);
+/// Seals `construction` under `key`, which must be fresh and random. `None` if the construction
+/// is not well formed or contains a link: this version sells only constructions without links.
+pub fn seal(key: &[u8; KEY_LEN], construction: &Construction) -> Option<Sealed> {
+    if !construction.links().is_empty() {
+        return None;
+    }
+    let plaintext = Object::Construction(construction.clone()).encode();
+    Construction::decode(&plaintext).ok()?;
     let mut sealed = Sealed {
-        goal,
-        term: term_hash,
-        ciphertext: term.to_vec(),
+        construction: Hash::of(&plaintext),
+        ciphertext: plaintext,
         lock: Hash::of(key),
         pay_to: None,
         proof: None,
     };
-    let aad = sealed.content_hash().to_multihash();
+    let aad = sealed.construction.to_multihash();
     let cipher = ChaCha20Poly1305::new(&(*key).into());
-    match cipher.encrypt_inout_detached(&nonce(), &aad, sealed.ciphertext.as_mut_slice().into()) {
-        Ok(tag) => sealed.ciphertext.extend_from_slice(&tag),
-        Err(_) => sealed.ciphertext.clear(),
-    }
-    sealed
+    let tag = cipher
+        .encrypt_inout_detached(&nonce(), &aad, sealed.ciphertext.as_mut_slice().into())
+        .ok()?;
+    sealed.ciphertext.extend_from_slice(&tag);
+    Some(sealed)
 }
 
-/// Opens `sealed` with `key`, as the construction the header commits to.
+/// Opens `sealed` with `key`, as the construction its content hash commits to.
 pub fn open(sealed: &Sealed, key: &[u8]) -> Result<Construction, OpenError> {
     let key: [u8; KEY_LEN] = key.try_into().map_err(|_| OpenError::Lock)?;
     if Hash::of(&key) != sealed.lock {
@@ -274,23 +244,22 @@ pub fn open(sealed: &Sealed, key: &[u8]) -> Result<Construction, OpenError> {
         .ok_or(OpenError::Tag)?;
     let (encrypted, tag) = sealed.ciphertext.split_at(split);
     let tag = Tag::try_from(tag).map_err(|_| OpenError::Tag)?;
-    let mut term = encrypted.to_vec();
-    let aad = sealed.content_hash().to_multihash();
+    let mut plaintext = encrypted.to_vec();
+    let aad = sealed.construction.to_multihash();
     ChaCha20Poly1305::new(&key.into())
-        .decrypt_inout_detached(&nonce(), &aad, term.as_mut_slice().into(), &tag)
+        .decrypt_inout_detached(&nonce(), &aad, plaintext.as_mut_slice().into(), &tag)
         .map_err(|_| OpenError::Tag)?;
-    if Hash::of(&term) != sealed.term {
-        return Err(OpenError::Term);
+    if Hash::of(&plaintext) != sealed.construction {
+        return Err(OpenError::Construction);
     }
-    Ok(Construction {
-        goal: sealed.goal,
-        term,
-        holes: Default::default(),
-        deps: BTreeSet::new(),
-    })
+    let construction = Construction::decode(&plaintext).map_err(|_| OpenError::Construction)?;
+    if !construction.links().is_empty() {
+        return Err(OpenError::Construction);
+    }
+    Ok(construction)
 }
 
-/// A requester's call to an arbiter, with the evidence of an exchange whose term failed.
+/// A requester's call to an arbiter, with the evidence of an exchange whose construction failed its check.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dispute {
     pub offer: Vec<u8>,
@@ -350,7 +319,7 @@ impl Verdict {
     }
 }
 
-/// An arbiter's signed statement of whether the term of a sealed construction satisfies its goal.
+/// An arbiter's signed statement of whether a sealed construction satisfies the offer's goal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ruling {
     pub request: Hash,
@@ -550,8 +519,6 @@ mod crypto {
     pub enum Discard {
         Mismatch(Mismatch),
         Invalid(Error),
-        /// A sealed construction for a goal other than the offer's.
-        OtherGoal,
         /// A ruling about another exchange, or by another arbiter.
         OtherExchange,
         BadSignature,
@@ -576,14 +543,11 @@ mod crypto {
         let Some(sealed) = Sealed::of(outcome).map_err(Discard::Invalid)? else {
             return Ok(None);
         };
-        let Payload::Call(Call::Solve(goal)) = &offer.payload else {
+        let Payload::Call(Call::Solve(_)) = &offer.payload else {
             return Err(Discard::Mismatch(Mismatch::WrongKind));
         };
         if Offer::of(offer).map_err(Discard::Invalid)?.is_none() {
             return Err(Discard::Mismatch(Mismatch::WrongKind));
-        }
-        if sealed.goal != goal.content_hash() {
-            return Err(Discard::OtherGoal);
         }
         if signer(response).is_none() {
             return Err(Discard::BadSignature);
@@ -619,7 +583,7 @@ mod crypto {
             .ok_or(Discard::OtherExchange)?;
         let arbiter = Offer::of(&offer).ok().flatten().and_then(|o| o.arbiter);
         if ruling.request != offer.request_hash()
-            || ruling.construction != sealed.content_hash()
+            || ruling.construction != *sealed.content_hash()
             || arbiter != Some(ruling.arbiter)
         {
             return Err(Discard::OtherExchange);
@@ -662,7 +626,7 @@ mod crypto {
         }
         Some(Evidence {
             request: offer.request_hash(),
-            construction: sealed.content_hash(),
+            construction: *sealed.content_hash(),
             opened: open(&sealed, &d.key),
         })
     }
