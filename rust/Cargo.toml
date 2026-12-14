@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["cronch-protocol", "cronch-protocol-wasm"]
+members = ["cronch-protocol", "cronch-protocol-wasm", "cronch-lean4-translate"]
 
 [workspace.package]
 edition = "2021"
