@@ -61,13 +61,15 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Identifier
+## 2. Languages
 
-The `spec_lang` of a goal or definition in this language is `rocq@` followed by a release, as the
-release names itself, for example `"rocq@9.3.0"`. A release fixes Rocq's kernel, its checker
-`rocqchk`, the libraries it ships, `Corelib` and `Ltac2`, and the plugins it ships, such as `ltac`,
-`ltac2`, `micromega` and `ssreflect`. Goals that differ only in the release have different content
-hashes, and a construction for one does not satisfy the other.
+Each release of Rocq is a language of its own: a language object ([CORE], Section 4.1) whose
+`name` is `"rocq"`, and whose `rules` are the UTF-8 encoding of the text
+`rocq, release <release>, as specified by spec/languages/rocq.md`, with `<release>` the release as
+it names itself, for example `9.3.0`. `vectors/rocq.json` gives the encoding and content hash of
+that language. A release fixes Rocq's kernel, its checker `rocqchk`, the libraries it ships,
+`Corelib` and `Ltac2`, and the plugins it ships, such as `ltac`, `ltac2`, `micromega` and
+`ssreflect`. Goals that differ only in the release are in different languages.
 
 Note: The standard library, `Stdlib`, is not part of a release since Rocq 9.0. It is a library like
 any other here (Section 3.5).
@@ -92,45 +94,44 @@ literal is refused too, as a reference is counted there (Section 3.7).
 
 ### 3.2. Source Form
 
-A `spec` or `term` is Rocq text, or the typed form ([CORE], Section 7.1):
+A `spec` or `term` is a form ([CORE], Section 7.1):
 
 ```cddl
 rocq-source = {
   "type": "rocq/source",
-  "imports": [+ hash],
+  "imports": [* link],
   "text": tstr,
+  "links": [* reference],
 }
+
+reference = ["goal", link] / ["value", link, link]
 ```
 
 `imports`
-: The content hashes of the library files (Section 3.5) whose modules the text imports, in the
-  order in which they are imported, with no repetition.
+: Links to the library files (Section 3.5) whose modules the text imports, in the order in which
+  they are imported, with no repetition.
 
 `text`
 : Rocq text.
 
-Rocq text alone is the same as a `rocq/source` with no imports, which is why `imports` MUST NOT be
-empty: an item has one encoding.
+`links`
+: The references that the text makes (Section 3.7), in strictly ascending order of their
+  encodings, and therefore without repetition. `["goal", g]` cites the goal `g`, and
+  `["value", c, g]` the construction `c`, by its value, as a construction of the goal `g`.
 
 ### 3.3. Goals
 
 A goal's `spec` is a type, as written after `:=` in `Definition g := <spec>.`: a proposition, such
 as `forall n : nat, n + 0 = n`, or a type of data, such as `{ y : nat | y = sha256_<digest> 41 }`.
 
-The `spec` MUST NOT refer to a hole. Its citations (Section 3.7) MUST be content hashes of
-constructions, and its imports content hashes of definitions. The goal's `context` MUST be exactly
-its imports and its citations.
+Its `links` MUST NOT cite a goal: a statement names programs by value.
 
 ### 3.4. Constructions
 
-A construction's `term` is a term of its goal's type, as written after `:=` in
-`Definition c : <type> := <term>.`: a proof, or a program. It may be a tactic block, written
-`ltac:(<tactic>)`.
-
-Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be
-a well-formed goal. The term's references to holes MUST be exactly the holes in `holes`. Every
-import of the term MUST be in `deps`, and every citation of the term in `deps` or in the `context`
-of its goal. Every hash in `deps` MUST be an import or a citation of the term.
+A construction's `term` is a term of the type of the goal it is checked against, as written after
+`:=` in `Definition c : <type> := <term>.`: a proof, or a program. It may be a tactic block,
+written `ltac:(<tactic>)`. The goals it cites are its holes ([CORE], Section 4.3), and must be in
+the same language.
 
 Note: A term sees the imports of its goal (Section 4), so it lists only the further imports it
 needs.
@@ -144,6 +145,7 @@ rocq-file = {
   "type": "rocq/file",
   "path": tstr,
   "text": tstr,
+  "requires": [* link],
 }
 ```
 
@@ -158,8 +160,11 @@ rocq-file = {
   `Notation` or `Require`. It MUST NOT be empty, MUST contain no control character other than
   U+0009 and U+000A, and MUST NOT contain the bytes `sha256_`.
 
-A definition's `context` holds the library files that its text requires, directly. A definition
-cites no construction.
+`requires`
+: Links to the library files that its text requires, directly, in strictly ascending order of
+  their encodings.
+
+A definition cites no goal and no construction.
 
 Note: A library is imported file by file, and a check loads only the files it reaches, so one
 object per file is lazy at the granularity at which Rocq itself loads libraries. The path is the
@@ -170,68 +175,69 @@ accepted (Section 5), and needs a later version of this document that names its 
 
 ### 3.6. Names
 
-The digest of a content hash is its 32 bytes after the multihash code and length ([CORE],
-Section 3.2), written as 64 lowercase hexadecimal digits.
+The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
+written as 64 lowercase hexadecimal digits.
 
-- A construction is cited by the name `sha256_` followed by the digest of its content hash.
-- A hole is referred to by the name `hole_sha256_` followed by the digest of its goal's content
-  hash.
+- The reference `["value", c, g]` is written `sha256_` followed by the digest of `c`.
+- The reference `["goal", g]` is written `hole_sha256_` followed by the digest of `g`: the name
+  of a proof of `g`, which composition declares.
 - Composition names the type that a goal states `goal_sha256_` followed by the digest of the
-  goal's content hash.
+  goal's link.
 
-Note: These are the names of `lean4` (spec/languages/lean4.md), and are valid Rocq identifiers.
-A text cannot name a goal's type: under Section 3.7, `goal_sha256_<digest>` cites the construction
-`sha256_<digest>`, which does not exist. It has no need to, since Rocq unfolds the name when it
-checks a term against it.
+Note: These are valid Rocq identifiers. A text cannot name a goal's type: under Section 3.7,
+`goal_sha256_<digest>` is a construction's name, which `links` would have to hold. It has no need
+to, since Rocq unfolds the name when it checks a term against it.
 
 ### 3.7. References
 
-The references of a text are found in its bytes, encoded in UTF-8 [RFC3629]. Each occurrence of
-the bytes `sha256_` in it is a reference:
+The names of a text are found in its bytes, encoded in UTF-8 [RFC3629]. Each occurrence of the
+bytes `sha256_` in it is a name:
 
-- a reference to a hole if the five bytes before it are `hole_`, and
-- a citation otherwise.
+- a cited goal's if the five bytes before it are `hole_`, and
+- a construction's, cited by value, otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits, and are the digest that
-it refers to. A text may refer to a hole, or cite a construction, more than once.
+The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
+hold exactly one reference for each distinct name, whose first link has that digest. A text may
+use a name more than once.
 
 ## 4. Composition
 
-Composition forms the files that acceptance checks. Its inputs are a construction `C`, the cited
-constructions and definitions (below), the goal of each construction, and a **filling**: an
-assignment of a construction to each goal that is a hole of a construction in the composition. A
-filling assigns one construction to each goal, which fills every hole with that goal ([CORE],
-Section 4.2).
+Composition forms the files that acceptance checks. Its inputs are a construction `C`, the goal
+`G` it is checked against, and a **filling**, which assigns to some cited goals a construction
+each, and leaves the others **open**. A filling that leaves every cited goal open is **empty**, and
+one that assigns a construction to every goal that the objects involved cite is **closed**.
 
-The **cited** constructions are those cited by the `spec` of the goal of `C`, by the term of `C`,
-of a construction in the filling or of a cited construction, by the `spec` of a hole or of a
-cited construction's goal, recursively. The **cited** definitions are the imports of each of those
-`spec`s and terms, and the definitions in the `context` of a cited definition, recursively.
+The objects involved are `C` and `G`, and, recursively, each object that the `links`, `imports`
+or `requires` of an object involved name, and each construction that the filling assigns to a
+cited goal involved.
 
 Each file is a sequence of lines, each ending with a line feed. A file `R` **requires** `X`, the
 logical path of a file, with the line `Require Import X.` The logical path of the file
 `a/b/c.v` is `a.b.c`, and the files are:
 
-1. for each cited definition, the file whose path is its `path` with each `.` replaced by `/`,
+1. for each definition involved, the file whose path is its `path` with each `.` replaced by `/`,
    followed by `.v`, and whose contents are its `text`;
-2. for each goal `G` that is the goal of `C`, of a cited construction, or a hole, the file
-   `goal_sha256_<g>.v`, where `<g>` is the digest of `G`'s content hash, made of:
-   1. a line requiring the `path` of each import of `G`'s `spec`, in order;
-   2. a line requiring `sha256_<d>` for each citation of the `spec`, in bytewise order of name;
+2. for `G`, for the goal `g` of each `["value", c, g]` involved, and for each cited goal, the file
+   `goal_sha256_<g>.v`, where `<g>` is the digest of that goal's link, made of:
+   1. a line requiring the `path` of each import of that goal's `spec`, in order;
+   2. a line requiring each name that the `spec` uses, in bytewise order;
    3. `Definition goal_sha256_<g> :=` and a line feed, then the text of the `spec`, `.` and a line
       feed;
-3. for `C` and each cited construction `X`, whose goal is `G`, the file `sha256_<x>.v`, where `<x>`
-   is the digest of `X`'s content hash, made of:
-   1. a line requiring the `path` of each import of `G`'s `spec`, in order, then of each import of
+3. for `C`, checked against `G`, and for each construction `X` cited by `["value", X, g]`, checked
+   against `g`, the file `sha256_<x>.v`, where `<x>` is the digest of `X`'s link, and `g` is `G`
+   for `C`, made of:
+   1. a line requiring the `path` of each import of `g`'s `spec`, in order, then of each import of
       `X`'s term, in order;
    2. a line requiring `goal_sha256_<g>`;
-   3. a line requiring each name that `X`'s term refers to (Section 3.7), in bytewise order;
+   3. a line requiring each name that `X`'s term uses (Section 3.7), in bytewise order;
    4. `Definition sha256_<x> : goal_sha256_<g> :=` and a line feed, then the text of `X`'s term,
       `.` and a line feed;
-4. for each goal `H` that is a hole of `C`, of a cited construction or of a construction in the
-   filling, the file `hole_sha256_<h>.v`, where `<h>` is the digest of `H`'s content hash, formed
-   as in item 3 with `hole_sha256_<h>` in place of `sha256_<x>`, `H` as the goal and the term of
-   the construction that the filling assigns to `H`.
+4. for each cited goal `H` to which the filling assigns a construction, the file
+   `hole_sha256_<h>.v`, where `<h>` is the digest of `H`'s link, formed as in item 3 with
+   `hole_sha256_<h>` in place of `sha256_<x>`, `H` as the goal and the term of that construction;
+   and
+5. for each cited goal `H` that the filling leaves open, the file `hole_sha256_<h>.v`: a line
+   requiring `goal_sha256_<h>`, then the line `Axiom hole_sha256_<h> : goal_sha256_<h>.`
 
 A file **needs** each logical path that it requires. The files are placed in the following order:
 of the files not yet placed whose needs have all been placed, the next is the one whose path is
@@ -241,22 +247,13 @@ is last. What composition forms is the files, in order, each with its path and i
 Composition fails if:
 
 - an object involved is not well-formed;
-- the goal of a construction involved, or a definition involved, has a `spec_lang` other than
-  that of `C`'s goal;
-- a hash that Section 3 requires to name a definition names a construction, or the reverse;
-- two definitions involved have the same `path`;
-- the filling assigns to a goal a construction for another goal, or lacks a construction for a
-  hole; or
+- a goal or a definition involved has a `language` other than that of `G`;
+- a reference names an object of the wrong kind;
+- two definitions involved have the same `path`; or
 - no order exists, because the needs form a cycle.
 
-Composition **with open holes** is the same, except that a filling may leave a hole **open** by
-assigning it no construction, and composition does not fail for it. The file of a goal `H` that
-is an open hole is, in place of that of item 4, a line requiring `goal_sha256_<h>`, then the line
-`Axiom hole_sha256_<h> : goal_sha256_<h>.` Where the filling leaves no hole open, it forms exactly
-the files that composition forms.
-
 Note: Only composition writes `Axiom`, since Section 3.1 keeps every object to one sentence, and
-it names each one by its goal, so the holes that a construction leaves open are exactly the axioms
+it names each one by its goal, so the goals that a construction leaves open are exactly the axioms
 that its check reports.
 
 Note: Each goal is a definition in a file of its own, which requires only what the goal names.
@@ -265,16 +262,16 @@ means, for example by importing a notation or a canonical structure before it. A
 checked against the name of that type, which Rocq unfolds as it needs.
 
 A definition `D` has files of its own, formed in the same way with `D` in place of `C`: they are
-the files of item 1, for `D` and for each definition it cites, which are those in the `context`
-of `D`, recursively. Composition fails for them as it does for a construction.
+the files of item 1, for `D` and for each definition it `requires`, recursively. Composition fails for them as it does for a construction.
 
-For example, a construction `C` of the goal `G` below, with the hole `H` open:
+For example, a construction `C` checked against the goal `G` below, with the empty filling, in
+which the goal `H` that it cites is open:
 
 ```
-G:  spec_lang "rocq@9.3.0"   spec "forall n : nat, n + 0 = n"                    context []
-H:  spec_lang "rocq@9.3.0"   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"   context []
-C:  goal G   holes [H]   deps []
-    term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n"
+G:  language 42(rocq 9.3.0)   spec "forall n : nat, n + 0 = n"
+H:  language 42(rocq 9.3.0)   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"
+C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n"
+    links [["goal", 42(H)]]
 ```
 
 forms these four files, with the digests abbreviated:
@@ -299,7 +296,7 @@ Definition sha256_<c> : goal_sha256_<g> :=
 fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n.
 ```
 
-`vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in the order of their digests, then the hole's, then `C`'s.
+`vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in the order of their digests, then the cited goal's, then `C`'s.
 
 ## 5. Acceptance
 
@@ -315,21 +312,19 @@ is the following, run in a directory `R` that holds those files and nothing else
    type-in-type, one that relies on unsafe (co)fixpoints, and an inductive type whose positivity
    is assumed.
 
-A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang` is
-`rocq@<release>`, if and only if the check of the files that composition forms for `C`, for
-`<release>` and `C`'s file, succeeds.
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
+of release `<release>` if and only if the check of the files that composition forms, for
+`<release>` and `C`'s file, succeeds, except that the summary of condition 2 may report the
+axioms `hole_sha256_<h>` of the open cited goals, and no other.
 
-A partial construction, together with a filling, satisfies its goal if and only if the same holds
-for the files that composition forms with that filling.
+`C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
+cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is
+what a checker decides. `C` **satisfies** `G` if the conditions hold with a closed filling, each
+of whose constructions is accepted against the goal it is assigned to.
 
-A partial construction, together with a filling that leaves some or all of its holes open,
-satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same holds for
-the files that composition with open holes forms with that filling, except that the summary of
-condition 2 may report the axioms `hole_sha256_<h>` of the open holes, and no other.
-
-A well-formed definition `D` is **accepted** ([CORE], Section 4) if and only if the check of its
+A well-formed definition `D` is **accepted** ([CORE], Section 4.4) if and only if the check of its
 own files, for its release and `D`'s file, succeeds. A construction whose files include a
-definition that is not accepted does not satisfy its goal, since the definition's file fails the
+definition that is not accepted is not accepted, since the definition's file fails the
 same check there. A node MAY therefore refuse to store or serve a definition that is not
 accepted.
 
