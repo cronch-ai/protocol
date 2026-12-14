@@ -2,9 +2,9 @@
 
 #[cfg(verus_only)]
 use super::lemmas::*;
+use super::spec::LINK_TAG;
 #[cfg(verus_only)]
 use super::spec::*;
-use super::spec::LINK_TAG;
 use super::value::*;
 use alloc::vec::Vec;
 use vstd::prelude::*;
