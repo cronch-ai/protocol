@@ -9,8 +9,8 @@ This document defines `dafny`, the language definition ([CORE], Section 7) under
 the contracts of Dafny methods and lemmas, verified with Dafny [DAFNY]. A goal is a method's or a
 lemma's signature and contract, with no body: a method's is the specification of a program, and a
 lemma's the statement of a theorem. A construction is the body. The functions and predicates that
-contracts mention are core definitions. Names derived from content hashes let a node without Dafny
-read the references of each object from its bytes. Composition declares every method, lemma and
+contracts mention are core definitions. Each object carries its links beside its text, under
+names derived from them, so a node without Dafny reads them. Composition declares every method, lemma and
 definition involved in one Dafny file, and acceptance is Dafny's: the file verifies, and Dafny's
 audit finds no assumption in it. A program so accepted compiles to C#, Java, Go, JavaScript or
 Python.
@@ -55,7 +55,7 @@ Lemma
 : A construction for a goal whose `spec` begins with `lemma(`: the body of a lemma.
 
 Name
-: The Dafny identifier by which an object refers to a hole, a cited construction or a definition
+: The Dafny identifier by which an object refers to a cited goal or a definition
   (Section 3.5).
 
 Word
@@ -71,13 +71,15 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Identifier
+## 2. Languages
 
-The `spec_lang` of a goal or definition in this language is `dafny@` followed by the version of a
-release of Dafny [DAFNY], for example `"dafny@4.11.0"`. A release of Dafny fixes its verifier,
-Boogie, and the version of the SMT solver Z3 that it ships and uses by default, so the identifier
-fixes the whole checker. Goals that differ only in the release have different content hashes, and
-a construction for one does not satisfy the other.
+Each release of Dafny [DAFNY] is a language of its own: a language object ([CORE], Section 4.1)
+whose `name` is `"dafny"`, and whose `rules` are the UTF-8 encoding of the text
+`dafny, release <release>, as specified by spec/languages/dafny.md`, for example with `<release>`
+`4.11.0`. `vectors/dafny.json` gives the encoding and content hash of that language. A release of
+Dafny fixes its verifier, Boogie, and the version of the SMT solver Z3 that it ships and uses by
+default, so it fixes what is accepted. Goals that differ only in the release are in different
+languages, and a construction checked against one is not checked against the other.
 
 Note: Dafny 4.11.0 ships Z3 4.12.1 as its default solver ([DAFNY-Z3]).
 
@@ -85,7 +87,27 @@ Note: Dafny 4.11.0 ships Z3 4.12.1 as its default solver ([DAFNY-Z3]).
 
 ### 3.1. Dafny Text
 
-A specification, a term and the body of a definition are Dafny text: a string of bytes that
+A specification, a term and the body of a definition are each a form ([CORE], Section 7.1):
+
+```cddl
+dafny-source = {
+  "type": "dafny/source",
+  "text": tstr,
+  "links": [* reference],
+}
+
+reference = ["goal", link] / ["def", link]
+```
+
+`text`
+: Dafny text, below.
+
+`links`
+: The references that the text makes (Section 3.6), in strictly ascending order of their
+  encodings, and therefore without repetition. `["goal", g]` cites the goal `g`, and
+  `["def", d]` the definition `d`.
+
+Dafny text is a string of bytes that
 
 1. is valid UTF-8 [RFC3629];
 2. is not empty;
@@ -128,9 +150,7 @@ method(s: seq<int>) returns (m: int)
 ```
 
 A `spec` MUST NOT contain the word `modifies`. A `spec` may cite definitions, by the names of
-Section 3.5, and MUST NOT refer to a hole. The digests of its citations (Section 3.6) MUST be
-exactly those of the hashes in the goal's `context`, and each MUST be the content hash of a
-definition: a `spec` cannot cite a construction, since a contract can only call functions.
+Section 3.5, and MUST NOT cite a goal: a contract can only call functions.
 
 Note: Without `modifies`, a method changes nothing that existed before it was called. It may still
 allocate arrays and change them, so a program is a function of its parameters.
@@ -156,60 +176,50 @@ ghost predicate(s: seq<int>, m: int) {
 }
 ```
 
-A `body` may cite other definitions, and MUST NOT refer to a hole. The digests of its citations
-MUST be exactly those of the hashes in the definition's `context`, and each MUST be the content
-hash of a definition.
+A `body` may cite other definitions, and MUST NOT cite a goal.
 
 Note: A `function` or `predicate` that is not `ghost` compiles, so a program can call it.
 
 ### 3.4. Constructions
 
-A construction's `term` is the Dafny text of the body of the method or lemma that its goal
-specifies: a block, which begins with `{` and ends with `}`.
+A construction's `term` is the Dafny text of the body of the method or lemma that the goal it is
+checked against specifies: a block, which begins with `{` and ends with `}`.
 
-Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be
-a well-formed goal. The term's references to holes (Section 3.6) MUST be exactly the holes in
-`holes`. The term's citations MUST include every hash in `deps`, and every other citation MUST be
-a hash in the `context` of the construction's goal: a term cites the constructions it calls and
-the definitions it uses, and need not list in `deps` a definition that its goal's contract
-mentions.
+A term may cite definitions, and goals in the same language. It calls a method, or uses a lemma,
+by citing its goal: Dafny verifies a call against the contract alone. The goals it cites are its
+holes ([CORE], Section 4.3).
 
 ### 3.5. Names
 
-The digest of a content hash is its 32 bytes after the multihash code and length ([CORE],
-Section 3.2), written as 64 lowercase hexadecimal digits.
+The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
+written as 64 lowercase hexadecimal digits.
 
-- A construction or a definition is cited by the name `sha256_` followed by the digest of its
-  content hash.
-- A hole is referred to by the name `hole_sha256_` followed by the digest of its goal's content
-  hash.
+- The reference `["def", d]` is written `sha256_` followed by the digest of `d`.
+- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
 
 Note: These are the names of `lean4` and `verus`, and are valid Dafny identifiers.
 
 ### 3.6. References
 
-The references of a `spec`, a `body` or a term are found in its bytes, as in `verus`: each
-occurrence of the bytes `sha256_` in it is a reference,
+The names of a text are found in its bytes, as in `verus`: each occurrence of the bytes `sha256_`
+in it is a name,
 
-- to a hole if the five bytes before it are `hole_`, and
-- a citation otherwise.
+- a cited goal's if the five bytes before it are `goal_`, and
+- a definition's otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits, and are the digest that
-it refers to. An object may refer to a hole, or cite a construction or a definition, more than
-once.
+The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
+hold exactly one reference for each distinct name, whose link has that digest. A text may use a
+name more than once.
 
 ## 4. Composition
 
-Composition forms the module that acceptance checks. Its inputs are a construction `C`, the cited
-constructions and definitions (below), the goal of each construction, and a **filling**: an
-assignment of a construction to each goal that is a hole of a construction in the composition. A
-filling assigns one construction to each goal, which fills every hole with that goal ([CORE],
-Section 4.2).
+Composition forms the module that acceptance checks. Its inputs are a construction `C`, the goal
+`G` it is checked against, and a **filling**, which assigns to some cited goals a construction
+each, and leaves the others **open**. A filling that leaves every cited goal open is **empty**, and
+one that assigns a construction to every goal that the objects involved cite is **closed**.
 
-The **cited** constructions are the constructions in the `deps` of `C`, of a construction in the
-filling, or of a cited construction, recursively. The **cited** definitions are the definitions in
-those `deps`, those in the `context` of the goal of `C`, of a cited construction, of a construction
-in the filling or of a hole, and those in the `context` of a cited definition, recursively.
+The objects involved are `C` and `G`, and, recursively, each object that the `links` of an object
+involved name, and each construction that the filling assigns to a cited goal involved.
 
 A `spec` or `body` is its **keyword**, `method`, `lemma`, `function`, `predicate`,
 `ghost function` or `ghost predicate`, followed by the rest of it. Its **named** form with the
@@ -219,15 +229,15 @@ name `N` is its keyword, a space, `N`, and the rest. For example, `function(n: n
 The module has one **declaration** for each of the following, where `<digest>` is a digest
 (Section 3.5):
 
-1. for each cited definition, the named form of its `body`, with the name `sha256_<digest>` of its
-   content hash;
-2. for `C` and for each cited construction, the named form of the `spec` of its goal, with the
-   name `sha256_<digest>` of the construction's content hash, a line feed, and the construction's
-   term;
-3. for each goal that is a hole of `C`, of a construction in the filling or of a cited
-   construction, the named form of the goal's `spec`, with the name `hole_sha256_<digest>` of the
-   goal's content hash, a line feed, and the term of the construction that the filling assigns
-   to it.
+1. for each definition involved, the named form of its `body`, with the name `sha256_<digest>` of
+   its link;
+2. for `C`, the named form of the `spec` of `G`, with the name `sha256_<digest>` of `C`'s link, a
+   line feed, and `C`'s term;
+3. for each cited goal to which the filling assigns a construction, the named form of the goal's
+   `spec`, with the name `goal_sha256_<digest>` of the goal's link, a line feed, and the term of
+   that construction; and
+4. for each cited goal that the filling leaves open, the named form of the goal's `spec`, with the
+   name `{:axiom} goal_sha256_<digest>` of its link, and no body.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or
 `body` and of its term (Section 3.6). The declarations are placed in the following order: of the
@@ -237,7 +247,7 @@ is last.
 
 The module is each declaration followed by two line feeds, in order. For the goal and the
 construction of Section 3.2 and the definition of Section 3.3, with `<D>` the digest of the
-definition and `<C>` that of the construction:
+definition and `<C>` that of the construction, and an empty filling:
 
 ```dafny
 ghost predicate sha256_<D>(s: seq<int>, m: int) {
@@ -267,66 +277,53 @@ method sha256_<C>(s: seq<int>) returns (m: int)
 Composition fails if:
 
 - an object involved is not well-formed;
-- the goal of a construction involved, or a definition involved, has a `spec_lang` other than
-  that of `C`'s goal;
-- a hash that Section 3 requires to name a definition names a construction, or the reverse;
-- the filling assigns to a goal a construction for another goal, or lacks a construction for a
-  hole; or
+- a goal or a definition involved has a `language` other than that of `G`;
+- a reference names an object of the wrong kind; or
 - no order exists, because the needs form a cycle.
-
-Composition **with open holes** is the same, except that a filling may leave a hole **open** by
-assigning it no construction, and composition does not fail for it. Each goal that is an open hole
-has, in place of the declaration of item 3, the named form of the goal's `spec` with the name
-`{:axiom} hole_sha256_<digest>` of its content hash, and no body. It needs the names of the
-citations of its `spec`. Where the filling leaves no hole open, it forms exactly the module that
-composition forms.
 
 Note: A method or lemma with no body and the attribute `{:axiom}` is one whose contract Dafny
 assumes. Section 3.1 excludes attributes from every object, so `{:axiom}` appears only here, where
-composition declares an assumption for each open hole, named by its goal.
+composition declares an assumption for each open cited goal, named by its goal.
 
 Note: The module has no `Main` method and no `include` or `import`: it uses only Dafny's built-in
 types. A program can perform no effect: `print` is excluded, and Dafny refuses a call to anything
 the module does not declare. Effects are the subject of `execution/v1`.
 
 A definition `D` has a module of its own, formed in the same way with `D` in place of `C`: its
-inputs are `D` and the definitions it cites, which are those in the `context` of `D`, and those
-in the `context` of a cited definition, recursively. Its declarations are those of item 1, for
+inputs are `D` and the definitions it links to, recursively. Its declarations are those of item 1, for
 `D` and for each definition it cites. Composition fails for it as it does for a construction.
 
 ## 5. Acceptance
 
-A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang` is
-`dafny@<release>`, if and only if, for the module `M` that composition forms for `C`, with the
-release `<release>` of Dafny and every option at its default value:
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
+of release `<release>` if and only if, for the module `M` that composition forms, with that
+release of Dafny and every option at its default value:
 
 1. `dafny verify` of `M` exits with status 0;
-2. `dafny audit` of `M` exits with status 0 and reports no finding ([DAFNY-AUDIT]); and
+2. `dafny audit` of `M` exits with status 0 and reports no finding ([DAFNY-AUDIT]), other than,
+   for the declaration of each open cited goal, that it has the attribute `{:axiom}`; and
 3. the parser of that release reads `M` as exactly its declarations, one method, lemma, function
    or predicate each, with each named `spec` the signature and contract of its declaration and each
    term its body, and each named `body` of a definition one declaration.
 
-A partial construction, together with a filling, satisfies its goal if and only if the same
-conditions hold for the module that composition forms with that filling.
+`C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
+cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is
+what a checker decides. `C` **satisfies** `G` if the conditions hold with a closed filling, each
+of whose constructions is accepted against the goal it is assigned to.
 
-A partial construction, together with a filling that leaves some or all of its holes open,
-satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same conditions
-hold for the module that composition with open holes forms with that filling, except that the
-audit may report, for the declaration of each open hole, that it has the attribute `{:axiom}`.
+A well-formed definition `D` is **verified** if and only if conditions 1 to 3 hold for its own
+module (Section 4). A construction whose module includes a definition that is not verified is not
+accepted, since Dafny reports the definition's errors in that module too. A node MAY therefore
+refuse to store or serve a definition that is not verified.
 
-A well-formed definition `D` is **verified** if and only if the same conditions hold for its own
-module (Section 4). A construction whose module includes a definition that is not verified does
-not satisfy its goal, since Dafny reports the definition's errors in that module too. A node MAY
-therefore refuse to store or serve a definition that is not verified.
-
-| Module | `verify` (Dafny 4.11.0) | `audit` (Dafny 4.11.0) | Satisfies its goal |
+| Module | `verify` (Dafny 4.11.0) | `audit` (Dafny 4.11.0) | Accepted |
 | --- | --- | --- | --- |
 | The module of Section 4 | passes | no finding | yes |
 | A term `{ r := x; }` for `ensures r == x + 1` | error: "a postcondition could not be proved" | no finding | no |
 | A loop with no body: `while r < n invariant r <= n` | warning: "this loop has no body" | "Definition contains loop with no body" | no |
 | A `forall` statement with no body, for `ensures false` | warning: "this forall statement has no body" | "Definition contains `forall` statement with no body" | no |
 | A definition `function(n: nat): nat ensures false`, with no body | warning: "part of a bodyless function" | "Compiled declaration has no body and has an ensures clause" | no |
-| An open hole, `method {:axiom} hole_sha256_<digest>(...)` | passes | `{:axiom}` on the open hole | relative to its holes |
+| An open cited goal, `method {:axiom} goal_sha256_<digest>(...)` | passes | `{:axiom}` on the open cited goal | yes, assuming it |
 
 Note: Condition 1 fails on a warning, since Dafny exits with a failure status when it warns unless
 `--allow-warnings` is given ("Compilation failed because warnings were found and --allow-warnings
@@ -337,7 +334,7 @@ Note: Dafny checks the termination of every method and function by default, and 
 only way to turn this off, is excluded (Section 3.1). An accepted program therefore terminates on
 every input that meets its `requires` clause.
 
-Note: A method's name is the digest of its own content hash, so no method can call itself: in this
+Note: A method's name is the digest of its own link, so no method can call itself: in this
 version a program repeats with a loop, and a definition with a quantifier or a sequence
 comprehension. A later version can give a declaration a fixed name by which its own text calls it,
 which composition replaces with its name.
@@ -348,7 +345,7 @@ and 2 check every declaration in `M` and Dafny rejects a second declaration of a
 construction is one body all the same.
 
 Note: Dafny has no notations or overloading, and the module has one namespace, whose names are the
-digests of content hashes. A declaration therefore cannot change the meaning of another's `spec`,
+digests of links. A declaration therefore cannot change the meaning of another's `spec`,
 and a goal means the same in every module that includes it.
 
 A node MAY bound the time, memory and size of verification, and MAY reject a construction that
