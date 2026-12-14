@@ -271,8 +271,8 @@ For example, a construction `C` checked against the goal `G` below, with the emp
 which the goal `H` that it cites is open:
 
 ```
-G:  language 42(rocq 9.3.0)   spec "forall n : nat, n + 0 = n"
-H:  language 42(rocq 9.3.0)   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"
+G:  language 42(rocq)   spec "forall n : nat, n + 0 = n"
+H:  language 42(rocq)   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"
 C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n"
     links [["goal", 42(H)]]
 ```
@@ -326,7 +326,7 @@ what a checker decides. `C` **satisfies** `G` if the conditions hold with a clos
 of whose constructions is accepted against the goal it is assigned to.
 
 A well-formed definition `D` is **accepted** ([CORE], Section 4.4) if and only if the check of its
-own files, for its release and `D`'s file, succeeds. A construction whose files include a
+own files, for a release and `D`'s file, succeeds. A construction whose files include a
 definition that is not accepted is not accepted, since the definition's file fails the
 same check there. A node MAY therefore refuse to store or serve a definition that is not
 accepted.
