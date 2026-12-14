@@ -1,8 +1,6 @@
 //! The `inclusion/v1` vectors.
 
-use super::{
-    arr, b, example_language, form, hex, m, mh, nonce, stated, t, with, without, Json,
-};
+use super::{arr, b, example_language, form, hex, m, mh, nonce, stated, t, with, without, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
 use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash};
@@ -49,7 +47,9 @@ fn tree() -> Tree {
     let root = Construction {
         term: term(
             "?0 [3, 1, 2]",
-            vec![Object::Construction(partial.clone()).content_hash().to_link()],
+            vec![Object::Construction(partial.clone())
+                .content_hash()
+                .to_link()],
         ),
     };
     Tree {
@@ -112,7 +112,10 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
         ),
         ("a hole of a construction", vec![partial, hole]),
         ("the language of a goal", vec![hole, language]),
-        ("a definition that a goal's spec links to", vec![hole, definition]),
+        (
+            "a definition that a goal's spec links to",
+            vec![hole, definition],
+        ),
         ("a construction that a term links to", vec![root, partial]),
         (
             "three links: a construction, its hole, a definition its spec links to",
@@ -134,19 +137,26 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
     let altered = Object::Construction(Construction {
         term: term(
             "mergeSort.induct ?0",
-            vec![stated("forall l r, Sorted (merge r l)").content_hash().to_link()],
+            vec![stated("forall l r, Sorted (merge r l)")
+                .content_hash()
+                .to_link()],
         ),
     });
     // The hole's content hash, as a byte string: a hash, but not a link.
     let as_bytes = Object::Construction(Construction {
         term: form(
             "expr",
-            vec![("text", t("mergeSort.induct ?0")), ("refs", arr(vec![mh(&hole.content_hash())]))],
+            vec![
+                ("text", t("mergeSort.induct ?0")),
+                ("refs", arr(vec![mh(&hole.content_hash())])),
+            ],
         ),
     });
     let as_bytes_proof = cbor::encode(&proof_value(vec![item(&as_bytes)]));
     assert_eq!(
-        Proof::decode(&as_bytes_proof).unwrap().verify(&hole.content_hash()),
+        Proof::decode(&as_bytes_proof)
+            .unwrap()
+            .verify(&hole.content_hash()),
         Err(Rejection::NoLink(0))
     );
     let mut trailing = partial.encode();
@@ -217,7 +227,10 @@ fn inclusion_proof_vectors(tree: &Tree) -> Vec<Json> {
         ),
         (
             "a path that is not an array",
-            m(vec![("type", t("inclusion_proof")), ("path", item(partial))]),
+            m(vec![
+                ("type", t("inclusion_proof")),
+                ("path", item(partial)),
+            ]),
             hole,
             partial.content_hash(),
             "invalid",

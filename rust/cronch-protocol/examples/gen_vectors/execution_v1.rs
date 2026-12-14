@@ -1,6 +1,6 @@
 use super::{
-    b, effect_signature, hex, item, example_goal, mh, nonce, respond, secret_json, secret_key,
-    t, u, Json,
+    b, effect_signature, example_goal, hex, item, mh, nonce, respond, secret_json, secret_key, t,
+    u, Json,
 };
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};

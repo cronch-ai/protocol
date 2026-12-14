@@ -1,6 +1,6 @@
 //! The `signed/v1` vectors.
 
-use super::{complete, b, carrying, hex, item, example_goal, m, nonce, respond, secret_json};
+use super::{b, carrying, complete, example_goal, hex, item, m, nonce, respond, secret_json};
 use super::{secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};

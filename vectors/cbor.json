@@ -122,6 +122,11 @@
       "valid": true
     },
     {
+      "hex": "d82a58250001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "link: tag 42, the identity prefix, CIDv1, dag-cbor and a SHA2-256 multihash",
+      "valid": true
+    },
+    {
       "hex": "8181818181818181818181818181818100",
       "name": "arrays nested 16 levels deep, the maximum",
       "valid": true
@@ -184,6 +189,41 @@
     {
       "hex": "c000",
       "name": "tag",
+      "valid": false
+    },
+    {
+      "hex": "d82a6161",
+      "name": "tag 42 around a text string",
+      "valid": false
+    },
+    {
+      "hex": "d82a58221220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "tag 42 around a multihash, without the CID prefix",
+      "valid": false
+    },
+    {
+      "hex": "d82a582401711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "tag 42 without the identity multibase prefix",
+      "valid": false
+    },
+    {
+      "hex": "d82a58250001551220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "tag 42 with the raw codec, not dag-cbor",
+      "valid": false
+    },
+    {
+      "hex": "d82a58250001711320ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "tag 42 with a SHA2-512 multihash code",
+      "valid": false
+    },
+    {
+      "hex": "d82a58240001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f200",
+      "name": "tag 42 a byte short",
+      "valid": false
+    },
+    {
+      "hex": "d82b58250001711220ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+      "name": "tag 43 around a link's bytes",
       "valid": false
     },
     {

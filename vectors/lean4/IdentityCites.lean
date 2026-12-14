@@ -1,5 +1,5 @@
-def sha256_6323689ed8374beb6a7119726a9aa85044cf56d8c6ccb73ab144ab47036de62a : Nat → Nat :=
+def sha256_6743655703ef1f95d886e71f243cf61ed48e21ff6ddc38efe7eaecc3e15a8f71 : Nat → Nat :=
 fun n => n + 1
 
-def sha256_identity : { y : Nat // y = sha256_6323689ed8374beb6a7119726a9aa85044cf56d8c6ccb73ab144ab47036de62a 41 } :=
+def sha256_identity : { y : Nat // y = sha256_6743655703ef1f95d886e71f243cf61ed48e21ff6ddc38efe7eaecc3e15a8f71 41 } :=
 sorry

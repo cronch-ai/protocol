@@ -293,7 +293,12 @@ pub fn partial() -> Construction {
             "expr",
             vec![
                 ("text", t("Nat.rec ?0 add_succ")),
-                ("refs", arr(vec![stated("forall b, 0 + b = b + 0").content_hash().to_link()])),
+                (
+                    "refs",
+                    arr(vec![stated("forall b, 0 + b = b + 0")
+                        .content_hash()
+                        .to_link()]),
+                ),
             ],
         ),
     }
@@ -362,8 +367,14 @@ fn objects() -> Vec<(&'static str, Object)> {
         ("definition D", Object::Definition(d)),
         ("goal G, whose spec links to D", Object::Goal(g)),
         ("goal H", Object::Goal(h)),
-        ("construction C, partial: its term links to H and D", Object::Construction(c)),
-        ("complete construction, no links", Object::Construction(complete())),
+        (
+            "construction C, partial: its term links to H and D",
+            Object::Construction(c),
+        ),
+        (
+            "complete construction, no links",
+            Object::Construction(complete()),
+        ),
         ("definition", Object::Definition(effect_signature())),
         (
             "goal whose spec holds every kind of item",
@@ -410,7 +421,11 @@ fn with(
 fn invalid_objects() -> Vec<(&'static str, Value)> {
     let lo = named("a");
     let language = |name: Value, rules: Value| {
-        m(vec![("type", t("language")), ("name", name), ("rules", rules)])
+        m(vec![
+            ("type", t("language")),
+            ("name", name),
+            ("rules", rules),
+        ])
     };
     let construction = |extra: Vec<(&'static str, Value)>| {
         let mut fields = vec![
@@ -463,16 +478,17 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
         ),
         (
             "goal whose spec's type is a byte string",
-            m(with(goal_fields(), "spec", m(vec![("type", b(b"example/text"))]))),
+            m(with(
+                goal_fields(),
+                "spec",
+                m(vec![("type", b(b"example/text"))]),
+            )),
         ),
         (
             "goal whose spec is a link",
             m(with(goal_fields(), "spec", lo.to_link())),
         ),
-        (
-            "unknown type",
-            m(with(goal_fields(), "type", t("lemma"))),
-        ),
+        ("unknown type", m(with(goal_fields(), "type", t("lemma")))),
         ("not a map", arr(vec![t("goal")])),
         (
             "construction with a goal, which it no longer names",

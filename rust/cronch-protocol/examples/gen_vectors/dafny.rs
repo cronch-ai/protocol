@@ -15,7 +15,10 @@ fn source_with(text: &str, links: &[Reference]) -> Value {
     m(vec![
         ("type", t(dafny::SOURCE)),
         ("text", t(text)),
-        ("links", arr(links.iter().map(Reference::to_value).collect())),
+        (
+            "links",
+            arr(links.iter().map(Reference::to_value).collect()),
+        ),
     ])
 }
 
@@ -278,7 +281,10 @@ pub fn vectors() -> Json {
             "a goal with a word that contains an excluded word",
             &goal("lemma(assumed: bool)\n  ensures assumed || !assumed"),
         ),
-        goal_vector("a goal with a tab", &goal("lemma(a: int)\n\tensures a == a")),
+        goal_vector(
+            "a goal with a tab",
+            &goal("lemma(a: int)\n\tensures a == a"),
+        ),
         goal_vector(
             "a goal with a set display",
             &goal("lemma(a: int)\n  ensures a in {a, 1}"),
@@ -291,7 +297,10 @@ pub fn vectors() -> Json {
             "a spec that begins with `function(`",
             &goal("function(a: int): int"),
         ),
-        goal_vector("a spec with no keyword", &goal("(a: int)\n  ensures a == a")),
+        goal_vector(
+            "a spec with no keyword",
+            &goal("(a: int)\n  ensures a == a"),
+        ),
         goal_vector(
             "a spec with a space before its parameters",
             &goal("lemma (a: int)\n  ensures a == a"),
@@ -300,7 +309,10 @@ pub fn vectors() -> Json {
             "a spec with type parameters",
             &goal("lemma<T>(a: T)\n  ensures a == a"),
         ),
-        goal_vector("a spec with a name", &goal("lemma L(a: int)\n  ensures a == a")),
+        goal_vector(
+            "a spec with a name",
+            &goal("lemma L(a: int)\n  ensures a == a"),
+        ),
         goal_vector(
             "a spec of a ghost method",
             &goal("ghost method(a: int)\n  ensures a == a"),
@@ -341,7 +353,10 @@ pub fn vectors() -> Json {
             "a spec with `decreases *`",
             &goal("method(n: nat)\n  decreases *"),
         ),
-        goal_vector("a spec with `decreases*`", &goal("method(n: nat)\n  decreases*")),
+        goal_vector(
+            "a spec with `decreases*`",
+            &goal("method(n: nat)\n  decreases*"),
+        ),
         goal_vector(
             "a spec with `modifies`",
             &goal("method(a: array<int>)\n  modifies a"),
@@ -383,11 +398,7 @@ pub fn vectors() -> Json {
         ),
         goal_vector(
             "a spec whose `type` is another language's form",
-            &goal_of(
-                Source::of_text(inc_spec)
-                    .unwrap()
-                    .to_value(verus::SOURCE),
-            ),
+            &goal_of(Source::of_text(inc_spec).unwrap().to_value(verus::SOURCE)),
         ),
         goal_vector(
             "a spec without `links`",
@@ -487,7 +498,11 @@ pub fn vectors() -> Json {
         "a program",
         &inc_goal,
         &inc,
-        accepted(vec![], vec![], vec![function(&inc_name, inc_spec, inc_term)]),
+        accepted(
+            vec![],
+            vec![],
+            vec![function(&inc_name, inc_spec, inc_term)],
+        ),
     ));
     let comm = construction("{\n}");
     let comm_name = def_name(&comm.content_hash());
@@ -495,7 +510,11 @@ pub fn vectors() -> Json {
         "a lemma",
         &comm_goal,
         &comm,
-        accepted(vec![], vec![], vec![function(&comm_name, comm_spec, "{\n}")]),
+        accepted(
+            vec![],
+            vec![],
+            vec![function(&comm_name, comm_spec, "{\n}")],
+        ),
     ));
 
     // A program with a loop, specified by a ghost predicate: the example of Section 4.
@@ -527,7 +546,11 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(&def_name(&doubler.content_hash()), &double_spec, double_term),
+                function(
+                    &def_name(&doubler.content_hash()),
+                    &double_spec,
+                    double_term,
+                ),
             ],
         ),
     ));
@@ -748,7 +771,11 @@ pub fn vectors() -> Json {
         rejected(
             vec![],
             vec![],
-            vec![function(&def_name(&wrong.content_hash()), inc_spec, wrong_term)],
+            vec![function(
+                &def_name(&wrong.content_hash()),
+                inc_spec,
+                wrong_term,
+            )],
         ),
     ));
     // A loop with no body assumes its invariants and the negation of its guard.
@@ -817,7 +844,11 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 assumed(&gn_comm, comm_spec),
-                function(&def_name(&calls_lemma.content_hash()), inc_spec, &gn_comm_term),
+                function(
+                    &def_name(&calls_lemma.content_hash()),
+                    inc_spec,
+                    &gn_comm_term,
+                ),
             ],
         ),
     ));
@@ -995,7 +1026,10 @@ pub fn vectors() -> Json {
             &inc_goal,
             raw(
                 &format!("{{\n  r := {inc_name}(x);\n}}"),
-                &[Reference::Value(inc.content_hash(), inc_goal.content_hash())],
+                &[Reference::Value(
+                    inc.content_hash(),
+                    inc_goal.content_hash(),
+                )],
             ),
         ),
         (
