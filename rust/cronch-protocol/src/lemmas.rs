@@ -360,4 +360,21 @@ pub proof fn lemma_encode_utf8_valid(c: Seq<char>)
     lemma_valid_utf8(vstd::utf8::encode_utf8(c));
 }
 
+pub proof fn lemma_wf_entries_index(es: Seq<(Seq<u8>, SValue)>, d: nat)
+    requires
+        wf_entries(es, d),
+    ensures
+        forall|i: int| 0 <= i < es.len() ==> #[trigger] wf(es[i].1, d),
+    decreases es.len(),
+{
+    if es.len() > 0 {
+        lemma_wf_entries_index(es.drop_first(), d);
+        assert forall|i: int| 0 <= i < es.len() implies #[trigger] wf(es[i].1, d) by {
+            if i > 0 {
+                assert(es[i] == es.drop_first()[i - 1]);
+            }
+        }
+    }
+}
+
 } // verus!

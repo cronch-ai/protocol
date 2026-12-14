@@ -354,3 +354,16 @@ pub mod hash_field {
         Ok(In::deserialize(d)?.hash)
     }
 }
+
+/// A form (core.md, Section 7.1): any value of the profile, written as [`Opaque`] writes one.
+pub mod form {
+    use super::*;
+
+    pub fn serialize<S: Serializer>(value: &Value, s: S) -> Result<S::Ok, S::Error> {
+        Opaque(value).serialize(s)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Value, D::Error> {
+        Ok(OpaqueBuf::deserialize(d)?.0)
+    }
+}

@@ -101,6 +101,32 @@ pub open spec fn hash_sv(h: Hash) -> SValue {
     SValue::Bytes(multihash(h@))
 }
 
+/// A link to the object whose content hash is `h`: tag 42 around the identity multibase prefix,
+/// CID version 1, the `dag-cbor` codec and the multihash.
+pub open spec fn link_sv(h: Hash) -> SValue {
+    SValue::Link(seq![0x00u8, 0x01u8, 0x71u8] + multihash(h@))
+}
+
+pub proof fn lemma_link_sv_wf(h: Hash)
+    ensures
+        wf(link_sv(h), 0),
+{
+    let b = seq![0x00u8, 0x01u8, 0x71u8] + multihash(h@);
+    assert(b.subrange(0, 5) =~= link_prefix());
+}
+
+pub proof fn lemma_link_sv_injective(a: Hash, b: Hash)
+    requires
+        link_sv(a) == link_sv(b),
+    ensures
+        a == b,
+{
+    let x = seq![0x00u8, 0x01u8, 0x71u8] + multihash(a@);
+    let y = seq![0x00u8, 0x01u8, 0x71u8] + multihash(b@);
+    assert(a@ =~= x.subrange(5, 37));
+    assert(b@ =~= y.subrange(5, 37));
+}
+
 pub open spec fn hashes_sv(q: Seq<Hash>) -> SValue {
     SValue::Array(q.map_values(|h: Hash| hash_sv(h)))
 }
@@ -689,6 +715,88 @@ pub fn hash(h: &Hash) -> (v: Value)
 {
     let m = h.to_multihash();
     Value::Bytes(copy(m.as_slice()))
+}
+
+pub fn link(h: &Hash) -> (v: Value)
+    ensures
+        view_value(v) == link_sv(*h),
+{
+    let m = h.to_multihash();
+    let mut b: Vec<u8> = Vec::new();
+    b.push(0x00);
+    b.push(0x01);
+    b.push(0x71);
+    let mut i: usize = 0;
+    while i < m.len()
+        invariant
+            i <= m@.len(),
+            m@.len() == 34,
+            b@ == seq![0x00u8, 0x01u8, 0x71u8] + m@.subrange(0, i as int),
+        decreases m.len() - i,
+    {
+        b.push(m[i]);
+        i = i + 1;
+        assert(b@ =~= seq![0x00u8, 0x01u8, 0x71u8] + m@.subrange(0, i as int));
+    }
+    assert(m@.subrange(0, 34) =~= m@);
+    Value::Link(b)
+}
+
+/// The content hash that a link names.
+pub fn to_link(value: &Value) -> (r: Result<Hash, Error>)
+    ensures
+        r matches Ok(h) ==> view_value(*value) == link_sv(h),
+        forall|h: Hash| view_value(*value) == #[trigger] link_sv(h) ==> r == Ok::<Hash, Error>(h),
+{
+    match value {
+        Value::Link(b) => {
+            if b.len() != 37 || b[0] != 0x00 || b[1] != 0x01 || b[2] != 0x71 {
+                proof {
+                    assert forall|h: Hash| view_value(*value) == #[trigger] link_sv(h) implies false by {
+                        let x = seq![0x00u8, 0x01u8, 0x71u8] + multihash(h@);
+                        assert(x.len() == 37);
+                        assert(x[0] == 0x00u8 && x[1] == 0x01u8 && x[2] == 0x71u8);
+                    }
+                }
+                return Err(Error::Invalid("not a link to a dag-cbor object"));
+            }
+            let mut m: Vec<u8> = Vec::new();
+            let mut i: usize = 3;
+            while i < 37
+                invariant
+                    3 <= i <= 37,
+                    b@.len() == 37,
+                    m@ == b@.subrange(3, i as int),
+                decreases 37 - i,
+            {
+                m.push(b[i]);
+                i = i + 1;
+                assert(m@ =~= b@.subrange(3, i as int));
+            }
+            match Hash::from_multihash(m.as_slice()) {
+                Some(h) => {
+                    proof {
+                        assert(b@ =~= seq![0x00u8, 0x01u8, 0x71u8] + m@);
+                        assert forall|g: Hash| view_value(*value) == #[trigger] link_sv(g) implies h == g by {
+                            lemma_link_sv_injective(h, g);
+                        }
+                    }
+                    Ok(h)
+                },
+                None => {
+                    proof {
+                        assert forall|h: Hash| view_value(*value) == #[trigger] link_sv(h) implies false by {
+                            let x = seq![0x00u8, 0x01u8, 0x71u8] + multihash(h@);
+                            assert(m@ =~= x.subrange(3, 37));
+                            assert(x.subrange(3, 37) =~= multihash(h@));
+                        }
+                    }
+                    Err(Error::Invalid("not a SHA2-256 multihash"))
+                },
+            }
+        },
+        _ => Err(Error::Invalid("expected a link")),
+    }
 }
 
 pub fn hash_set(set: &BTreeSet<Hash>) -> (v: Value)

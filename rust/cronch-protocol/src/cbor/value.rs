@@ -92,3 +92,9 @@ pub proof fn lemma_view_entries_index(es: Seq<(Vec<u8>, Value)>)
 }
 
 } // verus!
+
+impl Clone for Value {
+    fn clone(&self) -> Value {
+        crate::wire::clone_value(self)
+    }
+}
