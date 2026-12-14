@@ -1,31 +1,51 @@
+use cronch_protocol::cbor::Value;
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
-use cronch_protocol::{Construction, Envelope, Goal, Header, Holes, Mismatch, Object};
+use cronch_protocol::{Construction, Envelope, Goal, Hash, Language, Mismatch, Object};
 use cronch_protocol::{Outcome, Payload, Response};
-use std::collections::BTreeSet;
+
+fn text(s: &str) -> Value {
+    Value::Text(s.as_bytes().to_vec())
+}
+
+/// A form of a test language: `{"links": [...], "text": t, "type": "test/expr"}`.
+fn form(t: &str, links: &[Hash]) -> Value {
+    Value::Map(vec![
+        (b"text".to_vec(), text(t)),
+        (b"type".to_vec(), text("test/expr")),
+        (
+            b"links".to_vec(),
+            Value::Array(links.iter().map(Hash::to_link).collect()),
+        ),
+    ])
+}
+
+fn language() -> Hash {
+    Language {
+        name: "test".into(),
+        rules: b"a language of these tests only".to_vec(),
+    }
+    .content_hash()
+}
 
 fn goal(spec: &str) -> Goal {
     Goal {
-        spec_lang: "lean4@4.35.0".into(),
-        spec: spec.as_bytes().to_vec(),
-        context: BTreeSet::new(),
+        language: language(),
+        spec: form(spec, &[]),
     }
 }
 
-fn partial(holes: &[&Goal]) -> Construction {
+/// A construction whose term links to each of `goals`, the goals it cites.
+fn partial(goals: &[&Goal]) -> Construction {
+    let links: Vec<Hash> = goals.iter().map(|g| g.content_hash()).collect();
     Construction {
-        goal: goal("main").content_hash(),
-        term: b"t".to_vec(),
-        holes: holes.iter().map(|g| (*g).clone()).collect(),
-        deps: BTreeSet::new(),
+        term: form("t", &links),
     }
 }
 
+/// A construction whose term links to `c`, cited by value.
 fn depending_on(c: &Construction) -> Construction {
     Construction {
-        goal: goal("top").content_hash(),
-        term: b"u".to_vec(),
-        holes: Holes::new(),
-        deps: [c.content_hash()].into_iter().collect(),
+        term: form("u", &[c.content_hash()]),
     }
 }
 
@@ -41,7 +61,7 @@ fn proves_a_nested_hole() {
     ];
     let proof = Proof::from_chain(&chain.iter().collect::<Vec<_>>()).unwrap();
     assert_eq!(proof.path.len(), 2);
-    let subject = Header::from(&hole);
+    let subject = hole.content_hash();
     assert_eq!(proof.verify(&subject), Ok(outer.content_hash()));
     assert_eq!(Proof::decode(&proof.encode()), Ok(proof.clone()));
     assert_eq!(
@@ -49,8 +69,8 @@ fn proves_a_nested_hole() {
         Err(Rejection::WrongRoot)
     );
     assert_eq!(
-        proof.verify(&Header::from(&goal("r"))),
-        Err(Rejection::HashNotInField(1))
+        proof.verify(&goal("r").content_hash()),
+        Err(Rejection::NoLink(1))
     );
 }
 
@@ -121,7 +141,7 @@ fn never_panics_on_truncated_or_altered_data() {
     let bytes = Proof::from_chain(&chain.iter().collect::<Vec<_>>())
         .unwrap()
         .encode();
-    let subject = Header::from(&hole);
+    let subject = hole.content_hash();
     for end in 0..bytes.len() {
         assert!(Proof::decode(&bytes[..end]).is_err());
     }

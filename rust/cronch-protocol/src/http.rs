@@ -1,5 +1,6 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
+use crate::hash::Hash;
 use crate::object::decode_value;
 use crate::signed::Key;
 use crate::wire::{self, Fields};
@@ -20,7 +21,7 @@ pub struct Descriptor {
     endpoint: String,
     versions: BTreeSet<u64>,
     extensions: BTreeSet<String>,
-    spec_langs: BTreeSet<String>,
+    languages: BTreeSet<Hash>,
     keys: BTreeSet<Key>,
 }
 
@@ -29,13 +30,12 @@ impl Descriptor {
         endpoint: String,
         versions: BTreeSet<u64>,
         extensions: BTreeSet<String>,
-        spec_langs: BTreeSet<String>,
+        languages: BTreeSet<Hash>,
         keys: BTreeSet<Key>,
     ) -> Option<Descriptor> {
         if !is_endpoint(&endpoint)
             || versions.is_empty()
             || !extensions.iter().all(|e| wire::is_namespace(e.as_bytes()))
-            || spec_langs.iter().any(|s| s.is_empty())
         {
             return None;
         }
@@ -43,7 +43,7 @@ impl Descriptor {
             endpoint,
             versions,
             extensions,
-            spec_langs,
+            languages,
             keys,
         })
     }
@@ -60,8 +60,9 @@ impl Descriptor {
         &self.extensions
     }
 
-    pub fn spec_langs(&self) -> &BTreeSet<String> {
-        &self.spec_langs
+    /// The content hashes of the languages for which the node answers calls.
+    pub fn languages(&self) -> &BTreeSet<Hash> {
+        &self.languages
     }
 
     pub fn keys(&self) -> &BTreeSet<Key> {
@@ -74,6 +75,16 @@ impl Descriptor {
             items.sort_by(|a, b| wire::key_order(a.as_bytes(), b.as_bytes()));
             Value::Array(items.into_iter().map(|s| wire::text(s)).collect())
         };
+        let mut languages: Vec<Vec<u8>> = self
+            .languages
+            .iter()
+            .map(|h| cbor::encode(&wire::link(h)))
+            .collect();
+        languages.sort();
+        let languages = languages
+            .iter()
+            .filter_map(|l| decode_value(l).ok())
+            .collect();
         let mut keys: Vec<Vec<u8>> = self.keys.iter().map(Key::encode).collect();
         keys.sort();
         let keys = keys.iter().filter_map(|k| decode_value(k).ok()).collect();
@@ -85,7 +96,7 @@ impl Descriptor {
                 Value::Array(self.versions.iter().map(|v| Value::Uint(*v)).collect()),
             ),
             ("extensions", texts(&self.extensions)),
-            ("spec_langs", texts(&self.spec_langs)),
+            ("languages", Value::Array(languages)),
             ("keys", Value::Array(keys)),
         ]))
     }
@@ -98,13 +109,16 @@ impl Descriptor {
             _ => Err(Error::Invalid("a version that isn't an integer")),
         })?;
         let extensions = ascending(f.required("extensions")?, text_item)?;
-        let spec_langs = ascending(f.required("spec_langs")?, text_item)?;
+        let languages = ascending(f.required("languages")?, |v| {
+            let encoding = cbor::encode(&v);
+            Ok((wire::to_link(&v)?, encoding))
+        })?;
         let keys = ascending(f.required("keys")?, |v| {
             let encoding = cbor::encode(&v);
             Ok((Key::decode(&encoding)?, encoding))
         })?;
         f.finish()?;
-        Descriptor::new(endpoint, versions, extensions, spec_langs, keys)
+        Descriptor::new(endpoint, versions, extensions, languages, keys)
             .ok_or(Error::Invalid("not a valid descriptor"))
     }
 }
