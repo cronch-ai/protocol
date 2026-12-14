@@ -17,13 +17,32 @@ pub open spec fn limit() -> nat {
 }
 
 /// A value of the profile: unsigned integers, byte strings, text strings (as their UTF-8
-/// bytes), arrays, and maps whose keys are text strings (as their UTF-8 bytes).
+/// bytes), arrays, maps whose keys are text strings (as their UTF-8 bytes), and links: tag 42
+/// around a byte string, held here as that byte string.
 pub ghost enum SValue {
     Uint(nat),
     Bytes(Seq<u8>),
     Text(Seq<u8>),
     Array(Seq<SValue>),
     Map(Seq<(Seq<u8>, SValue)>),
+    Link(Seq<u8>),
+}
+
+/// The tag of a link.
+pub const LINK_TAG: u64 = 42;
+
+/// The length of a link's byte string: the prefix and a 32-byte SHA-256 digest.
+pub const LINK_LEN: usize = 37;
+
+/// What a link's byte string begins with: the identity multibase prefix, CID version 1, the
+/// `dag-cbor` codec, and the multihash code and length of SHA2-256.
+pub open spec fn link_prefix() -> Seq<u8> {
+    seq![0x00u8, 0x01u8, 0x71u8, 0x12u8, 0x20u8]
+}
+
+/// Whether `b` is the byte string of a link.
+pub open spec fn link_bytes(b: Seq<u8>) -> bool {
+    b.len() == LINK_LEN && b.subrange(0, 5) == link_prefix()
 }
 
 // ---------------------------------------------------------------------------------------
@@ -243,6 +262,7 @@ pub open spec fn enc(v: SValue) -> Seq<u8>
         SValue::Text(t) => head(3, t.len()) + t,
         SValue::Array(xs) => head(4, xs.len()) + enc_items(xs),
         SValue::Map(es) => head(5, es.len()) + enc_entries(es),
+        SValue::Link(b) => head(6, LINK_TAG as nat) + head(2, b.len()) + b,
     }
 }
 
@@ -304,6 +324,7 @@ pub open spec fn wf(v: SValue, d: nat) -> bool
         SValue::Text(t) => wf_text(t),
         SValue::Array(xs) => d > 0 && xs.len() < limit() && wf_items(xs, (d - 1) as nat),
         SValue::Map(es) => d > 0 && es.len() < limit() && wf_entries(es, (d - 1) as nat),
+        SValue::Link(b) => link_bytes(b),
     }
 }
 
@@ -376,6 +397,15 @@ pub open spec fn parse(s: Seq<u8>, p: int, d: nat) -> Option<(SValue, int)>
                     Some((es, r)) => Some((SValue::Map(es), r)),
                     None => None,
                 }
+            }
+        } else if m == 6 && n == LINK_TAG {
+            match read_string(s, q, 2) {
+                Some((b, r)) => if link_bytes(b) {
+                    Some((SValue::Link(b), r))
+                } else {
+                    None
+                },
+                None => None,
             }
         } else {
             None

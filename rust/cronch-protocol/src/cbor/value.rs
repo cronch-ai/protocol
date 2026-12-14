@@ -16,6 +16,9 @@ pub enum Value {
     Text(Vec<u8>),
     Array(Vec<Value>),
     Map(Vec<(Vec<u8>, Value)>),
+    /// A link: tag 42 around a byte string of `LINK_LEN` bytes that begins with the link
+    /// prefix, held as that byte string.
+    Link(Vec<u8>),
 }
 
 pub open spec fn view_value(v: Value) -> SValue
@@ -27,6 +30,7 @@ pub open spec fn view_value(v: Value) -> SValue
         Value::Text(t) => SValue::Text(t@),
         Value::Array(xs) => SValue::Array(view_items(xs@)),
         Value::Map(es) => SValue::Map(view_entries(es@)),
+        Value::Link(b) => SValue::Link(b@),
     }
 }
 

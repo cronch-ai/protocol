@@ -69,6 +69,11 @@ pub proof fn lemma_parse_sound(s: Seq<u8>, p: int, d: nat)
     } else if m == 4 {
         lemma_parse_items_sound(s, q, n, (d - 1) as nat);
         lemma_join(s, p, q, r);
+    } else if m == 6 {
+        lemma_read_head_sound(s, q);
+        let (bm, bn, bq) = read_head(s, q)->Some_0;
+        lemma_join(s, q, bq, r);
+        lemma_join(s, p, q, r);
     } else {
         lemma_parse_entries_sound(s, q, n, (d - 1) as nat, None);
         lemma_join(s, p, q, r);
@@ -183,6 +188,16 @@ pub proof fn lemma_parse_complete(s: Seq<u8>, p: int, d: nat, v: SValue)
             lemma_split(s, p, h, e);
             lemma_read_head_complete(s, p, 4, xs.len());
             lemma_parse_items_complete(s, p + h.len(), (d - 1) as nat, xs);
+        },
+        SValue::Link(b) => {
+            let h = head(6, LINK_TAG as nat);
+            let bh = head(2, b.len());
+            assert(enc(v) =~= h + (bh + b));
+            lemma_split(s, p, h, bh + b);
+            lemma_read_head_complete(s, p, 6, LINK_TAG as nat);
+            lemma_split(s, p + h.len(), bh, b);
+            lemma_read_head_complete(s, p + h.len(), 2, b.len());
+            assert(enc(v) =~= h + (bh + b));
         },
         SValue::Map(es) => {
             let h = head(5, es.len());

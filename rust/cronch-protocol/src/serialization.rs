@@ -129,6 +129,12 @@ impl Serialize for Opaque<'_> {
             Value::Uint(n) => s.serialize_u128(u128::from(*n)),
             Value::Bytes(b) => s.serialize_bytes(b),
             Value::Text(t) => s.serialize_str(text(t)?),
+            // A link is written as DAG-JSON writes one: a map whose one key is `/`.
+            Value::Link(b) => {
+                let h = crate::Hash::from_link(b)
+                    .ok_or_else(|| serde::ser::Error::custom("not a link"))?;
+                s.collect_map([("/", alloc::string::ToString::to_string(&h))])
+            }
             Value::Array(items) => s.collect_seq(items.iter().map(Opaque)),
             Value::Map(entries) => {
                 let mut map = Vec::with_capacity(entries.len());
@@ -204,6 +210,15 @@ impl<'de> Deserialize<'de> for OpaqueBuf {
                 entries.sort_by(|(a, _), (b, _)| crate::wire::key_order(a, b));
                 if entries.windows(2).any(|w| w[0].0 == w[1].0) {
                     return Err(A::Error::custom("a key twice in one map"));
+                }
+                if let [(k, Value::Text(t))] = entries.as_slice() {
+                    if k.as_slice() == b"/" {
+                        let h: crate::Hash = core::str::from_utf8(t)
+                            .map_err(A::Error::custom)?
+                            .parse()
+                            .map_err(A::Error::custom)?;
+                        return Ok(OpaqueBuf(h.to_link()));
+                    }
                 }
                 Ok(OpaqueBuf(Value::Map(entries)))
             }

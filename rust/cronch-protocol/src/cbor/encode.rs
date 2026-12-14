@@ -4,6 +4,7 @@
 use super::lemmas::*;
 #[cfg(verus_only)]
 use super::spec::*;
+use super::spec::LINK_TAG;
 use super::value::*;
 use alloc::vec::Vec;
 use vstd::prelude::*;
@@ -80,6 +81,16 @@ fn push_head(out: &mut Vec<u8>, major: u8, n: u64)
     assert(out@ =~= old(out)@ + head(major, n as nat));
 }
 
+fn push_link(out: &mut Vec<u8>, b: &[u8])
+    ensures
+        final(out)@ == old(out)@ + enc(SValue::Link(b@)),
+{
+    push_head(out, 6, LINK_TAG);
+    push_head(out, 2, b.len() as u64);
+    push_all(out, b);
+    assert(out@ =~= old(out)@ + enc(SValue::Link(b@)));
+}
+
 /// Appends a value's encoding to `out`.
 #[verifier::loop_isolation(false)]
 pub fn encode_into(v: &Value, out: &mut Vec<u8>)
@@ -94,6 +105,7 @@ pub fn encode_into(v: &Value, out: &mut Vec<u8>)
             push_all(out, b.as_slice());
             assert(out@ =~= old(out)@ + enc(view_value(*v)));
         },
+        Value::Link(b) => push_link(out, b.as_slice()),
         Value::Text(t) => {
             push_head(out, 3, t.len() as u64);
             push_all(out, t.as_slice());

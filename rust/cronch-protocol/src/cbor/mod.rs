@@ -1,5 +1,5 @@
 //! The protocol's CBOR profile: deterministic CBOR restricted to unsigned integers, byte strings,
-//! text strings, arrays and maps with text keys.
+//! text strings, arrays, maps with text keys, and links (tag 42 around a `dag-cbor` CID).
 //!
 //! Everything here is verified with Verus. `decode` and `encode` carry the profile's
 //! invariants in their contracts; `theorems` proves them.
@@ -32,7 +32,7 @@ use vstd::prelude::*;
 verus! {
 
 /// Decodes one canonical item that fills `input`. Refuses anything else: other major types,
-/// tags, floats and simple values, indefinite lengths, arguments not in their shortest form,
+/// tags other than a link, floats and simple values, indefinite lengths, arguments not in their shortest form,
 /// invalid UTF-8, non-text, unordered or repeated map keys, nesting deeper than `MAX_DEPTH`,
 /// and trailing bytes.
 pub fn decode(input: &[u8]) -> (r: Option<Value>)
