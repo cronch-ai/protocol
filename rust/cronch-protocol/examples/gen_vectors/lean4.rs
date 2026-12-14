@@ -359,7 +359,9 @@ pub fn translation(dir: &Path, file: &str) -> Translation {
 
 fn named(t: &Translation, n: &str) -> Ref {
     let name: Name = n.split('.').map(|p| NamePart::Str(p.into())).collect();
-    t.refs[&name]
+    *t.refs
+        .get(&name)
+        .unwrap_or_else(|| panic!("no translation of {n}"))
 }
 
 fn construction_of(t: &Translation, n: &str) -> (Construction, Goal) {
@@ -444,6 +446,7 @@ pub fn vectors(dir: &Path) -> Json {
         translation(dir, "lean4/builtins.ndjson"),
     );
     pool.insert("lean4/tests.ndjson", translation(dir, "lean4/tests.ndjson"));
+    pool.insert("lean4/holes.ndjson", translation(dir, "lean4/holes.ndjson"));
     for file in VERSION_2_EXPORTS {
         pool.insert(file, translation(dir, file));
     }
@@ -1361,6 +1364,49 @@ pub fn vectors(dir: &Path) -> Json {
         compositions.push(composition_vector(
             &format!("the theorem {n} of Tests.lean"),
             comp,
+            &pool,
+            Some(true),
+        ));
+    }
+
+    // Holes.lean: each `sorry` is a hole. The split of `double_even` answers its goal and needs
+    // the step `n + n = 2 * n`, which is the goal of `two_mul_step`, stated on its own.
+    // `double_even` (all `sorry`) and `four_even'` (which is `four_even`) need their own goals.
+    let holes = &pool["lean4/holes.ndjson"];
+    let (split, split_goal) = construction_of(holes, "double_even_split");
+    let (_, double_even) = construction_of(holes, "double_even");
+    let (_, step) = construction_of(holes, "two_mul_step");
+    assert_eq!(split_goal, double_even);
+    let needs =
+        |c: &Construction, g: &Goal| Object::Construction(c.clone()).links_to(&g.content_hash());
+    assert!(needs(&split, &step));
+    // A pure program, `double`, with its evidence left as the same step.
+    let (program, _) = construction_of(holes, "double_program");
+    assert!(needs(&program, &step));
+    for own in ["double_even", "four_even'"] {
+        let (c, g) = construction_of(holes, own);
+        assert!(needs(&c, &g), "{own}");
+    }
+    for n in [
+        "double_two",
+        "double_even",
+        "four_even",
+        "four_even'",
+        "two_even",
+        "double_even_split",
+        "two_mul_step",
+        "double_program",
+    ] {
+        let (c, g) = construction_of(holes, n);
+        compositions.push(composition_vector(
+            &format!("the theorem {n} of Holes.lean"),
+            Composition {
+                goal: g,
+                construction: c,
+                objects: vec![],
+                translations: vec!["lean4/holes.ndjson"],
+                filling: vec![],
+            },
             &pool,
             Some(true),
         ));

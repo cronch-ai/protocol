@@ -38,6 +38,9 @@ enum XExpr {
     Str(String),
     Proj(u64, u64, u64),
     MData(u64),
+    /// A `sorry` made a hole: the goal at this position of the holes being made, applied to the
+    /// universe parameters (name ids) that its statement uses.
+    Hole(usize),
 }
 
 /// An export's names, levels, expressions and declarations.
@@ -297,6 +300,8 @@ pub fn declared_type(
         builtins: &builtin_refs,
         refs: &t.refs,
         in_definition: false,
+        extra: &BTreeMap::new(),
+        holes: &[],
     };
     for d in &x.decls {
         let Some((kind, v)) = kind_of(d) else {
@@ -413,9 +418,20 @@ struct Ctx<'a> {
     builtins: &'a BTreeMap<Name, Ref>,
     refs: &'a BTreeMap<Name, Ref>,
     in_definition: bool,
+    /// Expressions that the holes of a theorem's value add to the export's.
+    extra: &'a BTreeMap<u64, XExpr>,
+    /// The goal of each hole, and the universe parameters it takes.
+    holes: &'a [(Hash, Vec<u64>)],
 }
 
 impl Ctx<'_> {
+    fn expr(&self, e: u64) -> Result<&XExpr, Error> {
+        self.extra
+            .get(&e)
+            .or_else(|| self.x.exprs.get(&e))
+            .ok_or(bad("an expression the export doesn't have"))
+    }
+
     fn resolve(&self, n: &Name) -> Result<Ref, Missing> {
         if let Some(i) = self.own.get(n) {
             return Ok(Ref::Own(*i));
@@ -472,10 +488,7 @@ fn add(
                     continue;
                 }
                 stack.push(Visit::Exit(e));
-                let node = x
-                    .exprs
-                    .get(&e)
-                    .ok_or(bad("an expression the export doesn't have"))?;
+                let node = ctx.expr(e)?;
                 let children: Vec<u64> = match node {
                     XExpr::App(a, c) | XExpr::Lam(a, c) | XExpr::Forall(a, c) => vec![*a, *c],
                     XExpr::Let(a, c, d) => vec![*a, *c, *d],
@@ -488,10 +501,7 @@ fn add(
                 if memo.contains_key(&e) {
                     continue;
                 }
-                let node = x
-                    .exprs
-                    .get(&e)
-                    .ok_or(bad("an expression the export doesn't have"))?;
+                let node = ctx.expr(e)?;
                 let at = |memo: &BTreeMap<u64, usize>, c: &u64| -> Result<usize, Error> {
                     memo.get(c)
                         .copied()
@@ -520,6 +530,19 @@ fn add(
                     XExpr::Nat(n) => Expr::Nat(n.clone()),
                     XExpr::Str(s) => Expr::Str(s.clone()),
                     XExpr::Proj(n, i, s) => Expr::Proj(ctx.resolve(x.name(*n)?)?, *i, at(memo, s)?),
+                    XExpr::Hole(k) => {
+                        let (g, ups) = ctx.holes.get(*k).ok_or(bad("a hole that isn't made"))?;
+                        let mut ls = Vec::new();
+                        for u in ups {
+                            let name = x.name(*u)?;
+                            let p = uparams
+                                .iter()
+                                .position(|v| v == name)
+                                .ok_or(bad("a universe parameter the declaration doesn't have"))?;
+                            ls.push(b.level(Level::Param(p as u64)));
+                        }
+                        Expr::Const(Ref::Goal(*g), ls)
+                    }
                 };
                 let i = b.expr(made);
                 memo.insert(e, i);
@@ -617,12 +640,15 @@ fn make(
     builtins: &BTreeMap<Name, Ref>,
     refs: &BTreeMap<Name, Ref>,
 ) -> Result<Made, Fail> {
+    let no_extra = BTreeMap::new();
     let mut ctx = Ctx {
         x,
         own: BTreeMap::new(),
         builtins,
         refs,
         in_definition: true,
+        extra: &no_extra,
+        holes: &[],
     };
     let first = g.decls.first().ok_or(bad("an empty group"))?;
     let (kind, v) = kind_of(first).ok_or(bad("a declaration of no kind"))?;
@@ -636,36 +662,80 @@ fn make(
         "thm" => {
             ctx.in_definition = false;
             let ups = uparams(x, v)?;
-            let n = ups.len() as u64;
-            let expr = |root: u64| -> Result<Kernel, Fail> {
+            let up_ids: Vec<u64> = list(v, "levelParams")?
+                .iter()
+                .map(|u| num(Some(u)))
+                .collect::<Result<_, _>>()?;
+            let expr = |ctx: &Ctx, ups: &[Name], root: u64| -> Result<Kernel, Fail> {
                 let mut b = TableBuilder::default();
                 add(
-                    &ctx,
+                    ctx,
                     &mut b,
-                    &ups,
+                    ups,
                     &mut BTreeMap::new(),
                     &mut BTreeMap::new(),
                     root,
                 )?;
                 Ok(Kernel {
-                    table: b.finish(n),
+                    table: b.finish(ups.len() as u64),
                     item: Item::Expr,
                 })
             };
-            let ty = expr(num(v.get("type"))?)?;
-            let value = expr(num(v.get("value"))?)?;
+            let ty = expr(&ctx, &ups, num(v.get("type"))?)?;
             let goal = Goal {
                 language: *language,
                 spec: ty.to_value(),
             };
+            let g = goal.content_hash();
+            let mut objects = vec![(g, Object::Goal(goal))];
+
+            // Each `sorry` in the value becomes a hole: a goal of its own.
+            let mut h = Holes::new(x);
+            let root = h.rewrite(num(v.get("value"))?, &mut Vec::new())?;
+            let mut holes = Vec::new();
+            for (spec, used) in &h.made {
+                let hole_ups: Vec<u64> = up_ids
+                    .iter()
+                    .filter(|u| used.contains(u))
+                    .copied()
+                    .collect();
+                let names = hole_ups
+                    .iter()
+                    .map(|u| x.name(*u).cloned())
+                    .collect::<Result<Vec<Name>, Error>>()?;
+                let hctx = Ctx {
+                    x,
+                    own: BTreeMap::new(),
+                    builtins,
+                    refs,
+                    in_definition: false,
+                    extra: &h.extra,
+                    holes: &[],
+                };
+                let hole = Goal {
+                    language: *language,
+                    spec: expr(&hctx, &names, *spec)?.to_value(),
+                };
+                let hg = hole.content_hash();
+                objects.push((hg, Object::Goal(hole)));
+                holes.push((hg, hole_ups));
+            }
+            let vctx = Ctx {
+                x,
+                own: BTreeMap::new(),
+                builtins,
+                refs,
+                in_definition: false,
+                extra: &h.extra,
+                holes: &holes,
+            };
+            let value = expr(&vctx, &ups, root)?;
             let c = Construction {
                 term: value.to_value(),
             };
-            let (g, h) = (goal.content_hash(), c.content_hash());
-            Ok(Some((
-                vec![(g, Object::Goal(goal)), (h, Object::Construction(c))],
-                vec![(name(v)?, Ref::Value(h, g))],
-            )))
+            let c_hash = c.content_hash();
+            objects.push((c_hash, Object::Construction(c)));
+            Ok(Some((objects, vec![(name(v)?, Ref::Value(c_hash, g))])))
         }
         "def" | "opaque" | "axiom" => {
             let ups = uparams(x, v)?;
@@ -860,4 +930,277 @@ fn rec_rank(n: &Name, types: &[Name]) -> Result<(u8, u64), Error> {
         }
     }
     Err(bad("a recursor named as Lean's kernel doesn't name them"))
+}
+
+/// Makes the holes of a theorem's value (spec/languages/lean4.md, "Translation"): each
+/// `sorryAx T s` applied to further arguments becomes the goal `forall xs, T` applied to `xs`, the
+/// enclosing binders that `T` uses (and those their types use), outermost first. A labeled
+/// `sorry`, `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`.
+struct Holes<'a> {
+    x: &'a Export,
+    /// The expressions that rewriting adds, with ids past the export's.
+    extra: BTreeMap<u64, XExpr>,
+    next: u64,
+    /// Each hole's statement, and the universe parameters (name ids) that it uses.
+    made: Vec<(u64, BTreeSet<u64>)>,
+    sorry: BTreeMap<u64, bool>,
+    loose: BTreeMap<u64, BTreeSet<u64>>,
+}
+
+impl<'a> Holes<'a> {
+    fn new(x: &'a Export) -> Holes<'a> {
+        Holes {
+            x,
+            extra: BTreeMap::new(),
+            next: x.exprs.last_key_value().map_or(0, |(k, _)| k + 1),
+            made: Vec::new(),
+            sorry: BTreeMap::new(),
+            loose: BTreeMap::new(),
+        }
+    }
+
+    fn get(&self, e: u64) -> Result<XExpr, Error> {
+        self.extra
+            .get(&e)
+            .or_else(|| self.x.exprs.get(&e))
+            .cloned()
+            .ok_or(bad("an expression the export doesn't have"))
+    }
+
+    fn mk(&mut self, e: XExpr) -> u64 {
+        let id = self.next;
+        self.next += 1;
+        self.extra.insert(id, e);
+        id
+    }
+
+    fn named(&self, e: u64, name: &[&str]) -> Result<bool, Error> {
+        Ok(match self.get(e)? {
+            XExpr::Const(n, _) => {
+                let n = self.x.name(n)?;
+                n.len() == name.len()
+                    && n.iter()
+                        .zip(name)
+                        .all(|(a, b)| *a == NamePart::Str((*b).into()))
+            }
+            XExpr::MData(s) => self.named(s, name)?,
+            _ => false,
+        })
+    }
+
+    /// Whether `root` names `sorryAx`.
+    fn has_sorry(&mut self, root: u64) -> Result<bool, Error> {
+        let mut stack = vec![(root, false)];
+        while let Some((e, done)) = stack.pop() {
+            if self.sorry.contains_key(&e) {
+                continue;
+            }
+            let kids: Vec<u64> = match self.get(e)? {
+                XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => vec![a, b],
+                XExpr::Let(a, b, c) => vec![a, b, c],
+                XExpr::Proj(_, _, s) | XExpr::MData(s) => vec![s],
+                _ => vec![],
+            };
+            if !done {
+                stack.push((e, true));
+                stack.extend(kids.into_iter().map(|k| (k, false)));
+                continue;
+            }
+            let found = self.named(e, &["sorryAx"])? || kids.iter().any(|k| self.sorry[k]);
+            self.sorry.insert(e, found);
+        }
+        Ok(self.sorry[&root])
+    }
+
+    /// The loose bound variables of `e`, as de Bruijn indices at `e`.
+    fn loose(&mut self, e: u64) -> Result<BTreeSet<u64>, Error> {
+        if let Some(s) = self.loose.get(&e) {
+            return Ok(s.clone());
+        }
+        let under = |s: BTreeSet<u64>| s.into_iter().filter(|i| *i > 0).map(|i| i - 1);
+        let out: BTreeSet<u64> = match self.get(e)? {
+            XExpr::BVar(i) => [i].into(),
+            XExpr::App(a, b) => self.loose(a)?.into_iter().chain(self.loose(b)?).collect(),
+            XExpr::Lam(t, b) | XExpr::Forall(t, b) => self
+                .loose(t)?
+                .into_iter()
+                .chain(under(self.loose(b)?))
+                .collect(),
+            XExpr::Let(t, v, b) => self
+                .loose(t)?
+                .into_iter()
+                .chain(self.loose(v)?)
+                .chain(under(self.loose(b)?))
+                .collect(),
+            XExpr::Proj(_, _, s) | XExpr::MData(s) => self.loose(s)?,
+            _ => BTreeSet::new(),
+        };
+        self.loose.insert(e, out.clone());
+        Ok(out)
+    }
+
+    /// `e` with each loose bound variable `i` (at depth `depth`) renumbered to `f(i)`.
+    fn remap(&mut self, e: u64, depth: u64, f: &dyn Fn(u64) -> u64) -> Result<u64, Error> {
+        if self.loose(e)?.iter().all(|i| *i < depth) {
+            return Ok(e);
+        }
+        let made = match self.get(e)? {
+            XExpr::BVar(i) => XExpr::BVar(f(i - depth) + depth),
+            XExpr::App(a, b) => XExpr::App(self.remap(a, depth, f)?, self.remap(b, depth, f)?),
+            XExpr::Lam(t, b) => XExpr::Lam(self.remap(t, depth, f)?, self.remap(b, depth + 1, f)?),
+            XExpr::Forall(t, b) => {
+                XExpr::Forall(self.remap(t, depth, f)?, self.remap(b, depth + 1, f)?)
+            }
+            XExpr::Let(t, v, b) => XExpr::Let(
+                self.remap(t, depth, f)?,
+                self.remap(v, depth, f)?,
+                self.remap(b, depth + 1, f)?,
+            ),
+            XExpr::Proj(n, i, s) => XExpr::Proj(n, i, self.remap(s, depth, f)?),
+            XExpr::MData(s) => return self.remap(s, depth, f),
+            _ => return Ok(e),
+        };
+        Ok(self.mk(made))
+    }
+
+    /// The universe parameters (name ids) that the expressions reachable from `root` use.
+    fn params(&self, root: u64) -> Result<BTreeSet<u64>, Error> {
+        let (mut seen, mut stack, mut levels) = (BTreeSet::new(), vec![root], Vec::new());
+        while let Some(e) = stack.pop() {
+            if !seen.insert(e) {
+                continue;
+            }
+            match self.get(e)? {
+                XExpr::Sort(l) => levels.push(l),
+                XExpr::Const(_, ls) => levels.extend(ls),
+                XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => stack.extend([a, b]),
+                XExpr::Let(a, b, c) => stack.extend([a, b, c]),
+                XExpr::Proj(_, _, s) | XExpr::MData(s) => stack.push(s),
+                _ => {}
+            }
+        }
+        let mut out = BTreeSet::new();
+        while let Some(l) = levels.pop() {
+            match self
+                .x
+                .levels
+                .get(&l)
+                .ok_or(bad("a level the export doesn't have"))?
+            {
+                XLevel::Succ(a) => levels.push(*a),
+                XLevel::Max(a, b) | XLevel::IMax(a, b) => levels.extend([*a, *b]),
+                XLevel::Param(n) => {
+                    out.insert(*n);
+                }
+                XLevel::Zero => {}
+            }
+        }
+        Ok(out)
+    }
+
+    /// `e`, under the binders whose types are `binders` (outermost first), with each `sorry` a
+    /// hole.
+    fn rewrite(&mut self, e: u64, binders: &mut Vec<u64>) -> Result<u64, Error> {
+        if !self.has_sorry(e)? {
+            return Ok(e);
+        }
+        let made = match self.get(e)? {
+            XExpr::App(f, a) => {
+                let (mut head, mut args) = (e, Vec::new());
+                while let XExpr::App(f, a) = self.get(head)? {
+                    args.push(a);
+                    head = f;
+                }
+                args.reverse();
+                if self.named(head, &["sorryAx"])? && args.len() >= 2 {
+                    let (mut ty, mut rest) = (args[0], &args[2..]);
+                    if let (Some(t), [_, more @ ..]) = (self.labeled(ty)?, rest) {
+                        ty = t;
+                        rest = more;
+                    }
+                    let mut out = self.hole(ty, binders)?;
+                    for r in rest {
+                        let r = self.rewrite(*r, binders)?;
+                        out = self.mk(XExpr::App(out, r));
+                    }
+                    return Ok(out);
+                }
+                XExpr::App(self.rewrite(f, binders)?, self.rewrite(a, binders)?)
+            }
+            XExpr::Lam(t, b) | XExpr::Forall(t, b) => {
+                let t2 = self.rewrite(t, binders)?;
+                binders.push(t);
+                let b2 = self.rewrite(b, binders);
+                binders.pop();
+                match self.get(e)? {
+                    XExpr::Lam(..) => XExpr::Lam(t2, b2?),
+                    _ => XExpr::Forall(t2, b2?),
+                }
+            }
+            XExpr::Let(t, v, b) => {
+                let (t2, v2) = (self.rewrite(t, binders)?, self.rewrite(v, binders)?);
+                binders.push(t);
+                let b2 = self.rewrite(b, binders);
+                binders.pop();
+                XExpr::Let(t2, v2, b2?)
+            }
+            XExpr::Proj(n, i, s) => XExpr::Proj(n, i, self.rewrite(s, binders)?),
+            XExpr::MData(s) => return self.rewrite(s, binders),
+            _ => return Ok(e),
+        };
+        Ok(self.mk(made))
+    }
+
+    /// `T`, when `ty` is `forall tag : Lean.Name, T` and `T` doesn't use `tag`.
+    fn labeled(&mut self, ty: u64) -> Result<Option<u64>, Error> {
+        match self.get(ty)? {
+            XExpr::MData(s) => self.labeled(s),
+            XExpr::Forall(t, body)
+                if self.named(t, &["Lean", "Name"])? && !self.loose(body)?.contains(&0) =>
+            {
+                Ok(Some(self.remap(body, 0, &|i| i - 1)?))
+            }
+            _ => Ok(None),
+        }
+    }
+
+    /// The hole for `T` under `binders`: its goal applied to the binders it uses.
+    fn hole(&mut self, t: u64, binders: &[u64]) -> Result<u64, Error> {
+        let d = binders.len() as u64;
+        let mut used = BTreeSet::new();
+        let mut work: Vec<u64> = Vec::new();
+        for i in self.loose(t)? {
+            work.push(
+                d.checked_sub(i + 1)
+                    .ok_or(bad("a sorry outside its declaration"))?,
+            );
+        }
+        while let Some(p) = work.pop() {
+            if used.insert(p) {
+                for i in self.loose(binders[p as usize])? {
+                    work.push(
+                        p.checked_sub(i + 1)
+                            .ok_or(bad("a binder outside its declaration"))?,
+                    );
+                }
+            }
+        }
+        let xs: Vec<u64> = used.into_iter().collect();
+        let at: BTreeMap<u64, u64> = xs.iter().enumerate().map(|(l, p)| (*p, l as u64)).collect();
+        let m = xs.len() as u64;
+        let mut spec = self.remap(t, 0, &|i| m - 1 - at[&(d - 1 - i)])?;
+        for (k, p) in xs.iter().enumerate().rev() {
+            let (k, p) = (k as u64, *p);
+            let ty = self.remap(binders[p as usize], 0, &|i| k - 1 - at[&(p - 1 - i)])?;
+            spec = self.mk(XExpr::Forall(ty, spec));
+        }
+        let params = self.params(spec)?;
+        self.made.push((spec, params));
+        let mut out = self.mk(XExpr::Hole(self.made.len() - 1));
+        for p in xs {
+            let var = self.mk(XExpr::BVar(d - 1 - p));
+            out = self.mk(XExpr::App(out, var));
+        }
+        Ok(out)
+    }
 }

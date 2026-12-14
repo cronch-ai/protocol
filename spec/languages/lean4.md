@@ -832,6 +832,21 @@ that a recursor's rule names:
    `["goal", g]` within the type or value of a theorem, and `["value", c, g]` within a
    definition.
 4. A partial or unsafe declaration, or one that refers to one, has no translation.
+5. In the value of a theorem, each application of `sorryAx` to a type `T`, a flag `s` and
+   further arguments `a1 ... ak` is a hole. When `T` is `∀ tag : Lean.Name, U`, `U` does not use
+   `tag`, and `k` is at least 1, as for a `sorry` that Lean labels, `T` is `U` and the
+   arguments are `a2 ... ak`. Let `xs` be the binders enclosing the application that `T` uses,
+   with the binders their types use, outermost first. The hole is a goal whose `spec` is
+   `∀ xs, T`, with the universe parameters of the theorem that it uses, in the theorem's order;
+   the application becomes `["goal", g]` of that goal, at those parameters, applied to `xs` and
+   then to the further arguments.
+
+Note: Rule 5 makes a `sorry` an open cited goal, so a proof with `sorry` in it is a construction
+with holes, and two nodes that translate it make the same hole. In `vectors/lean4/Holes.lean`,
+the `sorry` for `n + n = 2 * n` under the binder `n` becomes the goal of
+`∀ n : Nat, n + n = 2 * n`, the goal of `two_mul_step`, which states it on its own. A theorem
+whose value is `sorry` alone cites its own goal, so a filling that assigns that goal its own
+construction is a cycle (Section 6.2).
 
 Note: The built-in table's own references come from translating the prelude with these rules.
 A declaration that did not change between two releases translates to the same objects, which is
