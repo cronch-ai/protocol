@@ -1,6 +1,8 @@
 use super::{arr, hex, m, t, Json};
 use cronch_protocol::cbor::Value;
-use cronch_protocol::verus::{self, def_name, goal_name, Reference, Source, MODULE_END, MODULE_START};
+use cronch_protocol::verus::{
+    self, def_name, goal_name, Reference, Source, MODULE_END, MODULE_START,
+};
 use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Object};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -15,7 +17,10 @@ fn source_with(text: &str, links: &[Reference]) -> Value {
     m(vec![
         ("type", t(verus::SOURCE)),
         ("text", t(text)),
-        ("links", arr(links.iter().map(Reference::to_value).collect())),
+        (
+            "links",
+            arr(links.iter().map(Reference::to_value).collect()),
+        ),
     ])
 }
 
@@ -380,7 +385,11 @@ pub fn vectors() -> Json {
         "a program",
         &inc_goal,
         &inc,
-        formed(vec![], vec![], vec![function(&inc_name, inc_spec, inc_term)]),
+        formed(
+            vec![],
+            vec![],
+            vec![function(&inc_name, inc_spec, inc_term)],
+        ),
     ));
     let comm = construction("{\n}");
     let comm_name = def_name(&comm.content_hash());
@@ -388,7 +397,11 @@ pub fn vectors() -> Json {
         "a lemma",
         &comm_goal,
         &comm,
-        formed(vec![], vec![], vec![function(&comm_name, comm_spec, "{\n}")]),
+        formed(
+            vec![],
+            vec![],
+            vec![function(&comm_name, comm_spec, "{\n}")],
+        ),
     ));
 
     // A program specified by a definition, and a lemma that uses one its contract doesn't name.
@@ -403,7 +416,11 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(&def_name(&doubler.content_hash()), &double_spec, double_term),
+                function(
+                    &def_name(&doubler.content_hash()),
+                    &double_spec,
+                    double_term,
+                ),
             ],
         ),
     ));
@@ -642,9 +659,7 @@ pub fn vectors() -> Json {
         &add2,
         none(),
     ));
-    let misnamed_spec = format!(
-        "fn(x: u64) -> (r: u64)\n    ensures\n        r == {inc_name}(x),"
-    );
+    let misnamed_spec = format!("fn(x: u64) -> (r: u64)\n    ensures\n        r == {inc_name}(x),");
     let misnamed_goal = goal(&misnamed_spec);
     let misnamed = construction("{\n    0\n}");
     out.push(construction_vector(
@@ -713,7 +728,11 @@ pub fn vectors() -> Json {
         both
     };
     for (name, g, c) in [
-        ("a term that isn't a block", &inc_goal, construction("x + 1")),
+        (
+            "a term that isn't a block",
+            &inc_goal,
+            construction("x + 1"),
+        ),
         (
             "a term with the word `assume`",
             &comm_goal,
@@ -759,7 +778,10 @@ pub fn vectors() -> Json {
             &inc_goal,
             raw(
                 &format!("{{\n    {inc_name}(x)\n}}"),
-                &[Reference::Value(inc.content_hash(), inc_goal.content_hash())],
+                &[Reference::Value(
+                    inc.content_hash(),
+                    inc_goal.content_hash(),
+                )],
             ),
         ),
     ] {

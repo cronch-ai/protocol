@@ -153,15 +153,15 @@ fn composition_vector(
     if kernel {
         // The release that checks the export: its version's first.
         let release = lean4::version(&c.goal.language).map_or(RELEASE, |v| v.releases[0].name);
-        let export = lean4::export_with_open_goals(
-            &c.construction,
-            &c.goal,
-            &objects,
-            &filling,
-            release,
-        )
-        .ok();
-        assert_eq!(export.is_some(), accepted.is_some(), "{name}");
+        let export =
+            lean4::export_with_open_goals(&c.construction, &c.goal, &objects, &filling, release);
+        assert_eq!(
+            export.is_ok(),
+            accepted.is_some(),
+            "{name}: {:?}",
+            export.as_ref().err()
+        );
+        let export = export.ok();
         v["release"] = json!(release);
         v["export"] = json!(export.as_ref().map(|e| &e.formed));
         if let Some(e) = export {
@@ -614,7 +614,10 @@ pub fn vectors(dir: &Path) -> Json {
         src(
             &g,
             &sketch,
-            vec![Object::Goal(h.clone()), Object::Construction(fill_h.clone())],
+            vec![
+                Object::Goal(h.clone()),
+                Object::Construction(fill_h.clone()),
+            ],
             vec![(h.content_hash(), fill_h.content_hash())],
         ),
         &pool,
@@ -694,7 +697,10 @@ pub fn vectors(dir: &Path) -> Json {
                 src(
                     &g,
                     &sketch,
-                    vec![Object::Goal(h.clone()), Object::Construction(circular.clone())],
+                    vec![
+                        Object::Goal(h.clone()),
+                        Object::Construction(circular.clone()),
+                    ],
                     vec![(h.content_hash(), circular.content_hash())],
                 )
             },
@@ -713,29 +719,38 @@ pub fn vectors(dir: &Path) -> Json {
                 src(
                     &g,
                     &sketch,
-                    vec![Object::Goal(h.clone()), Object::Construction(fill_other.clone())],
+                    vec![
+                        Object::Goal(h.clone()),
+                        Object::Construction(fill_other.clone()),
+                    ],
                     vec![(h.content_hash(), fill_other.content_hash())],
                 )
             },
         ),
-        ("a source construction that cites a goal in another language", {
-            let other = Goal {
-                language: lean_2(),
-                spec: Source {
-                    release: "4.37.0-rc1".into(),
-                    text: h_spec.into(),
-                    links: vec![],
-                }
-                .to_value(),
-            };
-            let cites = sconstruction(&goal_name(&other.content_hash()), &[]);
-            src(&g, &cites, vec![Object::Goal(other)], vec![])
-        }),
-        ("a source construction that cites a goal that isn't well-formed", {
-            let bad = sgoal("True\n");
-            let cites = sconstruction(&goal_name(&bad.content_hash()), &[]);
-            src(&g, &cites, vec![Object::Goal(bad)], vec![])
-        }),
+        (
+            "a source construction that cites a goal in another language",
+            {
+                let other = Goal {
+                    language: lean_2(),
+                    spec: Source {
+                        release: "4.37.0-rc1".into(),
+                        text: h_spec.into(),
+                        links: vec![],
+                    }
+                    .to_value(),
+                };
+                let cites = sconstruction(&goal_name(&other.content_hash()), &[]);
+                src(&g, &cites, vec![Object::Goal(other)], vec![])
+            },
+        ),
+        (
+            "a source construction that cites a goal that isn't well-formed",
+            {
+                let bad = sgoal("True\n");
+                let cites = sconstruction(&goal_name(&bad.content_hash()), &[]);
+                src(&g, &cites, vec![Object::Goal(bad)], vec![])
+            },
+        ),
     ] {
         let v = composition_vector(name, comp, &pool, None);
         assert_eq!(v["module"], Json::Null, "{name}");
@@ -930,7 +945,10 @@ pub fn vectors(dir: &Path) -> Json {
             table: {
                 let mut b = TableBuilder::default();
                 term(&mut b, &c("Nat"));
-                term(&mut b, &T::Const(Ref::Goal(cited_goal.content_hash()), vec![]));
+                term(
+                    &mut b,
+                    &T::Const(Ref::Goal(cited_goal.content_hash()), vec![]),
+                );
                 b.finish(0)
             },
             item: Item::Opaque { ty: 0, value: 1 },
@@ -1293,10 +1311,7 @@ pub fn vectors(dir: &Path) -> Json {
             "a def reference to a construction",
             ktr(
                 &sum_goal,
-                &kconstruction(&expr(
-                    &T::Const(Ref::Def(four.content_hash()), vec![]),
-                    0,
-                )),
+                &kconstruction(&expr(&T::Const(Ref::Def(four.content_hash()), vec![]), 0)),
                 vec![Object::Construction(four.clone())],
                 vec![],
             ),
@@ -1371,7 +1386,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `hole_name` is the name by which a source-form term refers to it as a hole; for a valid construction, `citation_name` is the name by which a source-form term cites it. In `compositions`, composition is given `construction`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps each hole's content hash to the content hash of the construction that fills it. Source composition with open holes (Section 6.1) MUST form exactly `module`, and kernel composition with open holes (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the goals of the holes that `filling` leaves open. Composition without open holes MUST form the same if `open` is empty, and fail otherwise. `axioms` are the axioms involved beyond the built-in table's, other than those of the open holes, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `goal_name` is the name by which a source-form text cites it (Section 3.5); for a valid construction, `def_name` is the name by which a source-form text cites it by value. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,

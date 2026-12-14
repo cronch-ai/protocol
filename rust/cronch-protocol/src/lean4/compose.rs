@@ -491,10 +491,15 @@ fn order(decls: &[Decl], root: Option<&Name>) -> Result<Vec<usize>, Error> {
             let p = *provider
                 .get(n)
                 .ok_or(Error::Invalid("a constant that no object declares"))?;
-            if p != i {
-                waiting[i] += 1;
-                dependents[p].push(i);
+            // An inductive's own names are not among its needs, so a declaration that needs
+            // itself is a cycle: a goal filled by a construction that cites it.
+            if p == i {
+                return Err(Error::Invalid(
+                    "declarations that refer to one another in a cycle",
+                ));
             }
+            waiting[i] += 1;
+            dependents[p].push(i);
         }
     }
     let key = |i: usize| (decls[i].names.first().map(name_text).unwrap_or_default(), i);

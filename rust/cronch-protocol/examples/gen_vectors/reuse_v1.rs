@@ -24,13 +24,10 @@ pub fn vectors() -> Json {
     Budget::new(calls)
         .unwrap()
         .attach(&mut with_budget, false, &[]);
-    let constructions: BTreeSet<_> = [
-        complete(),
-        partial(),
-    ]
-    .iter()
-    .map(Construction::content_hash)
-    .collect();
+    let constructions: BTreeSet<_> = [complete(), partial()]
+        .iter()
+        .map(Construction::content_hash)
+        .collect();
     let found = Matches {
         constructions: constructions.clone(),
     };
@@ -84,7 +81,10 @@ pub fn vectors() -> Json {
             call(vec![
                 ("type", t(reuse::LOOKUP)),
                 ("identity", mh(&lo)),
-                ("language", super::example_language().content_hash().to_link()),
+                (
+                    "language",
+                    super::example_language().content_hash().to_link(),
+                ),
             ]),
         ),
         (

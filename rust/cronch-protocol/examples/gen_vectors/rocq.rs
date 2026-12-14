@@ -21,7 +21,10 @@ fn source_with(text: &str, links: &[Reference]) -> Value {
         ("type", t(rocq::SOURCE)),
         ("imports", arr(vec![])),
         ("text", t(text)),
-        ("links", arr(links.iter().map(Reference::to_value).collect())),
+        (
+            "links",
+            arr(links.iter().map(Reference::to_value).collect()),
+        ),
     ])
 }
 
@@ -265,7 +268,12 @@ pub fn vectors() -> Json {
     let tactics = construction(
         "ltac:(intro n; induction n as [|k h]; [reflexivity | simpl; rewrite h; reflexivity])",
     );
-    out.push(cv("a proof by tactics", &plus_goal, &tactics, with(vec![], true)));
+    out.push(cv(
+        "a proof by tactics",
+        &plus_goal,
+        &tactics,
+        with(vec![], true),
+    ));
     let pow_goal = goal("Nat.pow 2 10 = 1024");
     out.push(cv(
         "a proof by `native_compute`, which rocqchk checks by reduction",
@@ -528,7 +536,10 @@ pub fn vectors() -> Json {
         ("type", t(rocq::SOURCE)),
         (
             "imports",
-            arr(vec![double.content_hash().to_link(), double.content_hash().to_link()]),
+            arr(vec![
+                double.content_hash().to_link(),
+                double.content_hash().to_link(),
+            ]),
         ),
         ("text", t("True")),
         ("links", arr(vec![])),
@@ -558,7 +569,10 @@ pub fn vectors() -> Json {
         ),
         (
             "a spec whose links lack a construction it names",
-            goal_of(source_with(&format!("{{ y : nat | y = {inc_name} 41 }}"), &[])),
+            goal_of(source_with(
+                &format!("{{ y : nat | y = {inc_name} 41 }}"),
+                &[],
+            )),
         ),
         ("a source form that repeats an import", goal_of(repeated)),
         ("a spec in the form of a file", goal_of(double.body.clone())),
@@ -582,7 +596,10 @@ pub fn vectors() -> Json {
             ("type", t(rocq::FILE)),
             ("path", t("mylib.Both")),
             ("text", t("Definition both := 0.\n")),
-            ("requires", arr(requires.iter().map(Hash::to_link).collect())),
+            (
+                "requires",
+                arr(requires.iter().map(Hash::to_link).collect()),
+            ),
         ]))
     };
     for (name, d) in [

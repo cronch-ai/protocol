@@ -1,6 +1,6 @@
 //! The `deadline/v1` vectors.
 
-use super::{carrying, hex, example_goal, m, nonce, t, u, unhex, Json};
+use super::{carrying, example_goal, hex, m, nonce, t, u, unhex, Json};
 use cronch_protocol::cbor;
 use cronch_protocol::{deadline, Call, Deadline, Envelope, Payload};
 use serde_json::json;

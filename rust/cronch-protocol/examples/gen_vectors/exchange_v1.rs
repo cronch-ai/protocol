@@ -1,5 +1,5 @@
 use super::{
-    b, hex, item, example_goal, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
+    b, example_goal, hex, item, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
 };
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce};
 use cronch_protocol::cbor::{self, Value};
@@ -75,7 +75,14 @@ fn seal_raw(key: &[u8; 32], claimed: Hash, plaintext: &[u8]) -> Sealed {
 fn tampered(sealed: &Sealed) -> Sealed {
     let mut ciphertext = sealed.ciphertext().to_vec();
     ciphertext[0] ^= 1;
-    Sealed::new(*sealed.content_hash(), ciphertext, *sealed.lock(), None, None).unwrap()
+    Sealed::new(
+        *sealed.content_hash(),
+        ciphertext,
+        *sealed.lock(),
+        None,
+        None,
+    )
+    .unwrap()
 }
 
 fn sealed_fields(s: &Sealed) -> Vec<(&'static str, Value)> {
@@ -824,7 +831,10 @@ pub fn vectors() -> Json {
                 v["request"] = json!(evidence.request.to_string());
                 v["construction"] = json!(evidence.construction.to_string());
                 match evidence.opened {
-                    Ok(c) => assert_eq!(&Object::Construction(c).content_hash(), &evidence.construction),
+                    Ok(c) => assert_eq!(
+                        &Object::Construction(c).content_hash(),
+                        &evidence.construction
+                    ),
                     Err(e) => v["opening"] = json!(open_error(e)),
                 }
             }
