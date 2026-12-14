@@ -147,7 +147,7 @@ other. A signature for them is a separate document.
 effects-goal = {
   "type": "effects/goal",
   "host": spec-lang,
-  "uses": [+ use],
+  "uses": [* use],
   "ensures": bstr,
 }
 
@@ -167,7 +167,8 @@ The `spec` of an effects goal is the typed form `effects/goal`.
   signature that declares them. Each `signature` MUST be the content hash of a well-formed effect
   signature, and the uses MUST appear in strictly ascending bytewise order of it. Each use's
   `operations` MUST be operations that its signature declares, in strictly ascending order of their
-  encodings.
+  encodings. `uses` MAY be empty: the goal is then of a pure program, which halts without
+  requesting anything.
 
 `ensures`
 : A specification in a form of the host language, which the host binding (Section 7) reads as a
@@ -182,6 +183,10 @@ This language defines no identity function ([CORE], Section 7). An effects goal'
 Note: The uses are the capabilities of the program, named in its type, as a list that a node reads
 without the host's toolchain. A runner compares them with a grant ([EFFECTS-V1], Section 8) before
 it runs anything.
+
+Note: With no uses, every program, pure or effectful, is stated and run the same way. A pure
+`double` is `start(n) = halt(2 * n)`, under the property that every trace is a prefix of
+`[halted(2 * n)]`, and any grant, the empty one included, covers its goal.
 
 ## 5. Machines
 
