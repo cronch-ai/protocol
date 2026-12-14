@@ -71,15 +71,18 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Languages
+## 2. Language
 
-Each release of Dafny [DAFNY] is a language of its own: a language object ([CORE], Section 4.1)
-whose `name` is `"dafny"`, and whose `rules` are the UTF-8 encoding of the text
-`dafny, release <release>, as specified by spec/languages/dafny.md`, for example with `<release>`
-`4.11.0`. `vectors/dafny.json` gives the encoding and content hash of that language. A release of
-Dafny fixes its verifier, Boogie, and the version of the SMT solver Z3 that it ships and uses by
-default, so it fixes what is accepted. Goals that differ only in the release are in different
-languages, and a construction checked against one is not checked against the other.
+This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
+`"dafny"`, and whose `rules` are the UTF-8 encoding of the text
+`dafny, as specified by spec/languages/dafny.md`. `vectors/dafny.json` gives its encoding and
+content hash.
+
+A release of Dafny [DAFNY] is a checker of this language: it fixes its verifier, Boogie, and the
+version of the SMT solver Z3 that it uses by default. A release is named wherever acceptance
+(Section 5) runs it, never in an object. Two releases may disagree on a construction, since Dafny
+has no definition apart from its tools. Each reader chooses which releases it trusts, and a
+disagreement shows as two check runs with different results.
 
 Note: Dafny 4.11.0 ships Z3 4.12.1 as its default solver ([DAFNY-Z3]).
 
@@ -295,9 +298,9 @@ inputs are `D` and the definitions it links to, recursively. Its declarations ar
 
 ## 5. Acceptance
 
-A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
-of release `<release>` if and only if, for the module `M` that composition forms, with that
-release of Dafny and every option at its default value:
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G`, under the
+release `<release>` of Dafny, if and only if, for the module `M` that composition forms, with that
+release and every option at its default value:
 
 1. `dafny verify` of `M` exits with status 0;
 2. `dafny audit` of `M` exits with status 0 and reports no finding ([DAFNY-AUDIT]), other than,

@@ -68,15 +68,18 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Languages
+## 2. Language
 
-Each release of Verus [VERUS] is a language of its own: a language object ([CORE], Section 4.1)
-whose `name` is `"verus"`, and whose `rules` are the UTF-8 encoding of the text
-`verus, release <release>, as specified by spec/languages/verus.md`, with `<release>` the version
-of the release as it names itself, for example `0.2026.11.02.8bf68ee`. `vectors/verus.json` gives
-the encoding and content hash of that language. A release of Verus fixes the Rust toolchain it
-runs on, its standard library `vstd`, and the SMT solver Z3 it uses, so it fixes what is
-accepted. Goals that differ only in the release are in different languages.
+This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
+`"verus"`, and whose `rules` are the UTF-8 encoding of the text
+`verus, as specified by spec/languages/verus.md`. `vectors/verus.json` gives its encoding and
+content hash.
+
+A release of Verus [VERUS], as it names itself, for example `0.2026.11.02.8bf68ee`, is a checker
+of this language: it fixes the Rust toolchain it runs on, its standard library `vstd`, and the
+SMT solver Z3 it uses. A release is named wherever acceptance (Section 5) runs it, never in an
+object. Each reader chooses which releases it trusts, and a disagreement between two shows as two
+check runs with different results.
 
 ## 3. Encoding
 
@@ -268,8 +271,8 @@ inputs are `D` and the definitions it links to, recursively. Its declarations ar
 
 ## 5. Acceptance
 
-A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
-of release `<release>` if and only if, for the module `M` that composition forms:
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G`, under the
+release `<release>` of Verus, if and only if, for the module `M` that composition forms:
 
 1. that release of Verus, verifying `M` as a library crate (`--crate-type=lib`) with every option
    at its default value, reports no error; and

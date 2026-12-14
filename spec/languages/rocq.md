@@ -61,15 +61,18 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Languages
+## 2. Language
 
-Each release of Rocq is a language of its own: a language object ([CORE], Section 4.1) whose
-`name` is `"rocq"`, and whose `rules` are the UTF-8 encoding of the text
-`rocq, release <release>, as specified by spec/languages/rocq.md`, with `<release>` the release as
-it names itself, for example `9.3.0`. `vectors/rocq.json` gives the encoding and content hash of
-that language. A release fixes Rocq's kernel, its checker `rocqchk`, the libraries it ships,
-`Corelib` and `Ltac2`, and the plugins it ships, such as `ltac`, `ltac2`, `micromega` and
-`ssreflect`. Goals that differ only in the release are in different languages.
+This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
+`"rocq"`, and whose `rules` are the UTF-8 encoding of the text
+`rocq, as specified by spec/languages/rocq.md`. `vectors/rocq.json` gives its encoding and content
+hash.
+
+A release of Rocq, as it names itself, for example `9.3.0`, is a checker of this language: it
+fixes Rocq's kernel, its checker `rocqchk`, the libraries it ships, `Corelib` and `Ltac2`, and
+the plugins it ships, such as `ltac`, `ltac2`, `micromega` and `ssreflect`. A release is named
+wherever acceptance (Section 5) runs it, never in an object. Each reader chooses which releases it
+trusts, and a disagreement between two shows as two check runs with different results.
 
 Note: The standard library, `Stdlib`, is not part of a release since Rocq 9.0. It is a library like
 any other here (Section 3.5).
@@ -312,8 +315,8 @@ is the following, run in a directory `R` that holds those files and nothing else
    type-in-type, one that relies on unsafe (co)fixpoints, and an inductive type whose positivity
    is assumed.
 
-A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
-of release `<release>` if and only if the check of the files that composition forms, for
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G`, under the
+release `<release>` of Rocq, if and only if the check of the files that composition forms, for
 `<release>` and `C`'s file, succeeds, except that the summary of condition 2 may report the
 axioms `hole_sha256_<h>` of the open cited goals, and no other.
 
