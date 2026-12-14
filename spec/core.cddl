@@ -1,9 +1,8 @@
 ; Cronch Federation Protocol: Core, version 1.
 ;
-; The structure of every core message and header. Requirements that CDDL cannot express (the
-; encoding profile, the order of `context`, `deps`, `holes` and `required`, that each namespace in
-; `required` is a key of `ext`, and the algorithm code and length of a hash) are specified in
-; core.md.
+; The structure of every core message. Requirements that CDDL cannot express (the encoding
+; profile, the order of `required`, that each namespace in `required` is a key of `ext`, and the
+; contents of a hash and a link) are specified in core.md.
 
 message = envelope
 
@@ -16,7 +15,7 @@ envelope = {
   "required": [* requirement],
 }
 
-payload = goal / construction / definition / call / response
+payload = object / call / response
 
 ; Extension data, keyed by namespace.
 extensions = { * namespace => bstr }
@@ -27,52 +26,34 @@ requirement = namespace / extension-name
 
 ; --- Objects (core.md, Section 4).
 
+object = language / goal / construction / definition
+
+language = {
+  "type": "language",
+  "name": tstr .ne "",
+  "rules": bstr,
+}
+
 goal = {
   "type": "goal",
-  "spec_lang": spec-lang,
-  "spec": bstr,
-  "context": [* hash],
+  "language": link,
+  "spec": form,
 }
 
 construction = {
   "type": "construction",
-  "goal": hash,
-  "term": bstr,
-  "holes": [* goal],
-  "deps": [* hash],
+  "term": form,
 }
 
 definition = {
   "type": "definition",
-  "spec_lang": spec-lang,
-  "body": bstr,
-  "context": [* hash],
+  "language": link,
+  "body": form,
 }
 
-; --- Headers (core.md, Section 3.1). A header is not transmitted; it is computed from its
-; object, and its hash is the object's content hash.
-
-goal-header = {
-  "type": "goal",
-  "spec_lang": spec-lang,
-  "spec": hash,
-  "context": [* hash],
-}
-
-construction-header = {
-  "type": "construction",
-  "goal": hash,
-  "term": hash,
-  "holes": [* hash],
-  "deps": [* hash],
-}
-
-definition-header = {
-  "type": "definition",
-  "spec_lang": spec-lang,
-  "body": hash,
-  "context": [* hash],
-}
+; A spec, term or body: a map whose "type" names the form (core.md, Section 7.1). The language
+; defines its other keys.
+form = { "type": tstr .ne "", * tstr => any }
 
 ; --- Calls and responses (core.md, Section 6).
 
@@ -94,7 +75,7 @@ response = {
   "result": result,
 }
 
-result = construction / goal / definition / not-found / failure / extension-result
+result = object / not-found / failure / extension-result
 
 not-found = {
   "type": "not_found",
@@ -117,7 +98,9 @@ extension-result = { "type": extension-name, * tstr => any }
 ; A multihash: algorithm code 0x12 (SHA2-256), length 0x20, and a 32-byte digest.
 hash = bstr .size 34
 
-spec-lang = tstr .ne ""
+; A link to an object: tag 42 wrapping 0x00, 0x01, 0x71 and the object's hash.
+link = #6.42(bstr .size 37)
+
 
 ; An extension's name and major version, for example "deadline/v1".
 namespace = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"

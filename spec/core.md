@@ -8,7 +8,7 @@
 This document specifies the core of the Cronch federation protocol, by which a party may ask
 another party to help satisfy a goal and receive results that it can verify independently. It
 defines a canonical encoding based on CBOR, content-addressed identifiers that form a Merkle
-directed acyclic graph, three object types (goals, constructions and definitions), a message
+directed acyclic graph, four object types (languages, goals, constructions and definitions), a message
 envelope with an extension mechanism, and two calls (`solve` and `fetch`). Extensions may add
 calls and results of their own.
 
@@ -34,7 +34,7 @@ or to extensions (Section 5.2). So is the transport by which nodes exchange mess
 Note: The transports published with this document are in `spec/transports/`, for example
 `http.md`, which carries messages over HTTP.
 
-`core.cddl`, which accompanies this document, defines the structure of every message and header in
+`core.cddl`, which accompanies this document, defines the structure of every message in
 CDDL [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot
 express.
 
@@ -59,25 +59,28 @@ Requester, Responder
 : The node that sends a call, and the node that answers it.
 
 Object
-: A goal, a construction or a definition (Section 4).
+: A language, a goal, a construction or a definition (Section 4).
+
+Language
+: An object defining how goals are stated and what satisfies them (Section 4.1).
 
 Goal
-: An object stating what is to be constructed (Section 4.1).
+: An object stating what is to be constructed (Section 4.2).
 
 Construction
-: An object proposing a solution to a goal, possibly with holes (Section 4.2).
+: An object proposing a solution to a goal, possibly with holes (Section 4.3).
 
 Hole
-: An obligation left open by a construction, expressed as a goal.
+: An obligation left open by a construction: a goal that its term links to.
 
 Definition
-: An object that a goal may refer to without requesting its construction (Section 4.3).
-
-Header
-: The structure whose hash is an object's content hash (Section 3.1).
+: An object that a goal may refer to without requesting its construction (Section 4.4).
 
 Content hash
-: The identifier of an object (Section 3.1).
+: The digest that identifies an object (Section 3.1).
+
+Link
+: A reference from one object to another, by content hash (Section 3.2).
 
 Envelope
 : The structure that carries every message (Section 5.1).
@@ -111,7 +114,7 @@ Note: The following goals informed this design and are not themselves requiremen
 3. **Content-addressed identity.** An object is identified by the hash of its unique encoding.
    Objects do not carry their own identifiers.
 4. **Language independence.** The language in which goals are stated is a parameter of the
-   protocol.
+   protocol. Anyone can publish a language without changing the protocol.
 5. **Stateless calls.** Requests and responses are independent messages, correlated by the hash
    of the request, so no connection or session state is required.
 6. **A minimal core.** A feature belongs in the core only if a node that ignored it could not
@@ -140,9 +143,13 @@ Only the following data items are permitted:
 | 3          | Text string. It MUST be well-formed UTF-8 [RFC3629].              |
 | 4          | Array.                                                            |
 | 5          | Map. Every key MUST be a text string.                             |
+| 6          | Tag 42, a link (Section 3.2), and no other tag.                   |
 
-Negative integers (major type 1), tags (major type 6), and floating-point numbers and simple
+Negative integers (major type 1), tags other than 42, and floating-point numbers and simple
 values (major type 7), including `false`, `true` and `null`, MUST NOT appear.
+
+Note: The profile is therefore a subset of DAG-CBOR [DAG-CBOR], so every object is also a
+DAG-CBOR block, and IPLD tools can follow its links.
 
 ### 2.2. Encoding Rules
 
@@ -155,7 +162,7 @@ values (major type 7), including `false`, `true` and `null`, MUST NOT appear.
    bytewise. For text keys, this places a shorter key before a longer one, and orders keys of
    equal length by their bytes. It follows that no key appears more than once.
 4. Arrays and maps MUST NOT be nested more than 16 levels deep. A data item that is neither an
-   array nor a map has depth 0. An array or map has a depth one greater than the greatest depth
+   array nor a map, including a link, has depth 0. An array or map has a depth one greater than the greatest depth
    of the items it contains.
 5. A message consists of exactly one data item. No bytes may follow it.
 
@@ -183,63 +190,58 @@ and results that extensions define (Section 6.5).
 
 ### 3.1. Definition
 
-The **content hash** of an object is the SHA-256 digest [FIPS180-4] of the encoding of the
-object's **header**. The header of an object is identical to the object, except that:
+The **content hash** of an object is the SHA-256 digest [DAG-CBOR]
+: IPLD, "Specification: DAG-CBOR", <https://ipld.io/specs/codecs/dag-cbor/spec/>.
 
-- each byte-string field (the `spec` of a goal, the `term` of a construction, and the `body` of a
-  definition) is replaced by the SHA-256 digest of its bytes, encoded as a hash (Section 3.2);
-  and
-- each element of a construction's `holes` is replaced by the content hash of that goal.
+[FIPS180-4] of the object's encoding.
 
-`core.cddl` defines the structure of each header.
+An object refers to another object by a **link** to it (Section 3.2). The content hash of an
+object therefore commits to every field of the object and, through its links, to every object it
+refers to. Objects form a Merkle directed acyclic graph.
 
-The content hash of an object thus commits to every field of the object and, through the fields
-`context`, `deps`, `goal` and `holes`, to every object it references. Objects and their parts
-form a Merkle directed acyclic graph.
-
-The content hash is the only kind of identifier in the core. It is used for references, for
-integrity checks, and by `fetch`. Any change to an object, including a change that does not alter
-its meaning, changes its content hash.
-
-Note: An object's header and one of its parts suffice to show that the part belongs to the object:
-a verifier hashes the header, compares the result with the object's content hash, and compares the
-hash of the part with the corresponding field of the header. The size of such a proof depends on
-the size of the header, not of the object. A chain of headers extends this to parts of referenced
-objects at any depth.
+The content hash is the only kind of identifier in the core. It is used for links, for integrity
+checks, and by `fetch`. Any change to an object, including a change that does not alter its
+meaning, changes its content hash.
 
 Note: Identifying goals that are equivalent but not identical is the function of the `reuse/v1`
 extension.
 
 ### 3.2. Encoding
 
-A hash is encoded as a byte string containing a multihash [MULTIHASH]: an algorithm code, the
+A **hash** is encoded as a byte string containing a multihash [MULTIHASH]: an algorithm code, the
 length of the digest, and the digest. In this version of the protocol, the only permitted
 algorithm is SHA2-256, so a hash is 34 bytes long: `0x12`, `0x20`, and a 32-byte digest. A
 receiver MUST reject a hash with any other algorithm code or length.
 
-The text representation of a hash, for use in logs, user interfaces and URLs, is a CIDv1
-[CID] of the `raw` codec: the character `b`, followed by the bytes `0x01` (CID version 1),
-`0x55` (the `raw` codec [MULTICODEC]) and the hash, in lowercase base32 without padding
-([RFC4648], Section 6). It is 59 characters long and begins with `bafkrei`, and each hash has
-exactly one.
+A **link** is CBOR tag 42 wrapping a byte string of 37 bytes: `0x00` (the identity multibase
+prefix that DAG-CBOR requires), `0x01` (CID version 1), `0x71` (the `dag-cbor` codec
+[MULTICODEC]), and the content hash of the object linked to. A receiver MUST reject a tag 42
+whose content is anything else.
+
+```cddl
+link = #6.42(bstr .size 37)
+```
+
+The **text representation** of a content hash, for use in logs, user interfaces and URLs, is the
+CIDv1 [CID] of the `dag-cbor` codec: the character `b`, followed by the bytes `0x01`, `0x71` and
+the hash, in lowercase base32 without padding ([RFC4648], Section 6). It is 59 characters long
+and begins with `bafyrei`, and each content hash has exactly one.
 
 | Bytes hashed | Hash (34 bytes)                    | Text representation                                           |
 | ------------ | ---------------------------------- | ------------------------------------------------------------- |
-| `abc`        | `1220ba7816bf…b410ff61f20015ad`    | `bafkreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu` |
+| `abc`        | `1220ba7816bf...b410ff61f20015ad`  | `bafyreif2pall7dybz7vecqka3zo24irdwabwdi4wc55jznaq75q7eaavvu` |
 
-Note: The text representation is therefore the CID that IPFS [IPFS] gives to the hashed bytes as
-a raw block. Anyone can publish an object's header, or any part (`spec`, `term` or `body`), as a
-raw block, and anyone can fetch it by the text representation of its hash and check it by hashing
-it. The core neither requires nor relies on this. The codec is `raw` rather than `dag-cbor`
-because a hash in a header is a byte string, not an IPLD link (CBOR tag 42), so IPLD tools could
-not follow it.
+Note: An object's encoding is a DAG-CBOR block (Section 2.1), and its text representation is the
+CID that IPFS [IPFS] gives that block. Anyone can publish an object as a block, and anyone can
+fetch it by that CID, check it by hashing it, and follow its links. The core neither requires
+nor relies on this.
 
 ### 3.3. Computation by the Receiver
 
-Objects do not contain their own content hashes. Hashes appear only as references: in a
-construction's `goal`, in the lists `context` and `deps`, as the argument of `fetch`, in a
-response's `request`, and in headers. A receiver computes the hash of each object it receives. It
-MUST reject an object whose content hash differs from the hash it requested or expected.
+Objects do not contain their own content hashes. Hashes appear only in links, as the argument of
+`fetch`, and in a response's `request`. A receiver computes the content hash of each object it
+receives. It MUST reject an object whose content hash differs from the hash it requested or
+expected.
 
 ### 3.4. Algorithm Agility
 
@@ -250,82 +252,92 @@ coexist during a transition.
 
 ## 4. Objects
 
-Goals, constructions and definitions are **objects**. An object is fully determined by its content
-hash. Any node MAY therefore store an object and supply it in response to `fetch`, regardless of
-which node originally sent it.
+Languages, goals, constructions and definitions are **objects**. An object is fully determined by
+its content hash. Any node MAY therefore store an object and supply it in response to `fetch`,
+regardless of which node originally sent it.
 
-Note: Objects refer to one another by content hash, except that a construction holds its holes as
-goals. For example, a construction C of the goal G, with one hole H, whose term uses the
-construction L, where G's statement uses the definition D:
+The **links** of an object are the tag 42 items it contains, at any depth. A node reads them
+without knowing the object's language, and finds what each link refers to by fetching it.
+
+Note: For example, a construction C, whose term links to the goal H, which no construction fills
+yet, and to the definition D, for a goal G whose spec links to D:
 
 ```mermaid
 flowchart LR
-  C["construction C"] -->|goal| G["goal G"]
-  C -->|holes| H["goal H, held in C"]
-  C -->|deps| L["construction L"]
-  L -->|goal| GL["the goal of L"]
-  G -->|context| D["definition D"]
+  G["goal G"] -->|language| L["language L"]
+  G -->|spec| D["definition D"]
+  C["construction C"] -->|term| H["goal H: a hole"]
+  C -->|term| D
+  H -->|language| L
 ```
 
-### 4.1. Goal
+C does not link to G. A construction may satisfy more than one goal, and a node that checks it
+says against which (Section 6.3).
+
+### 4.1. Language
+
+```cddl
+language = {
+  "type": "language",
+  "name": tstr .ne "",
+  "rules": bstr,
+}
+```
+
+A language defines how goals, constructions and definitions are written in it, and what
+satisfies a goal (Section 7).
+
+`name`
+: A name for display, for example `"lean4"`. It carries no meaning: two languages may share a
+  name, and a node MUST NOT identify a language by its name.
+
+`rules`
+: The document that defines the language, as bytes.
+
+A language names no checker and no version of any tool. A new release of a tool that checks a
+language is a new checker for the same language. A change to what the language accepts is a new
+language, with its own content hash; goals stated in the old language keep their meaning.
+
+### 4.2. Goal
 
 ```cddl
 goal = {
   "type": "goal",
-  "spec_lang": spec-lang,
-  "spec": bstr,
-  "context": [* hash],
+  "language": link,
+  "spec": form,
 }
 ```
 
 A goal states what is to be constructed.
 
-`spec_lang`
-: The identifier of the language, and its version, in which the goal is stated (for example,
-  `"lean4@4.35.0"`). The corresponding language definition (Section 7) determines what
-  constitutes a valid construction.
+`language`
+: A link to the language in which the goal is stated. It determines what constitutes a valid
+  construction.
 
 `spec`
 : The specification, in one of the forms defined by the language (Section 7.1).
 
-`context`
-: The content hashes of the definitions and constructions on which the specification depends.
-  The hashes MUST appear in strictly ascending bytewise order, and therefore without repetition.
-
 The checker with which a node evaluates constructions for a goal is chosen by that node and is not
 part of the goal. A goal therefore has the same identity regardless of which checker is used.
 
-### 4.2. Construction
+### 4.3. Construction
 
 ```cddl
 construction = {
   "type": "construction",
-  "goal": hash,
-  "term": bstr,
-  "holes": [* goal],
-  "deps": [* hash],
+  "term": form,
 }
 ```
 
 A construction is a proposed solution to a goal, which may be partial.
 
-`goal`
-: The content hash of the goal that the construction claims to satisfy.
-
 `term`
-: The proposed term, in one of the forms defined by the goal's language (Section 7.1).
+: The proposed term, in one of the forms defined by a language (Section 7.1).
 
-`holes`
-: The obligations that the construction leaves open, each expressed as a goal. The term refers
-  to each hole by the hole's content hash. The goals MUST appear in strictly ascending bytewise
-  order of their content hashes, and therefore without repetition. A construction whose `holes`
-  is empty is **complete**.
+The goals that a construction's term links to are its **holes**: the obligations it leaves open.
+A construction that links to no goal is **complete**.
 
-`deps`
-: The content hashes of the constructions and definitions that this construction's term uses. The
-  hashes MUST appear in strictly ascending bytewise order.
-
-Partial work, delegation and decomposition are all expressed through holes: the holes of a
+Partial work, delegation and decomposition are all expressed through holes: each hole of a
 partial construction may be the subject of further `solve` calls. Once every hole has a
 construction, the language's composition procedure (Section 7) combines them into a single term,
 which can then be checked. Before then, a language may let a partial construction be checked
@@ -334,39 +346,27 @@ relative to its holes (Section 7), so that it shows its goal follows from the go
 A hole is identified by its goal alone. Where a term requires the same goal at more than one
 point, it has a single hole, and any construction for that goal fills every such point.
 
-Note: Because holes are identified by content hash rather than by position, their order carries
-no information, and a construction has the same content hash however its holes were listed by
-the node that produced it.
-
 A goal may have any number of valid constructions, each with its own content hash.
 
-Note: `holes` and `deps` could be derived from the term, but only with the language's toolchain.
-They are declared so that nodes without that toolchain, such as routers and caches, can use them.
-An incorrect declaration, such as a hole the term does not refer to, or a reference in the term
-to a hole that `holes` does not contain, is detected when the construction is composed and
-checked. It may cause wasted work, but cannot cause an invalid construction to be accepted.
-
-### 4.3. Definition
+### 4.4. Definition
 
 ```cddl
 definition = {
   "type": "definition",
-  "spec_lang": spec-lang,
-  "body": bstr,
-  "context": [* hash],
+  "language": link,
+  "body": form,
 }
 ```
 
 A definition is an object that a goal may refer to without requesting its construction, such as a
-type, a function or an effect signature. Its kind is determined by its `spec_lang`. Definitions
-are immutable; a revised definition is a new definition. The fields `spec_lang` and `context` are
-as defined for a goal, and `body` is the definition in one of the forms defined by its language
-(Section 7.1).
+type, a function or an effect signature. Definitions are immutable; a revised definition is a new
+definition. `language` is as defined for a goal, and `body` is the definition in one of the forms
+defined by its language (Section 7.1).
 
 A definition is well-formed only if its language's checker accepts it. A node SHOULD check a
 definition before it stores it, or computes from it anything that a goal or a construction relies
-on, such as an identity hash, and MUST NOT treat a goal or a construction that relies on a definition
-its checker refuses as well-formed.
+on, such as an identity hash, and MUST NOT treat a goal or a construction that relies on a
+definition its checker refuses as well-formed.
 
 ## 5. Messages
 
@@ -382,7 +382,8 @@ envelope = {
   "required": [* requirement],
 }
 
-payload = goal / construction / definition / call / response
+payload = object / call / response
+object = language / goal / construction / definition
 extensions = { * namespace => bstr }
 requirement = namespace / extension-name
 ```
@@ -468,7 +469,7 @@ The core defines the following reasons:
 : The responder attempted the goal and has no construction to offer.
 
 `unsupported`
-: The responder does not support the goal's `spec_lang`, or does not understand one or more of
+: The responder does not support the goal's language, or does not understand one or more of
   the call's requirements (Section 5.2) or the namespace of an extension call's `type`
   (Section 6.5).
 
@@ -506,7 +507,7 @@ response = {
 
 A call is an envelope whose payload is `solve`, `fetch`, or a call defined by an extension
 (Section 6.5). The **request hash** of a call is the
-SHA-256 digest of the envelope's encoding. An envelope is not an object and has no header; its
+SHA-256 digest of the envelope's encoding. An envelope is not an object; its
 hash serves only to correlate a response with its request. A response is an envelope whose payload
 is a `response` whose `request` is the request hash of the call it answers.
 
@@ -517,8 +518,7 @@ or a failure.
 
 ### 6.2. fetch
 
-`fetch` requests the object with a given content hash. Its result is that goal, construction or
-definition; `not_found`; or a failure. A requester MUST compute the content hash of any object it
+`fetch` requests the object with a given content hash. Its result is that object; `not_found`; or a failure. A requester MUST compute the content hash of any object it
 receives in response, and MUST reject the object if that hash differs from the one requested.
 
 ### 6.3. Correlation of Responses
@@ -532,12 +532,11 @@ A requester MUST discard a response if:
 - its result is not permitted for that call (a `solve` permits a construction or a failure; a
   `fetch` permits an object, `not_found` or a failure; and any call permits the extension results
   of Section 6.5); or
-- its result is a construction whose `goal` is not the content hash of the goal in the `solve`;
-  or
 - its result is a failure with the reason `unsupported` whose `detail` does not conform to
   Section 5.3.
 
-A requester MUST check any construction it accepts before relying on it.
+A requester MUST check any construction it accepts, against the goal of its `solve`, before relying
+on it.
 
 ### 6.4. Time
 
@@ -575,59 +574,56 @@ a `response`, and it may carry extensions.
 
 ## 7. Language Definitions
 
-The `spec_lang` of a goal identifies a language definition. A language definition MUST specify:
+The `rules` of a language (Section 4.1) MUST specify:
 
-1. **Encoding:** the representation of specifications, terms and definitions as bytes, in one or
-   more forms (Section 7.1).
+1. **Encoding:** the forms of its specifications, terms and definitions (Section 7.1), and which
+   of their links each form permits.
 2. **Acceptance:** the conditions under which a complete term satisfies a goal. A checker
    implements this relation; each node chooses which checkers it trusts.
-3. **Composition:** the substitution, at each reference in a construction's term to a hole's
-   content hash, of a construction for that hole. Composition MUST fail if the term refers to a
-   hole that `holes` does not contain, or if `holes` contains a goal the term does not refer to.
+3. **Composition:** the substitution, at each link in a construction's term to a hole, of a
+   construction for that hole.
 
-A language definition MAY also specify **relative acceptance**: the conditions under which a
-partial construction satisfies its goal **relative to its holes**, with each hole that no
-construction fills taken as an assumption of its goal. A construction that satisfies its goal
-relative to its holes does not satisfy its goal, and a node MUST NOT treat it as if it did.
+A language MAY also specify **relative acceptance**: the conditions under which a partial
+construction satisfies its goal **relative to its holes**, with each hole that no construction
+fills taken as an assumption of its goal. A construction that satisfies its goal relative to its
+holes does not satisfy its goal, and a node MUST NOT treat it as if it did.
 
-A language definition MAY also specify a normalization procedure or an identity function, by which
+A language MAY also specify a normalization procedure or an identity function, by which
 equivalent goals share an identity hash, for use by `reuse/v1`.
 
 The means by which nodes produce terms in a language, such as tactics, elaboration or search, are
 outside the scope of this document.
 
-`spec_lang` values are compared bytewise. Each language definition assigns its own identifier,
-which SHOULD have the form `<language>@<version>`.
-
-Note: The language definitions published with this document are in `spec/languages/`, for
-example `lean4.md`, the definition of `lean4@<version>`.
+Note: The languages published with this document are defined in `spec/languages/`, for example
+`lean4.md`. Each document says which bytes are the `rules` of each language it defines, and the
+vectors give each language's content hash.
 
 A construction in one language does not satisfy a goal in another. A translation between
 languages may itself be expressed as a construction, which is either certified (its correctness is
 itself a checkable construction) or a trusted adapter, which each node may accept or reject. The
-same holds for a translation between two forms of one language, such as the elaboration of a
-source form into a form that a checker reads directly: a node that relies on another node's
-translation trusts that node.
+same holds for a translation from a language's source text into one of its forms: a node that
+relies on another node's translation trusts that node.
 
 ### 7.1. Forms
 
-A language MAY define more than one **form** for its specifications, terms and definitions. A
-`spec`, `term` or `body` is in exactly one form, which is either:
+```cddl
+form = { "type": tstr .ne "", * tstr => any }
+```
 
-- the language's **text**, which MUST NOT begin with a byte from `0xa0` to `0xbf`; or
-- a **typed form**: a single data item in the profile of Section 2, which is a map containing the
-  key `"type"`, whose value is a text string that names the form.
+A language defines one or more **forms** for its specifications, terms and definitions. A `spec`,
+`term` or `body` is in exactly one form: a map in the profile of Section 2 containing the key
+`"type"`, whose value names the form. A node can therefore read the name of a form, and every
+link in it, without knowing the language.
 
-The bytes `0xa0` to `0xbf` begin a CBOR map ([RFC8949], Section 3.1), and are continuation bytes
-in UTF-8 ([RFC3629], Section 3), which never begin a UTF-8 string. A node can therefore tell the
-two apart, and read the name of a typed form, without knowing the language.
+The name of a form SHOULD have the form `<language>/<name>`, where `<language>` is the name of
+the language that defines it. Forms of one language share it: a construction in one form may
+satisfy a goal stated in another, as the language's acceptance relation determines.
 
-A language that defines no typed form defines only text. The name of a typed form SHOULD have the
-form `<language>/<name>`. Forms of one language share its `spec_lang`: a construction in one form
-may satisfy a goal stated in another, as the language's acceptance relation determines.
+A form refers to another object only by a link. Text that names an object, such as the name of a
+lemma in source text, is resolved by a table of links within the form, which the language
+defines.
 
-Note: A typed form is a map, as every object is (Section 2.3), so that a new form, or a new
-version of one, is a new value of `"type"` and needs no change to any header.
+Note: A new form, or a new version of one, is a new value of `"type"`.
 
 ## 8. Message Processing
 
@@ -689,11 +685,6 @@ determine which nodes receive which goals.
 **Checker defects.** A defective checker may accept invalid constructions. Checkers should be kept
 small, independently implemented checkers are preferable, and nodes should record which checker
 accepted each construction, so that affected results can be identified and checked again.
-
-**Disclosure through headers.** A header contains the hashes of an object's parts, not the parts
-themselves. A party that discloses a header to prove that one part belongs to an object also
-discloses the hashes of the other parts. If a part can take only a few likely values, its hash
-reveals which. Parts that must remain confidential should not be guessable.
 
 **Hash mismatches.** An object whose content hash does not match its reference is rejected, and
 its sender may be treated as faulty.
