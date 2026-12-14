@@ -9,9 +9,9 @@ This document defines `verus`, the language definition ([CORE], Section 7) under
 the contracts of Rust functions, verified with Verus [VERUS]. A goal is a function's signature
 and contract, with no body: an executable function's (`fn`) is the specification of a program,
 and a proof function's (`proof fn`) the statement of a lemma. A construction is the function's
-body. The specification functions (`spec fn`) that contracts mention are core definitions. Names
-derived from content hashes let a node without Verus read the references of each object from its
-bytes. Composition declares every function and definition involved in one Verus module, and
+body. The specification functions (`spec fn`) that contracts mention are core definitions. Each
+object carries its links beside its text, under names derived from them, so a node without Verus
+reads them. Composition declares every function and definition involved in one Verus module, and
 acceptance is Verus's: the module verifies. A program so accepted is ordinary Rust, which
 compiles to native code or to WebAssembly.
 
@@ -55,7 +55,7 @@ Lemma
 : A construction for a goal whose `spec` begins with `proof fn(`: the body of a proof function.
 
 Name
-: The Rust identifier by which an object refers to a hole, a cited construction or a definition
+: The Rust identifier by which an object refers to a cited goal or a definition
   (Section 3.5).
 
 Word
@@ -68,20 +68,41 @@ Well-formed
 : Of a goal, construction or definition: meeting every requirement of Section 3. Only
   well-formed objects are composed or checked.
 
-## 2. Identifier
+## 2. Languages
 
-The `spec_lang` of a goal or definition in this language is `verus@` followed by the version of
-a release of Verus [VERUS], as the release names itself, for example
-`"verus@0.2026.11.02.8bf68ee"`. A release of Verus fixes the Rust toolchain it runs on, its
-standard library `vstd`, and the SMT solver Z3 it uses, so the identifier fixes the whole checker.
-Goals that differ only in the release have different content hashes, and a construction for one
-does not satisfy the other.
+Each release of Verus [VERUS] is a language of its own: a language object ([CORE], Section 4.1)
+whose `name` is `"verus"`, and whose `rules` are the UTF-8 encoding of the text
+`verus, release <release>, as specified by spec/languages/verus.md`, with `<release>` the version
+of the release as it names itself, for example `0.2026.11.02.8bf68ee`. `vectors/verus.json` gives
+the encoding and content hash of that language. A release of Verus fixes the Rust toolchain it
+runs on, its standard library `vstd`, and the SMT solver Z3 it uses, so it fixes what is
+accepted. Goals that differ only in the release are in different languages.
 
 ## 3. Encoding
 
 ### 3.1. Verus Text
 
-A specification, a term and the body of a definition are Verus text: a string of bytes that
+A specification, a term and the body of a definition are each a form ([CORE], Section 7.1):
+
+```cddl
+verus-source = {
+  "type": "verus/source",
+  "text": tstr,
+  "links": [* reference],
+}
+
+reference = ["goal", link] / ["def", link]
+```
+
+`text`
+: Verus text, below.
+
+`links`
+: The references that the text makes (Section 3.6), in strictly ascending order of their
+  encodings, and therefore without repetition. `["goal", g]` cites the goal `g`, and
+  `["def", d]` the definition `d`.
+
+Verus text is a string of bytes that
 
 1. is valid UTF-8 [RFC3629];
 2. is not empty;
@@ -116,10 +137,8 @@ fn(v: Vec<u64>) -> (r: Vec<u64>)
         sha256_<digest>(r@),
 ```
 
-A `spec` may cite definitions, by the names of Section 3.5, and MUST NOT refer to a hole. The
-digests of its citations (Section 3.6) MUST be exactly those of the hashes in the goal's
-`context`, and each MUST be the content hash of a definition: a `spec` cannot cite a construction,
-since a contract can only call specification functions.
+A `spec` may cite definitions, by the names of Section 3.5, and MUST NOT cite a goal: a contract
+can only call specification functions.
 
 Note: This version allows concrete types only: the keyword is followed directly by `(`, so a
 function has no generic parameters. A later version can allow generic parameters, `fn<T: Ord>(`,
@@ -144,58 +163,48 @@ spec fn(s: Seq<u64>) -> bool {
 }
 ```
 
-A `body` may cite other definitions, and MUST NOT refer to a hole. The digests of its citations
-MUST be exactly those of the hashes in the definition's `context`, and each MUST be the content
-hash of a definition.
+A `body` may cite other definitions, and MUST NOT cite a goal.
 
 ### 3.4. Constructions
 
-A construction's `term` is the Verus text of the body of the function that its goal specifies: a
-block, which begins with `{` and ends with `}`.
+A construction's `term` is the Verus text of the body of the function that the goal it is checked
+against specifies: a block, which begins with `{` and ends with `}`.
 
-Every hole of a construction MUST have the `spec_lang` of the construction's goal, and MUST be
-a well-formed goal. The term's references to holes (Section 3.6) MUST be exactly the holes in
-`holes`. The term's citations MUST include every hash in `deps`, and every other citation MUST be
-a hash in the `context` of the construction's goal: a term cites the constructions it calls and
-the definitions it uses, and need not list in `deps` a definition that its goal's contract
-mentions.
+A term may cite definitions, and goals in the same language. It calls a function, or uses a lemma,
+by citing its goal: Verus verifies a call against the callee's contract alone. The goals it cites
+are its holes ([CORE], Section 4.3).
 
 ### 3.5. Names
 
-The digest of a content hash is its 32 bytes after the multihash code and length ([CORE],
-Section 3.2), written as 64 lowercase hexadecimal digits.
+The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
+written as 64 lowercase hexadecimal digits.
 
-- A construction or a definition is cited by the name `sha256_` followed by the digest of its
-  content hash.
-- A hole is referred to by the name `hole_sha256_` followed by the digest of its goal's content
-  hash.
+- The reference `["def", d]` is written `sha256_` followed by the digest of `d`.
+- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
 
 Note: These are the names of `lean4` (spec/languages/lean4.md), and are valid Rust identifiers.
 
 ### 3.6. References
 
-The references of a `spec`, a `body` or a term are found in its bytes. Each occurrence of the bytes
-`sha256_` in it is a reference:
+The names of a text are found in its bytes. Each occurrence of the bytes `sha256_` in it is a
+name:
 
-- a reference to a hole if the five bytes before it are `hole_`, and
-- a citation otherwise.
+- a cited goal's if the five bytes before it are `goal_`, and
+- a definition's otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits, and are the digest that
-it refers to. An object may refer to a hole, or cite a construction or a definition, more than
-once.
+The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
+hold exactly one reference for each distinct name, whose link has that digest. A text may use a
+name more than once.
 
 ## 4. Composition
 
-Composition forms the module that acceptance checks. Its inputs are a construction `C`, the cited
-constructions and definitions (below), the goal of each construction, and a **filling**: an
-assignment of a construction to each goal that is a hole of a construction in the composition. A
-filling assigns one construction to each goal, which fills every hole with that goal ([CORE],
-Section 4.2).
+Composition forms the module that acceptance checks. Its inputs are a construction `C`, the goal
+`G` it is checked against, and a **filling**, which assigns to some cited goals a construction
+each, and leaves the others **open**. A filling that leaves every cited goal open is **empty**, and
+one that assigns a construction to every goal that the objects involved cite is **closed**.
 
-The **cited** constructions are the constructions in the `deps` of `C`, of a construction in the
-filling, or of a cited construction, recursively. The **cited** definitions are the definitions in
-those `deps`, those in the `context` of the goal of `C`, of a cited construction, of a construction
-in the filling or of a hole, and those in the `context` of a cited definition, recursively.
+The objects involved are `C` and `G`, and, recursively, each object that the `links` of an object
+involved name, and each construction that the filling assigns to a cited goal involved.
 
 A `spec` or `body` is its **keyword**, `fn`, `proof fn` or `spec fn`, followed by the rest of it.
 Its **named** form with the name `N` is its keyword, a space, `N`, and the rest. For example,
@@ -204,15 +213,16 @@ Its **named** form with the name `N` is its keyword, a space, `N`, and the rest.
 The module has one **declaration** for each of the following, where `<digest>` is a digest
 (Section 3.5):
 
-1. for each cited definition, the named form of its `body`, with the name `sha256_<digest>` of its
-   content hash;
-2. for `C` and for each cited construction, the named form of the `spec` of its goal, with the
-   name `sha256_<digest>` of the construction's content hash, a line feed, and the construction's
-   term;
-3. for each goal that is a hole of `C`, of a construction in the filling or of a cited
-   construction, the named form of the goal's `spec`, with the name `hole_sha256_<digest>` of the
-   goal's content hash, a line feed, and the term of the construction that the filling assigns
-   to it.
+1. for each definition involved, the named form of its `body`, with the name `sha256_<digest>` of
+   its link;
+2. for `C`, the named form of the `spec` of `G`, with the name `sha256_<digest>` of `C`'s link, a
+   line feed, and `C`'s term;
+3. for each cited goal to which the filling assigns a construction, the named form of the goal's
+   `spec`, with the name `goal_sha256_<digest>` of the goal's link, a line feed, and the term of
+   that construction; and
+4. for each cited goal that the filling leaves open, `#[verifier::external_body]`, a line feed,
+   the named form of the goal's `spec` with the name `goal_sha256_<digest>` of its link, a line
+   feed, and `{ unimplemented!() }`.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or
 `body` and of its term (Section 3.6). The declarations are placed in the following order: of the
@@ -236,65 +246,52 @@ verus! {
 Composition fails if:
 
 - an object involved is not well-formed;
-- the goal of a construction involved, or a definition involved, has a `spec_lang` other than
-  that of `C`'s goal;
-- a hash that Section 3 requires to name a definition names a construction, or the reverse;
-- the filling assigns to a goal a construction for another goal, or lacks a construction for a
-  hole; or
+- a goal or a definition involved has a `language` other than that of `G`;
+- a reference names an object of the wrong kind; or
 - no order exists, because the needs form a cycle.
-
-Composition **with open holes** is the same, except that a filling may leave a hole **open** by
-assigning it no construction, and composition does not fail for it. Each goal that is an open hole
-has, in place of the declaration of item 3, `#[verifier::external_body]`, a line feed, the named
-form of the goal's `spec` with the name `hole_sha256_<digest>` of its content hash, a line feed,
-and `{ unimplemented!() }`. It needs the names of the citations of its `spec`. Where the filling
-leaves no hole open, it forms exactly the module that composition forms.
 
 Note: `#[verifier::external_body]` makes Verus assume a function's contract without verifying its
 body. Section 3.1 excludes it from every object, so it appears only here, where composition
-declares an assumption for each open hole, named by its goal.
+declares an assumption for each open cited goal, named by its goal.
 
 Note: The module is a library crate with no standard library: it links only `core`, `alloc` and
 `vstd`. Verus refuses a call to a function that has no Verus specification, such as one that reads
 a file, so a program can perform no effect. Effects are the subject of `execution/v1`.
 
 Note: A program and the lemmas about it compose naturally. A lemma's goal can state a property
-of a definition, and a program's term can call the lemma, a cited construction or a hole, which
-Verus verifies against the callee's contract and never its body.
+of a definition, and a program's term can call the lemma, or any cited goal, which Verus verifies
+against the callee's contract and never its body.
 
 A definition `D` has a module of its own, formed in the same way with `D` in place of `C`: its
-inputs are `D` and the definitions it cites, which are those in the `context` of `D`, and those
-in the `context` of a cited definition, recursively. Its declarations are those of item 1, for
+inputs are `D` and the definitions it links to, recursively. Its declarations are those of item 1, for
 `D` and for each definition it cites. Composition fails for it as it does for a construction.
 
 ## 5. Acceptance
 
-A well-formed complete construction `C` satisfies its goal `G`, whose `spec_lang` is
-`verus@<release>`, if and only if, for the module `M` that composition forms for `C`:
+A well-formed construction `C`, with a filling, meets the conditions for a goal `G` in the language
+of release `<release>` if and only if, for the module `M` that composition forms:
 
-1. the release `<release>` of Verus, verifying `M` as a library crate (`--crate-type=lib`) with
-   every option at its default value, reports no error; and
+1. that release of Verus, verifying `M` as a library crate (`--crate-type=lib`) with every option
+   at its default value, reports no error; and
 2. the parser of that release reads the `verus!` block of `M` as exactly its declarations, one
    function item each, with each named `spec` the signature and contract of its item and each term
    its body, and each named `body` of a definition one item.
 
-A partial construction, together with a filling, satisfies its goal if and only if the same
-conditions hold for the module that composition forms with that filling.
-
-A partial construction, together with a filling that leaves some or all of its holes open,
-satisfies its goal **relative to its holes** ([CORE], Section 7) if and only if the same conditions
-hold for the module that composition with open holes forms with that filling.
+`C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
+cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is
+what a checker decides. `C` **satisfies** `G` if the conditions hold with a closed filling, each
+of whose constructions is accepted against the goal it is assigned to.
 
 A well-formed definition `D` is **verified** if and only if the same conditions hold for its own
-module (Section 4). A construction whose module includes a definition that is not verified does
-not satisfy its goal, since Verus reports the definition's errors in that module too. A node MAY
-therefore refuse to store or serve a definition that is not verified.
+module (Section 4). A construction whose module includes a definition that is not verified is not
+accepted, since Verus reports the definition's errors in that module too. A node MAY therefore
+refuse to store or serve a definition that is not verified.
 
 Note: Verus checks the termination of every function by default: a recursive function, or a
 loop, needs a `decreases` clause, and the attribute that turns this off is excluded (Section 3.1).
 An accepted program therefore terminates on every input that meets its `requires` clause.
 
-Note: A function's name is the digest of its own content hash, so no function can call itself:
+Note: A function's name is the digest of its own link, so no function can call itself:
 in this version a program repeats with a loop, and a definition with a quantifier or a function of
 `vstd`, such as `Seq::fold_left`. A later version can give a function a fixed name by which its own
 text calls it, which composition replaces with its name.
