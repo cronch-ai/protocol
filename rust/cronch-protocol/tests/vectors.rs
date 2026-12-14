@@ -895,6 +895,7 @@ fn lean4() {
         release: String,
         export: Option<String>,
         axioms: Option<Vec<String>>,
+        open: Option<Vec<String>>,
     }
 
     #[derive(Deserialize)]
@@ -1100,14 +1101,19 @@ fn lean4() {
             objects.insert(o.content_hash(), o);
         }
         let export = lean4::export_definition(&d, &objects, &v.release).ok();
-        assert_eq!(export, v.export, "export: {}", v.name);
-        if export.is_some() {
-            let axioms: Vec<String> = lean4::definition_axioms(&d, &objects)
-                .unwrap()
-                .iter()
-                .map(|h| h.to_string())
-                .collect();
-            assert_eq!(Some(axioms), v.axioms, "axioms: {}", v.name);
+        assert_eq!(
+            export.as_ref().map(|e| e.formed.clone()),
+            v.export,
+            "export: {}",
+            v.name
+        );
+        if let Some(e) = export {
+            let axioms = lean4::definition_axioms(&d, &objects).unwrap();
+            let found: Vec<String> = axioms.formed.iter().map(|h| h.to_string()).collect();
+            assert_eq!(Some(found), v.axioms, "axioms: {}", v.name);
+            let open: Vec<String> = e.open.iter().map(|h| h.to_string()).collect();
+            assert_eq!(Some(open), v.open, "open: {}", v.name);
+            assert_eq!(axioms.open, e.open, "{}", v.name);
         }
     }
 }

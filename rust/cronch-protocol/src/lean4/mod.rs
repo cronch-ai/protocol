@@ -245,12 +245,14 @@ pub fn export_with_open_goals(
 }
 
 /// The export of the kernel-form definition with content hash `definition`, for `release` to
-/// check, from `objects`, which holds it and every object it reaches.
+/// check, from `objects`, which holds it and every object it reaches, and the cited goals it
+/// leaves open: those that the constructions it cites by value cite, each declared as an axiom
+/// of its type (Section 7.4).
 pub fn export_definition(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
     release: &str,
-) -> Result<String, Error> {
+) -> Result<Composed<String>, Error> {
     let v = known(definition_language(definition, objects)?)?;
     let r = v
         .release(release)
@@ -261,24 +263,23 @@ pub fn export_definition(
         &BTreeMap::new(),
         r,
         v.builtins,
-    )?
-    .complete()
+    )
 }
 
 /// The axioms among the definitions that an export of `definition` involves, itself included,
-/// other than the version's: empty if the definition may be accepted.
+/// other than the version's, and the cited goals it leaves open: no axioms if the definition may
+/// be accepted.
 pub fn definition_axioms(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
-) -> Result<BTreeSet<Hash>, Error> {
+) -> Result<Composed<BTreeSet<Hash>>, Error> {
     let v = known(definition_language(definition, objects)?)?;
     compose::axioms(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
         v.builtins,
-    )?
-    .complete()
+    )
 }
 
 fn definition_language<'a>(

@@ -418,11 +418,17 @@ fn definition_vector_of(
         "objects": objects.iter().map(encoded).collect::<Vec<_>>(),
         "translations": translations,
         "release": RELEASE,
-        "export": export,
+        "export": export.as_ref().map(|e| &e.formed),
     });
-    if export.is_some() {
+    if let Some(e) = export {
         let axioms = lean4::definition_axioms(&d, &all).unwrap();
-        v["axioms"] = json!(axioms.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        assert_eq!(axioms.open, e.open, "{name}");
+        v["open"] = json!(e.open.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        v["axioms"] = json!(axioms
+            .formed
+            .iter()
+            .map(|h| h.to_string())
+            .collect::<Vec<_>>());
         v["accepted"] = json!(!REJECTED_BY_LEAN.contains(&name));
     }
     v
@@ -1399,7 +1405,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `goal_name` is the name by which a source-form text cites it (Section 3.5); for a valid construction, `def_name` is the name by which a source-form text cites it by value. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `goal_name` is the name by which a source-form text cites it (Section 3.5); for a valid construction, `def_name` is the name by which a source-form text cites it by value. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,

@@ -404,8 +404,9 @@ The `consts` of a `lean4/quot` are, in order, `Quot` with 1 universe parameter, 
 `Quot.lift` with 2 and `Quot.ind` with 1.
 
 A definition's links are those of its references other than `self`. A definition MUST NOT have
-a `goal` reference: it cites a theorem by value (Section 5), so that its acceptance rests on no
-assumption.
+a `goal` reference: it cites a theorem by value (Section 4.2), since Lean's kernel may reduce
+through the proof. The goals that the cited proof itself cites are assumptions of the definition
+(Section 7.4).
 
 Note: Every declaration is safe: Lean's `partial` and `unsafe` declarations have no kernel form.
 A definition whose value refers to itself is a recursor's application, as Lean's kernel requires.
@@ -486,7 +487,8 @@ involved has another `language` or another `release`, or if the needs form a cyc
 
 Kernel composition forms an export from a kernel-form construction `C`, a goal `G`, the objects
 that they reach, and a filling. It also forms an export from a kernel-form definition `D` and the
-objects that it reaches, as below with `D` in place of `C`, involved as a definition, and no `G`.
+objects that it reaches, as below with `D` in place of `C`, involved as a definition, no `G`, and
+the empty filling.
 Each object involved contributes **declarations**:
 
 | Object                                            | Declarations                                                    |
@@ -705,7 +707,8 @@ kernel-form goal `K` whose `spec` is the elaborated type of `G` (Section 8.1). A
 ### 7.4. Kernel Definitions
 
 A well-formed kernel-form definition `D` is accepted ([CORE], Section 4) if and only if, for the
-export `X` that kernel composition forms for `D`:
+export `X` that kernel composition forms for `D`, in which every goal that the objects involved
+cite is open, an assumption:
 
 1. Lean's kernel, at a release that the version lists, accepts every declaration of `X`, added in
    the order of `X`, and generates for each inductive block exactly the constructors and
@@ -716,6 +719,11 @@ export `X` that kernel composition forms for `D`:
 Note: Condition 2 means that a definition of a new axiom is never accepted, just as a
 construction that involves one is never accepted (Section 7.2). The definitions of the built-in
 table are accepted with the version, as their exports show.
+
+Note: A definition cites no goal itself, but a construction that it cites by value may, as the
+proof that `String.ofList` reduces through cites its lemmas. Those goals are assumptions of the
+definition, as a construction's cited goals are of the construction, and a node finds whether
+they are satisfied as it does for any construction.
 
 ## 8. Identity
 
