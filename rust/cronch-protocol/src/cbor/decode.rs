@@ -5,6 +5,7 @@
 use super::lemmas::*;
 #[cfg(verus_only)]
 use super::spec::*;
+use super::spec::{LINK_LEN, LINK_TAG};
 use super::value::*;
 use alloc::vec::Vec;
 use vstd::prelude::*;
@@ -464,6 +465,37 @@ pub fn decode_item(input: &[u8], p: usize, d: usize) -> (r: Option<(Value, usize
             entries@,
         ));
         return Some((Value::Map(entries), pos));
+    }
+    if m == 6 && n == LINK_TAG {
+        let (bm, bn, bq) = match read_head_exec(input, q) {
+            None => return None,
+            Some(h) => h,
+        };
+        if bm != 2 || bn != LINK_LEN as u64 || bn > (input.len() - bq) as u64 {
+            return None;
+        }
+        let end = bq + LINK_LEN;
+        if input[bq] != 0x00 || input[bq + 1] != 0x01 || input[bq + 2] != 0x71 || input[bq + 3]
+            != 0x12 || input[bq + 4] != 0x20 {
+            proof {
+                let b = s.subrange(bq as int, end as int);
+                assert(b[0] == input[bq as int] && b[1] == input[bq + 1] && b[2] == input[bq + 2]
+                    && b[3] == input[bq + 3] && b[4] == input[bq + 4]);
+                assert(b.subrange(0, 5)[0] == b[0]);
+                assert(b.subrange(0, 5)[1] == b[1]);
+                assert(b.subrange(0, 5)[2] == b[2]);
+                assert(b.subrange(0, 5)[3] == b[3]);
+                assert(b.subrange(0, 5)[4] == b[4]);
+                assert(!link_bytes(b));
+            }
+            return None;
+        }
+        let bytes = copy_range(input, bq, end);
+        proof {
+            let b = s.subrange(bq as int, end as int);
+            assert(b.subrange(0, 5) =~= link_prefix());
+        }
+        return Some((Value::Link(bytes), end));
     }
     None
 }

@@ -386,6 +386,7 @@ pub fn clone_value(value: &Value) -> (r: Value)
         Value::Uint(n) => Value::Uint(*n),
         Value::Bytes(b) => Value::Bytes(copy(b.as_slice())),
         Value::Text(t) => Value::Text(copy(t.as_slice())),
+        Value::Link(b) => Value::Link(copy(b.as_slice())),
         Value::Array(items) => {
             let mut out: Vec<Value> = Vec::new();
             let mut i: usize = 0;

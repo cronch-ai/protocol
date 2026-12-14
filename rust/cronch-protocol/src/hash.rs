@@ -344,9 +344,31 @@ impl core::hash::Hash for Hash {
     }
 }
 
-/// The CIDv1 prefix of a hash: version 1 and the `raw` codec, then the multihash's code and
+/// The CIDv1 prefix of a hash: version 1 and the `dag-cbor` codec, then the multihash's code and
 /// length. Codes from <https://github.com/multiformats/multicodec/blob/master/table.csv>.
-pub const CID_PREFIX: [u8; 4] = [0x01, 0x55, SHA2_256, 32];
+pub const CID_PREFIX: [u8; 4] = [0x01, 0x71, SHA2_256, 32];
+
+impl Hash {
+    /// The byte string inside a link to the object with this content hash: the identity
+    /// multibase prefix, then the CID (core.md, Section 3.2).
+    pub fn to_link(&self) -> crate::cbor::Value {
+        let mut b = alloc::vec::Vec::with_capacity(37);
+        b.push(0);
+        b.extend_from_slice(&CID_PREFIX);
+        b.extend_from_slice(&self.0);
+        crate::cbor::Value::Link(b)
+    }
+
+    /// The content hash that a link's byte string names. A decoded link always has one.
+    pub fn from_link(bytes: &[u8]) -> Option<Hash> {
+        if bytes.len() != 37 || bytes[0] != 0 || bytes[1..5] != CID_PREFIX {
+            return None;
+        }
+        let mut out = [0u8; 32];
+        out.copy_from_slice(&bytes[5..]);
+        Some(Hash(out))
+    }
+}
 
 const BASE32: &[u8; 32] = b"abcdefghijklmnopqrstuvwxyz234567";
 
@@ -392,7 +414,7 @@ pub struct ParseHashError;
 
 impl fmt::Display for ParseHashError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("not a hash's text form: a base32 CIDv1 of the raw codec and SHA2-256")
+        f.write_str("not a hash's text form: a base32 CIDv1 of the dag-cbor codec and SHA2-256")
     }
 }
 
