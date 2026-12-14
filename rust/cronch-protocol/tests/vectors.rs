@@ -1868,7 +1868,7 @@ fn signatures() {
         let Object::Definition(d) = Object::decode(&bytes).unwrap() else {
             panic!("{}: not a definition", v.name);
         };
-        // The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+        // The `effects` language of version 1.
         let effects = cronch_protocol::Language {
             name: "effects".into(),
             rules: b"effects, version 1, as specified by spec/languages/effects.md".to_vec(),

@@ -57,7 +57,7 @@ impl Kind {
     }
 }
 
-/// The `verus` language (spec/languages/verus.md, Section 2).
+/// The `verus` language.
 pub fn language() -> Language {
     Language {
         name: String::from("verus"),

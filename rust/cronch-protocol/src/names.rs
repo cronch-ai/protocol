@@ -260,7 +260,7 @@ impl Source {
 }
 
 /// What a composition forms, and the cited goals it leaves open: the content hash of each that
-/// the filling assigns no construction (spec/core.md, Section 7).
+/// the filling assigns no construction.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Composed<T> {
     pub formed: T,

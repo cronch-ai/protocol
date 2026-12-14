@@ -350,7 +350,7 @@ pub const CID_PREFIX: [u8; 4] = [0x01, 0x71, SHA2_256, 32];
 
 impl Hash {
     /// The byte string inside a link to the object with this content hash: the identity
-    /// multibase prefix, then the CID (core.md, Section 3.2).
+    /// multibase prefix, then the CID.
     pub fn to_link(&self) -> crate::cbor::Value {
         let mut b = alloc::vec::Vec::with_capacity(37);
         b.push(0);

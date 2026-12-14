@@ -249,7 +249,7 @@ fn cbor_vectors() -> Json {
 }
 
 // --- Core objects: a language L, a definition D, a goal G whose spec links to D, a goal H, and
-// constructions for G, one of them partial with H as its hole (spec/core.md, Section 4).
+// constructions for G, one of them partial with H as its hole.
 
 /// A language that only the vectors use. Its rules are a stand-in.
 pub fn example_language() -> Language {
@@ -259,7 +259,7 @@ pub fn example_language() -> Language {
     }
 }
 
-/// The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+/// The `effects` language of version 1.
 pub fn effects_language() -> Language {
     Language {
         name: "effects".into(),
@@ -323,7 +323,7 @@ fn effect_signature() -> Definition {
     }
 }
 
-/// The objects of the figure in spec/core.md, Section 4.
+/// The objects of the figure in spec/core.md.
 fn figure() -> (Definition, Goal, Goal, Construction) {
     let d = Definition {
         language: example(),
