@@ -9,10 +9,8 @@
 This document specifies `inclusion/v1`, an extension to the core of the Cronch federation
 protocol by which a node may request, and carry, a proof that an object is included in another
 object: that the content hash of one object, the root, commits to a second object, the subject,
-through a path of references. A proof consists of the headers of the objects on the path. It
-can be verified by any node that holds the subject and knows the root's content hash, without
-the other objects on the path, and its size depends on the headers on the path, not on the
-objects.
+through a path of links. A proof consists of the objects on the path. It can be verified by any
+node that holds the subject and knows the root's content hash.
 
 ## Status of This Document
 
@@ -23,11 +21,9 @@ incompatible revisions before version 1 is finalized.
 
 ### 1.1. Scope
 
-The content hash of an object is the digest of its header, in which each byte-string part is
-replaced by its digest and each hole by its content hash, and which refers to other objects by
-their content hashes ([CORE], Section 3.1). A header therefore shows that each object it refers
-to belongs to the object whose content hash it has, and a chain of headers shows the same for an
-object at any depth of the Merkle directed acyclic graph that objects form.
+The content hash of an object commits to every link in it ([CORE], Section 3.1). An object
+therefore shows that each object it links to belongs to it, and a chain of objects shows the same
+for an object at any depth of the Merkle directed acyclic graph that objects form.
 
 The core defines no means of requesting or carrying such a chain. This document defines one, as
 an extension in the sense of [CORE], Section 5.2. It adds no payload type and no call: a request
@@ -52,12 +48,8 @@ Sections and paragraphs marked "Note" are informative.
 
 This document uses the terms defined in [CORE], Section 1.3, and the following:
 
-Reference field
-: A field of a header whose value is a content hash or a list of content hashes: `context` in a
-  goal or definition header, and `goal`, `holes` and `deps` in a construction header.
-
 Path
-: A sequence of objects, each of which refers to the next through one of its reference fields.
+: A sequence of objects, each of which links to the next ([CORE], Section 4).
 
 Root
 : The first object on a path.
@@ -65,39 +57,29 @@ Root
 Subject
 : The last object on a path: the object whose inclusion in the root a proof shows.
 
-Link
-: The header of an object on a path, other than the subject, together with the reference field
-  of that header which refers to the next object (Section 3.1).
-
 Proof
-: A sequence of links (Section 3.1).
+: The objects on a path other than the subject (Section 3.1).
 
 ## 2. Overview
 
 Note: A requester that holds the content hash R of an object, and wants an object with content
 hash S together with evidence that R refers to it, sends `fetch` for S with an `inclusion/v1`
 request naming R (Section 4). The responder returns the object S, and attaches to its response
-the headers of the objects on a path from R to S. The requester computes the header of S, and
-then, from the subject towards the root, the content hash of each header, checking at each step
-that the hash appears in the stated field of the preceding header. The content hash of the first
-header must be R.
+the objects on a path from R to S. The requester computes the content hash of S, and then, from
+the subject towards the root, checks that each object links to the next and computes its content
+hash. The content hash of the first object must be R.
 
-For example, a proof that a goal G is a hole of a construction C consists of one link, the
-header of C with the field `holes`. A proof that a definition D is in the context of a hole of a
-construction on which a construction C' depends consists of three links: the header of C' with
-`deps`, the header of the construction with `holes`, and the header of the hole with `context`.
+For example, a proof that a goal H is a hole of a construction C consists of C alone. A proof
+that a definition D is linked from the spec of a hole H of a construction C consists of C and H.
 
 ```mermaid
 flowchart LR
-  C2["header of C'<br/>(root R)"] -->|deps| C["header of C"]
-  C -->|holes| H["header of the hole H"]
-  H -->|context| D["D<br/>(subject)"]
+  C["construction C<br/>(root R)"] -->|term| H["goal H"]
+  H -->|spec| D["D<br/>(subject)"]
 ```
 
-The proof is the three headers on the left, each with its field. The verifier computes the header
-of D and its content hash, finds that hash in the `context` of H's header, hashes H's header and
-finds that hash in the `holes` of C's header, hashes C's header and finds that hash in the `deps`
-of the first header, and finally checks that the first header's content hash is R.
+The verifier computes the content hash of D and finds a link to it in H, computes the content
+hash of H and finds a link to it in C, and checks that the content hash of C is R.
 
 A proof may also be carried without a request: for example, by a `solve` call whose goal is a
 hole of a construction, to show to the responder which construction the goal belongs to
@@ -110,100 +92,44 @@ hole of a construction, to show to the responder which construction the goal bel
 ```cddl
 inclusion-proof = {
   "type": "inclusion_proof",
-  "path": [* inclusion-link],
-}
-
-inclusion-link = goal-link / construction-link / definition-link
-
-goal-link = {
-  "field": "context",
-  "header": goal-header,
-}
-
-construction-link = {
-  "field": "goal" / "holes" / "deps",
-  "header": construction-header,
-}
-
-definition-link = {
-  "field": "context",
-  "header": definition-header,
+  "path": [* object],
 }
 ```
 
 `path`
-: The links of the path, starting with the root's. The subject's header is not included, since
-  the verifier computes it from the subject. A proof whose `path` is empty shows that the subject
-  is the root.
+: The objects on the path, starting with the root, and without the subject. A proof whose `path`
+  is empty shows that the subject is the root.
 
-`header`
-: The header of an object on the path, as defined in [CORE], Section 3.1.
+Each object in a proof MUST conform to [CORE].
 
-`field`
-: The reference field of `header` that refers to the next object on the path: the next link's
-  object, or the subject if the link is the last.
-
-Each header in a proof MUST satisfy every requirement that [CORE] places on headers: in
-particular, each hash MUST be a SHA2-256 multihash ([CORE], Section 3.2), and the lists
-`context`, `holes` and `deps` MUST be in strictly ascending bytewise order. A link's `field` MUST
-be a reference field of the kind of its header; `inclusion-v1.cddl` expresses this requirement.
-
-Note: Since every header is decoded in the encoding profile, the encoding of each header is the
+Note: Since every object is decoded in the encoding profile, the encoding of each object is the
 sequence of bytes that represents it in the proof, and its content hash is the SHA-256 digest of
 those bytes.
 
-### 3.2. Reference Fields
-
-The following table lists, for each reference field, the kinds of object that it admits: the
-kinds of object to whose content hashes the field may refer, as [CORE], Section 4, specifies.
-
-| Header       | Field     | Admits                           |
-| ------------ | --------- | -------------------------------- |
-| goal         | `context` | A definition or a construction.  |
-| construction | `goal`    | A goal.                          |
-| construction | `holes`   | A goal.                          |
-| construction | `deps`    | A construction or a definition.  |
-| definition   | `context` | A definition or a construction.  |
-
-### 3.3. Verification
+### 3.2. Verification
 
 The inputs to verification are a proof P, which conforms to Section 3.1; a subject S, which is an
 object that conforms to [CORE]; and optionally an expected root, a content hash R. A verifier
 MUST perform the following steps, and MUST treat the proof as invalid if any step fails.
 
-1. Let n be the number of links in the `path` of P. For each i from 0 to n - 1, let H(i) be the
-   `header` of the i-th link, counting from 0, and let F(i) be its `field`. Let H(n) be the
-   header of S, computed as in [CORE], Section 3.1.
-2. For each i from 0 to n, let D(i) be the content hash of H(i): the SHA-256 digest of the
-   encoding of H(i), as a hash ([CORE], Section 3.2).
-3. For each i from 0 to n - 1:
-   1. If F(i) is `goal`, the value of the field `goal` of H(i) MUST be D(i + 1). Otherwise,
-      D(i + 1) MUST be an element of the list that is the value of the field F(i) of H(i).
-   2. The kind of H(i + 1), given by its `type`, MUST be one that F(i) admits (Section 3.2).
+1. Let n be the number of objects in the `path` of P. For each i from 0 to n - 1, let O(i) be
+   the i-th object, counting from 0. Let O(n) be S.
+2. For each i from 0 to n, let D(i) be the content hash of O(i).
+3. For each i from 0 to n - 1, O(i) MUST contain a link to D(i + 1) ([CORE], Section 4).
 4. The **root** of P for S is D(0). If an expected root R is given, D(0) MUST be equal to R.
 
 If every step succeeds, the proof is valid, and shows that the object whose content hash is the
-root of P for S refers to S through the path, each object on it referring to the next through the
-stated field.
+root of P for S refers to S through the path, each object on it linking to the next.
 
-Note: Step 3.2 does not hold of a valid proof by accident. A header whose `holes` contains the
-content hash of a construction, for example, is the header of no object, since every hole is a
-goal. The step ensures that a valid proof shows a path between objects that can exist, whether or
-not the verifier knows that the root is the content hash of an object.
+Note: A path is not unique. An object may link to another at more than one place, or through
+more than one path, and a valid proof shows one of them. Where the position of the subject
+matters to the verifier (for example, that it is a hole of the root, and not a definition its
+term uses), the verifier examines the objects of the proof.
 
-Note: A path is not unique. An object may refer to another through more than one field, or
-through more than one path, and a valid proof shows one of them. Where the position of the
-subject matters to the verifier (for example, that it is a hole of the root, and not a goal in
-its context), the verifier examines the fields of the proof.
-
-### 3.4. Construction of a Proof
+### 3.3. Construction of a Proof
 
 Note: A node that holds every object on a path from a root to a subject constructs a proof by
-listing, from the root, the header of each object other than the subject, each with a reference
-field of that header which contains the content hash of the next object and admits its kind. The
-holes of a construction are contained in it, so a node that holds a construction can prove the
-inclusion of each of its holes. For any other reference, it needs the referenced object, or at
-least its header.
+listing, from the root, each object other than the subject.
 
 ## 4. Requests
 
@@ -232,7 +158,7 @@ failure reason `unsupported` ([CORE], Section 5.2) rather than with the subject 
 A responder that implements this extension, and responds to a `fetch` call that carries an
 `inclusion-request` with the requested object as its result, MUST carry in the response, as
 the data of `inclusion/v1`, the encoding of an `inclusion-proof` that is valid for that object
-with the requested `root` as its expected root (Section 3.3). It MUST NOT respond with the object
+with the requested `root` as its expected root (Section 3.2). It MUST NOT respond with the object
 without such a proof.
 
 A responder that holds the requested object, but cannot construct a proof from the requested
@@ -240,7 +166,7 @@ root, SHOULD respond with the failure reason `inclusion/v1:no_proof`. A responde
 hold the requested object responds with `not_found`, as [CORE], Section 6.2, specifies.
 
 A responder MAY respond with the failure reason `refused` to any request, for example one that
-would require it to search for a path, or to disclose headers that it does not disclose
+would require it to search for a path, or to disclose objects that it does not disclose
 (Section 8).
 
 Note: The `root` and the `hash` of a request may be equal. The proof is then empty.
@@ -251,7 +177,7 @@ A requester processes a response to a `fetch` call that carried an `inclusion-re
 [CORE], Section 6.3, specifies, and then as follows, if the result is an object:
 
 - If the response carries `inclusion/v1`, the requester MUST verify its data as a
-  proof for the result, with the requested `root` as the expected root (Section 3.3). It MUST
+  proof for the result, with the requested `root` as the expected root (Section 3.2). It MUST
   discard the response if the data is not the encoding of an `inclusion-proof`, or if the proof
   is invalid.
 - If the response does not carry `inclusion/v1`, the responder does not implement this
@@ -278,13 +204,13 @@ No other message has a subject.
 
 A sender MAY carry `inclusion/v1` in any message that has a subject, with the encoding of an
 `inclusion-proof` for that subject as its data. A receiver that implements this extension MUST
-verify the proof (Section 3.3), with the expected root given by Section 4.3 if the message is a
+verify the proof (Section 3.2), with the expected root given by Section 4.3 if the message is a
 response to a request that carried an `inclusion-request`, and with no expected root otherwise. A
 valid proof shows that the subject is included in the root of the proof for the subject. The
 receiver decides whether that root is of consequence to it.
 
 Note: For example, a node that delegates a hole of a construction it holds may attach to the
-`solve` call a proof whose only link is the construction's header, with the field `holes`. The
+`solve` call a proof whose only object is the construction. The
 responder then knows the content hash of the construction to which the goal belongs.
 
 ## 6. Message Processing
@@ -297,7 +223,7 @@ receiver MUST discard the message, without responding, if:
   Section 2, of an `inclusion-request` that conforms to this document;
 - the message has a subject, and the data is not the encoding, in that profile, of an
   `inclusion-proof` that conforms to this document, or is a proof that is invalid for the
-  subject (Section 3.3); or
+  subject (Section 3.2); or
 - the message is neither a `fetch` call nor has a subject.
 
 Note: A `fetch` call carries a request, and never a proof, since it has no subject. A response
@@ -316,31 +242,27 @@ any construction on it has been checked, or that the root's content hash is of a
 anyone can construct an object that refers to any other object, and a proof of its inclusion.
 A proof is of use only to a verifier that has its own reason to rely on the root.
 
-**No authentication.** A proof is not a statement by its sender. Anyone who holds the headers on
+**No authentication.** A proof is not a statement by its sender. Anyone who holds the objects on
 a path can construct the proof, and can relay it. A proof does not identify the sender, the
 author of any object, or any party that has asserted the inclusion; authentication is provided
 by the `signed/v1` extension.
 
 **Collision resistance.** The soundness of a proof rests on the collision resistance of SHA-256.
-A party able to find two headers with the same digest could prove the inclusion of an object that
+A party able to find two objects with the same digest could prove the inclusion of an object that
 the root does not refer to.
 
-**Disclosure through headers.** A proof discloses every header on the path, and therefore the
-content hashes of the parts of the objects on it, of their holes, and of the objects to which
-they refer, as well as their languages. The considerations of [CORE], Section 11, on disclosure
-through headers apply to each of them. A responder SHOULD NOT construct a proof that discloses a
-header that it would not disclose otherwise. A request discloses to the responder that the
-requester knows the content hashes of the root and of the subject.
+**Disclosure.** A proof discloses every object on the path in full. A responder SHOULD NOT
+construct a proof that discloses an object that it would not disclose otherwise. A request
+discloses to the responder that the requester knows the content hashes of the root and of the
+subject.
 
 **Resource exhaustion.** The cost of verification is linear in the size of the proof. A receiver
 MAY discard a message whose proof is longer than it is willing to verify. A responder may have to
 search the objects it holds for a path from the root to the subject, and MAY refuse a request
 that would require it.
 
-**Transfer of the subject.** The subject is transferred in full. Where the subject is a goal or a
-definition, it consists of its header and a single byte-string part, so a proof of the part's
-inclusion transfers that part and the headers on the path. Where the subject is a construction,
-its holes are transferred with it.
+**Size.** A proof is as large as the objects on its path. A language that has large parts can
+put each in an object of its own, linked from the rest, so that a path through it is short.
 
 ## 9. References
 
