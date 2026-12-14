@@ -190,10 +190,7 @@ and results that extensions define (Section 6.5).
 
 ### 3.1. Definition
 
-The **content hash** of an object is the SHA-256 digest [DAG-CBOR]
-: IPLD, "Specification: DAG-CBOR", <https://ipld.io/specs/codecs/dag-cbor/spec/>.
-
-[FIPS180-4] of the object's encoding.
+The **content hash** of an object is the SHA-256 digest [FIPS180-4] of the object's encoding.
 
 An object refers to another object by a **link** to it (Section 3.2). The content hash of an
 object therefore commits to every field of the object and, through its links, to every object it
@@ -699,6 +696,9 @@ and the invalid test vectors exercise each of its rules.
 
 [CID]
 : Multiformats, "CID (Content IDentifier) Specification", <https://github.com/multiformats/cid>.
+
+[DAG-CBOR]
+: IPLD, "Specification: DAG-CBOR", <https://ipld.io/specs/codecs/dag-cbor/spec/>.
 
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,

@@ -51,10 +51,41 @@ def read_head(b, p):
     return major, n, p + 1 + width
 
 
+class Link:
+    """A link: tag 42 around the bytes of a CID (core, Section 3.2). `hash` is the content hash
+    it links to."""
+
+    PREFIX = b"\x00\x01\x71"
+
+    def __init__(self, h):
+        check_hash(h)
+        self.hash = h
+
+    def __eq__(self, other):
+        return isinstance(other, Link) and other.hash == self.hash
+
+    def __hash__(self):
+        return hash(("link", self.hash))
+
+    def __repr__(self):
+        return f"Link({text_form(self.hash)})"
+
+
 def read_item(b, p, depth):
     major, n, p = read_head(b, p)
     if major == 0:
         return n, p
+    if major == 6:
+        if n != 42:
+            raise Invalid("a tag other than 42")
+        start = p
+        inner_major, length, p = read_head(b, p)
+        if inner_major != 2 or length != 37 or p + 37 > len(b):
+            raise Invalid("a link that isn't 37 bytes")
+        raw = bytes(b[p : p + 37])
+        if raw[:3] != Link.PREFIX or raw[3:5] != b"\x12\x20":
+            raise Invalid("a link that isn't a dag-cbor CID of a SHA2-256 hash")
+        return Link(raw[3:]), p + 37
     if major in (2, 3):
         if p + n > len(b):
             raise Invalid("truncated")
@@ -115,6 +146,8 @@ def encode(v):
         return head(0, v)
     if isinstance(v, bytes):
         return head(2, len(v)) + v
+    if isinstance(v, Link):
+        return head(6, 42) + head(2, 37) + Link.PREFIX + v.hash
     if isinstance(v, str):
         raw = v.encode("utf-8")
         return head(3, len(raw)) + raw
@@ -133,10 +166,10 @@ def multihash(data):
     return b"\x12\x20" + hashlib.sha256(data).digest()
 
 
-# The text form is a CIDv1 string: "b" (base32), then the CID's bytes, which are version 1, the raw
-# codec 0x55, and the multihash, in lowercase base32 without padding
+# The text form is a CIDv1 string: "b" (base32), then the CID's bytes, which are version 1, the
+# dag-cbor codec 0x71, and the multihash, in lowercase base32 without padding
 # (https://github.com/multiformats/cid, https://www.rfc-editor.org/rfc/rfc4648#section-6).
-CID_PREFIX = b"\x01\x55"
+CID_PREFIX = b"\x01\x71"
 
 
 def text_form(h):
@@ -186,40 +219,49 @@ def check_bytes(v):
         raise Invalid("expected a byte string")
 
 
-def check_spec_lang(v):
+def check_text(v, what):
     if not isinstance(v, str) or v == "":
-        raise Invalid("spec_lang is not non-empty text")
+        raise Invalid(f"{what} is not non-empty text")
+
+
+def check_link(v, what="a link"):
+    if not isinstance(v, Link):
+        raise Invalid(f"{what} is not a link")
+
+
+def check_form(v):
+    """A form (core, Section 7.1): a map whose `type` is non-empty text."""
+    if not isinstance(v, dict):
+        raise Invalid("a form that isn't a map")
+    check_text(v.get("type"), "a form's type")
+
+
+def check_language(m):
+    fields(m, "language", ("name", "rules"))
+    check_text(m["name"], "name")
+    check_bytes(m["rules"])
 
 
 def check_goal(m):
-    fields(m, "goal", ("spec_lang", "spec", "context"))
-    check_spec_lang(m["spec_lang"])
-    check_bytes(m["spec"])
-    check_hash_set(m["context"])
+    fields(m, "goal", ("language", "spec"))
+    check_link(m["language"], "language")
+    check_form(m["spec"])
 
 
 def check_construction(m):
-    fields(m, "construction", ("goal", "term", "holes", "deps"))
-    check_hash(m["goal"])
-    check_bytes(m["term"])
-    if not isinstance(m["holes"], list):
-        raise Invalid("holes is not an array")
-    for hole in m["holes"]:
-        check_goal(hole)
-    hashes = [multihash(encode(header(hole))) for hole in m["holes"]]
-    if any(not a < b for a, b in zip(hashes, hashes[1:])):
-        raise Invalid("holes not in strictly ascending order of content hash")
-    check_hash_set(m["deps"])
+    fields(m, "construction", ("term",))
+    check_form(m["term"])
 
 
 def check_definition(m):
-    fields(m, "definition", ("spec_lang", "body", "context"))
-    check_spec_lang(m["spec_lang"])
-    check_bytes(m["body"])
-    check_hash_set(m["context"])
+    fields(m, "definition", ("language", "body"))
+    check_link(m["language"], "language")
+    check_form(m["body"])
 
 
-OBJECTS = {"goal": check_goal, "construction": check_construction, "definition": check_definition}
+OBJECTS = {
+    "language": check_language,
+    "goal": check_goal, "construction": check_construction, "definition": check_definition}
 
 
 def check_object(m):
@@ -334,17 +376,27 @@ def with_extension_data(envelope, namespace, data):
     return {**envelope, "ext": {**envelope["ext"], namespace: data}}
 
 
-# --- Headers
+# --- Links and content hashes
 
 
-def header(m):
-    kind = m["type"]
-    if kind == "goal":
-        return {**m, "spec": multihash(m["spec"])}
-    if kind == "definition":
-        return {**m, "body": multihash(m["body"])}
-    holes = [multihash(encode(header(h))) for h in m["holes"]]
-    return {**m, "term": multihash(m["term"]), "holes": holes}
+def links(v, out=None):
+    """The content hashes that the links in `v` name, in the order they are encoded, each once
+    (core, Section 4)."""
+    out = [] if out is None else out
+    if isinstance(v, Link):
+        if v.hash not in out:
+            out.append(v.hash)
+    elif isinstance(v, list):
+        for x in v:
+            links(x, out)
+    elif isinstance(v, dict):
+        for k in sorted(v, key=lambda k: encode(k)):
+            links(v[k], out)
+    return out
+
+
+def content_hash(m):
+    return multihash(encode(m))
 
 
 # --- deadline/v1
@@ -1259,13 +1311,8 @@ def check_offer(data):
 
 
 def check_sealed(part):
-    fields(part, "exchange/v1:sealed", ("header", "ciphertext", "lock"), ("pay_to", "proof"))
-    h = part["header"]
-    fields(h, "construction", ("goal", "term", "holes", "deps"))
-    check_hash(h["goal"])
-    check_hash(h["term"])
-    if h["holes"] != [] or h["deps"] != []:
-        raise Invalid("a sealed construction with holes or deps")
+    fields(part, "exchange/v1:sealed", ("construction", "ciphertext", "lock"), ("pay_to", "proof"))
+    check_hash(part["construction"])
     check_bytes(part["ciphertext"])
     if len(part["ciphertext"]) < 16:
         raise Invalid("a ciphertext shorter than its tag")
@@ -1323,19 +1370,26 @@ def check_exchange_message(envelope):
 
 
 def sealed_content_hash(sealed):
-    return multihash(encode(sealed["header"]))
+    return sealed["construction"]
 
 
 def open_sealed(sealed, key):
-    """The term, or why the opening fails (exchange/v1, Opening)."""
+    """The construction, or why the opening fails (exchange/v1, Opening)."""
     if len(key) != 32 or multihash(key) != sealed["lock"]:
         return None, "lock"
-    term = aead_open(key, bytes(12), sealed_content_hash(sealed), sealed["ciphertext"])
-    if term is None:
+    plaintext = aead_open(key, bytes(12), sealed_content_hash(sealed), sealed["ciphertext"])
+    if plaintext is None:
         return None, "tag"
-    if multihash(term) != sealed["header"]["term"]:
-        return None, "term"
-    return term, None
+    if multihash(plaintext) != sealed["construction"]:
+        return None, "construction"
+    try:
+        construction = decode(plaintext)
+        check_object(construction)
+    except Invalid:
+        return None, "construction"
+    if construction["type"] != "construction" or links(construction):
+        return None, "construction"
+    return construction, None
 
 
 def ruling_signed_bytes(ruling):
@@ -1362,14 +1416,9 @@ def sealed_outcome(offer, response):
         return "mismatch"
     result = payload["result"]
     if result["type"] != "exchange/v1:sealed":
-        is_construction = result["type"] == "construction"
-        if is_construction and result["goal"] == content_hash(offer["payload"]["goal"]):
-            return None
-        return None if result["type"] == "failure" else "mismatch"
+        return None if result["type"] in ("construction", "failure") else "mismatch"
     if offer["payload"]["type"] != "solve" or extension_data(offer, "exchange/v1") is None:
         return "mismatch"
-    if result["header"]["goal"] != content_hash(offer["payload"]["goal"]):
-        return "goal"
     if signer(response) is None:
         return "signature"
     return None
@@ -1400,7 +1449,7 @@ def ruling_outcome(dispute, response):
 
 
 def arbitrate(dispute, arbiter):
-    """The request hash, sealed content hash, term and opening error that a dispute's evidence
+    """The request hash, sealed content hash, construction and opening error that a dispute's evidence
     establishes, or None if the arbiter responds with exchange/v1:evidence (exchange/v1, Processing
     by the Arbiter)."""
     part = dispute["payload"]
@@ -1422,8 +1471,8 @@ def arbitrate(dispute, arbiter):
     sealed = response["payload"]["result"]
     if multihash(part["key"]) != sealed["lock"]:
         return None
-    term, error = open_sealed(sealed, part["key"])
-    return multihash(part["offer"]), sealed_content_hash(sealed), term, error
+    construction, error = open_sealed(sealed, part["key"])
+    return multihash(part["offer"]), sealed_content_hash(sealed), construction, error
 
 
 def run_exchange(directory):
@@ -1471,13 +1520,11 @@ def run_exchange(directory):
             continue
         if kind == "open":
             sealed = envelope["payload"]["result"]
-            term, error = open_sealed(sealed, bytes.fromhex(v["key"]))
+            construction, error = open_sealed(sealed, bytes.fromhex(v["key"]))
             if error != v.get("error"):
                 failures.append(f"{name}: opening {error}, not {v.get('error')}")
-            elif term is not None and (
-                term.hex() != v["term"] or text_form(sealed_content_hash(sealed)) != v["construction"]
-            ):
-                failures.append(f"{name}: term or construction differs")
+            elif construction is not None and text_form(content_hash(construction)) != v["construction"]:
+                failures.append(f"{name}: construction differs")
         elif kind == "exchange":
             request = decode(bytes.fromhex(v["request"]))
             check_envelope(request)
@@ -1496,10 +1543,11 @@ def run_exchange(directory):
             if not v["valid"]:
                 failures.append(f"{name}: evidence established")
                 continue
-            request, construction, term, error = got
-            if text_form(request) != v["request"] or text_form(construction) != v["construction"]:
+            request, sealed_hash, construction, error = got
+            if text_form(request) != v["request"] or text_form(sealed_hash) != v["construction"]:
                 failures.append(f"{name}: request or construction differs")
-            if error != v.get("opening") or (term is not None and term.hex() != v["term"]):
+            opened = construction is None or text_form(content_hash(construction)) == v["construction"]
+            if error != v.get("opening") or not opened:
                 failures.append(f"{name}: opening differs")
         else:
             failures.append(f"{name}: unknown kind {kind}")
@@ -1654,46 +1702,18 @@ class Unproven(Invalid):
     """A well-formed proof that is invalid for its subject."""
 
 
-def check_header(m):
-    kind = m.get("type") if isinstance(m, dict) else None
-    if kind == "goal":
-        fields(m, "goal", ("spec_lang", "spec", "context"))
-        check_spec_lang(m["spec_lang"])
-        check_hash(m["spec"])
-        check_hash_set(m["context"])
-    elif kind == "construction":
-        fields(m, "construction", ("goal", "term", "holes", "deps"))
-        for key in ("goal", "term"):
-            check_hash(m[key])
-        check_hash_set(m["holes"])
-        check_hash_set(m["deps"])
-    elif kind == "definition":
-        fields(m, "definition", ("spec_lang", "body", "context"))
-        check_spec_lang(m["spec_lang"])
-        check_hash(m["body"])
-        check_hash_set(m["context"])
-    else:
-        raise Invalid("not a header")
-
-
-# For each header kind, the fields that hold hashes, and the object kinds each field can hold.
-REFERENCES = {
-    "goal": {"context": ("definition", "construction")},
-    "construction": {"goal": ("goal",), "holes": ("goal",), "deps": ("construction", "definition")},
-    "definition": {"context": ("definition", "construction")},
-}
-
-
 def check_proof(m):
+    """A proof's objects, from the root, without the subject (inclusion/v1, Section 3.1)."""
     fields(m, "inclusion_proof", ("path",))
     if not isinstance(m["path"], list):
         raise Invalid("path is not an array")
-    for link in m["path"]:
-        if not isinstance(link, dict) or set(link) != {"header", "field"}:
-            raise Invalid("not a link")
-        check_header(link["header"])
-        if link["field"] not in REFERENCES[link["header"]["type"]]:
-            raise Invalid("not a reference field of the header")
+    objects = []
+    for item in m["path"]:
+        check_bytes(item)
+        o = decode(item)
+        check_object(o)
+        objects.append(o)
+    return objects
 
 
 def check_request(m):
@@ -1702,15 +1722,12 @@ def check_request(m):
 
 
 def proof_root(proof, subject):
-    """The root of a well-formed proof for a subject, or Unproven."""
-    headers = [link["header"] for link in proof["path"]] + [header(subject)]
-    digests = [multihash(encode(h)) for h in headers]
-    for i, link in enumerate(proof["path"]):
-        value = link["header"][link["field"]]
-        if not (value == digests[i + 1] if link["field"] == "goal" else digests[i + 1] in value):
-            raise Unproven(f"link {i} does not refer to the next object")
-        if headers[i + 1]["type"] not in REFERENCES[link["header"]["type"]][link["field"]]:
-            raise Unproven(f"link {i} refers to a kind its field does not admit")
+    """The root of a well-formed proof for a subject, or Unproven (inclusion/v1, Section 3.2)."""
+    objects = check_proof(proof) + [subject]
+    digests = [content_hash(o) for o in objects]
+    for i in range(len(objects) - 1):
+        if digests[i + 1] not in links(objects[i]):
+            raise Unproven(f"object {i} does not link to the next")
     return digests[0]
 
 
@@ -1795,16 +1812,6 @@ def outcome(check, b):
     return None
 
 
-def form(b):
-    """The name of a typed form, or None for text (core, Forms)."""
-    if not b or not 0xa0 <= b[0] <= 0xbf:
-        return None
-    value = decode(b)
-    if not isinstance(value, dict) or not isinstance(value.get("type"), str):
-        raise Invalid("a typed form without a text `type`")
-    return value["type"]
-
-
 def run(directory):
     failures = []
 
@@ -1829,10 +1836,11 @@ def run(directory):
                 continue
             value = decode(b)
             expect(encode(value) == b, name, "re-encodes to different bytes")
-            if "header" in v:
-                h = encode(header(value))
-                expect(h.hex() == v["header"], name, "header differs")
-                expect(text_form(multihash(h)) == v["hash"], name, "content hash differs")
+            if "hash" in v:
+                expect(text_form(multihash(b)) == v["hash"], name, "content hash differs")
+            if "links" in v:
+                found = [text_form(h) for h in links(value)]
+                expect(found == v["links"], name, "links differ")
             if "request_hash" in v:
                 expect(text_form(multihash(b)) == v["request_hash"], name, "request hash differs")
             payload = value.get("payload", {}) if file == "messages.json" else {}
@@ -1844,16 +1852,6 @@ def run(directory):
                     names, discard = None, True
                 expect(v.get("not_understood") == names, name, "not_understood differs")
                 expect(v.get("discard") == discard, name, "discard differs")
-    for v in json.loads((directory / "forms.json").read_text())["vectors"]:
-        total += 1
-        name = f"forms.json: {v['name']}"
-        try:
-            got, valid = form(bytes.fromhex(v["hex"])), True
-        except Invalid:
-            got, valid = None, False
-        expect(valid == v["valid"], name, "validity differs")
-        if valid and v["valid"]:
-            expect(got == v["form"], name, "form differs")
     for file, namespace, check in (
         ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(extension_data(e, "deadline/v1"))),
         ("signed-v1.json", "signed/v1", check_signed),
@@ -1902,22 +1900,22 @@ def ascending(items):
 
 
 def check_descriptor(m):
-    fields(m, "node", ("endpoint", "versions", "extensions", "spec_langs", "keys"))
+    fields(m, "node", ("endpoint", "versions", "extensions", "languages", "keys"))
     endpoint = m["endpoint"]
     if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
         raise Invalid("an endpoint that is not an https URI")
     authority = re.split(r"[/?#]", endpoint[len("https://"):], maxsplit=1)[0]
     if authority == "":
         raise Invalid("an endpoint with an empty authority")
-    lists = {k: m[k] for k in ("versions", "extensions", "spec_langs", "keys")}
+    lists = {k: m[k] for k in ("versions", "extensions", "languages", "keys")}
     if not all(isinstance(v, list) for v in lists.values()):
         raise Invalid("a descriptor field that is not a list")
     if not lists["versions"] or not all(isinstance(v, int) for v in lists["versions"]):
         raise Invalid("versions are not a non-empty list of integers")
     if not all(isinstance(e, str) and is_namespace(e) for e in lists["extensions"]):
         raise Invalid("an extension that is not a namespace")
-    for s in lists["spec_langs"]:
-        check_spec_lang(s)
+    for language in lists["languages"]:
+        check_link(language, "a language")
     for k in lists["keys"]:
         check_signer_key(k)
     for items in lists.values():
@@ -1941,7 +1939,8 @@ def run_http(directory):
             continue
         if encode(m) != b:
             failures.append(f"{name}: does not re-encode")
-        stated = {k: sorted(m[k]) for k in ("versions", "extensions", "spec_langs")}
+        stated = {k: sorted(m[k]) for k in ("versions", "extensions")}
+        stated["languages"] = sorted(text_form(link.hash) for link in m["languages"])
         stated["keys"] = sorted(key_text(k) for k in m["keys"])
         if m["endpoint"] != v["endpoint"] or any(stated[k] != sorted(v[k]) for k in stated):
             failures.append(f"{name}: the descriptor's fields")
@@ -1951,14 +1950,14 @@ def run_http(directory):
 # --- The Lean 4 language definition (spec/languages/lean4.md)
 
 
-LEAN_REFERENCE = re.compile(rb"(?<=sha256_)")
+LEAN_NAME = re.compile(rb"sha256_")
 LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
-# Each version's releases, each with its commit (Section 2).
-LEAN_VERSIONS = {
-    "lean4@1": {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"},
-    "lean4@2": {"4.37.0-rc1": "0b77e12952ad39077d80d8bd6b66d601f225c321"},
-}
-LEAN_RELEASES = {r: c for releases in LEAN_VERSIONS.values() for r, c in releases.items()}
+
+
+def lean_language_object(number):
+    """The language object of version `number` of lean4 (Section 2)."""
+    rules = f"lean4, version {number}, as specified by spec/languages/lean4.md"
+    return {"type": "language", "name": "lean4", "rules": rules.encode()}
 
 
 def lean_builtins(appendix):
@@ -1969,25 +1968,37 @@ def lean_builtins(appendix):
     rows = []
     for m in re.finditer(r"^\| `([^`]+)` \| (\w+) \| `\[(.*)\]` \|$", table, re.M):
         parts = [p.strip().strip('"') for p in m.group(3).split(",")]
-        ref = [parts[0], bytes.fromhex(parts[1])] + [int(p) for p in parts[2:]]
+        ref = [parts[0], Link(from_text(parts[1]))] + [int(p) for p in parts[2:]]
         rows.append((m.group(1), m.group(2), ref))
     return rows
 
 
-# Each version's built-in table: version 1's in Appendix A, version 2's in Appendix B.
-LEAN_TABLES = {"lean4@1": lean_builtins("A"), "lean4@2": lean_builtins("B")}
+# Each version, by its language's content hash: its number, its releases with their commits, and
+# its built-in table (Section 2): version 1's in Appendix A, version 2's in Appendix B.
+LEAN_VERSIONS = {
+    content_hash(lean_language_object(1)): {
+        "number": 1,
+        "releases": {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"},
+        "table": lean_builtins("A"),
+    },
+    content_hash(lean_language_object(2)): {
+        "number": 2,
+        "releases": {"4.37.0-rc1": "0b77e12952ad39077d80d8bd6b66d601f225c321"},
+        "table": lean_builtins("B"),
+    },
+}
+LEAN_RELEASES = {r: c for v in LEAN_VERSIONS.values() for r, c in v["releases"].items()}
 
 
-def lean_table(spec_lang):
-    lean_version(spec_lang)
-    return LEAN_TABLES[spec_lang]
+def lean_version(language):
+    """The version that the link `language` names, or Invalid."""
+    if not isinstance(language, Link) or language.hash not in LEAN_VERSIONS:
+        raise Invalid("a language that isn't a version of lean4")
+    return LEAN_VERSIONS[language.hash]
 
 
-def lean_version(spec_lang):
-    if not isinstance(spec_lang, str) or not spec_lang.startswith("lean4@"):
-        raise Invalid("a spec_lang that is not lean4's")
-    if spec_lang not in LEAN_VERSIONS:
-        raise Invalid("a version this implementation does not know")
+def lean_table(language):
+    return lean_version(language)["table"]
 
 
 def lean_text(text):
@@ -2000,36 +2011,60 @@ def lean_text(text):
     return text
 
 
-def content_hash(m):
-    return multihash(encode(header(m)))
-
-
-def lean_references(term):
-    holes, citations = set(), set()
-    for match in LEAN_REFERENCE.finditer(term):
-        start = match.end()
-        digest = LEAN_DIGEST.match(term, start)
+def lean_names(text):
+    """The digests of the cited goals and of the constructions cited by value that a text names,
+    as hashes (Section 3.6)."""
+    b = text.encode()
+    goals, values = set(), set()
+    for match in LEAN_NAME.finditer(b):
+        digest = LEAN_DIGEST.match(b, match.end())
         if digest is None:
-            raise Invalid("a reference without a digest")
-        whole = b"\x12\x20" + bytes.fromhex(digest.group().decode())
-        is_hole = term[: start - len(b"sha256_")].endswith(b"hole_")
-        (holes if is_hole else citations).add(whole)
-    return holes, citations
+            raise Invalid("a name without a digest")
+        h = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        (goals if b[: match.start()].endswith(b"goal_") else values).add(h)
+    return goals, values
 
 
-def lean_read(b):
-    """A source form as ("source", release, text), or a checked kernel form as ("kernel", map)."""
-    if form(b) is None:
-        raise Invalid("a lean4 item that is not a typed form")
-    value = decode(b)
-    if value["type"] == "lean4/source":
-        if set(value) != {"type", "release", "text"}:
-            raise Invalid("a source form without exactly its keys")
-        if not isinstance(value["release"], str) or not isinstance(value["text"], str):
-            raise Invalid("a source form whose fields are not text")
-        if value["release"] not in LEAN_RELEASES:
-            raise Invalid("a release the version does not list")
-        return ("source", value["release"], lean_text(value["text"]))
+def lean_source_ref(r):
+    """A `goal` or `value` reference of a source form's links."""
+    if isinstance(r, list) and len(r) == 2 and r[0] == "goal" and isinstance(r[1], Link):
+        return
+    if isinstance(r, list) and len(r) == 3 and r[0] == "value" and all(isinstance(x, Link) for x in r[1:]):
+        return
+    raise Invalid("a source link that is neither a goal nor a value reference")
+
+
+def lean_source(value, version):
+    """A source form's (release, text, links), checked against `version` (Section 3)."""
+    if set(value) != {"type", "release", "text", "links"}:
+        raise Invalid("a source form without exactly its keys")
+    if not isinstance(value["release"], str) or not isinstance(value["text"], str):
+        raise Invalid("a source form whose fields are not text")
+    if value["release"] not in version["releases"]:
+        raise Invalid("a release that the version doesn't list")
+    text = lean_text(value["text"])
+    refs = value["links"]
+    if not isinstance(refs, list):
+        raise Invalid("links that are not a list")
+    for r in refs:
+        lean_source_ref(r)
+    ascending(refs)
+    goals, values = lean_names(text)
+    cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
+    cited_values = [r[1].hash for r in refs if r[0] == "value"]
+    if set(cited_goals) != goals or len(cited_goals) != len(goals):
+        raise Invalid("links whose goals aren't the text's cited goals")
+    if set(cited_values) != values or len(cited_values) != len(values):
+        raise Invalid("links whose values aren't the text's constructions")
+    return value["release"], text, refs
+
+
+def lean_read(value, version):
+    """A form as ("source", release, text, links), or a checked kernel form as ("kernel", map)."""
+    if not isinstance(value, dict):
+        raise Invalid("a lean4 item that is not a form")
+    if value.get("type") == "lean4/source":
+        return ("source",) + lean_source(value, version)
     lean_kernel(value)
     return ("kernel", value)
 
@@ -2054,17 +2089,18 @@ def lean_exact(m, keys):
 
 
 def lean_ref(r):
-    shapes = {"def": 1, "member": 2, "self": 1, "lemma": 1, "value": 1, "hole": 1}
-    if not (isinstance(r, list) and r and r[0] in shapes and len(r) == shapes[r[0]] + 1):
+    """A reference (Section 4.2)."""
+    shapes = {
+        "def": (Link,),
+        "member": (Link, int),
+        "self": (int,),
+        "goal": (Link,),
+        "value": (Link, Link),
+    }
+    if not (isinstance(r, list) and r and r[0] in shapes and len(r) == len(shapes[r[0]]) + 1):
         raise Invalid("a reference that is not lean4's")
-    if r[0] == "self":
-        if not isinstance(r[1], int):
-            raise Invalid("a position that is not an integer")
-    else:
-        if not (isinstance(r[1], bytes) and len(r[1]) == 34 and r[1][:2] == b"\x12\x20"):
-            raise Invalid("a hash that is not one")
-        if r[0] == "member" and not isinstance(r[2], int):
-            raise Invalid("a position that is not an integer")
+    if not all(isinstance(x, t) for x, t in zip(r[1:], shapes[r[0]])):
+        raise Invalid("a reference whose parts are not links and positions")
 
 
 def lean_parts(k):
@@ -2099,7 +2135,8 @@ def lean_refs(k):
 
 
 def lean_hashes(k):
-    return {r[1] for r in lean_refs(k) if r[0] != "self"}
+    """The content hashes that a kernel form's references link to."""
+    return {x.hash for r in lean_refs(k) for x in r[1:] if isinstance(x, Link)}
 
 
 def lean_reach(k, roots):
@@ -2277,75 +2314,38 @@ def lean_kernel(k):
 
 
 def lean_goal(m):
-    lean_version(m["spec_lang"])
-    spec = lean_read(m["spec"])
-    if spec[0] == "source":
-        if spec[1] not in LEAN_VERSIONS[m["spec_lang"]]:
-            raise Invalid("a release that the version doesn't list")
-        holes, citations = lean_references(spec[2].encode())
-        if holes:
-            raise Invalid("a spec that refers to a hole")
-        if citations != set(m["context"]):
-            raise Invalid("citations that are not the goal's context")
-        return spec
-    k = spec[1]
-    if k["type"] != "lean4/expr":
+    """The goal's spec, read, if the goal is well-formed (Sections 3.3 and 4.5)."""
+    version = lean_version(m["language"])
+    spec = lean_read(m["spec"], version)
+    if spec[0] == "kernel" and spec[1]["type"] != "lean4/expr":
         raise Invalid("a spec that is not an expression")
-    if any(r[0] in ("hole", "self") for r in lean_refs(k)):
-        raise Invalid("a spec that refers to a hole or a position")
-    if lean_hashes(k) != set(m["context"]):
-        raise Invalid("references that are not the goal's context")
     return spec
 
 
 def lean_construction(c, goal):
+    """The construction's term, read, if it is well-formed for `goal` (Sections 3.4 and 4.5)."""
+    version = lean_version(goal["language"])
     spec = lean_goal(goal)
-    if c["goal"] != content_hash(goal):
-        raise Invalid("a construction for another goal")
-    for hole in c["holes"]:
-        if hole["spec_lang"] != goal["spec_lang"]:
-            raise Invalid("a hole in another language")
-        lean_goal(hole)
-    holes = {content_hash(h) for h in c["holes"]}
-    term = lean_read(c["term"])
+    term = lean_read(c["term"], version)
     if term[0] == "source":
-        if term[1] not in LEAN_VERSIONS[goal["spec_lang"]]:
-            raise Invalid("a release that the version doesn't list")
         if spec[0] != "source":
             raise Invalid("a source term for a kernel goal")
-        if any(lean_read(h["spec"])[0] != "source" for h in c["holes"]):
-            raise Invalid("a kernel hole in a source term")
-        hole_refs, citations = lean_references(term[2].encode())
-        if hole_refs != holes:
-            raise Invalid("references to holes that are not the construction's holes")
-        if citations != set(c["deps"]):
-            raise Invalid("citations that are not the construction's deps")
-        return
+        return term
     k = term[1]
     if k["type"] != "lean4/expr":
         raise Invalid("a term that is not an expression")
     if spec[0] == "kernel" and spec[1]["uparams"] != k["uparams"]:
         raise Invalid("a term with other universe parameters")
-    refs = lean_refs(k)
-    if any(r[0] == "self" for r in refs):
-        raise Invalid("a term that refers to a position")
-    if {r[1] for r in refs if r[0] == "hole"} != holes:
-        raise Invalid("references to holes that are not the construction's holes")
-    if {r[1] for r in refs if r[0] != "hole"} != set(c["deps"]):
-        raise Invalid("references that are not the construction's deps")
-    if any(lean_read(h["spec"])[0] == "source" for h in c["holes"]):
-        raise Invalid("a source hole in a kernel term")
+    return term
 
 
 def lean_definition(d):
-    lean_version(d["spec_lang"])
-    body = lean_read(d["body"])
+    version = lean_version(d["language"])
+    body = lean_read(d["body"], version)
     if body[0] != "kernel" or body[1]["type"] == "lean4/expr":
         raise Invalid("a body that is not a kernel definition")
-    if any(r[0] == "hole" for r in lean_refs(body[1])):
-        raise Invalid("a definition that refers to a hole")
-    if lean_hashes(body[1]) != set(d["context"]):
-        raise Invalid("references that are not the definition's context")
+    if any(r[0] == "goal" for r in lean_refs(body[1])):
+        raise Invalid("a definition that cites a goal")
 
 
 def lean_hash(text):
@@ -2356,67 +2356,87 @@ def lean_name(prefix, h):
     return prefix + h[2:].hex()
 
 
-def lean_module(c, objects, filling):
-    """The module that source composition with open holes forms and the sorted hashes of the goals
-    of the holes it leaves open, or None if composition fails. A hole that `filling` doesn't fill
-    is open, and declared as an axiom of its goal."""
+def lean_module(c, goal, objects, filling):
+    """The module that source composition forms (Section 6.1) and the sorted hashes of the cited
+    goals that `filling` leaves open, or None if composition fails."""
     try:
-        goal = objects[c["goal"]]
-        language, release = goal["spec_lang"], lean_read(goal["spec"])[1]
-    except (Invalid, KeyError, IndexError):
+        version = lean_version(goal["language"])
+        spec = lean_goal(goal)
+        if spec[0] != "source":
+            return None
+        release = spec[1]
+    except (Invalid, KeyError):
         return None
+
+    def at(h, kind):
+        o = objects.get(h)
+        if o is None or o["type"] != kind:
+            raise Invalid(f"a {kind} that is missing")
+        return o
+
+    def source_of(form):
+        read = lean_read(form, version)
+        if read[0] != "source" or read[1] != release:
+            raise Invalid("an object not in source form, or of another release")
+        return read
+
+    def goal_source(g):
+        if g["language"] != goal["language"]:
+            raise Invalid("a goal in another language")
+        return source_of(g["spec"])
+
+    def needs(*sources):
+        out = set()
+        for s in sources:
+            for r in s[3]:
+                out.add(lean_name("goal_sha256_", r[1].hash) if r[0] == "goal" else lean_name("sha256_", r[1].hash))
+        return out
+
     declarations = {}  # name -> (needs, text)
-    open_holes = set()
-    todo = [(lean_name("sha256_", content_hash(c)), c, goal)]
+    open_goals = set()
+    todo = [("def", lean_name("sha256_", content_hash(c)), c, goal)]
+
+    def refer(s):
+        for r in s[3]:
+            if r[0] == "value":
+                todo.append(("def", lean_name("sha256_", r[1].hash), at(r[1].hash, "construction"), at(r[2].hash, "goal")))
+            else:
+                todo.append(("cited", r[1].hash))
+
     try:
         while todo:
-            name, construction, its_goal = todo.pop()
-            if name in declarations:
+            item = todo.pop()
+            if item[0] == "def":
+                _, name, construction, its_goal = item
+                if name in declarations:
+                    continue
+                spec, term = goal_source(its_goal), source_of(construction["term"])
+                refer(spec)
+                refer(term)
+                declarations[name] = (needs(spec, term), f"def {name} : {spec[2]} :=\n{term[2]}\n\n")
                 continue
-            lean_construction(construction, its_goal)
-            if its_goal["spec_lang"] != language:
-                return None
-            spec, term = lean_read(its_goal["spec"]), lean_read(construction["term"])
-            if spec[0] != "source" or term[0] != "source" or {spec[1], term[1]} != {release}:
-                return None
-            for dep in construction["deps"] + its_goal["context"]:
-                cited = objects[dep]
-                todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
-            for hole in construction["holes"]:
-                h = content_hash(hole)
-                if h in filling:
-                    todo.append((lean_name("hole_sha256_", h), objects[filling[h]], hole))
-                    continue
-                open_holes.add(h)
-                hole_name = lean_name("hole_sha256_", h)
-                if hole_name in declarations:
-                    continue
-                hole_spec = lean_read(hole["spec"])
-                if hole["spec_lang"] != language or hole_spec[0] != "source" or hole_spec[1] != release:
-                    return None
-                for dep in hole["context"]:
-                    cited = objects[dep]
-                    todo.append((lean_name("sha256_", dep), cited, objects[cited["goal"]]))
-                declarations[hole_name] = (
-                    {lean_name("sha256_", d) for d in hole["context"]},
-                    f"axiom {hole_name} : {hole_spec[2]}\n\n",
-                )
-            holes, citations = lean_references(term[2].encode())
-            needs = {lean_name("hole_sha256_", h) for h in holes}
-            needs |= {lean_name("sha256_", h) for h in citations | set(its_goal["context"])}
-            declarations[name] = (needs, f"def {name} : {spec[2]} :=\n{term[2]}\n\n")
+            h = item[1]
+            cited = at(h, "goal")
+            name = lean_name("goal_sha256_", h)
+            if h in filling:
+                todo.append(("def", name, at(filling[h], "construction"), cited))
+            elif name not in declarations:
+                spec = goal_source(cited)
+                refer(spec)
+                open_goals.add(h)
+                declarations[name] = (needs(spec), f"axiom {name} : {spec[2]}\n\n")
     except (Invalid, KeyError):
         return None
     module, placed = "", set()
     while len(placed) < len(declarations):
         ready = sorted(
-            n for n, (needs, _) in declarations.items() if n not in placed and needs <= placed
+            n for n, (needs_, _) in declarations.items() if n not in placed and needs_ <= placed
         )
         if not ready:
             return None
         module += declarations[ready[0]][1]
         placed.add(ready[0])
-    return module, sorted(open_holes)
+    return module, sorted(open_goals)
 
 
 # --- lean4 translation (spec/languages/lean4.md, Translation)
@@ -2530,16 +2550,15 @@ class LeanTable:
         return {"type": kind, "uparams": uparams, "levels": self.levels, "exprs": self.exprs, **rest}
 
 
-def lean_definition_object(body, spec_lang):
-    return {"type": "definition", "spec_lang": spec_lang, "body": encode(body),
-            "context": sorted(lean_hashes(body))}
+def lean_definition_object(body, language):
+    return {"type": "definition", "language": language, "body": body}
 
 
-def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
-    """Translates an export under `spec_lang`: (objects by content hash, references by name,
-    untranslated names)."""
+def lean_translate(ex, language, fixed=None):
+    """Translates an export into the language that the link `language` names (Section 9):
+    (objects by content hash, references by name, untranslated names)."""
     names, _, exprs, decls = ex
-    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(spec_lang)}
+    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(language)}
     refs = dict(fixed or {})
     objects, untranslated = {}, set()
 
@@ -2552,7 +2571,8 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
             if n not in refs:
                 raise LeanMissing()
             r = refs[n]
-            return ["value", r[1]] if r[0] == "lemma" and in_definition else r
+            # A theorem is cited by its goal; only a definition names its value.
+            return ["goal", r[2]] if r[0] == "value" and not in_definition else r
         return resolve
 
     def decl_names(d):
@@ -2649,12 +2669,10 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
                 t.part(v["levelParams"])
                 t.expr(v["value"])
                 term = t.form("lean4/expr", ups)
-                goal = {"type": "goal", "spec_lang": spec_lang, "spec": encode(spec),
-                        "context": sorted(lean_hashes(spec))}
-                c = {"type": "construction", "goal": content_hash(goal), "term": encode(term),
-                     "holes": [], "deps": sorted(lean_hashes(term))}
+                goal = {"type": "goal", "language": language, "spec": spec}
+                c = {"type": "construction", "term": term}
                 made = {content_hash(goal): goal, content_hash(c): c}
-                new_refs = {names[v["name"]]: ["lemma", content_hash(c)]}
+                new_refs = {names[v["name"]]: ["value", Link(content_hash(c)), Link(content_hash(goal))]}
             elif kind in ("def", "opaque", "axiom"):
                 t = LeanTable(ex, resolver({}, True))
                 t.part(v["levelParams"])
@@ -2664,9 +2682,9 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
                 if kind == "def":
                     h = v["hints"]
                     rest["hints"] = h["regular"] if isinstance(h, dict) else h
-                d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest), spec_lang)
+                d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest), language)
                 made = {content_hash(d): d}
-                new_refs = {names[v["name"]]: ["def", content_hash(d)]}
+                new_refs = {names[v["name"]]: ["def", Link(content_hash(d))]}
             elif kind == "quot":
                 order_of = {"type": 0, "ctor": 1, "lift": 2, "ind": 3}
                 qs = sorted((d["quot"] for d in g), key=lambda q: order_of[q["kind"]])
@@ -2676,9 +2694,9 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
                 for q in qs:
                     t.part(q["levelParams"])
                     consts.append({"uparams": len(q["levelParams"]), "ty": t.expr(q["type"])})
-                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts), spec_lang)
+                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts), language)
                 made = {content_hash(d): d}
-                new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
+                new_refs = {n: ["member", Link(content_hash(d)), i] for n, i in own.items()}
             elif kind == "inductive":
                 types = v["types"]
                 recs = sorted(v["recs"], key=lambda r: rec_rank(r["name"], types))
@@ -2706,9 +2724,9 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
                                      "motives": r["numMotives"], "minors": r["numMinors"], "k": int(r["k"]),
                                      "rules": rules})
                 d = lean_definition_object(t.form("lean4/inductive", len(types[0]["levelParams"]),
-                                                  params=types[0]["numParams"], types=out_types, recs=out_recs), spec_lang)
+                                                  params=types[0]["numParams"], types=out_types, recs=out_recs), language)
                 made = {content_hash(d): d}
-                new_refs = {n: ["member", content_hash(d), i] for n, i in own.items()}
+                new_refs = {n: ["member", Link(content_hash(d)), i] for n, i in own.items()}
             else:
                 raise Invalid(f"a declaration of kind {kind}")
         except LeanMissing:
@@ -2719,17 +2737,18 @@ def lean_translate(ex, fixed=None, spec_lang="lean4@1"):
     return objects, refs, untranslated
 
 
-def lean_declared_type(ex, refs, name, spec_lang="lean4@1"):
-    """The type of the declaration `name`, as a `lean4/expr` with theorems as lemmas."""
+def lean_declared_type(ex, refs, name, language):
+    """The type of the declaration `name`, as a `lean4/expr` with theorems cited by goal."""
     names, _, _, decls = ex
-    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(spec_lang)}
+    builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(language)}
     for d in decls:
         kind, v = next(iter(d.items()))
         if kind != "inductive" and names[v["name"]] == name:
             def resolve(n):
                 if n in builtins:
                     return builtins[n]
-                return refs[n]
+                r = refs[n]
+                return ["goal", r[2]] if r[0] == "value" else r
             t = LeanTable(ex, resolve)
             t.part(v["levelParams"])
             t.expr(v["type"])
@@ -2769,126 +2788,134 @@ def lean_json(v):
     return "{" + ",".join(lean_json(k) + ":" + lean_json(v[k]) for k in sorted(v)) + "}"
 
 
-def lean_involve(c, objects, filling, definition=None):
-    """How each object is involved: hash -> (mode, first form, second form or None). The export is
-    rooted at the construction `c`, or at the definition with hash `definition` if `c` is None. A
-    hole that `filling` doesn't fill is open: its goal is involved, with mode "open"."""
+def lean_involve(c, goal, objects, filling, definition=None):
+    """How each object is involved in kernel composition (Section 6.2): hash -> (mode, forms),
+    where mode is ("root", g), ("value", g), ("filled", c), ("open",) or ("def",), and forms are a
+    definition's body, or a declaration's type and its value or None. The export is rooted at the
+    construction `c` checked against `goal`, or at the definition with hash `definition` if `c` is
+    None."""
+    objects = dict(objects)
     if c is None:
         if objects.get(definition, {}).get("type") != "definition":
             raise Invalid("a definition that is missing")
-        language = objects[definition]["spec_lang"]
-        stack = [(definition, "def", None)]
+        language = objects[definition]["language"]
+        stack = [(definition, ("def",))]
     else:
-        objects = {**objects, content_hash(c): c}
-        language = objects[c["goal"]]["spec_lang"]
-        stack = [(content_hash(c), "root", None)]
-    builtin = {n: ref for n, _, ref in lean_table(language)}
-    rank = {"def": 0, "lemma": 1, "value": 2, "hole": 3, "open": 3, "root": 4}
-    involved = {}
-    hole_goals = {}
-    for o in objects.values():
-        if o.get("type") == "construction":
-            for hole in o["holes"]:
-                hole_goals[content_hash(hole)] = hole
+        g = content_hash(goal)
+        objects[content_hash(c)], objects[g] = c, goal
+        language = goal["language"]
+        stack = [(content_hash(c), ("root", g))]
+    version = lean_version(language)
+    builtin = {n: ref for n, _, ref in version["table"]}
 
-    def kernel(o, key):
-        lang = objects[o["goal"]]["spec_lang"] if o["type"] == "construction" else o["spec_lang"]
-        if lang != language:
+    def at(h, kind):
+        o = objects.get(h)
+        if o is None:
+            raise Invalid("an object that is missing")
+        if o["type"] != kind:
+            raise Invalid("a reference to an object of the wrong kind")
+        return o
+
+    def form(o, key):
+        if o["language"] != language:
             raise Invalid("an object in another language")
-        f = lean_read(o[key])
+        f = lean_read(o[key], version)
         if f[0] != "kernel":
             raise Invalid("a source object in kernel composition")
         return f[1]
 
+    def goal_form(h):
+        k = form(at(h, "goal"), "spec")
+        if k["type"] != "lean4/expr":
+            raise Invalid("a goal that isn't well-formed")
+        return k
+
+    def term_form(h, ty):
+        f = lean_read(at(h, "construction")["term"], version)
+        if f[0] != "kernel" or f[1]["type"] != "lean4/expr" or f[1]["uparams"] != ty["uparams"]:
+            raise Invalid("a term that isn't an expression of its goal's")
+        return f[1]
+
+    involved = {}
     while stack:
-        h, mode, hole = stack.pop()
+        h, mode = stack.pop()
         if h in involved:
-            prev = involved[h][0]
-            if (prev == "def") != (mode == "def") or "root" in (prev, mode) and prev != mode:
-                if not (prev == "root" and mode != "def"):
-                    raise Invalid("a reference to an object of the wrong kind")
-            if rank[prev] >= rank[mode]:
-                continue
-        o = hole_goals[h] if mode == "open" else objects[h]
-        if mode == "open":
-            forms = (kernel(o, "spec"), None)
-        elif mode == "def":
-            if o["type"] != "definition":
+            if involved[h][0] != mode:
                 raise Invalid("a reference to an object of the wrong kind")
-            lean_definition(o)
-            forms = (kernel(o, "body"), None)
+            continue
+        if mode[0] == "def":
+            d = at(h, "definition")
+            k = form(d, "body")
+            if k["type"] == "lean4/expr" or any(r[0] == "goal" for r in lean_refs(k)):
+                raise Invalid("a definition that isn't well-formed")
+            forms = (k, None)
+        elif mode[0] == "open":
+            forms = (goal_form(h), None)
+        elif mode[0] == "filled":
+            ty = goal_form(h)
+            forms = (ty, term_form(mode[1], ty))
         else:
-            if o["type"] != "construction":
-                raise Invalid("a reference to an object of the wrong kind")
-            goal = objects[o["goal"]]
-            lean_construction(o, goal)
-            if hole is not None and o["goal"] != hole:
-                raise Invalid("a filling for another goal")
-            spec = kernel(goal, "spec")
-            term = None if mode == "lemma" else kernel(o, "term")
-            forms = (spec, term)
-        involved[h] = (mode, hole, forms)
+            ty = goal_form(mode[1])
+            forms = (ty, term_form(h, ty))
+        involved[h] = (mode, forms)
         for k in forms:
             if k is None:
                 continue
             kinds = {n[0] for n in k["exprs"]}
             for lit, ns in (("nat", ["Nat"]), ("str", ["String.ofList", "Char.ofNat"])):
                 if lit in kinds:
-                    stack += [(builtin[n][1], "def", None) for n in ns]
+                    stack += [(builtin[n][1].hash, ("def",)) for n in ns]
             for r in lean_refs(k):
                 if r[0] in ("def", "member"):
-                    stack.append((r[1], "def", None))
-                elif r[0] in ("lemma", "value"):
-                    stack.append((r[1], r[0], None))
-                elif r[0] == "hole":
-                    if r[1] in filling:
-                        stack.append((filling[r[1]], "hole", r[1]))
-                    else:
-                        stack.append((r[1], "open", r[1]))
-    for mode, _, forms in involved.values():
+                    stack.append((r[1].hash, ("def",)))
+                elif r[0] == "value":
+                    stack.append((r[1].hash, ("value", r[2].hash)))
+                elif r[0] == "goal":
+                    g = r[1].hash
+                    stack.append((g, ("filled", filling[g]) if g in filling else ("open",)))
+    for mode, forms in involved.values():
         for k in forms:
             for r in lean_refs(k) if k else []:
                 if r[0] in ("def", "member"):
-                    target = involved[r[1]]
-                    t = target[2][0]["type"]
-                    if target[0] != "def":
-                        raise Invalid("a reference to an object of the wrong kind")
+                    target = involved[r[1].hash]
+                    t = target[1][0]["type"]
                     if r[0] == "def" and t not in ("lean4/def", "lean4/opaque", "lean4/axiom"):
                         raise Invalid("a reference to an object of the wrong kind")
                     if r[0] == "member" and (t not in ("lean4/inductive", "lean4/quot")
-                                             or r[2] >= len(lean_members(target[2][0]))):
+                                             or r[2] >= len(lean_members(target[1][0]))):
                         raise Invalid("a reference to an object of the wrong kind")
-                if r[0] in ("lemma", "value") and involved[r[1]][0] == "def":
+                if r[0] == "value" and involved[r[1].hash][0] != ("value", r[2].hash):
+                    raise Invalid("a reference to an object of the wrong kind")
+                if r[0] == "goal" and involved[r[1].hash][0][0] not in ("filled", "open"):
                     raise Invalid("a reference to an object of the wrong kind")
     return involved
 
 
 def composed(result):
-    """What composition with open holes forms and the text forms of the holes it leaves open, as a
-    vector gives them, or (None, None) if composition fails. Composition without open holes forms
-    the same if no hole is open, and fails otherwise."""
+    """What composition forms and the text forms of the cited goals it leaves open, as a vector
+    gives them, or (None, None) if composition fails."""
     if result is None:
         return None, None
-    formed, open_holes = result
-    return formed, [text_form(h) for h in open_holes]
+    formed, open_goals = result
+    return formed, [text_form(h) for h in open_goals]
 
 
 def lean_open(involved):
-    """The sorted hashes of the goals of the holes that composition leaves open."""
-    return sorted(h for h, (mode, _, _) in involved.items() if mode == "open")
+    """The sorted hashes of the cited goals that composition leaves open."""
+    return sorted(h for h, (mode, _) in involved.items() if mode == ("open",))
 
 
-def lean_language(c, objects, definition=None):
-    """The spec_lang of the construction `c`'s goal, or of the definition `definition`."""
-    return objects[definition if c is None else c["goal"]]["spec_lang"]
+def lean_composition_language(goal, objects, definition=None):
+    """The language of `goal`, or of the definition `definition`."""
+    return goal["language"] if definition is None else objects[definition]["language"]
 
 
-def lean_axioms(c, objects, filling, definition=None):
-    involved = lean_involve(c, objects, filling, definition)
-    table = lean_table(lean_language(c, objects, definition))
-    allowed = {ref[1] for _, role, ref in table if role == "axiom"}
-    return sorted(h for h, (mode, _, forms) in involved.items()
-                  if mode == "def" and forms[0]["type"] == "lean4/axiom" and h not in allowed)
+def lean_axioms(c, goal, objects, filling, definition=None):
+    involved = lean_involve(c, goal, objects, filling, definition)
+    table = lean_table(lean_composition_language(goal, objects, definition))
+    allowed = {ref[1].hash for _, role, ref in table if role == "axiom"}
+    return sorted(h for h, (mode, forms) in involved.items()
+                  if mode == ("def",) and forms[0]["type"] == "lean4/axiom" and h not in allowed)
 
 
 def lean_member_suffix(k, i):
@@ -2909,29 +2936,30 @@ def lean_text_of(name):
     return ".".join(str(p) for p in name)
 
 
-def lean_export(c, objects, filling, release, definition=None):
-    """The export that kernel composition with open holes forms and the holes it leaves open (as
-    `lean_open`), or None if composition fails. It is rooted at the construction `c`, or at the
-    definition with hash `definition` (with no declaration placed last) if `c` is None."""
+def lean_export(c, goal, objects, filling, release, definition=None):
+    """The export that kernel composition forms (Section 6.2) and the cited goals it leaves open
+    (as `lean_open`), or None if composition fails. It is rooted at the construction `c` checked
+    against `goal`, or at the definition with hash `definition` (with no declaration placed last)
+    if `c` is None."""
     try:
-        involved = lean_involve(c, objects, filling, definition)
+        involved = lean_involve(c, goal, objects, filling, definition)
     except (Invalid, KeyError):
         return None
     root = None if c is None else content_hash(c)
-    language = lean_language(c, objects, definition)
-    if release not in LEAN_VERSIONS[language]:
+    language = lean_composition_language(goal, objects, definition)
+    if release not in lean_version(language)["releases"]:
         return None
     builtin_names = {}
     for n, _, ref in lean_table(language):
         builtin_names.setdefault(encode(ref), tuple(n.split(".")))
 
     def constant(h, i=None):
-        ref = ["def", h] if i is None else ["member", h, i]
+        ref = ["def", Link(h)] if i is None else ["member", Link(h), i]
         if encode(ref) in builtin_names:
             return builtin_names[encode(ref)]
-        mode, hole, forms = involved[h]
-        if mode in ("hole", "open"):
-            return (lean_name("hole_sha256_", hole),)
+        mode, forms = involved[h]
+        if mode[0] in ("filled", "open"):
+            return (lean_name("goal_sha256_", h),)
         base = (lean_name("sha256_", h),)
         return base if i is None else base + lean_member_suffix(forms[0], i)
 
@@ -2939,10 +2967,10 @@ def lean_export(c, objects, filling, release, definition=None):
         if r[0] == "self":
             return constant(own, r[1])
         if r[0] == "member":
-            return constant(r[1], r[2])
-        if r[0] == "hole":
-            return (lean_name("hole_sha256_", r[1]),)
-        return constant(r[1])
+            return constant(r[1].hash, r[2])
+        if r[0] == "goal":
+            return (lean_name("goal_sha256_", r[1].hash),)
+        return constant(r[1].hash)
 
     def needs_of(k, roots, own):
         _, live = lean_reach(k, roots)
@@ -2957,14 +2985,14 @@ def lean_export(c, objects, filling, release, definition=None):
         return out
 
     decls = []  # (hash, names, needs, quot position or None)
-    for h, (mode, _, forms) in involved.items():
+    for h, (mode, forms) in involved.items():
         k = forms[0]
-        if mode == "def" and k["type"] == "lean4/quot":
+        if mode == ("def",) and k["type"] == "lean4/quot":
             for i, q in enumerate(k["consts"]):
                 n = constant(h, i)
                 decls.append((h, [n], needs_of(k, [q["ty"]], h) - {n}, i))
             continue
-        if mode == "def" and k["type"] == "lean4/inductive":
+        if mode == ("def",) and k["type"] == "lean4/inductive":
             names = [constant(h, i) for i in range(len(lean_members(k)))]
         else:
             names = [constant(h)]
@@ -2973,7 +3001,9 @@ def lean_export(c, objects, filling, release, definition=None):
             if f is not None:
                 needs |= needs_of(f, [r for _, rs in lean_parts(f) for r in rs], h)
                 needs |= {ref_name(r, h) for r in lean_refs(f)}
-        if k["type"] == "lean4/inductive" and mode == "def":
+        # An inductive block doesn't need its own names; any other declaration that needs its own
+        # name is a cycle.
+        if k["type"] == "lean4/inductive" and mode == ("def",):
             needs -= set(names)
         decls.append((h, names, needs, None))
     provided = {n for d in decls for n in d[1]}
@@ -3055,11 +3085,11 @@ def lean_export(c, objects, filling, release, definition=None):
 
     decl_lines = []
     for h, names, _, quot in order:
-        mode, _, forms = involved[h]
+        mode, forms = involved[h]
         k = forms[0]
         ids = [name(n) for n in names]
         c = ids[0]
-        if mode != "def":
+        if mode != ("def",):
             ups = u(k["uparams"])
             ty = part(k, [len(k["exprs"]) - 1], ups, h)[len(k["exprs"]) - 1]
             lp = [name(x) for x in ups]
@@ -3127,7 +3157,7 @@ def lean_export(c, objects, filling, release, definition=None):
 
 
 def lean_ref_text(r):
-    return [r[0], text_form(r[1])] + r[2:]
+    return [r[0]] + [text_form(x.hash) if isinstance(x, Link) else x for x in r[1:]]
 
 
 def run_lean4(directory):
@@ -3154,18 +3184,18 @@ def run_lean4(directory):
             if valid != v["valid"]:
                 failures.append(f"{name}: valid is {valid}")
             elif valid and "construction" in objects:
-                if lean_name("sha256_", content_hash(objects["construction"])) != v["citation_name"]:
-                    failures.append(f"{name}: citation name")
+                if lean_name("sha256_", content_hash(objects["construction"])) != v["def_name"]:
+                    failures.append(f"{name}: def name")
             elif valid and "goal" in objects:
-                if lean_name("hole_sha256_", content_hash(objects["goal"])) != v["hole_name"]:
-                    failures.append(f"{name}: hole name")
+                if lean_name("goal_sha256_", content_hash(objects["goal"])) != v["goal_name"]:
+                    failures.append(f"{name}: goal name")
         except Invalid as e:
             failures.append(f"{name}: {e}")
     pool = {}
     for t in translations:
         name = f"lean4.json: the translation of {t['export']}"
         ex = lean_parse_export((directory / t["export"]).read_text())
-        objects, refs, untranslated = lean_translate(ex, spec_lang=t["spec_lang"])
+        objects, refs, untranslated = lean_translate(ex, Link(from_text(t["language"])))
         pool[t["export"]] = objects
         if [text_form(h) for h in sorted(objects)] != t["objects"]:
             failures.append(f"{name}: objects")
@@ -3173,13 +3203,14 @@ def run_lean4(directory):
             failures.append(f"{name}: refs")
         if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
             failures.append(f"{name}: untranslated")
-    for spec_lang, export in [("lean4@1", "lean4/builtins.ndjson"), ("lean4@2", "lean4/builtins-2.ndjson")]:
+    for number, export in [(1, "lean4/builtins.ndjson"), (2, "lean4/builtins-2.ndjson")]:
         builtins = pool.get(export, {})
-        for n, _, ref in lean_table(spec_lang):
-            if ref[1] not in builtins:
-                failures.append(f"lean4.json: the {spec_lang} built-in {n} is not the translation of its declaration")
+        for n, _, ref in lean_table(Link(content_hash(lean_language_object(number)))):
+            if ref[1].hash not in builtins:
+                failures.append(f"lean4.json: the built-in {n} of version {number} is not the translation of its declaration")
     for v in compositions:
         name = f"lean4.json: {v['name']}"
+        goal = decode(bytes.fromhex(v["goal"]))
         c = decode(bytes.fromhex(v["construction"]))
         objects = {}
         for t in v["translations"]:
@@ -3189,14 +3220,14 @@ def run_lean4(directory):
             objects[content_hash(o)] = o
         filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
         if "release" not in v:
-            if composed(lean_module(c, objects, filling)) != (v["module"], v.get("open")):
+            if composed(lean_module(c, goal, objects, filling)) != (v["module"], v.get("open")):
                 failures.append(f"{name}: module")
             continue
-        export = lean_export(c, objects, filling, v["release"])
+        export = lean_export(c, goal, objects, filling, v["release"])
         if composed(export) != (v["export"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
-            axioms = lean_axioms(c, objects, filling)
+            axioms = lean_axioms(c, goal, objects, filling)
             if [text_form(h) for h in axioms] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     for v in definitions:
@@ -3208,13 +3239,11 @@ def run_lean4(directory):
             o = decode(bytes.fromhex(hex_object))
             objects[content_hash(o)] = o
         d = lean_hash(v["definition"])
-        export = lean_export(None, objects, {}, v["release"], d)
-        if export is not None:
-            export = export[0]
-        if export != v["export"]:
+        export = lean_export(None, None, objects, {}, v["release"], d)
+        if composed(export) != (v["export"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
-            if [text_form(h) for h in lean_axioms(None, objects, {}, d)] != v["axioms"]:
+            if [text_form(h) for h in lean_axioms(None, None, objects, {}, d)] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     return len(vectors) + len(compositions) + len(translations) + len(definitions), failures
 
@@ -3222,18 +3251,19 @@ def run_lean4(directory):
 # --- The identity function of lean4 (spec/languages/lean4.md, Identity)
 
 
-def lean_identity_key(spec_lang, k):
-    """The identity key of a goal in `spec_lang` that states the `lean4/expr` `k`."""
-    builtin = {n: ref for n, _, ref in lean_table(spec_lang)}
+def lean_identity_key(language, k):
+    """The identity key of a goal in the language that the link `language` names, that states the
+    `lean4/expr` `k` (Section 8)."""
+    builtin = {n: ref for n, _, ref in lean_table(language)}
 
     def digest(array):
         return hashlib.sha256(encode(array)).digest()
 
     def ref_key(r):
-        if r[0] in ("def", "lemma", "value"):
-            return r[1]
+        if r[0] in ("def", "goal", "value"):
+            return r[1].hash
         if r[0] == "member":
-            return [r[1], r[2]]
+            return [r[1].hash, r[2]]
         raise Invalid("a reference with no key")
 
     levels = []
@@ -3279,7 +3309,7 @@ def lean_identity_key(spec_lang, k):
         else:
             key = digest(list(n))
         exprs.append(key)
-    return encode(["lean4/identity", spec_lang, k["uparams"], exprs[-1]])
+    return encode(["lean4/identity", language, k["uparams"], exprs[-1]])
 
 
 def run_lean4_identity(directory):
@@ -3290,7 +3320,7 @@ def run_lean4_identity(directory):
         try:
             goal = decode(bytes.fromhex(v["goal"]))
             spec = lean_goal(goal)
-            k = lean_identity_key(goal["spec_lang"], spec[1])
+            k = lean_identity_key(goal["language"], spec[1])
         except (Invalid, KeyError) as e:
             failures.append(f"{name}: {e!r}")
             continue
@@ -3301,9 +3331,10 @@ def run_lean4_identity(directory):
     for v in data["sources"]:
         name = f"{file}: {v['name']}"
         ex = lean_parse_export((directory / v["export"]).read_text())
-        fixed = {tuple(n.split(".")): [r[0], lean_hash(r[1])] for n, r in v["fixed"].items()}
-        _, refs, _ = lean_translate(ex, fixed)
-        k = lean_identity_key("lean4@1", lean_declared_type(ex, refs, ("sha256_identity",)))
+        fixed = {tuple(n.split(".")): [r[0]] + [Link(from_text(x)) for x in r[1:]] for n, r in v["fixed"].items()}
+        language = Link(content_hash(lean_language_object(1)))
+        _, refs, _ = lean_translate(ex, language, fixed)
+        k = lean_identity_key(language, lean_declared_type(ex, refs, ("sha256_identity",), language))
         if k.hex() != v["identity_key"]:
             failures.append(f"{name}: identity key differs")
         if text_form(multihash(k)) != v["identity"]:
