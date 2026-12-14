@@ -799,6 +799,7 @@ pub fn to_link(value: &Value) -> (r: Result<Hash, Error>)
     }
 }
 
+#[cfg_attr(not(feature = "reuse"), allow(dead_code))]
 pub fn hash_set(set: &BTreeSet<Hash>) -> (v: Value)
     ensures
         view_value(v) == hash_set_sv(set@),
@@ -1161,6 +1162,7 @@ pub fn to_hash(value: &Value) -> (r: Result<Hash, Error>)
 }
 
 /// A list of hashes that must be a set: strictly ascending, so with no repeats.
+#[cfg_attr(not(feature = "reuse"), allow(dead_code))]
 pub fn to_hash_set(value: Value) -> (r: Result<BTreeSet<Hash>, Error>)
     ensures
         r matches Ok(s) ==> view_value(value) == hash_set_sv(s@),

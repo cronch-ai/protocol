@@ -33,8 +33,16 @@ fn language_of(file: &str) -> Hash {
     }
 }
 
+/// The hex of `object`'s encoding, which every vector's object decodes from: an object of the
+/// core, whatever its language makes of it.
 fn encoded(object: &Object) -> String {
-    hex(&object.encode())
+    let bytes = object.encode();
+    assert_eq!(
+        Object::decode(&bytes).as_ref(),
+        Ok(object),
+        "not an object of the core"
+    );
+    hex(&bytes)
 }
 
 // --- Source form
@@ -315,6 +323,13 @@ fn entries(v: &mut Value) -> &mut Vec<(Vec<u8>, Value)> {
     }
 }
 
+/// Adds `key` to the map `v`, keeping its keys in canonical order.
+fn add_key(v: &mut Value, key: &str, value: Value) {
+    let es = entries(v);
+    es.push((key.as_bytes().to_vec(), value));
+    es.sort_by(|(a, _), (b, _)| a.len().cmp(&b.len()).then_with(|| a.cmp(b)));
+}
+
 fn dotted(n: &Name) -> String {
     n.iter()
         .map(|p| match p {
@@ -519,7 +534,7 @@ pub fn vectors(dir: &Path) -> Json {
         "a source form with a key it doesn't have",
         &source_goal({
             let mut v = sgoal("True").spec;
-            entries(&mut v).push((b"zzzz".to_vec(), Value::Text(b"x".to_vec())));
+            add_key(&mut v, "zzzz", Value::Text(b"x".to_vec()));
             v
         }),
     ));
@@ -839,9 +854,7 @@ pub fn vectors(dir: &Path) -> Json {
     ));
     out.push(goal_vector(
         "a kernel goal with a key it doesn't have",
-        &k_goal(with_value(&t_spec, |v| {
-            entries(v).push((b"zzzz".to_vec(), Value::Uint(0)))
-        })),
+        &k_goal(with_value(&t_spec, |v| add_key(v, "zzzz", Value::Uint(0)))),
     ));
     out.push(goal_vector(
         "a kernel goal without its uparams",
