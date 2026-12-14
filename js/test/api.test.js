@@ -15,11 +15,11 @@ function thrown(f) {
   assert.fail("nothing thrown");
 }
 
+const language = { type: "language", name: "example", rules: utf8("an example language") };
 const goal = {
   type: "goal",
-  spec_lang: "lean4@4.35.0",
-  spec: utf8("∀ (a b : Nat), a + b = b + a"),
-  context: [],
+  language: cronch.contentHash(language),
+  spec: { type: "example/text", text: "∀ (a b : Nat), a + b = b + a" },
 };
 
 function solve(fields = {}) {
@@ -37,27 +37,21 @@ test("an object round-trips through its structure", () => {
   const bytes = cronch.encodeObject(goal);
   assert.ok(bytes instanceof Uint8Array);
   assert.deepEqual(cronch.decodeObject(bytes), goal);
-  assert.equal(cronch.contentHash(goal), cronch.hashOf(cronch.objectHeader(goal)));
+  assert.equal(cronch.contentHash(goal), cronch.hashOf(bytes));
 });
 
-test("sets are sorted and repeats dropped when encoding", () => {
-  const [a, b] = [cronch.hashOf(utf8("a")), cronch.hashOf(utf8("b"))].sort(byDigest);
-  const decoded = cronch.decodeObject(cronch.encodeObject({ ...goal, context: [b, a, b] }));
-  assert.deepEqual(decoded.context, [a, b]);
-
-  const hole = { ...goal, spec: utf8("1 = 1") };
+test("a link in a form is written { \"/\": hash }, and its keys come in canonical order", () => {
+  const cited = cronch.contentHash(goal);
   const construction = {
     type: "construction",
-    goal: cronch.contentHash(goal),
-    term: utf8("by simp"),
-    holes: [hole, goal, hole],
-    deps: [],
+    term: { type: "example/text", text: "rfl", links: [["goal", { "/": cited }]] },
   };
-  const holes = cronch.decodeObject(cronch.encodeObject(construction)).holes;
-  assert.deepEqual(
-    holes.map(cronch.contentHash),
-    [cronch.contentHash(goal), cronch.contentHash(hole)].sort(byDigest),
-  );
+  const decoded = cronch.decodeObject(cronch.encodeObject(construction));
+  assert.deepEqual(decoded, construction);
+  // Shorter keys first, then bytewise.
+  assert.deepEqual(Object.keys(decoded.term), ["text", "type", "links"]);
+  const changed = { ...construction, term: { ...construction.term, links: [] } };
+  assert.notEqual(cronch.contentHash(changed), cronch.contentHash(construction));
 });
 
 test("an envelope round-trips through its structure", () => {
@@ -151,9 +145,8 @@ test("encoding refuses what the protocol does not allow", () => {
     assert.equal(e.name, "CronchError");
     assert.equal(e.kind, "invalid");
   }
-  const invalid = { ...goal, spec_lang: "" };
+  const invalid = { ...goal, spec: { type: "" } };
   assert.throws(() => cronch.encodeObject(invalid), { name: "CronchError" });
-  assert.throws(() => cronch.objectHeader(invalid), { name: "CronchError" });
   assert.throws(() => cronch.contentHash(invalid), { name: "CronchError" });
 });
 
@@ -162,12 +155,12 @@ test("a structure of the wrong shape is a TypeError", () => {
     null,
     "goal",
     { ...goal, type: "envelope" },
-    { ...goal, spec: "text" },
-    { ...goal, spec_lang: 4 },
-    { ...goal, spec_lang: "\ud800" },
-    { ...goal, context: ["bafkrei00"] },
-    { ...goal, context: "nope" },
-    { ...goal, contxt: [] },
+    { ...goal, spec: -1 },
+    { ...goal, language: 4 },
+    { ...goal, spec: { type: "\ud800" } },
+    { ...goal, language: "bafyrei00" },
+    { ...goal, spec: { "/": "bafyrei00" } },
+    { ...goal, lnguage: goal.language },
   ]) {
     assert.throws(() => cronch.encodeObject(bad), TypeError, JSON.stringify(bad));
   }
@@ -180,17 +173,17 @@ test("a structure of the wrong shape is a TypeError", () => {
 });
 
 test("a cyclic structure is a TypeError, however often it is passed", () => {
-  const cyclic = { ...goal };
-  cyclic.context = [cyclic];
+  const cyclic = { ...goal, spec: { type: "example/text" } };
+  cyclic.spec.self = cyclic;
   for (let i = 0; i < 1000; i++) {
     assert.throws(() => cronch.encodeObject(cyclic), TypeError);
   }
-  assert.equal(cronch.decodeObject(cronch.encodeObject(goal)).spec_lang, goal.spec_lang);
+  assert.equal(cronch.decodeObject(cronch.encodeObject(goal)).language, goal.language);
 });
 
 test("hashes", () => {
   const text = cronch.hashOf(new Uint8Array());
-  assert.equal(text, "bafkreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku");
+  assert.equal(text, "bafyreihdwdcefgh4dqkjv67uzcmw7ojee6xedzdetojuzjevtenxquvyku");
   const digest = cronch.parseHash(text);
   assert.equal(digest.length, 32);
   assert.equal(cronch.formatHash(digest), text);

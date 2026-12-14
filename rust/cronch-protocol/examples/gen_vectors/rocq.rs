@@ -589,7 +589,7 @@ pub fn vectors() -> Json {
 
     // Definitions that aren't well-formed.
     let descending = {
-        let mut requires = vec![double.content_hash(), classical.content_hash()];
+        let mut requires = [double.content_hash(), classical.content_hash()];
         requires.sort();
         requires.reverse();
         def_of(m(vec![

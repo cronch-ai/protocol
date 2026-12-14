@@ -18,7 +18,13 @@
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
 // out of.
-#![allow(clippy::vec_init_then_push)]
+#![allow(
+    clippy::assign_op_pattern,
+    clippy::len_zero,
+    clippy::manual_ok_err,
+    clippy::redundant_as_str,
+    clippy::vec_init_then_push
+)]
 
 use crate::cbor::spec::SValue;
 #[cfg(verus_only)]
