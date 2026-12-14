@@ -1,7 +1,7 @@
 """Checks whether a candidate release R of Lean can join a version of lean4 as a kernel
-(spec/languages/lean4.md, "Identifier and Versions"), by comparing it with a release the version already lists.
+(spec/languages/lean4.md, Section 2), by comparing it with a release the version already lists.
 
-    NODE_PATH=$(scripts/install-nanoda.sh) python3 tools/lean4/check_release.py --version lean4@1 \
+    NODE_PATH=$(scripts/install-nanoda.sh) python3 tools/lean4/check_release.py --version 1 \
         --listed $(scripts/install-lean.sh 4.35.0) --candidate $(scripts/install-lean.sh 4.37.0-rc1) \
         [--export extra.ndjson ...] [--reviewed]
 
@@ -29,7 +29,7 @@ OUTCOMES = {
     JOIN: "join: R may be added to the version's releases",
     REVIEW: "review: src/kernel changed (add a vector for each type-checker change, then pass --reviewed),"
     " or nanoda and the listed kernel disagree (a judge or the vector is wrong)",
-    NEW_VERSION: "new version: R needs lean4@N+1, with sign-off",
+    NEW_VERSION: "new version: R needs a new version of lean4, with sign-off",
     STOP: "soundness stop: R's kernel refuses what the listed kernel accepts; re-check what it accepted",
     FAILED: "failed: a kernel gave no verdict, so nothing can be concluded",
 }
@@ -119,7 +119,7 @@ def builtins_differ(toolchain: pathlib.Path, version: str, tmp: pathlib.Path) ->
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--version", default="lean4@1")
+    p.add_argument("--version", default="1", help="the number N of the version, lean4, version N")
     p.add_argument("--listed", type=pathlib.Path, required=True)
     p.add_argument("--candidate", type=pathlib.Path, required=True)
     p.add_argument("--export", type=pathlib.Path, action="append", default=[])
@@ -142,7 +142,7 @@ def main():
         differ = builtins_differ(a.candidate, a.version, tmp)
         diff = kernel_diff(commit(a.listed), commit(a.candidate), tmp)
 
-    print("1. Built-ins that differ from the table of", a.version + ":", ", ".join(differ) or "none")
+    print("1. Built-ins that differ from the table of version", a.version + ":", ", ".join(differ) or "none")
     print("2. Verdicts (listed / candidate / nanoda):")
     for r in rows:
         print(f"   {compare(r.listed, r.candidate):13} {r.listed:9} {r.candidate:9} {r.nanoda:9} {r.name}")
