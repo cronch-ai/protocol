@@ -83,7 +83,7 @@ closed is up to each reader.
 Before: a refutation is only a platform failure reason, `cronch-record/v1:refuted`, whose detail
 is the hash of a construction for the text `Not (S)`.
 
-After: a language's `rules` MUST define `negate(goal) -> goal`, with `negate(negate(g)) = g`. A
+After: a language's `rules` MUST define `negate(goal) -> goal`. A
 refutation of `g` is a construction accepted against `negate(g)`, and `solve(g)` may answer with
 one (core "Correlation of Responses" is amended to allow it).
 
