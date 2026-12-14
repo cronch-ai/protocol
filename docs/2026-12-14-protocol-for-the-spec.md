@@ -3,7 +3,8 @@
 The Cronch spec ([platform `docs/2026-12-14-cronch.md`](https://github.com/cronch-ai/platform/blob/main/docs/2026-12-14-cronch.md))
 says what the network does: a reader folds goals from check runs under their own trust. Six
 changes to this protocol follow from it. Each is one object before and after, in CBOR diagnostic
-notation, with hashes shortened to names. The spec changes, vectors and code come after this
+notation, with hashes shortened to names. `42(L)` is a link to the object `L`: CBOR tag 42
+wrapping `L`'s content ID, the form IPFS uses for links between objects. The spec changes, vectors and code come after this
 design is agreed, one PR per change.
 
 Every change alters content hashes and vectors. Stored objects are re-encoded once.
