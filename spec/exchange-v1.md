@@ -7,12 +7,12 @@
 
 This document specifies `exchange/v1`, an extension to the core of the Cronch federation protocol
 by which a requester offers a price for a construction, and a solver answers with a **sealed
-construction**: the construction's header, which commits to its term, and the term encrypted under
-a key whose SHA-256 digest is the **lock**. The requester pays by a means that releases the price
+construction**: the construction's content hash, and the construction encrypted under a key whose
+SHA-256 digest is the **lock**. The requester pays by a means that releases the price
 only when the key is disclosed, such as a hash-locked payment. Once it has the key, it opens the
-term, and checks it as the core requires. If the term does not satisfy the goal, the requester can
-show an **arbiter** named in its offer that the solver sold a term that fails, without the
-solver's cooperation. A sealed construction can also carry a proof that its term is valid.
+construction, and checks it as the core requires. If it does not satisfy the goal, the requester can
+show an **arbiter** named in its offer that the solver sold a construction that fails, without
+the solver's cooperation. A sealed construction can also carry a proof that it is valid.
 
 ## Status of This Document
 
@@ -32,30 +32,30 @@ party must do.
 
 This extension makes the third party's work as small as the problems allow:
 
-- The solver commits to its term before it is paid. The content hash of a construction commits to
-  the SHA-256 digest of its term ([CORE], Section 3.1), so its header serves as the commitment,
-  and the term itself is sent encrypted (Section 5).
+- The solver commits to its construction before it is paid. The content hash of a construction is
+  the SHA-256 digest of its encoding ([CORE], Section 3.1), so it serves as the commitment, and
+  the construction itself is sent encrypted (Section 5).
 - Payment is conditioned on disclosure of the key, and the lock is the SHA-256 digest of the key.
   This is the condition of a hash-locked payment, as used by the Interledger Protocol [ILPV4],
   the Lightning Network [BOLT11] and Bitcoin [BIP199]. A party that releases the price on
   disclosure of the key, such as a ledger, needs to check only a SHA-256 preimage (Section 7).
 - If the opened term does not satisfy the goal, the requester sends the signed offer, the signed
-  sealed construction and the key to the arbiter. The arbiter opens and checks the term, and
+  sealed construction and the key to the arbiter. The arbiter opens and checks the construction, and
   states a signed **ruling** (Section 8). The arbiter is involved only in a dispute, and learns
   the term only then. This is an optimistic fair exchange in the sense of [ASW98], and its dispute
   is the re-check that [FAIRSWAP] performs by other means.
-- A sealed construction MAY carry a proof that the encrypted term satisfies the goal (Section 6).
+- A sealed construction MAY carry a proof that the encrypted construction satisfies the goal (Section 6).
   With a zero-knowledge proof that the requester trusts, no arbiter is needed. This is a
   zero-knowledge contingent payment [ZKCP] [CGGN17].
 
 The following are outside the scope of this document: the means of payment, and the movement of
 money that a ruling causes; the proof systems of Section 6; the association of the keys of solvers
-and arbiters with the parties that hold them; and constructions with holes or dependencies, which
+and arbiters with the parties that hold them; and constructions that link to other objects, which
 this version does not sell (Section 4).
 
 `exchange-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
-document that CDDL cannot express. It refers to the rule `hash` and `construction-header` of
+document that CDDL cannot express. It refers to the rules `hash` and `extension-name` of
 `core.cddl`, and to the rules `key` and `signatures` of `signed-v1.cddl`, which it repeats.
 
 ### 1.2. Conventions
@@ -82,23 +82,23 @@ Price
 : The amount that the requester offers to pay for a construction, in one or more units.
 
 Key
-: The 32 bytes under which a sealed construction's term is encrypted.
+: The 32 bytes under which a sealed construction is encrypted.
 
 Lock
 : The SHA-256 digest of the key.
 
 Sealed construction
-: A solver's answer to an offer: the header of a construction, its term encrypted under the key,
+: A solver's answer to an offer: the content hash of a construction, the construction encrypted under the key,
   and the lock (Section 4).
 
 Opening
-: Recovering the term of a sealed construction from its key (Section 5).
+: Recovering a sealed construction from its key (Section 5).
 
 Arbiter
 : A node, named in an offer, that rules on disputes about it (Section 8).
 
 Ruling
-: An arbiter's signed statement of whether the term of a sealed construction satisfies its goal.
+: An arbiter's signed statement of whether a sealed construction satisfies its goal.
 
 ## 2. Overview
 
@@ -111,7 +111,7 @@ Note: An exchange proceeds as follows.
 3. The requester checks the sealed construction (Section 4.1), and pays by a means that releases
    the price on disclosure of the key (Section 7).
 4. The solver discloses the key, and in doing so is paid.
-5. The requester opens the term (Section 5), and checks the construction as [CORE], Section 6.3,
+5. The requester opens the construction (Section 5), and checks the construction as [CORE], Section 6.3,
    requires.
 6. If the construction fails its check, the requester sends a dispute to the arbiter, which rules
    on it (Section 8).
@@ -130,10 +130,10 @@ sequenceDiagram
     S->>P: disclose the key
     P-->>S: the price
     P-->>R: the key
-    R->>R: open the term (Section 5), and check the construction
+    R->>R: open the construction (Section 5), and check the construction
     opt the construction fails its check
         R->>A: exchange/v1:dispute, with the offer, the response and the key (Section 8)
-        A->>A: open the term, and check the construction
+        A->>A: open the construction, and check the construction
         A-->>R: exchange/v1:ruling, valid or invalid, signed
     end
 ```
@@ -194,19 +194,11 @@ budget. An offer may carry both.
 ```cddl
 sealed = {
   "type": "exchange/v1:sealed",
-  "header": sealed-header,
+  "construction": hash,
   "ciphertext": bstr,
   "lock": hash,
   ? "pay_to": tstr .ne "",
   ? "proof": validity-proof,
-}
-
-sealed-header = {
-  "type": "construction",
-  "goal": hash,
-  "term": hash,
-  "holes": [],
-  "deps": [],
 }
 
 validity-proof = {
@@ -218,13 +210,13 @@ validity-proof = {
 `exchange/v1:sealed` is a result of `solve` ([CORE], Section 6.5), permitted only in answer to an
 offer.
 
-`header`
-: The header ([CORE], Section 3.1) of the construction being sold. Its `holes` and `deps` MUST be
-  empty: this version sells only complete constructions that use no other constructions. The
-  **sealed content hash** is the content hash that this header determines.
+`construction`
+: The content hash of the construction being sold: the **sealed content hash**. The construction
+  MUST contain no link: this version sells only complete constructions that use no other
+  objects.
 
 `ciphertext`
-: The construction's term, encrypted under the key as Section 5 specifies. It MUST be at
+: The encoding of the construction, encrypted under the key as Section 5 specifies. It MUST be at
   least 16 bytes long, the length of the tag.
 
 `lock`
@@ -236,7 +228,7 @@ offer.
   digest. Its scheme determines its meaning, which this document does not define.
 
 `proof`
-: Optional. A proof that the term satisfies the goal (Section 6). `system` names the proof
+: Optional. A proof that the construction satisfies the goal (Section 6). `system` names the proof
   system, and `proof` is the proof, in the encoding that the system defines.
 
 The envelope of a response whose result is a sealed construction MUST carry `signed/v1`, and MUST
@@ -254,7 +246,6 @@ A requester that implements this extension MUST discard a response whose result 
 construction, in addition to the responses that [CORE], Section 6.3, requires it to discard, if:
 
 - the call it answers is not an offer;
-- the header's `goal` is not the content hash of the goal in the offer; or
 - the response's `signed/v1` signature does not verify ([SIGNED], Section 5).
 
 A sealed construction that is not discarded shows the requester the content hash of the
@@ -264,18 +255,18 @@ means that releases the price on disclosure of the key (Section 7).
 
 ## 5. Opening
 
-The term is encrypted with AEAD_CHACHA20_POLY1305 [RFC8439], Section 2.8, with:
+The construction is encrypted with AEAD_CHACHA20_POLY1305 [RFC8439], Section 2.8, with:
 
 - the key as the 256-bit key;
 - 12 bytes of value zero as the nonce;
 - the sealed content hash, encoded as a hash ([CORE], Section 3.2), as the additional
   authenticated data; and
-- the term as the plaintext.
+- the encoding of the construction as the plaintext.
 
-`ciphertext` is the concatenation of the encrypted term and the 16-byte tag.
+`ciphertext` is the concatenation of the encrypted construction and the 16-byte tag.
 
 Note: The nonce is fixed because each key encrypts exactly one plaintext (Section 4). The
-additional authenticated data binds the ciphertext to the header that commits to its term.
+additional authenticated data binds the ciphertext to the content hash that commits to it.
 AEAD_CHACHA20_POLY1305 is the algorithm that COSE identifies as `ChaCha20/Poly1305` [RFC9053].
 
 To open a sealed construction with a candidate key, a party:
@@ -283,23 +274,22 @@ To open a sealed construction with a candidate key, a party:
 1. checks that the key is 32 bytes long, and that its SHA-256 digest is the lock's digest;
 2. decrypts `ciphertext` as [RFC8439], Section 2.8, specifies, which fails if the tag does not
    verify; and
-3. checks that the SHA-256 digest of the plaintext is the digest that the header's `term` holds.
+3. checks that the SHA-256 digest of the plaintext is the sealed content hash, and that the
+   plaintext is the encoding of a construction that conforms to [CORE] and contains no link.
 
-If each step succeeds, the plaintext is the term, and the construction whose fields are the
-header's `goal`, that term, and no holes or dependencies has the sealed content hash. Otherwise,
-the opening fails.
+If each step succeeds, the plaintext is the construction. Otherwise, the opening fails.
 
 A requester that has opened a sealed construction MUST check the construction before relying on
 it ([CORE], Section 6.3).
 
 ## 6. Validity Proofs
 
-A validity proof shows, for a goal G, a sealed construction's header H, its `ciphertext` C and its
-`lock` L, that there are a key and a term such that:
+A validity proof shows, for a goal G, a sealed content hash H, a `ciphertext` C and a `lock` L,
+that there are a key and a construction such that:
 
-1. opening C with the key yields the term (Section 5); and
-2. the construction for G with that term and no holes or dependencies is accepted by the language
-   definition of G's `spec_lang` ([CORE], Section 7), given the objects of G's `context`.
+1. opening C with the key yields the construction (Section 5); and
+2. the construction satisfies G under the rules of G's language ([CORE], Section 7), given the
+   objects that G links to.
 
 The proof systems, the names by which `system` identifies them, the checker that each proves the
 acceptance of, and their encoding of G, H, C and L as public inputs, are outside the scope of this
@@ -308,7 +298,7 @@ document.
 A requester MUST NOT rely on a validity proof whose system it has not chosen to trust, and MUST
 NOT rely on a proof that it has not verified. A requester that does not rely on a proof processes
 the sealed construction as if it carried none. A validity proof does not replace the check of
-[CORE], Section 6.3, once the term is opened.
+[CORE], Section 6.3, once the construction is opened.
 
 A requester that relies on a validity proof SHOULD require that its system be zero-knowledge. A
 proof system that is sound but not zero-knowledge can disclose the term without payment.
@@ -391,14 +381,14 @@ Section 8), and MUST respond to the dispute with a failure with the reason
 
 Otherwise, the arbiter opens the sealed construction with `key` (Section 5), and checks the
 construction, with a checker of its choosing, as a requester would ([CORE], Section 6.3). It
-obtains the objects of the goal's `context` as any requester would, for example by `fetch`. It
+obtains the objects that the goal links to as any requester would, for example by `fetch`. It
 then responds with a ruling, whose `verdict` is:
 
 - `valid`, if the opening succeeds and the checker accepts the construction; and
 - `invalid`, if the opening fails or the checker rejects the construction.
 
-An arbiter MAY respond with the reason `refused`, for example if it cannot obtain the objects of
-the context. It MUST NOT respond with a ruling whose verdict it has not established.
+An arbiter MAY respond with the reason `refused`, for example if it cannot obtain the objects
+that the goal links to. It MUST NOT respond with a ruling whose verdict it has not established.
 
 Note: Since the key's digest is the lock, an opening that fails shows that the solver disclosed the
 key of a ciphertext that does not contain the term it committed to. An `invalid` verdict thus

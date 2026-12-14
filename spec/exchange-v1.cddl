@@ -15,20 +15,11 @@ amount = uint
 
 sealed = {
   "type": "exchange/v1:sealed",
-  "header": sealed-header,
+  "construction": hash,
   "ciphertext": bstr,
   "lock": hash,
   ? "pay_to": tstr .ne "",
   ? "proof": validity-proof,
-}
-
-; A construction header (core.cddl's `construction-header`) with no holes and no dependencies.
-sealed-header = {
-  "type": "construction",
-  "goal": hash,
-  "term": hash,
-  "holes": [],
-  "deps": [],
 }
 
 validity-proof = {
