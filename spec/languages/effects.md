@@ -72,12 +72,13 @@ Trace
 : The sequence of events of a run of a machine: each request, each response, and the result
   (Section 5).
 
-## 2. Identifier
+## 2. Languages
 
-The `spec_lang` of a goal or definition in this language is `effects@` followed by a version of
-this language, a positive integer in decimal without leading zeros. This document defines version
-1: `"effects@1"`. Its definitions are effect signatures, and its goals are effects goals. Its
-constructions are terms of the host language, which the host checks.
+This document defines version 1 of `effects`: a language object ([CORE], Section 4.1) whose
+`name` is `"effects"`, and whose `rules` are the UTF-8 encoding of the text
+`effects, version 1, as specified by spec/languages/effects.md`. `vectors/objects.json` gives its
+encoding and content hash. Its definitions are effect signatures, and its goals are effects goals.
+Its constructions are terms of the host language, which the host checks.
 
 ## 3. Effect Signatures
 
@@ -100,8 +101,8 @@ operation = {
 rule-name = tstr .regexp "[A-Za-z][A-Za-z0-9-]*"
 ```
 
-The `body` of an effect signature is the typed form `effects/signature` ([CORE], Section 7.1),
-and its `context` MUST be empty.
+The `body` of an effect signature is the form `effects/signature` ([CORE], Section 7.1). It
+contains no link.
 
 `cddl`
 : CDDL rules [RFC8610], in the syntax of [RFC8610],
@@ -146,26 +147,26 @@ other. A signature for them is a separate document.
 ```cddl
 effects-goal = {
   "type": "effects/goal",
-  "host": spec-lang,
+  "host": link,
   "uses": [* use],
-  "ensures": bstr,
+  "ensures": form,
 }
 
 use = {
-  "signature": hash,
+  "signature": link,
   "operations": [+ operation-name],
 }
 ```
 
-The `spec` of an effects goal is the typed form `effects/goal`.
+The `spec` of an effects goal is the form `effects/goal`.
 
 `host`
-: The `spec_lang` of the host language (Section 7). It MUST NOT name a version of this language.
+: A link to the host language (Section 7). It MUST NOT link to a version of this language.
 
 `uses`
-: The operations that the program may request, grouped by the content hash of the effect
-  signature that declares them. Each `signature` MUST be the content hash of a well-formed effect
-  signature, and the uses MUST appear in strictly ascending bytewise order of it. Each use's
+: The operations that the program may request, grouped by the effect signature that declares
+  them. Each `signature` MUST link to a well-formed effect signature, and the uses MUST appear in
+  strictly ascending order of the encodings of their `signature`. Each use's
   `operations` MUST be operations that its signature declares, in strictly ascending order of their
   encodings. `uses` MAY be empty: the goal is then of a pure program, which halts without
   requesting anything.
@@ -173,9 +174,6 @@ The `spec` of an effects goal is the typed form `effects/goal`.
 `ensures`
 : A specification in a form of the host language, which the host binding (Section 7) reads as a
   property of an input and a trace.
-
-The goal's `context` MUST consist of exactly the signature of each use and the content hashes
-that `ensures` cites, as the host language finds them.
 
 This language defines no identity function ([CORE], Section 7). An effects goal's identity hash for
 `reuse/v1` is its content hash.
@@ -227,20 +225,17 @@ only the program, the input and the responses.
 
 ## 6. Constructions, Composition and Acceptance
 
-The `term` of a construction of an effects goal is in a form of the host language, and its holes
-are goals of the host language. Composition is the host's composition.
+The `term` of a construction of an effects goal is in a form of the host language, and the goals
+it cites are goals of the host language. Composition is the host's composition.
 
-A complete construction `C` satisfies an effects goal `G` if and only if the construction with the
-same `term`, `holes` and `deps` satisfies the host goal that the host binding derives from `G`.
-That goal states that the term is a machine (Section 5) for which every trace, for every input,
-satisfies:
+A construction `C` is accepted against an effects goal `G` if and only if it is accepted against
+the host goal that the host binding derives from `G`, and satisfies `G` if and only if it
+satisfies that host goal. That goal states that the term is a machine (Section 5) for which every
+trace, for every input, satisfies:
 
 1. **Uses.** Each request in the trace names a use of `G`, by its index in `uses`, and one of that
    use's `operations`; and
 2. **Ensures.** The property that `ensures` states holds of the input and the trace.
-
-A partial construction, with a filling, satisfies `G` if and only if the composed construction
-does.
 
 Note: The set of traces is closed under prefixes (Section 5), so condition 2 is a safety property:
 it holds of every run, however early a runner stops it ([EFFECTS-V1], Section 8). A property that a
