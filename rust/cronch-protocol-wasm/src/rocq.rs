@@ -1,8 +1,8 @@
 //! The Rocq language definition (spec/languages/rocq.md): the rules that bytes can show, names,
-//! the encoding of its forms, and composition.
+//! and composition.
 
 use super::{from_js, rejection, set, type_error, valid_object, Result};
-use cronch_protocol::rocq::{self, File, Source};
+use cronch_protocol::rocq;
 use cronch_protocol::{Composed, Construction, Definition, Goal, Hash, Object};
 use js_sys::Array;
 use std::collections::BTreeMap;
@@ -17,8 +17,8 @@ export interface RocqFile {
 }
 
 /**
- * The files that Rocq composition with open holes forms, in order, and the holes it leaves open,
- * by their goals' content hashes. A construction satisfies its goal only if `open` is empty.
+ * The files that Rocq composition forms, in order, and the cited goals it leaves open, by their
+ * content hashes. With a closed filling, `open` is empty.
  */
 export interface RocqComposed {
   formed: RocqFile[];
@@ -78,12 +78,20 @@ fn files(files: Vec<(String, String)>) -> JsValue {
         .into()
 }
 
+/// The content hash of the `rocq` language.
+#[wasm_bindgen(js_name = rocqLanguageHash, unchecked_return_type = "Hash")]
+pub fn language_hash() -> String {
+    rocq::language_hash().to_string()
+}
+
 /// Throws a `CronchError` unless `goal` is well-formed in `rocq`.
 #[wasm_bindgen(js_name = rocqCheckGoal)]
 pub fn check_goal(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
 ) -> Result<()> {
-    rocq::check_goal(&self::goal(&goal)?).map_err(rejection)
+    rocq::check_goal(&self::goal(&goal)?)
+        .map(|_| ())
+        .map_err(rejection)
 }
 
 /// Throws a `CronchError` unless `definition` is a well-formed library file in `rocq`.
@@ -91,53 +99,30 @@ pub fn check_goal(
 pub fn check_definition(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
 ) -> Result<()> {
-    rocq::check_definition(&self::definition(&definition)?).map_err(rejection)
-}
-
-/// Throws a `CronchError` unless `construction` is well-formed as a construction for `goal`.
-#[wasm_bindgen(js_name = rocqCheckConstruction)]
-pub fn check_construction(
-    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
-) -> Result<()> {
-    rocq::check_construction(&self::construction(&construction)?, &self::goal(&goal)?)
+    rocq::check_definition(&self::definition(&definition)?)
+        .map(|_| ())
         .map_err(rejection)
 }
 
-/// The bytes of a `spec` or `term`: Rocq text that imports the library files `imports`, in
-/// order. Throws a `CronchError` unless they are well-formed.
-#[wasm_bindgen(js_name = rocqSource)]
-pub fn source(
-    #[wasm_bindgen(unchecked_param_type = "Hash[]")] imports: Vec<String>,
-    text: String,
-) -> Result<Vec<u8>> {
-    let imports = imports
-        .iter()
-        .map(|h| hash(h))
-        .collect::<Result<Vec<_>>>()?;
-    let bytes = Source { imports, text }.encode();
-    Source::read(&bytes).map_err(rejection)?;
-    Ok(bytes)
+/// Throws a `CronchError` unless `construction`'s term is well-formed in `rocq`.
+#[wasm_bindgen(js_name = rocqCheckConstruction)]
+pub fn check_construction(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+) -> Result<()> {
+    rocq::check_construction(&self::construction(&construction)?)
+        .map(|_| ())
+        .map_err(rejection)
 }
 
-/// The `body` of a library file at the logical path `path`. Throws a `CronchError` unless it is
-/// well-formed.
-#[wasm_bindgen(js_name = rocqFile)]
-pub fn file(path: String, text: String) -> Result<Vec<u8>> {
-    let bytes = File { path, text }.encode();
-    File::read(&bytes).map_err(rejection)?;
-    Ok(bytes)
-}
-
-/// The name by which Rocq text cites the construction with this content hash.
-#[wasm_bindgen(js_name = rocqCitationName)]
-pub fn citation_name(
+/// The name by which Rocq text refers to the construction with this content hash, by its value.
+#[wasm_bindgen(js_name = rocqDefName)]
+pub fn def_name(
     #[wasm_bindgen(unchecked_param_type = "Hash")] construction: &str,
 ) -> Result<String> {
-    Ok(rocq::citation_name(&hash(construction)?))
+    Ok(rocq::def_name(&hash(construction)?))
 }
 
-/// The name by which a term refers to the hole whose goal has this content hash.
+/// The name by which a term cites the goal with this content hash.
 #[wasm_bindgen(js_name = rocqHoleName)]
 pub fn hole_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
     Ok(rocq::hole_name(&hash(goal)?))
@@ -150,18 +135,21 @@ pub fn goal_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> R
     Ok(rocq::goal_name(&hash(goal)?))
 }
 
-/// The files that composition forms for `construction`, in order, from `objects` (the cited
-/// constructions and definitions, and the goal of each construction) and `filling` (the content
-/// hash of the construction that fills each hole, by its goal's content hash). Throws a
-/// `CronchError` if composition fails.
+/// The files that composition forms for `construction` checked against `goal`, in order, from
+/// `objects` (the goals, constructions and library files that they link to, and the
+/// constructions of the filling) and `filling` (the content hash of the construction assigned to
+/// each cited goal, by the goal's content hash). Throws a `CronchError` if composition fails or a
+/// cited goal is open.
 #[wasm_bindgen(js_name = rocqFiles, unchecked_return_type = "RocqFile[]")]
 pub fn compose(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
 ) -> Result<JsValue> {
     rocq::files(
         &self::construction(&construction)?,
+        &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
     )
@@ -169,17 +157,20 @@ pub fn compose(
     .map_err(rejection)
 }
 
-/// The files that composition with open holes forms for `construction`, and the holes it leaves
-/// open: as `rocqFiles`, but a hole that `filling` doesn't fill is open, and declared as an axiom.
+/// The files that composition forms for `construction` checked against `goal`, and the cited
+/// goals it leaves open: as `rocqFiles`, but a cited goal that `filling` assigns no construction
+/// is open, and declared as an axiom. With an empty filling, these are the files of acceptance.
 /// Throws a `CronchError` if composition fails.
-#[wasm_bindgen(js_name = rocqFilesWithOpenHoles, unchecked_return_type = "RocqComposed")]
-pub fn compose_with_open_holes(
+#[wasm_bindgen(js_name = rocqFilesWithOpenGoals, unchecked_return_type = "RocqComposed")]
+pub fn compose_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
 ) -> Result<JsValue> {
-    let Composed { formed, open } = rocq::files_with_open_holes(
+    let Composed { formed, open } = rocq::files_with_open_goals(
         &self::construction(&construction)?,
+        &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
     )

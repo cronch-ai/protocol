@@ -6,11 +6,11 @@ const utf8 = (s) => new TextEncoder().encode(s);
 const bytes = (n, from = 0) => new Uint8Array(n).map((_, i) => from + i);
 const nonce = bytes(16);
 
+const language = { type: "language", name: "example", rules: utf8("an example language") };
 const goal = {
   type: "goal",
-  spec_lang: "lean4@4.35.0",
-  spec: utf8("1 = 1"),
-  context: [],
+  language: cronch.contentHash(language),
+  spec: { type: "example/text", text: "1 = 1" },
 };
 
 const envelope = (payload, fields = {}) => ({
@@ -122,10 +122,7 @@ test("a signed envelope verifies, for its audience only", () => {
 test("an inclusion proof is built from a chain and checked by the requester", () => {
   const construction = {
     type: "construction",
-    goal: cronch.contentHash(goal),
-    term: utf8("rfl"),
-    holes: [],
-    deps: [],
+    term: { type: "example/text", text: "rfl", links: [["goal", { "/": cronch.contentHash(goal) }]] },
   };
   const root = cronch.contentHash(construction);
   const subject = cronch.contentHash(goal);

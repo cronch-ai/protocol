@@ -311,10 +311,7 @@ impl Proof {
             decreases n - i,
         {
             let next = chain[i + 1].content_hash();
-            let o = match chain[i].copy() {
-                Some(o) => o,
-                None => return None,
-            };
+            let o = chain[i].copy()?;
             if !o.links_to(&next) {
                 return None;
             }

@@ -30,8 +30,8 @@ export interface CronchError extends Error {
 }
 
 /**
- * What composition with open holes forms, and the holes it leaves open, by their goals' content
- * hashes. A construction satisfies its goal only if `open` is empty.
+ * What composition forms, and the cited goals it leaves open, by their content hashes. With a
+ * closed filling, `open` is empty.
  */
 export interface Composed {
   formed: string;
@@ -49,13 +49,6 @@ pub fn encode_object(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
 ) -> Result<Vec<u8>> {
     Ok(valid_object(&object)?.encode())
-}
-
-#[wasm_bindgen(js_name = objectHeader)]
-pub fn object_header(
-    #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
-) -> Result<Vec<u8>> {
-    Ok(valid_object(&object)?.header())
 }
 
 #[wasm_bindgen(js_name = contentHash, unchecked_return_type = "Hash")]

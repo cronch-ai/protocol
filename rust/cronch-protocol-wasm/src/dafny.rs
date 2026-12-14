@@ -32,12 +32,34 @@ fn hash(text: &str) -> Result<Hash> {
     text.parse().map_err(|e| type_error(&format!("{e}")))
 }
 
+fn objects(objects: &[JsValue]) -> Result<BTreeMap<Hash, Object>> {
+    objects
+        .iter()
+        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
+        .collect()
+}
+
+fn filling(filling: &JsValue) -> Result<BTreeMap<Hash, Hash>> {
+    from_js::<BTreeMap<String, String>>(filling)?
+        .iter()
+        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
+        .collect()
+}
+
+/// The content hash of the `dafny` language.
+#[wasm_bindgen(js_name = dafnyLanguageHash, unchecked_return_type = "Hash")]
+pub fn language_hash() -> String {
+    dafny::language_hash().to_string()
+}
+
 /// Throws a `CronchError` unless `goal` is well-formed in `dafny`.
 #[wasm_bindgen(js_name = dafnyCheckGoal)]
 pub fn check_goal(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
 ) -> Result<()> {
-    dafny::check_goal(&self::goal(&goal)?).map_err(rejection)
+    dafny::check_goal(&self::goal(&goal)?)
+        .map(|_| ())
+        .map_err(rejection)
 }
 
 /// Throws a `CronchError` unless `definition` is well-formed in `dafny`.
@@ -45,86 +67,82 @@ pub fn check_goal(
 pub fn check_definition(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
 ) -> Result<()> {
-    dafny::check_definition(&self::definition(&definition)?).map_err(rejection)
+    dafny::check_definition(&self::definition(&definition)?)
+        .map(|_| ())
+        .map_err(rejection)
 }
 
-/// Throws a `CronchError` unless `construction` is well-formed as a construction for `goal`.
+/// Throws a `CronchError` unless `construction`'s term is well-formed in `dafny`.
 #[wasm_bindgen(js_name = dafnyCheckConstruction)]
 pub fn check_construction(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
-    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
 ) -> Result<()> {
-    dafny::check_construction(&self::construction(&construction)?, &self::goal(&goal)?)
+    dafny::check_construction(&self::construction(&construction)?)
+        .map(|_| ())
         .map_err(rejection)
 }
 
-/// The name by which Dafny text cites the construction or definition with this content hash.
-#[wasm_bindgen(js_name = dafnyCitationName)]
-pub fn citation_name(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] object: &str,
-) -> Result<String> {
-    Ok(dafny::citation_name(&hash(object)?))
+/// The name by which Dafny text refers to the construction or definition with this content
+/// hash.
+#[wasm_bindgen(js_name = dafnyDefName)]
+pub fn def_name(#[wasm_bindgen(unchecked_param_type = "Hash")] object: &str) -> Result<String> {
+    Ok(dafny::def_name(&hash(object)?))
 }
 
-/// The name by which a term refers to the hole whose goal has this content hash.
-#[wasm_bindgen(js_name = dafnyHoleName)]
-pub fn hole_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
-    Ok(dafny::hole_name(&hash(goal)?))
+/// The name by which a term cites the goal with this content hash.
+#[wasm_bindgen(js_name = dafnyGoalName)]
+pub fn goal_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
+    Ok(dafny::goal_name(&hash(goal)?))
 }
 
-/// The module that composition forms for `construction`, from `objects` (the cited
-/// constructions and definitions, and the goal of each construction) and `filling` (the content
-/// hash of the construction that fills each hole, by its goal's content hash). Throws a
-/// `CronchError` if composition fails.
+/// The module that composition forms for `construction` checked against `goal`, from `objects`
+/// (the cited goals, the definitions and the constructions of the filling) and `filling` (the
+/// content hash of the construction assigned to each cited goal, by the goal's content hash).
+/// Throws a `CronchError` if composition fails or a cited goal is open.
 #[wasm_bindgen(js_name = dafnyModule)]
 pub fn module(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
 ) -> Result<String> {
-    let objects = objects
-        .iter()
-        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let filling = from_js::<BTreeMap<String, String>>(&filling)?
-        .iter()
-        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    dafny::module(&self::construction(&construction)?, &objects, &filling).map_err(rejection)
+    dafny::module(
+        &self::construction(&construction)?,
+        &self::goal(&goal)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map_err(rejection)
 }
 
-/// The module that composition with open holes forms for `construction`, and the holes it leaves
-/// open: as `dafnyModule`, but a hole that `filling` doesn't fill is open, and declared as a
-/// method or lemma whose contract Dafny assumes. Throws a `CronchError` if composition fails.
-#[wasm_bindgen(js_name = dafnyModuleWithOpenHoles, unchecked_return_type = "Composed")]
-pub fn module_with_open_holes(
+/// The module that composition forms for `construction` checked against `goal`, and the cited
+/// goals it leaves open: as `dafnyModule`, but a cited goal that `filling` assigns no
+/// construction is open, and declared as a method or lemma whose contract Dafny assumes. With an empty
+/// filling, this is the module of acceptance. Throws a `CronchError` if composition fails.
+#[wasm_bindgen(js_name = dafnyModuleWithOpenGoals, unchecked_return_type = "Composed")]
+pub fn module_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
 ) -> Result<JsValue> {
-    let objects = objects
-        .iter()
-        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    let filling = from_js::<BTreeMap<String, String>>(&filling)?
-        .iter()
-        .map(|(g, c)| Ok((hash(g)?, hash(c)?)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    dafny::module_with_open_holes(&self::construction(&construction)?, &objects, &filling)
-        .map(composed)
-        .map_err(rejection)
+    dafny::module_with_open_goals(
+        &self::construction(&construction)?,
+        &self::goal(&goal)?,
+        &self::objects(&objects)?,
+        &self::filling(&filling)?,
+    )
+    .map(composed)
+    .map_err(rejection)
 }
 
 /// The module that composition forms for `definition` alone, from `objects` (the definitions it
-/// cites). Throws a `CronchError` if composition fails.
+/// links to). Throws a `CronchError` if composition fails.
 #[wasm_bindgen(js_name = dafnyDefinitionModule)]
 pub fn definition_module(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] definition: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
 ) -> Result<String> {
-    let objects = objects
-        .iter()
-        .map(|o| valid_object(o).map(|o| (o.content_hash(), o)))
-        .collect::<Result<BTreeMap<_, _>>>()?;
-    dafny::definition_module(&self::definition(&definition)?, &objects).map_err(rejection)
+    dafny::definition_module(&self::definition(&definition)?, &self::objects(&objects)?)
+        .map_err(rejection)
 }

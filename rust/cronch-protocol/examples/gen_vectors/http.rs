@@ -149,7 +149,7 @@ pub fn vectors() -> Json {
                 super::lean4::lean().to_link(),
                 super::lean4::lean_2().to_link(),
             ];
-            links.sort_by_key(|l| cbor::encode(l));
+            links.sort_by_key(cbor::encode);
             links.reverse();
             by_hand(vec![("languages", Some(arr(links)))])
         }),
