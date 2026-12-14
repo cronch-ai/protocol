@@ -62,7 +62,7 @@ Executor
 : A node that performs operations in the world in answer to `perform` (Section 3).
 
 Effect signature
-: A definition ([CORE], Section 4.3) that declares operations, with the types of their arguments
+: A definition ([CORE], Section 4.4) that declares operations, with the types of their arguments
   and responses (Section 2).
 
 Capability
@@ -73,7 +73,7 @@ Receipt
 
 ## 2. Effect Signatures
 
-An effect signature is a definition whose `spec_lang` identifies an effect-signature language.
+An effect signature is a definition whose `language` is an effect-signature language.
 Its body declares a set of operations, each with a name and with the types of its arguments and
 its response, in the encoding that the language defines. The language also defines the encoding
 of each operation's arguments and response as bytes, and MAY define an effect model with which

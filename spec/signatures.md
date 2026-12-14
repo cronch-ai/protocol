@@ -20,9 +20,9 @@ should expect incompatible revisions before version 1 of the core is finalized.
 
 ### 1.1. Scope
 
-Each signature in this document is a definition whose `spec_lang` is `"effects@1"`, whose `body`
-is the typed form `effects/signature` ([EFFECTS], Section 3) given in its section, and whose
-`context` is empty. `vectors/signatures.json` gives the encoding of each, and its content hash,
+Each signature in this document is a definition in the `effects` language of version 1
+([EFFECTS], Section 2), whose `body` is the form `effects/signature` ([EFFECTS], Section 3) given
+in its section, and which contains no other link. `vectors/signatures.json` gives the encoding of each, and its content hash,
 which is its identity. Where this document and those bytes differ, the bytes hold.
 
 This document states what each operation does, which an executor that implements the signature

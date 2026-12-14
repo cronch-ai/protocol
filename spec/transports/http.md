@@ -151,7 +151,7 @@ descriptor = {
   "endpoint": tstr,
   "versions": [+ uint],
   "extensions": [* namespace],
-  "spec_langs": [* tstr .ne ""],
+  "languages": [* link],
   "keys": [* key],
 }
 ```
@@ -174,15 +174,14 @@ of the `https` origin [RFC6454] that it operates, for example
 `extensions`
 : The namespaces of the extensions that the node implements ([CORE], Section 5.2).
 
-`spec_langs`
-: The `spec_lang`s of the language definitions for which the node answers calls ([CORE],
-  Section 7).
+`languages`
+: Links to the languages for which the node answers calls ([CORE], Section 4.1).
 
 `keys`
 : The keys with which the node signs messages under `signed/v1` [SIGNED], in the encoding of
   that extension. The list is empty if the node signs none.
 
-The elements of each of `extensions`, `spec_langs` and `keys` MUST appear in strictly ascending
+The elements of each of `extensions`, `languages` and `keys` MUST appear in strictly ascending
 order of their encodings, as map keys do, and therefore without repetition. The map is closed, as
 are the maps of the core ([CORE], Section 2.3): it MUST NOT contain any key that this section does
 not define.
