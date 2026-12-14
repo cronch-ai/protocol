@@ -20,7 +20,7 @@ pub const FILE: &str = "rocq/file";
 /// The first identifiers of the libraries that a release ships.
 pub const RESERVED: [&str; 2] = ["Corelib", "Ltac2"];
 
-/// The `rocq` language (spec/languages/rocq.md, Section 2).
+/// The `rocq` language.
 pub fn language() -> Language {
     Language {
         name: String::from("rocq"),

@@ -37,7 +37,7 @@ impl Kind {
     }
 }
 
-/// The `dafny` language (spec/languages/dafny.md, Section 2).
+/// The `dafny` language.
 pub fn language() -> Language {
     Language {
         name: String::from("dafny"),

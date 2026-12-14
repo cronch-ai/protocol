@@ -66,7 +66,7 @@ impl Version {
         self.releases.iter().find(|r| r.name == name)
     }
 
-    /// The language object of this version (spec/languages/lean4.md, Section 2).
+    /// The language object of this version.
     pub fn language(&self) -> Language {
         Language {
             name: String::from("lean4"),
@@ -247,7 +247,7 @@ pub fn export_with_open_goals(
 /// The export of the kernel-form definition with content hash `definition`, for `release` to
 /// check, from `objects`, which holds it and every object it reaches, and the cited goals it
 /// leaves open: those that the constructions it cites by value cite, each declared as an axiom
-/// of its type (Section 7.4).
+/// of its type.
 pub fn export_definition(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,

@@ -52,7 +52,7 @@ def read_head(b, p):
 
 
 class Link:
-    """A link: tag 42 around the bytes of a CID (core, Section 3.2). `hash` is the content hash
+    """A link: tag 42 around the bytes of a CID. `hash` is the content hash
     it links to."""
 
     PREFIX = b"\x00\x01\x71"
@@ -230,7 +230,7 @@ def check_link(v, what="a link"):
 
 
 def check_form(v):
-    """A form (core, Section 7.1): a map whose `type` is non-empty text."""
+    """A form: a map whose `type` is non-empty text."""
     if not isinstance(v, dict):
         raise Invalid("a form that isn't a map")
     check_text(v.get("type"), "a form's type")
@@ -380,8 +380,7 @@ def with_extension_data(envelope, namespace, data):
 
 
 def links(v, out=None):
-    """The content hashes that the links in `v` name, in the order they are encoded, each once
-    (core, Section 4)."""
+    """The content hashes that the links in `v` name, in the order they are encoded, each once."""
     out = [] if out is None else out
     if isinstance(v, Link):
         if v.hash not in out:
@@ -1703,7 +1702,7 @@ class Unproven(Invalid):
 
 
 def check_proof(m):
-    """A proof's objects, from the root, without the subject (inclusion/v1, Section 3.1)."""
+    """A proof's objects, from the root, without the subject."""
     fields(m, "inclusion_proof", ("path",))
     if not isinstance(m["path"], list):
         raise Invalid("path is not an array")
@@ -1722,7 +1721,7 @@ def check_request(m):
 
 
 def proof_root(proof, subject):
-    """The root of a well-formed proof for a subject, or Unproven (inclusion/v1, Section 3.2)."""
+    """The root of a well-formed proof for a subject, or Unproven."""
     objects = check_proof(proof) + [subject]
     digests = [content_hash(o) for o in objects]
     for i in range(len(objects) - 1):
@@ -1955,7 +1954,7 @@ LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
 
 
 def lean_language_object(number):
-    """The language object of version `number` of lean4 (Section 2)."""
+    """The language object of version `number` of lean4."""
     rules = f"lean4, version {number}, as specified by spec/languages/lean4.md"
     return {"type": "language", "name": "lean4", "rules": rules.encode()}
 
@@ -1974,7 +1973,7 @@ def lean_builtins(appendix):
 
 
 # Each version, by its language's content hash: its number, its releases with their commits, and
-# its built-in table (Section 2): version 1's in Appendix A, version 2's in Appendix B.
+# its built-in table: version 1's in Appendix A, version 2's in Appendix B.
 LEAN_VERSIONS = {
     content_hash(lean_language_object(1)): {
         "number": 1,
@@ -2013,7 +2012,7 @@ def lean_text(text):
 
 def lean_names(text):
     """The digests of the cited goals and of the constructions cited by value that a text names,
-    as hashes (Section 3.6)."""
+    as hashes."""
     b = text.encode()
     goals, values = set(), set()
     for match in LEAN_NAME.finditer(b):
@@ -2035,7 +2034,7 @@ def lean_source_ref(r):
 
 
 def lean_source(value, version):
-    """A source form's (release, text, links), checked against `version` (Section 3)."""
+    """A source form's (release, text, links), checked against `version`."""
     if set(value) != {"type", "release", "text", "links"}:
         raise Invalid("a source form without exactly its keys")
     if not isinstance(value["release"], str) or not isinstance(value["text"], str):
@@ -2089,7 +2088,7 @@ def lean_exact(m, keys):
 
 
 def lean_ref(r):
-    """A reference (Section 4.2)."""
+    """A reference."""
     shapes = {
         "def": (Link,),
         "member": (Link, int),
@@ -2357,7 +2356,7 @@ def lean_name(prefix, h):
 
 
 def lean_module(c, goal, objects, filling):
-    """The module that source composition forms (Section 6.1) and the sorted hashes of the cited
+    """The module that source composition forms and the sorted hashes of the cited
     goals that `filling` leaves open, or None if composition fails."""
     try:
         version = lean_version(goal["language"])
@@ -2555,7 +2554,7 @@ def lean_definition_object(body, language):
 
 
 def lean_translate(ex, language, fixed=None):
-    """Translates an export into the language that the link `language` names (Section 9):
+    """Translates an export into the language that the link `language` names:
     (objects by content hash, references by name, untranslated names)."""
     names, _, exprs, decls = ex
     builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(language)}
@@ -2789,7 +2788,7 @@ def lean_json(v):
 
 
 def lean_involve(c, goal, objects, filling, definition=None):
-    """How each object is involved in kernel composition (Section 6.2): hash -> (mode, forms),
+    """How each object is involved in kernel composition: hash -> (mode, forms),
     where mode is ("root", g), ("value", g), ("filled", c), ("open",) or ("def",), and forms are a
     definition's body, or a declaration's type and its value or None. The export is rooted at the
     construction `c` checked against `goal`, or at the definition with hash `definition` if `c` is
@@ -2937,7 +2936,7 @@ def lean_text_of(name):
 
 
 def lean_export(c, goal, objects, filling, release, definition=None):
-    """The export that kernel composition forms (Section 6.2) and the cited goals it leaves open
+    """The export that kernel composition forms and the cited goals it leaves open
     (as `lean_open`), or None if composition fails. It is rooted at the construction `c` checked
     against `goal`, or at the definition with hash `definition` (with no declaration placed last)
     if `c` is None."""
@@ -3253,7 +3252,7 @@ def run_lean4(directory):
 
 def lean_identity_key(language, k):
     """The identity key of a goal in the language that the link `language` names, that states the
-    `lean4/expr` `k` (Section 8)."""
+    `lean4/expr` `k`."""
     builtin = {n: ref for n, _, ref in lean_table(language)}
 
     def digest(array):
@@ -3389,7 +3388,7 @@ def rocq_text(text):
 
 
 def rocq_names(text):
-    """The digests that a text names, as hashes (Section 3.7): those of cited goals, written
+    """The digests that a text names, as hashes: those of cited goals, written
     `hole_sha256_`, and the others."""
     b = text.encode()
     goals, values = set(), set()
@@ -3409,7 +3408,7 @@ def rocq_link_list(items, what):
 
 
 def rocq_source(value):
-    """A `spec` or `term` as (imports, text, links) (Section 3.2)."""
+    """A `spec` or `term` as (imports, text, links)."""
     if not isinstance(value, dict) or value.get("type") != "rocq/source":
         raise Invalid("a form that isn't rocq/source")
     if set(value) != {"type", "imports", "text", "links"}:
@@ -3437,7 +3436,7 @@ def rocq_source(value):
 
 
 def rocq_file(value):
-    """A definition's `body` as (path, text, requires) (Section 3.5)."""
+    """A definition's `body` as (path, text, requires)."""
     if not isinstance(value, dict) or value.get("type") != "rocq/file":
         raise Invalid("a body that is not rocq/file")
     if set(value) != {"type", "path", "text", "requires"}:
@@ -3489,7 +3488,7 @@ def rocq_construction(c):
 
 
 def rocq_compose(language, objects, filling, root):
-    """The files that composition forms (Section 4), in order, as {"path", "contents"}, and the
+    """The files that composition forms, in order, as {"path", "contents"}, and the
     sorted hashes of the cited goals left open. `root` forms the first file."""
     files = {}  # file path -> (needs, contents)
     paths = {}  # logical path -> definition hash
@@ -3697,7 +3696,7 @@ def dafny_text(b):
 
 
 class TextLanguage:
-    """A language whose forms are text and a table of `goal` and `def` links (Section 3 of each):
+    """A language whose forms are text and a table of `goal` and `def` links:
     `check` checks its text, `goal_keywords` and `definition_keywords` are the keywords a spec and
     a body begin with, `open_declaration` declares an open cited goal from its spec, and `start`
     and `end` enclose the module."""
@@ -3785,7 +3784,7 @@ class TextLanguage:
         return {lean_name("goal_sha256_" if r[0] == "goal" else "sha256_", r[1].hash) for s in sources for r in s[1]}
 
     def compose(self, objects, filling, roots):
-        """The declarations of the objects that `roots` involve, as Section 4 gives them: name ->
+        """The declarations of the objects that `roots` involve, as composition gives them: name ->
         (needs, text), and the cited goals left open."""
         declarations, open_goals = {}, set()
 
@@ -4041,7 +4040,7 @@ def schema_valid(schema, value):
     return True
 
 
-# The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+# The `effects` language of version 1.
 EFFECTS_LANGUAGE = {
     "type": "language",
     "name": "effects",

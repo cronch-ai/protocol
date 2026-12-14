@@ -517,7 +517,7 @@ pub fn vectors() -> Json {
         ),
     ));
 
-    // A program with a loop, specified by a ghost predicate: the example of Section 4.
+    // A program with a loop, specified by a ghost predicate: the example of the spec's composition.
     let max_term = "{\n  m := s[0];\n  var i := 1;\n  while i < |s|\n    invariant 1 <= i <= |s|\n    invariant m in s\n    invariant forall j :: 0 <= j < i ==> s[j] <= m\n  {\n    if s[i] > m {\n      m := s[i];\n    }\n    i := i + 1;\n  }\n}";
     let maximum = construction(max_term);
     out.push(construction_vector(

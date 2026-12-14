@@ -13,7 +13,7 @@
 //!   (`theorem_content_hash_injective`).
 //!
 //! An object is well formed if a language's `name` is not empty, every `spec`, `term` and `body`
-//! is a form (a map whose `"type"` is a non-empty text string, core.md, Section 7.1), and no
+//! is a form (a map whose `"type"` is a non-empty text string, core.md), and no
 //! length reaches 2^64.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
@@ -64,7 +64,7 @@ broadcast use {
     crate::hash::lemma_hash_len,
 };
 
-/// A language: how goals are stated in it, and what satisfies them (core.md, Section 4.1).
+/// A language: how goals are stated in it, and what satisfies them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
@@ -285,7 +285,7 @@ pub open spec fn goal_hash(g: SGoal) -> Seq<u8> {
 // ---------------------------------------------------------------------------------------
 // Well-formed objects
 
-/// A form: a map with a `"type"` whose value is a non-empty text string (core.md, Section 7.1).
+/// A form: a map with a `"type"` whose value is a non-empty text string.
 pub open spec fn is_form(v: SValue) -> bool {
     &&& v is Map
     &&& exists|i: int|
@@ -725,7 +725,7 @@ impl Object {
         cbor::encode(&self.to_value())
     }
 
-    /// The content hash: the SHA-256 digest of the encoding (core.md, Section 3.1).
+    /// The content hash: the SHA-256 digest of the encoding.
     pub fn content_hash(&self) -> (h: Hash)
         ensures
             h@ == object_hash(self@),
@@ -945,7 +945,7 @@ impl Object {
 }
 
 // ---------------------------------------------------------------------------------------
-// Links (core.md, Section 4: the links of an object are the tag 42 items it contains)
+// Links (core.md: the links of an object are the tag 42 items it contains)
 
 /// `v` is `t`, or holds `t` at any depth.
 pub open spec fn contains(v: SValue, t: SValue) -> bool
@@ -1337,8 +1337,7 @@ impl Language {
 }
 
 impl Object {
-    /// The content hashes that the object links to, in the order they appear, each once
-    /// (core.md, Section 4).
+    /// The content hashes that the object links to, in the order they appear, each once.
     pub fn links(&self) -> Vec<Hash> {
         let mut out = Vec::new();
         let mut push = |v: &Value| collect_links(v, &mut out);

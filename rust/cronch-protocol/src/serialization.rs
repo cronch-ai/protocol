@@ -342,7 +342,7 @@ pub mod hash_field {
     }
 }
 
-/// A form (core.md, Section 7.1): any value of the profile, written as [`Opaque`] writes one.
+/// A form: any value of the profile, written as [`Opaque`] writes one.
 pub mod form {
     use super::*;
 

@@ -110,7 +110,7 @@ impl View for Proof {
 }
 
 // ---------------------------------------------------------------------------------------
-// What a proof shows (inclusion-v1, Section 3.2)
+// What a proof shows
 
 /// D(i): the content hash of the i-th object on the path, or of the subject (`s`) for i = n.
 pub open spec fn hash_at(path: Seq<SObject>, s: Hash, i: int) -> Hash {

@@ -1,5 +1,5 @@
 """Checks whether a candidate release R of Lean can join a version of lean4 as a kernel
-(spec/languages/lean4.md, Section 2), by comparing it with a release the version already lists.
+(spec/languages/lean4.md), by comparing it with a release the version already lists.
 
     NODE_PATH=$(scripts/install-nanoda.sh) python3 tools/lean4/check_release.py --version 1 \
         --listed $(scripts/install-lean.sh 4.35.0) --candidate $(scripts/install-lean.sh 4.37.0-rc1) \
