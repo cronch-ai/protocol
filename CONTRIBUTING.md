@@ -22,6 +22,11 @@ Every PR has to convince its reader that it is correct, and prose doesn't. Show 
   guess: label it, or cut it.
 - **Spec text that maps to code.** A rule is one MUST, with a CDDL shape the reader can match to
   one decoder branch. If tying the spec to the code needs a paragraph, rewrite the rule.
+- **One interface for specs and programs.** A spec is a goal and an answer is a construction,
+  named by its content hash, whether it is a proof, a pure program or an effectful program (a pure
+  program is the effects goal with no uses, `spec/languages/effects.md`). A change that touches
+  goals or constructions shows a vector for each kind it affects, and gives no kind a path the
+  others don't have.
 - **Cut** jargon the reader has to look up, hedging ("should", "probably", "in most cases"),
   restating the diff, background the reader already has, and every paragraph an example could
   replace.
@@ -33,6 +38,15 @@ Before you open a PR, check:
 3. Could an independent team implement the change from the spec diff and the vectors alone?
 4. Is there a paragraph you could delete without losing anything the vectors and proofs don't
    already show? Delete it.
+
+Each kind of PR has its own template in `.github/PULL_REQUEST_TEMPLATE/`, and asks for different
+evidence:
+
+| Kind | Title | It shows | It doesn't |
+| --- | --- | --- | --- |
+| Design doc | `docs: ...` | the example worked by hand or in a small checked model, the decisions made, and each open question with a recommendation | change the spec, vectors or code |
+| Feature | `feat: ...` | the spec diff, the vector with its bytes and outcome, and the proof or test for each property claimed | redesign: a design change goes in a docs PR first |
+| Fix | `fix: ...` | the smallest input that fails on `main` (a vector or a test), the root cause in one line, and the same check passing | change the spec beyond the fix, or refactor |
 
 ## Design
 
