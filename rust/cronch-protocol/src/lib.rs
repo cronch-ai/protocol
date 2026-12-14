@@ -34,7 +34,6 @@ pub mod exchange;
 pub mod execution;
 pub mod form;
 pub mod hash;
-pub mod header;
 #[cfg(feature = "http")]
 pub mod http;
 #[cfg(feature = "inclusion")]
@@ -72,7 +71,6 @@ pub use budget::Budget;
 pub use deadline::Deadline;
 pub use error::Error;
 pub use hash::Hash;
-pub use header::Header;
 pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
 };
@@ -83,6 +81,6 @@ pub use message::{
     feature = "verus"
 ))]
 pub use names::Composed;
-pub use object::{Construction, Definition, Goal, Holes, Object};
+pub use object::{Construction, Definition, Goal, Language, Object};
 #[cfg(feature = "signed")]
 pub use signed::{Key, SecretKey, Signatures, Signed};

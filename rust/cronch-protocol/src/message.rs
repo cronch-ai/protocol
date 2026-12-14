@@ -32,7 +32,7 @@ use crate::hash::Hash;
 use crate::lemmas::*;
 use crate::object::{decode_value, entry, Goal, Object, SGoal, SObject};
 #[cfg(verus_only)]
-use crate::object::{goal_hash, goal_sv, header_entries_of, lemma_wf_entries_index, object_sv};
+use crate::object::{goal_sv, object_hash, object_sv};
 #[cfg(verus_only)]
 use crate::trusted::{spec_sha256, string_map_view};
 use crate::trusted::{string_map_entries, string_map_get, string_map_insert};
@@ -512,15 +512,11 @@ impl Payload {
             }
             Ok(Payload::Call(Call::Extension(Extension::from_fields(kind, f))))
         } else {
-            match Object::from_kind(kind.as_str(), f)? {
-                Some(o) => {
-                    proof {
-                        reveal(payload_sv);
-                    }
-                    Ok(Payload::Object(o))
-                },
-                None => Err(Error::Invalid("not a payload")),
+            let o = Object::from_message_fields(kind.as_str(), f)?;
+            proof {
+                reveal(payload_sv);
             }
+            Ok(Payload::Object(o))
         }
     }
 
@@ -682,10 +678,7 @@ impl Outcome {
             }
             return Ok(Outcome::Extension(Extension::from_fields(kind, f)));
         } else {
-            return match Object::from_kind(kind.as_str(), f)? {
-                Some(o) => Ok(Outcome::Object(o)),
-                None => Err(Error::Invalid("not a result")),
-            };
+            return Ok(Outcome::Object(Object::from_message_fields(kind.as_str(), f)?));
         };
         Ok(outcome)
     }
@@ -1478,8 +1471,6 @@ pub enum Mismatch {
     OtherRequest,
     /// The result is not one the call allows.
     WrongKind,
-    /// A construction for a goal other than the one asked about.
-    OtherGoal,
     /// A fetched object whose content hash is not the one asked for.
     OtherObject,
     /// An `unsupported` failure whose detail is not a list of requirements in key order.
@@ -1797,13 +1788,12 @@ pub open spec fn request_digest(e: SEnvelope) -> Seq<u8> {
 }
 
 pub open spec fn object_digest(o: SObject) -> Seq<u8> {
-    spec_sha256(enc(SValue::Map(header_entries_of(o))))@
+    object_hash(o)
 }
 
 /// Why a requester discards `response` to `request`, if it does, as the core specifies: a
-/// response to something other than the call, a result the call does not permit, a construction
-/// for another goal or an object other than the one fetched, or a malformed `unsupported`
-/// failure. An extension result is permitted if its namespace qualifies the call's `type` or is
+/// response to something other than the call, a result the call does not permit, an object
+/// other than the one fetched, or a malformed `unsupported` failure. An extension result is permitted if its namespace qualifies the call's `type` or is
 /// one of the call's extensions.
 pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<Mismatch> {
     match request.payload {
@@ -1829,11 +1819,7 @@ pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<
                     }
                 },
                 SOutcome::Object(o) => match (call, o) {
-                    (SCall::Solve(g), SObject::Construction(c)) => if c.goal@ == goal_hash(g) {
-                        None
-                    } else {
-                        Some(Mismatch::OtherGoal)
-                    },
+                    (SCall::Solve(_), SObject::Construction(_)) => None,
                     (SCall::Fetch(h), _) => if object_digest(o) == h@ {
                         None
                     } else {
@@ -1894,12 +1880,8 @@ pub fn accept<'a>(request: &Envelope, response: &'a Response) -> (r: Result<&'a 
             }
         },
         Outcome::Object(o) => match call {
-            Call::Solve(goal) => match o {
-                Object::Construction(c) => {
-                    if !c.goal.eq(&goal.content_hash()) {
-                        return Err(Mismatch::OtherGoal);
-                    }
-                },
+            Call::Solve(_) => match o {
+                Object::Construction(_) => {},
                 _ => return Err(Mismatch::WrongKind),
             },
             Call::Fetch(hash) => {
