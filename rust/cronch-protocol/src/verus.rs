@@ -205,7 +205,11 @@ fn needs_of(names: &[&Names]) -> BTreeSet<String> {
 }
 
 /// A function: a goal's named `spec` and a construction's term.
-fn function(name: String, spec: &(Source, Names), term: &(Source, Names)) -> Result<Declaration, Error> {
+fn function(
+    name: String,
+    spec: &(Source, Names),
+    term: &(Source, Names),
+) -> Result<Declaration, Error> {
     let mut text = named(spec.0.text.as_bytes(), &name)?;
     text.push('\n');
     text.push_str(&term.0.text);
@@ -289,7 +293,9 @@ pub fn module_with_open_goals(
                 return Err(Error::Invalid("a cited goal in another language"));
             }
             match filling.get(cited) {
-                Some(filler) => functions.push((goal_name(cited), construction_at(filler)?, cited_goal)),
+                Some(filler) => {
+                    functions.push((goal_name(cited), construction_at(filler)?, cited_goal))
+                }
                 None => {
                     let name = goal_name(cited);
                     if !declarations.contains_key(&name) {

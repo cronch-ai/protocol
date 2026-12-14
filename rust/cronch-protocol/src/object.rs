@@ -20,16 +20,16 @@
 // out of.
 #![allow(clippy::vec_init_then_push)]
 
+use crate::cbor::spec::SValue;
 #[cfg(verus_only)]
 use crate::cbor::spec::*;
-use crate::cbor::spec::SValue;
 use crate::cbor::{self, Value};
 #[cfg(verus_only)]
 use crate::cbor::{theorems::theorem_injective, value::*};
 use crate::error::Error;
+use crate::hash::Hash;
 #[cfg(verus_only)]
 use crate::hash::{multihash, spec_hash_of};
-use crate::hash::Hash;
 #[cfg(verus_only)]
 use crate::lemmas::*;
 #[cfg(verus_only)]
@@ -1277,7 +1277,6 @@ impl Goal {
             _ => Err(Error::Invalid("not a goal")),
         }
     }
-
 }
 
 impl Construction {

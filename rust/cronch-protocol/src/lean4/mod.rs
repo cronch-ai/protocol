@@ -10,19 +10,17 @@ pub mod kernel;
 pub mod source;
 pub mod translate;
 
+use crate::cbor::Value;
 use crate::error::Error;
-use crate::form::{self, Form as AnyForm};
 use crate::hash::Hash;
-pub use crate::names::{citation_name, hole_name, Composed};
-use crate::object::{Construction, Definition, Goal, Object};
+pub use crate::names::{def_name, goal_name, Composed};
+use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use builtins::Builtin;
 use kernel::{Item, Kernel, Ref};
 pub use source::Source;
-
-pub const PREFIX: &str = "lean4@";
 
 /// A release of Lean, and the commit it was built from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -58,20 +56,31 @@ pub const VERSIONS: [Version; 2] = [
     },
 ];
 
-/// The version that a `spec_lang` names, if this implementation knows it.
-pub fn version(spec_lang: &str) -> Option<&'static Version> {
-    let number = spec_lang.strip_prefix(PREFIX)?;
-    if !kernel::is_decimal(number) || number == "0" {
-        return None;
-    }
-    VERSIONS
-        .iter()
-        .find(|v| number.parse::<u64>().ok() == Some(v.number))
+/// The version whose language has this content hash, if this implementation knows it.
+pub fn version(language: &Hash) -> Option<&'static Version> {
+    VERSIONS.iter().find(|v| v.language_hash() == *language)
 }
 
 impl Version {
     pub fn release(&self, name: &str) -> Option<&'static Release> {
         self.releases.iter().find(|r| r.name == name)
+    }
+
+    /// The language object of this version (spec/languages/lean4.md, Section 2).
+    pub fn language(&self) -> Language {
+        Language {
+            name: String::from("lean4"),
+            rules: alloc::format!(
+                "lean4, version {}, as specified by spec/languages/lean4.md",
+                self.number
+            )
+            .into_bytes(),
+        }
+    }
+
+    /// The content hash of the language of this version.
+    pub fn language_hash(&self) -> Hash {
+        Object::Language(self.language()).content_hash()
     }
 }
 
@@ -92,18 +101,27 @@ pub enum Form {
     Kernel(Kernel),
 }
 
-pub fn read(bytes: &[u8]) -> Result<Form, Error> {
-    match form::form(bytes)? {
-        AnyForm::Text => Err(Error::Invalid("a lean4 item that isn't a typed form")),
-        AnyForm::Typed { name, value } if name == "lean4/source" => {
-            Source::from_value(&value).map(Form::Source)
-        }
-        AnyForm::Typed { value, .. } => Kernel::from_value(&value).map(Form::Kernel),
+/// The `type` of a form.
+fn form_type(form: &Value) -> Option<&[u8]> {
+    match form {
+        Value::Map(entries) => entries.iter().find_map(|(k, v)| match v {
+            Value::Text(t) if k.as_slice() == b"type" => Some(t.as_slice()),
+            _ => None,
+        }),
+        _ => None,
     }
 }
 
-pub(crate) fn kernel_form(bytes: &[u8]) -> Result<Kernel, Error> {
-    match read(bytes)? {
+pub fn read(form: &Value) -> Result<Form, Error> {
+    if form_type(form) == Some(source::SOURCE.as_bytes()) {
+        Source::from_value(form).map(Form::Source)
+    } else {
+        Kernel::from_value(form).map(Form::Kernel)
+    }
+}
+
+pub(crate) fn kernel_form(form: &Value) -> Result<Kernel, Error> {
+    match read(form)? {
         Form::Kernel(k) => Ok(k),
         Form::Source(_) => Err(Error::Invalid(
             "a source-form item where kernel form belongs",
@@ -111,8 +129,8 @@ pub(crate) fn kernel_form(bytes: &[u8]) -> Result<Kernel, Error> {
     }
 }
 
-fn known(spec_lang: &str) -> Result<&'static Version, Error> {
-    version(spec_lang).ok_or(Error::Invalid("a spec_lang that isn't a version of lean4"))
+fn known(language: &Hash) -> Result<&'static Version, Error> {
+    version(language).ok_or(Error::Invalid("a language that isn't a version of lean4"))
 }
 
 fn expression(k: &Kernel) -> Result<(), Error> {
@@ -122,115 +140,64 @@ fn expression(k: &Kernel) -> Result<(), Error> {
     k.check()
 }
 
-pub fn check_goal(goal: &Goal) -> Result<(), Error> {
-    let v = known(&goal.spec_lang)?;
-    match read(&goal.spec)? {
-        Form::Source(s) => source::check_goal(v, &s, goal),
-        Form::Kernel(k) => {
-            expression(&k)?;
-            if k.refs().iter().any(|r| matches!(r, Ref::Hole(_))) {
-                return Err(Error::Invalid("a spec that refers to a hole"));
-            }
-            if k.hashes() != goal.context {
-                return Err(Error::Invalid(
-                    "a spec whose references aren't its goal's context",
-                ));
-            }
-            Ok(())
-        }
+/// The goal's `spec`, if the goal is well-formed.
+pub fn check_goal(goal: &Goal) -> Result<Form, Error> {
+    let v = known(&goal.language)?;
+    let spec = read(&goal.spec)?;
+    match &spec {
+        Form::Source(s) => source::check(v, s)?,
+        Form::Kernel(k) => expression(k)?,
     }
+    Ok(spec)
 }
 
-/// Whether `construction` is well-formed as a construction for `goal`.
-pub fn check_construction(construction: &Construction, goal: &Goal) -> Result<(), Error> {
-    check_goal(goal)?;
-    if construction.goal != goal.content_hash() {
-        return Err(Error::Invalid("a construction for another goal"));
-    }
-    let v = known(&goal.spec_lang)?;
-    for (_, hole) in construction.holes.iter() {
-        if hole.spec_lang != goal.spec_lang {
-            return Err(Error::Invalid("a hole in another language"));
+/// The construction's `term`, if the construction is well-formed as a construction for `goal`.
+pub fn check_construction(construction: &Construction, goal: &Goal) -> Result<Form, Error> {
+    let v = known(&goal.language)?;
+    let term = read(&construction.term)?;
+    match (check_goal(goal)?, &term) {
+        (Form::Source(_), Form::Source(t)) => source::check(v, t)?,
+        (_, Form::Source(_)) => {
+            return Err(Error::Invalid("a source-form term for a kernel-form goal"))
         }
-        check_goal(hole)?;
-    }
-    let holes: BTreeSet<Hash> = construction.holes.iter().map(|(h, _)| *h).collect();
-    match (read(&goal.spec)?, read(&construction.term)?) {
-        (Form::Source(g), Form::Source(t)) => source::check_construction(v, &g, &t, construction),
-        (_, Form::Source(_)) => Err(Error::Invalid("a source-form term for a kernel-form goal")),
         (g, Form::Kernel(t)) => {
-            expression(&t)?;
+            expression(t)?;
             if let Form::Kernel(g) = g {
                 if g.table.uparams != t.table.uparams {
                     return Err(Error::Invalid("a term with other universe parameters"));
                 }
             }
-            let refs = t.refs();
-            let hole_refs: BTreeSet<Hash> = refs
-                .iter()
-                .filter_map(|r| match r {
-                    Ref::Hole(h) => Some(*h),
-                    _ => None,
-                })
-                .collect();
-            let deps: BTreeSet<Hash> = refs
-                .iter()
-                .filter(|r| !matches!(r, Ref::Hole(_)))
-                .filter_map(Ref::hash)
-                .collect();
-            if hole_refs != holes {
-                return Err(Error::Invalid(
-                    "a term whose holes aren't its construction's",
-                ));
-            }
-            if deps != construction.deps {
-                return Err(Error::Invalid(
-                    "a term whose references aren't its construction's deps",
-                ));
-            }
-            for h in &holes {
-                if construction.holes.iter().any(|(g, hole)| {
-                    g == h && read(&hole.spec).is_ok_and(|f| matches!(f, Form::Source(_)))
-                }) {
-                    return Err(Error::Invalid("a source-form hole in a kernel-form term"));
-                }
-            }
-            Ok(())
         }
     }
+    Ok(term)
 }
 
-pub fn check_definition(definition: &Definition) -> Result<(), Error> {
-    known(&definition.spec_lang)?;
+/// The definition's `body`, if the definition is well-formed.
+pub fn check_definition(definition: &Definition) -> Result<Kernel, Error> {
+    known(&definition.language)?;
     let k = kernel_form(&definition.body)?;
     if matches!(k.item, Item::Expr) {
         return Err(Error::Invalid("a definition that is an expression"));
     }
     k.check()?;
-    if k.refs().iter().any(|r| matches!(r, Ref::Hole(_))) {
-        return Err(Error::Invalid("a definition that refers to a hole"));
+    if k.refs().iter().any(|r| matches!(r, Ref::Goal(_))) {
+        return Err(Error::Invalid("a definition that cites a goal"));
     }
-    if k.hashes() != definition.context {
-        return Err(Error::Invalid(
-            "a body whose references aren't its definition's context",
-        ));
-    }
-    Ok(())
+    Ok(k)
 }
 
-/// The identity key of a goal in `spec_lang` that states the type `t`, a `lean4/expr`: a
+/// The identity key of a goal in `language` that states the type `t`, a `lean4/expr`: a
 /// kernel-form goal's `spec`, or a source-form goal's elaborated type.
-pub fn identity_key_of(spec_lang: &str, t: &Kernel) -> Option<Vec<u8>> {
-    let v = version(spec_lang)?;
+pub fn identity_key_of(language: &Hash, t: &Kernel) -> Option<Vec<u8>> {
+    let v = version(language)?;
     expression(t).ok()?;
-    identity::identity_key(spec_lang, v.builtins, &t.table, t.root()?)
+    identity::identity_key(language, v.builtins, &t.table, t.root()?)
 }
 
 /// The identity key of a kernel-form goal, or `None` if it isn't one.
 pub fn identity_key(goal: &Goal) -> Option<Vec<u8>> {
-    check_goal(goal).ok()?;
-    match read(&goal.spec).ok()? {
-        Form::Kernel(k) => identity_key_of(&goal.spec_lang, &k),
+    match check_goal(goal).ok()? {
+        Form::Kernel(k) => identity_key_of(&goal.language, &k),
         Form::Source(_) => None,
     }
 }
@@ -239,37 +206,37 @@ pub fn identity(goal: &Goal) -> Option<Hash> {
     identity_key(goal).map(|k| Hash::of(&k))
 }
 
-/// The export that kernel composition forms for `construction`, to be checked by `release`:
-/// `objects` holds every object it reaches, and `filling` the content hash of the construction
-/// that fills each hole, by its goal's content hash. Fails if a hole is open.
+/// The export that kernel composition forms for `construction` checked against `goal`, with a
+/// closed filling, to be checked by `release`: `objects` holds every object they reach, and
+/// `filling` the content hash of the construction assigned to each cited goal, by the goal's
+/// content hash. Fails if a cited goal is open.
 pub fn export(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &str,
 ) -> Result<String, Error> {
-    export_with_open_holes(construction, objects, filling, release)?.complete()
+    export_with_open_goals(construction, goal, objects, filling, release)?.complete()
 }
 
-/// The export that kernel composition with open holes forms for `construction`, and the holes it
-/// leaves open: as `export`, but a hole that `filling` doesn't fill is open, and its goal is an
-/// axiom named for it. The goal of each open hole is taken from the construction that has it.
-pub fn export_with_open_holes(
+/// The export that kernel composition forms for `construction` checked against `goal`, and the
+/// cited goals it leaves open: as `export`, but a cited goal that `filling` assigns no
+/// construction is open, and an axiom of its type named for it. With an empty filling, this is
+/// the export of acceptance.
+pub fn export_with_open_goals(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &str,
 ) -> Result<Composed<String>, Error> {
-    let spec_lang = match objects.get(&construction.goal) {
-        Some(Object::Goal(g)) => &g.spec_lang,
-        _ => return Err(Error::Invalid("a construction whose goal is missing")),
-    };
-    let v = known(spec_lang)?;
+    let v = known(&goal.language)?;
     let r = v
         .release(release)
         .ok_or(Error::Invalid("a release that the version doesn't list"))?;
     compose::export(
-        compose::Root::Construction(construction),
+        compose::Root::Construction(construction, goal),
         objects,
         filling,
         r,
@@ -284,7 +251,7 @@ pub fn export_definition(
     objects: &BTreeMap<Hash, Object>,
     release: &str,
 ) -> Result<String, Error> {
-    let v = known(definition_lang(definition, objects)?)?;
+    let v = known(definition_language(definition, objects)?)?;
     let r = v
         .release(release)
         .ok_or(Error::Invalid("a release that the version doesn't list"))?;
@@ -304,7 +271,7 @@ pub fn definition_axioms(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
 ) -> Result<BTreeSet<Hash>, Error> {
-    let v = known(definition_lang(definition, objects)?)?;
+    let v = known(definition_language(definition, objects)?)?;
     compose::axioms(
         compose::Root::Definition(*definition),
         objects,
@@ -314,42 +281,40 @@ pub fn definition_axioms(
     .complete()
 }
 
-fn definition_lang<'a>(
+fn definition_language<'a>(
     definition: &Hash,
     objects: &'a BTreeMap<Hash, Object>,
-) -> Result<&'a str, Error> {
+) -> Result<&'a Hash, Error> {
     match objects.get(definition) {
-        Some(Object::Definition(d)) => Ok(&d.spec_lang),
+        Some(Object::Definition(d)) => Ok(&d.language),
         _ => Err(Error::Invalid("a definition that is missing")),
     }
 }
 
-/// The axioms among the definitions that an export of `construction` involves, other than the
-/// version's: empty if the construction may be accepted. `objects` is as `export` takes it. Fails
-/// if a hole is open.
+/// The axioms among the definitions that an export of `construction` checked against `goal`
+/// involves, other than the version's: empty if the construction may be accepted. `objects` is as
+/// `export` takes it. Fails if a cited goal is open.
 pub fn axioms(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<BTreeSet<Hash>, Error> {
-    axioms_with_open_holes(construction, objects, filling)?.complete()
+    axioms_with_open_goals(construction, goal, objects, filling)?.complete()
 }
 
-/// As `axioms`, for kernel composition with open holes, and the holes it leaves open. The axioms
-/// of the open holes are not among them, since they aren't `lean4/axiom` definitions.
-pub fn axioms_with_open_holes(
+/// As `axioms`, with the cited goals that the filling leaves open. Their axioms are not among
+/// them, since they aren't `lean4/axiom` definitions.
+pub fn axioms_with_open_goals(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let spec_lang = match objects.get(&construction.goal) {
-        Some(Object::Goal(g)) => &g.spec_lang,
-        _ => return Err(Error::Invalid("a construction whose goal is missing")),
-    };
     compose::axioms(
-        compose::Root::Construction(construction),
+        compose::Root::Construction(construction, goal),
         objects,
         filling,
-        known(spec_lang)?.builtins,
+        known(&goal.language)?.builtins,
     )
 }

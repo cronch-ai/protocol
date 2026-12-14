@@ -5,8 +5,8 @@
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
-pub use crate::names::{def_name, goal_name, hole_name, Composed, Names, Reference};
 use crate::names::{check_links, links_value, names, read_links};
+pub use crate::names::{def_name, goal_name, hole_name, Composed, Names, Reference};
 use crate::object::{Construction, Definition, Goal, Language, Object};
 use crate::wire::{self, map, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -267,7 +267,9 @@ impl Composer<'_> {
     fn goal(&self, h: &Hash) -> Result<Goal, Error> {
         match self.object(h)? {
             Object::Goal(g) => Ok(g.clone()),
-            _ => Err(Error::Invalid("a link that names no goal where a goal belongs")),
+            _ => Err(Error::Invalid(
+                "a link that names no goal where a goal belongs",
+            )),
         }
     }
 
