@@ -88,8 +88,8 @@ Lock
 : The SHA-256 digest of the key.
 
 Sealed construction
-: A solver's answer to an offer: the content hash of a construction, the construction encrypted under the key,
-  and the lock (Section 4).
+: A solver's answer to an offer: the content hash of a construction, the construction encrypted
+  under the key, and the lock (Section 4).
 
 Opening
 : Recovering a sealed construction from its key (Section 5).

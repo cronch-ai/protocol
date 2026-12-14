@@ -73,8 +73,9 @@ A language definition MAY specify how the identity hash of each of its goals is 
 ([CORE], Section 7): by a normalization (Section 2.1), or by an identity function (Section 2.2),
 but not both. The identity hash of a goal in a language that specifies neither is its content hash.
 
-A language's normalization or identity function is part of its definition, and is identified by its
-`spec_lang`. A change to it that changes the identity hash of any goal requires a new `spec_lang`.
+A language's normalization or identity function is part of its `rules`, and so of its content
+hash ([CORE], Section 4.1). A change to it that changes the identity hash of any goal is a new
+language.
 
 A language SHOULD give two goals the same identity hash only if the language accepts the same
 complete terms for both, and SHOULD give the same identity hash to as many such goals as is
@@ -88,7 +89,7 @@ accepted.
 
 A language's normalization procedure MUST:
 
-1. map each goal in the language to a goal with the same `spec_lang`;
+1. map each goal in the language to a goal in the same language;
 2. be deterministic, so that every node maps a goal to the same normal form; and
 3. map a normal form to itself.
 
@@ -103,7 +104,7 @@ the same identity hash.
 A language's identity function maps each goal in the language to its **identity key**: the
 encoding, in the profile of [CORE], Section 2, of an array whose first element is a text string
 that the language definition chooses to name its identity function, whose second is the goal's
-`spec_lang`, and whose other elements the language definition specifies. It MUST be deterministic,
+`language` link, and whose other elements the language definition specifies. It MUST be deterministic,
 so that every node computes the same identity key for a goal.
 
 The identity hash of a goal is then the SHA-256 digest [FIPS180-4] of its identity key, encoded as
@@ -112,10 +113,10 @@ goal that its language cannot interpret, and the identity hash of such a goal is
 
 Note: An identity function suits a language whose equivalent goals are best recognized by a
 structure that is not itself a goal, such as the type to which a checker elaborates a statement.
-An identity key is an array and a header is a map, so an identity hash that an identity function
+An identity key is an array and an object is a map, so an identity hash that an identity function
 computes differs from every content hash, unless SHA-256 has a collision. Since the key contains
-the `spec_lang`, goals in different languages have different identity hashes, as normalization
-keeps them apart by preserving the `spec_lang`.
+the goal's language, goals in different languages have different identity hashes, as
+normalization keeps them apart by preserving the language.
 
 ## 3. Lookup
 
