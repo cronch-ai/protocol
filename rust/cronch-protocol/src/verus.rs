@@ -2,15 +2,14 @@
 //! and definitions that bytes can show, and composition. Acceptance needs Verus itself, and is not
 //! here.
 
+use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-pub use crate::names::{citation_name, hole_name, references, Composed, References};
-use crate::object::{Construction, Definition, Goal, Object};
+pub use crate::names::{def_name, goal_name, Composed, Names, Reference, Source};
+use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
-
-pub const PREFIX: &str = "verus@";
 
 /// The words that Verus text may not contain.
 pub const EXCLUDED: [&str; 16] = [
@@ -58,9 +57,21 @@ impl Kind {
     }
 }
 
-pub fn is_verus(spec_lang: &str) -> bool {
-    spec_lang.len() > PREFIX.len() && spec_lang.starts_with(PREFIX)
+/// The `verus` language (spec/languages/verus.md, Section 2).
+pub fn language() -> Language {
+    Language {
+        name: String::from("verus"),
+        rules: b"verus, as specified by spec/languages/verus.md".to_vec(),
+    }
 }
+
+/// The content hash of the `verus` language.
+pub fn language_hash() -> Hash {
+    Object::Language(language()).content_hash()
+}
+
+/// The type of a `verus` form.
+pub const SOURCE: &str = "verus/source";
 
 fn is_word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'_'
@@ -106,23 +117,26 @@ fn kind_of(text: &[u8]) -> Option<Kind> {
     })
 }
 
-fn check_cites_only(text: &[u8], context: &BTreeSet<Hash>) -> Result<(), Error> {
-    let refs = references(text)?;
-    if !refs.holes.is_empty() {
-        return Err(Error::Invalid("a spec or body that refers to a hole"));
-    }
-    if refs.citations != *context {
-        return Err(Error::Invalid("citations that aren't the object's context"));
+/// The source of a form, if it is Verus text whose `links` are its names.
+pub fn source(form: &Value) -> Result<(Source, Names), Error> {
+    let source = Source::read(form, SOURCE)?;
+    check_text(source.text.as_bytes())?;
+    let names = source.checked()?;
+    Ok((source, names))
+}
+
+fn check_language(language: &Hash) -> Result<(), Error> {
+    if *language != language_hash() {
+        return Err(Error::Invalid("an object that isn't in verus"));
     }
     Ok(())
 }
 
-pub fn check_goal(goal: &Goal) -> Result<(), Error> {
-    if !is_verus(&goal.spec_lang) {
-        return Err(Error::Invalid("a goal that isn't in verus"));
-    }
-    check_text(&goal.spec)?;
-    match kind_of(&goal.spec) {
+/// The goal's `spec`, if the goal is well-formed.
+pub fn check_goal(goal: &Goal) -> Result<(Source, Names), Error> {
+    check_language(&goal.language)?;
+    let (spec, names) = source(&goal.spec)?;
+    match kind_of(spec.text.as_bytes()) {
         Some(Kind::Exec | Kind::Proof) => {}
         _ => {
             return Err(Error::Invalid(
@@ -130,56 +144,33 @@ pub fn check_goal(goal: &Goal) -> Result<(), Error> {
             ))
         }
     }
-    check_cites_only(&goal.spec, &goal.context)
+    if !names.goals.is_empty() {
+        return Err(Error::Invalid("a spec that cites a goal"));
+    }
+    Ok((spec, names))
 }
 
-pub fn check_definition(definition: &Definition) -> Result<(), Error> {
-    if !is_verus(&definition.spec_lang) {
-        return Err(Error::Invalid("a definition that isn't in verus"));
-    }
-    check_text(&definition.body)?;
-    if kind_of(&definition.body) != Some(Kind::Spec) {
+/// The definition's `body`, if the definition is well-formed.
+pub fn check_definition(definition: &Definition) -> Result<(Source, Names), Error> {
+    check_language(&definition.language)?;
+    let (body, names) = source(&definition.body)?;
+    if kind_of(body.text.as_bytes()) != Some(Kind::Spec) {
         return Err(Error::Invalid("a body that doesn't begin with `spec fn(`"));
     }
-    check_cites_only(&definition.body, &definition.context)
+    if !names.goals.is_empty() {
+        return Err(Error::Invalid("a body that cites a goal"));
+    }
+    Ok((body, names))
 }
 
-/// Whether `construction` is well-formed as a construction for `goal`.
-pub fn check_construction(construction: &Construction, goal: &Goal) -> Result<(), Error> {
-    check_goal(goal)?;
-    if construction.goal != goal.content_hash() {
-        return Err(Error::Invalid("a construction for another goal"));
-    }
-    check_text(&construction.term)?;
-    if !construction.term.starts_with(b"{") || !construction.term.ends_with(b"}") {
+/// The construction's `term`, if the construction is well-formed.
+pub fn check_construction(construction: &Construction) -> Result<(Source, Names), Error> {
+    let (term, names) = source(&construction.term)?;
+    let text = term.text.as_bytes();
+    if !text.starts_with(b"{") || !text.ends_with(b"}") {
         return Err(Error::Invalid("a term that isn't a block"));
     }
-    for (_, hole) in construction.holes.iter() {
-        check_goal(hole)?;
-        if hole.spec_lang != goal.spec_lang {
-            return Err(Error::Invalid("a hole in another language"));
-        }
-    }
-    let refs = references(&construction.term)?;
-    let holes: BTreeSet<Hash> = construction.holes.iter().map(|(h, _)| *h).collect();
-    if refs.holes != holes {
-        return Err(Error::Invalid(
-            "a term whose holes aren't its construction's",
-        ));
-    }
-    if !construction.deps.is_subset(&refs.citations) {
-        return Err(Error::Invalid("deps that the term doesn't cite"));
-    }
-    if !refs
-        .citations
-        .iter()
-        .all(|h| construction.deps.contains(h) || goal.context.contains(h))
-    {
-        return Err(Error::Invalid(
-            "a term that cites what is neither in deps nor in its goal's context",
-        ));
-    }
-    Ok(())
+    Ok((term, names))
 }
 
 struct Declaration {
@@ -204,124 +195,115 @@ fn named(text: &[u8], name: &str) -> Result<String, Error> {
     Ok(out)
 }
 
-fn needs_of(texts: &[&[u8]]) -> Result<BTreeSet<String>, Error> {
+fn needs_of(names: &[&Names]) -> BTreeSet<String> {
     let mut needs = BTreeSet::new();
-    for text in texts {
-        let refs = references(text)?;
-        needs.extend(refs.holes.iter().map(hole_name));
-        needs.extend(refs.citations.iter().map(citation_name));
+    for n in names {
+        needs.extend(n.goals.iter().map(goal_name));
+        needs.extend(n.others.iter().map(def_name));
     }
-    Ok(needs)
+    needs
 }
 
-fn function(name: String, goal: &Goal, construction: &Construction) -> Result<Declaration, Error> {
-    let mut text = named(&goal.spec, &name)?;
+/// A function: a goal's named `spec` and a construction's term.
+fn function(name: String, spec: &(Source, Names), term: &(Source, Names)) -> Result<Declaration, Error> {
+    let mut text = named(spec.0.text.as_bytes(), &name)?;
     text.push('\n');
-    text.push_str(utf8(&construction.term)?);
+    text.push_str(&term.0.text);
     text.push_str("\n\n");
     Ok(Declaration {
-        needs: needs_of(&[&goal.spec, &construction.term])?,
+        needs: needs_of(&[&spec.1, &term.1]),
         name,
         text,
     })
 }
 
-/// The declaration of an open hole: a function whose contract Verus assumes.
-fn assumed(name: String, goal: &Goal) -> Result<Declaration, Error> {
+/// The declaration of an open cited goal: a function whose contract Verus assumes.
+fn assumed(name: String, spec: &(Source, Names)) -> Result<Declaration, Error> {
     let mut text = String::from("#[verifier::external_body]\n");
-    text.push_str(&named(&goal.spec, &name)?);
+    text.push_str(&named(spec.0.text.as_bytes(), &name)?);
     text.push_str("\n{ unimplemented!() }\n\n");
     Ok(Declaration {
-        needs: needs_of(&[&goal.spec])?,
+        needs: needs_of(&[&spec.1]),
         name,
         text,
     })
 }
 
-fn definition(name: String, d: &Definition) -> Result<Declaration, Error> {
-    let mut text = named(&d.body, &name)?;
+fn definition(name: String, body: &(Source, Names)) -> Result<Declaration, Error> {
+    let mut text = named(body.0.text.as_bytes(), &name)?;
     text.push_str("\n\n");
     Ok(Declaration {
-        needs: needs_of(&[&d.body])?,
+        needs: needs_of(&[&body.1]),
         name,
         text,
     })
 }
 
-/// The module that composition forms for `construction`: `objects` holds the cited constructions
-/// and definitions and the goal of each construction, by content hash, and `filling` the content
-/// hash of the construction that fills each hole, by its goal's content hash. Fails if a hole is
-/// open.
+/// The module that composition forms for `construction` checked against `goal`, with a closed
+/// filling: `objects` holds the cited goals, the definitions and the constructions of the filling,
+/// by content hash, and `filling` the content hash of the construction assigned to each cited
+/// goal, by the goal's content hash. Fails if a cited goal is open.
 pub fn module(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<String, Error> {
-    module_with_open_holes(construction, objects, filling)?.complete()
+    module_with_open_goals(construction, goal, objects, filling)?.complete()
 }
 
-/// The module that composition with open holes forms for `construction`, and the holes it leaves
-/// open: as `module`, but a hole that `filling` doesn't fill is open, and declared as a function
-/// whose contract Verus assumes.
-pub fn module_with_open_holes(
+/// The module that composition forms for `construction` checked against `goal`, and the cited
+/// goals it leaves open: as `module`, but a cited goal that `filling` assigns no construction is
+/// open, and declared as a function whose contract Verus assumes. With an empty filling,
+/// this is the module of acceptance.
+pub fn module_with_open_goals(
     construction: &Construction,
+    goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<Composed<String>, Error> {
-    let goal_of = |c: &Construction| match objects.get(&c.goal) {
-        Some(Object::Goal(g)) => Ok(g.clone()),
-        _ => Err(Error::Invalid("a construction whose goal is missing")),
+    let goal_at = |h: &Hash| match objects.get(h) {
+        Some(Object::Goal(g)) => Ok(g),
+        _ => Err(Error::Invalid("a cited goal that is missing")),
     };
     let construction_at = |h: &Hash| match objects.get(h) {
-        Some(Object::Construction(c)) => Ok(c.clone()),
+        Some(Object::Construction(c)) => Ok(c),
         _ => Err(Error::Invalid("a construction that is missing")),
     };
-    let root_goal = goal_of(construction)?;
-    let language = &root_goal.spec_lang;
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
-    let mut functions: Vec<(String, Construction, Goal)> = alloc::vec![(
-        citation_name(&construction.content_hash()),
-        construction.clone(),
-        root_goal.clone(),
-    )];
+    let mut functions: Vec<(String, &Construction, &Goal)> =
+        alloc::vec![(def_name(&construction.content_hash()), construction, goal)];
     let mut definitions: Vec<Hash> = Vec::new();
     let mut open: BTreeSet<Hash> = BTreeSet::new();
-    while let Some((name, c, goal)) = functions.pop() {
+    while let Some((name, c, g)) = functions.pop() {
         if declarations.contains_key(&name) {
             continue;
         }
-        check_construction(&c, &goal)?;
-        if &goal.spec_lang != language {
-            return Err(Error::Invalid("a construction in another language"));
-        }
-        for dep in c.deps.iter() {
-            if let Some(Object::Definition(_)) = objects.get(dep) {
-                definitions.push(*dep);
-                continue;
+        let spec = check_goal(g)?;
+        let term = check_construction(c)?;
+        definitions.extend(spec.1.others.iter().copied());
+        definitions.extend(term.1.others.iter().copied());
+        for cited in term.1.goals.iter() {
+            let cited_goal = goal_at(cited)?;
+            if cited_goal.language != goal.language {
+                return Err(Error::Invalid("a cited goal in another language"));
             }
-            let cited = construction_at(dep)?;
-            let cited_goal = goal_of(&cited)?;
-            functions.push((citation_name(dep), cited, cited_goal));
-        }
-        definitions.extend(goal.context.iter().copied());
-        for (hole, hole_goal) in c.holes.iter() {
-            definitions.extend(hole_goal.context.iter().copied());
-            match filling.get(hole) {
-                Some(filler) => {
-                    functions.push((hole_name(hole), construction_at(filler)?, hole_goal.clone()))
-                }
+            match filling.get(cited) {
+                Some(filler) => functions.push((goal_name(cited), construction_at(filler)?, cited_goal)),
                 None => {
-                    open.insert(*hole);
-                    let name = hole_name(hole);
+                    let name = goal_name(cited);
                     if !declarations.contains_key(&name) {
-                        declarations.insert(name.clone(), assumed(name, hole_goal)?);
+                        let spec = check_goal(cited_goal)?;
+                        definitions.extend(spec.1.others.iter().copied());
+                        open.insert(*cited);
+                        declarations.insert(name.clone(), assumed(name, &spec)?);
                     }
                 }
             }
         }
-        declarations.insert(name.clone(), function(name, &goal, &c)?);
+        declarations.insert(name.clone(), function(name, &spec, &term)?);
     }
-    declare_definitions(&mut declarations, definitions, objects, language)?;
+    declare_definitions(&mut declarations, definitions, objects, &goal.language)?;
     Ok(Composed {
         formed: place(&declarations)?,
         open,
@@ -334,16 +316,12 @@ pub fn definition_module(
     definition: &Definition,
     objects: &BTreeMap<Hash, Object>,
 ) -> Result<String, Error> {
-    check_definition(definition)?;
+    let body = check_definition(definition)?;
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
-    let name = citation_name(&definition.content_hash());
-    declarations.insert(name.clone(), self::definition(name, definition)?);
-    declare_definitions(
-        &mut declarations,
-        definition.context.iter().copied().collect(),
-        objects,
-        &definition.spec_lang,
-    )?;
+    let name = def_name(&definition.content_hash());
+    let cited: Vec<Hash> = body.1.others.iter().copied().collect();
+    declarations.insert(name.clone(), self::definition(name, &body)?);
+    declare_definitions(&mut declarations, cited, objects, &definition.language)?;
     place(&declarations)
 }
 
@@ -351,10 +329,10 @@ fn declare_definitions(
     declarations: &mut BTreeMap<String, Declaration>,
     mut definitions: Vec<Hash>,
     objects: &BTreeMap<Hash, Object>,
-    language: &str,
+    language: &Hash,
 ) -> Result<(), Error> {
     while let Some(h) = definitions.pop() {
-        let name = citation_name(&h);
+        let name = def_name(&h);
         if declarations.contains_key(&name) {
             continue;
         }
@@ -362,12 +340,12 @@ fn declare_definitions(
             Some(Object::Definition(d)) => d,
             _ => return Err(Error::Invalid("a definition that is missing")),
         };
-        check_definition(d)?;
-        if d.spec_lang != language {
+        if d.language != *language {
             return Err(Error::Invalid("a definition in another language"));
         }
-        definitions.extend(d.context.iter().copied());
-        declarations.insert(name.clone(), definition(name, d)?);
+        let body = check_definition(d)?;
+        definitions.extend(body.1.others.iter().copied());
+        declarations.insert(name.clone(), definition(name, &body)?);
     }
     Ok(())
 }
