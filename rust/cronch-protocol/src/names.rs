@@ -208,11 +208,19 @@ pub fn check_links(
 
 /// A text form: `{"type": kind, "text": text, "links": links}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(
+    not(any(feature = "dafny", feature = "rocq", feature = "verus")),
+    allow(dead_code)
+)]
 pub struct Source {
     pub text: String,
     pub links: Vec<Reference>,
 }
 
+#[cfg_attr(
+    not(any(feature = "dafny", feature = "rocq", feature = "verus")),
+    allow(dead_code)
+)]
 impl Source {
     pub fn read(form: &Value, kind: &str) -> Result<Source, Error> {
         let mut f = Fields::of(form.clone(), kind)?;

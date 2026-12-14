@@ -36,8 +36,8 @@ struct Vector {
     name: String,
     hex: String,
     valid: bool,
-    header: Option<String>,
     hash: Option<String>,
+    links: Option<Vec<String>>,
     request_hash: Option<String>,
     error: Option<String>,
     not_understood: Option<Vec<String>>,
@@ -68,6 +68,7 @@ fn unhex(s: &str) -> Vec<u8> {
         .collect()
 }
 
+#[cfg_attr(not(feature = "signed"), allow(dead_code))]
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -227,25 +228,17 @@ fn objects() {
             Ok(object) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
                 assert_eq!(object.encode(), bytes, "re-encoded differently: {}", v.name);
-                let header = object.header();
-                assert_eq!(Some(hex(&header)), v.header, "header: {}", v.name);
                 assert_eq!(
                     Some(object.content_hash().to_string()),
                     v.hash,
                     "hash: {}",
                     v.name
                 );
+                let links: Vec<String> = object.links().iter().map(|h| h.to_string()).collect();
+                assert_eq!(Some(links), v.links, "links: {}", v.name);
                 assert!(
-                    conforms("goal / construction / definition", &bytes),
+                    conforms("object", &bytes),
                     "doesn't match the CDDL: {}",
-                    v.name
-                );
-                assert!(
-                    conforms(
-                        "goal-header / construction-header / definition-header",
-                        &header
-                    ),
-                    "header doesn't match the CDDL: {}",
                     v.name
                 );
             }
@@ -323,7 +316,7 @@ fn conforms_to_inclusion(rule: &str, bytes: &[u8]) -> bool {
 #[test]
 fn inclusion() {
     use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Request, NAMESPACE};
-    use cronch_protocol::{Hash, Header};
+    use cronch_protocol::Hash;
 
     let text = std::fs::read_to_string(root().join("vectors/inclusion-v1.json")).unwrap();
     let vectors = serde_json::from_str::<InclusionFile>(&text)
@@ -336,7 +329,7 @@ fn inclusion() {
             "proof" => Proof::decode(&bytes).map_err(|_| "invalid").and_then(|p| {
                 assert_eq!(p.encode(), bytes, "re-encoded differently: {}", v.name);
                 let subject = Object::decode(&unhex(v.subject.as_ref().unwrap())).unwrap();
-                p.verify_root(&Header::from(&subject), &expected.unwrap())
+                p.verify_root(&subject.content_hash(), &expected.unwrap())
                     .map_err(|_| "unproven")
             }),
             "request" => Request::decode(&bytes).map_err(|_| "invalid").map(|r| {
@@ -846,12 +839,12 @@ fn execution() {
 #[cfg(feature = "lean4")]
 fn lean4_translation(
     file: &str,
-    spec_lang: &str,
+    language: &cronch_protocol::Hash,
 ) -> cronch_protocol::lean4::translate::Translation {
     use cronch_protocol::lean4::{self, translate};
     let text = std::fs::read_to_string(root().join("vectors").join(file)).unwrap();
     let x = translate::Export::parse(&text).unwrap();
-    translate::translate(&x, spec_lang, lean4::version(spec_lang).unwrap().builtins).unwrap()
+    translate::translate(&x, language, lean4::version(language).unwrap().builtins).unwrap()
 }
 
 #[cfg(feature = "lean4")]
@@ -861,9 +854,8 @@ fn lean4_ref(r: &cronch_protocol::lean4::kernel::Ref) -> serde_json::Value {
         Ref::Def(h) => serde_json::json!(["def", h.to_string()]),
         Ref::Member(h, i) => serde_json::json!(["member", h.to_string(), i]),
         Ref::Own(i) => serde_json::json!(["self", i]),
-        Ref::Lemma(h) => serde_json::json!(["lemma", h.to_string()]),
-        Ref::Value(h) => serde_json::json!(["value", h.to_string()]),
-        Ref::Hole(h) => serde_json::json!(["hole", h.to_string()]),
+        Ref::Goal(g) => serde_json::json!(["goal", g.to_string()]),
+        Ref::Value(c, g) => serde_json::json!(["value", c.to_string(), g.to_string()]),
     }
 }
 
@@ -882,7 +874,7 @@ fn lean4_dotted(n: &cronch_protocol::lean4::Name) -> String {
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4() {
-    use cronch_protocol::lean4::{self, citation_name, hole_name};
+    use cronch_protocol::lean4::{self, def_name, goal_name};
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
@@ -912,13 +904,14 @@ fn lean4() {
         construction: Option<String>,
         definition: Option<String>,
         valid: bool,
-        hole_name: Option<String>,
-        citation_name: Option<String>,
+        goal_name: Option<String>,
+        def_name: Option<String>,
     }
 
     #[derive(Deserialize)]
     struct LeanComposition {
         name: String,
+        goal: String,
         construction: String,
         objects: Vec<String>,
         translations: Vec<String>,
@@ -933,7 +926,7 @@ fn lean4() {
     #[derive(Deserialize)]
     struct LeanTranslation {
         export: String,
-        spec_lang: String,
+        language: String,
         objects: Vec<String>,
         refs: BTreeMap<String, serde_json::Value>,
         untranslated: Vec<String>,
@@ -941,11 +934,8 @@ fn lean4() {
 
     let object = |hex: &str| {
         let bytes = unhex(hex);
-        assert!(
-            conforms("goal / construction / definition", &bytes),
-            "core CDDL: {hex}"
-        );
-        Object::decode(&bytes).unwrap()
+        assert!(conforms("object", &bytes), "core CDDL: {hex}");
+        Object::decode(&bytes).unwrap_or_else(|e| panic!("{e:?}: {hex}"))
     };
     let text = std::fs::read_to_string(root().join("vectors/lean4.json")).unwrap();
     let file = serde_json::from_str::<LeanFile>(&text).unwrap();
@@ -964,8 +954,8 @@ fn lean4() {
             assert_eq!(lean4::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
             if v.valid {
                 assert_eq!(
-                    Some(hole_name(&goal.content_hash())),
-                    v.hole_name,
+                    Some(goal_name(&goal.content_hash())),
+                    v.goal_name,
                     "{}",
                     v.name
                 );
@@ -982,18 +972,13 @@ fn lean4() {
             v.name
         );
         if v.valid {
-            assert_eq!(
-                Some(citation_name(&c.content_hash())),
-                v.citation_name,
-                "{}",
-                v.name
-            );
+            assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
         }
     }
 
     let mut pool = BTreeMap::new();
     for t in &file.translations {
-        let made = lean4_translation(&t.export, &t.spec_lang);
+        let made = lean4_translation(&t.export, &t.language.parse().unwrap());
         let hashes: Vec<String> = made.objects.keys().map(|h| h.to_string()).collect();
         assert_eq!(hashes, t.objects, "objects: {}", t.export);
         let refs: BTreeMap<String, serde_json::Value> = made
@@ -1007,12 +992,12 @@ fn lean4() {
         pool.insert(t.export.clone(), made);
     }
     // Each version's built-in table is the translation of its release's prelude.
-    for (spec_lang, export) in [
-        ("lean4@1", "lean4/builtins.ndjson"),
-        ("lean4@2", "lean4/builtins-2.ndjson"),
+    for (version, export) in [
+        (&lean4::VERSIONS[0], "lean4/builtins.ndjson"),
+        (&lean4::VERSIONS[1], "lean4/builtins-2.ndjson"),
     ] {
         let builtins = &pool[export];
-        for b in lean4::version(spec_lang).unwrap().builtins {
+        for b in version.builtins {
             let name: lean4::Name = b
                 .name
                 .split('.')
@@ -1021,13 +1006,17 @@ fn lean4() {
             assert_eq!(
                 builtins.refs.get(&name),
                 Some(&b.reference),
-                "the built-in {} of {spec_lang}",
-                b.name
+                "the built-in {} of version {}",
+                b.name,
+                version.number
             );
         }
     }
 
     for v in file.compositions {
+        let Object::Goal(goal) = object(&v.goal) else {
+            panic!("not a goal: {}", v.name)
+        };
         let Object::Construction(c) = object(&v.construction) else {
             panic!("not a construction: {}", v.name)
         };
@@ -1045,7 +1034,8 @@ fn lean4() {
             .collect();
         let open = |o: &BTreeSet<Hash>| o.iter().map(|h| h.to_string()).collect::<Vec<_>>();
         let Some(release) = v.release else {
-            let composed = lean4::source::module_with_open_holes(&c, &objects, &filling).ok();
+            let composed =
+                lean4::source::module_with_open_goals(&c, &goal, &objects, &filling).ok();
             assert_eq!(
                 composed.as_ref().map(|m| m.formed.clone()),
                 v.module,
@@ -1060,14 +1050,14 @@ fn lean4() {
             );
             let complete = composed.and_then(|m| m.complete().ok());
             assert_eq!(
-                lean4::source::module(&c, &objects, &filling).ok(),
+                lean4::source::module(&c, &goal, &objects, &filling).ok(),
                 complete,
                 "{}",
                 v.name
             );
             continue;
         };
-        let export = lean4::export_with_open_holes(&c, &objects, &filling, &release).ok();
+        let export = lean4::export_with_open_goals(&c, &goal, &objects, &filling, &release).ok();
         assert_eq!(
             export.as_ref().map(|e| e.formed.clone()),
             v.export,
@@ -1082,18 +1072,18 @@ fn lean4() {
         );
         let complete = export.clone().and_then(|e| e.complete().ok());
         assert_eq!(
-            lean4::export(&c, &objects, &filling, &release).ok(),
+            lean4::export(&c, &goal, &objects, &filling, &release).ok(),
             complete,
             "{}",
             v.name
         );
         if let Some(e) = export {
-            let axioms = lean4::axioms_with_open_holes(&c, &objects, &filling).unwrap();
+            let axioms = lean4::axioms_with_open_goals(&c, &goal, &objects, &filling).unwrap();
             let found: Vec<String> = axioms.formed.iter().map(|h| h.to_string()).collect();
             assert_eq!(Some(found), v.axioms, "axioms: {}", v.name);
             assert_eq!(axioms.open, e.open, "{}", v.name);
             assert_eq!(
-                lean4::axioms(&c, &objects, &filling).is_ok(),
+                lean4::axioms(&c, &goal, &objects, &filling).is_ok(),
                 e.open.is_empty(),
                 "{}",
                 v.name
@@ -1125,12 +1115,14 @@ fn lean4() {
 #[cfg(feature = "rocq")]
 #[test]
 fn rocq() {
-    use cronch_protocol::rocq::{self, citation_name, goal_name, hole_name};
+    use cronch_protocol::rocq::{self, def_name, goal_name, hole_name};
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
     #[derive(Deserialize)]
     struct RocqFile {
+        language: String,
+        language_hash: String,
         vectors: Vec<RocqVector>,
     }
 
@@ -1143,7 +1135,7 @@ fn rocq() {
         valid: bool,
         goal_name: Option<String>,
         hole_name: Option<String>,
-        citation_name: Option<String>,
+        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         files: Option<Vec<RocqFileOut>>,
@@ -1164,14 +1156,18 @@ fn rocq() {
 
     let object = |hex: &str| {
         let bytes = unhex(hex);
-        assert!(
-            conforms("goal / construction / definition", &bytes),
-            "core CDDL: {hex}"
-        );
+        assert!(conforms("object", &bytes), "core CDDL: {hex}");
         Object::decode(&bytes).unwrap()
     };
     let text = std::fs::read_to_string(root().join("vectors/rocq.json")).unwrap();
-    let vectors = serde_json::from_str::<RocqFile>(&text).unwrap().vectors;
+    let file = serde_json::from_str::<RocqFile>(&text).unwrap();
+    let Object::Language(language) = object(&file.language) else {
+        panic!("not a language")
+    };
+    assert_eq!(language, rocq::language());
+    assert_eq!(language.content_hash().to_string(), file.language_hash);
+    assert_eq!(rocq::language_hash(), language.content_hash());
+    let vectors = file.vectors;
     assert!(vectors.iter().any(|v| v.files.is_some()));
     for v in vectors {
         if let Some(d) = &v.definition {
@@ -1201,14 +1197,14 @@ fn rocq() {
             assert_eq!(rocq::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
             if v.valid {
                 assert_eq!(
-                    Some(hole_name(&goal.content_hash())),
-                    v.hole_name,
+                    Some(goal_name(&goal.content_hash())),
+                    v.goal_name,
                     "{}",
                     v.name
                 );
                 assert_eq!(
-                    Some(goal_name(&goal.content_hash())),
-                    v.goal_name,
+                    Some(hole_name(&goal.content_hash())),
+                    v.hole_name,
                     "{}",
                     v.name
                 );
@@ -1218,36 +1214,25 @@ fn rocq() {
         let Object::Construction(c) = object(c) else {
             panic!("not a construction: {}", v.name)
         };
-        assert_eq!(
-            rocq::check_construction(&c, &goal).is_ok(),
-            v.valid,
-            "{}",
-            v.name
-        );
+        assert_eq!(rocq::check_construction(&c).is_ok(), v.valid, "{}", v.name);
         if !v.valid {
             continue;
         }
-        assert_eq!(
-            Some(citation_name(&c.content_hash())),
-            v.citation_name,
-            "{}",
-            v.name
-        );
-        let mut objects: BTreeMap<Hash, Object> = v
+        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
+        let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()
             .iter()
             .map(|hex| object(hex))
             .map(|o| (o.content_hash(), o))
             .collect();
-        objects.insert(goal.content_hash(), Object::Goal(goal));
         let filling = v
             .filling
             .unwrap()
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        let composed = rocq::files_with_open_holes(&c, &objects, &filling).ok();
+        let composed = rocq::files_with_open_goals(&c, &goal, &objects, &filling).ok();
         assert_eq!(
             composed.as_ref().map(|m| out(m.formed.clone())),
             v.files,
@@ -1260,7 +1245,7 @@ fn rocq() {
         assert_eq!(open, v.open, "open: {}", v.name);
         let complete = composed.and_then(|m| m.complete().ok());
         assert_eq!(
-            rocq::files(&c, &objects, &filling).ok(),
+            rocq::files(&c, &goal, &objects, &filling).ok(),
             complete,
             "{}",
             v.name
@@ -1271,12 +1256,14 @@ fn rocq() {
 #[cfg(feature = "verus")]
 #[test]
 fn verus() {
-    use cronch_protocol::verus::{self, citation_name, hole_name};
+    use cronch_protocol::verus::{self, def_name, goal_name};
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
     #[derive(Deserialize)]
     struct VerusFile {
+        language: String,
+        language_hash: String,
         vectors: Vec<VerusVector>,
     }
 
@@ -1287,8 +1274,8 @@ fn verus() {
         definition: Option<String>,
         construction: Option<String>,
         valid: bool,
-        hole_name: Option<String>,
-        citation_name: Option<String>,
+        goal_name: Option<String>,
+        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         module: Option<String>,
@@ -1297,14 +1284,18 @@ fn verus() {
 
     let object = |hex: &str| {
         let bytes = unhex(hex);
-        assert!(
-            conforms("goal / construction / definition", &bytes),
-            "core CDDL: {hex}"
-        );
+        assert!(conforms("object", &bytes), "core CDDL: {hex}");
         Object::decode(&bytes).unwrap()
     };
     let text = std::fs::read_to_string(root().join("vectors/verus.json")).unwrap();
-    let vectors = serde_json::from_str::<VerusFile>(&text).unwrap().vectors;
+    let file = serde_json::from_str::<VerusFile>(&text).unwrap();
+    let Object::Language(language) = object(&file.language) else {
+        panic!("not a language")
+    };
+    assert_eq!(language, verus::language());
+    assert_eq!(language.content_hash().to_string(), file.language_hash);
+    assert_eq!(verus::language_hash(), language.content_hash());
+    let vectors = file.vectors;
     assert!(vectors.iter().any(|v| v.module.is_some()));
     for v in vectors {
         if let Some(d) = &v.definition {
@@ -1313,12 +1304,7 @@ fn verus() {
             };
             assert_eq!(verus::check_definition(&d).is_ok(), v.valid, "{}", v.name);
             if v.valid {
-                assert_eq!(
-                    Some(citation_name(&d.content_hash())),
-                    v.citation_name,
-                    "{}",
-                    v.name
-                );
+                assert_eq!(Some(def_name(&d.content_hash())), v.def_name, "{}", v.name);
             }
             if let Some(cited) = &v.objects {
                 let objects: BTreeMap<Hash, Object> = cited
@@ -1342,8 +1328,8 @@ fn verus() {
             assert_eq!(verus::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
             if v.valid {
                 assert_eq!(
-                    Some(hole_name(&goal.content_hash())),
-                    v.hole_name,
+                    Some(goal_name(&goal.content_hash())),
+                    v.goal_name,
                     "{}",
                     v.name
                 );
@@ -1353,36 +1339,25 @@ fn verus() {
         let Object::Construction(c) = object(c) else {
             panic!("not a construction: {}", v.name)
         };
-        assert_eq!(
-            verus::check_construction(&c, &goal).is_ok(),
-            v.valid,
-            "{}",
-            v.name
-        );
+        assert_eq!(verus::check_construction(&c).is_ok(), v.valid, "{}", v.name);
         if !v.valid {
             continue;
         }
-        assert_eq!(
-            Some(citation_name(&c.content_hash())),
-            v.citation_name,
-            "{}",
-            v.name
-        );
-        let mut objects: BTreeMap<Hash, Object> = v
+        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
+        let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()
             .iter()
             .map(|hex| object(hex))
             .map(|o| (o.content_hash(), o))
             .collect();
-        objects.insert(goal.content_hash(), Object::Goal(goal));
         let filling = v
             .filling
             .unwrap()
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        let composed = verus::module_with_open_holes(&c, &objects, &filling).ok();
+        let composed = verus::module_with_open_goals(&c, &goal, &objects, &filling).ok();
         assert_eq!(
             composed.as_ref().map(|m| m.formed.clone()),
             v.module,
@@ -1395,7 +1370,7 @@ fn verus() {
         assert_eq!(open, v.open, "open: {}", v.name);
         let complete = composed.and_then(|m| m.complete().ok());
         assert_eq!(
-            verus::module(&c, &objects, &filling).ok(),
+            verus::module(&c, &goal, &objects, &filling).ok(),
             complete,
             "{}",
             v.name
@@ -1406,12 +1381,14 @@ fn verus() {
 #[cfg(feature = "dafny")]
 #[test]
 fn dafny() {
-    use cronch_protocol::dafny::{self, citation_name, hole_name};
+    use cronch_protocol::dafny::{self, def_name, goal_name};
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
     #[derive(Deserialize)]
     struct DafnyFile {
+        language: String,
+        language_hash: String,
         vectors: Vec<DafnyVector>,
     }
 
@@ -1422,8 +1399,8 @@ fn dafny() {
         definition: Option<String>,
         construction: Option<String>,
         valid: bool,
-        hole_name: Option<String>,
-        citation_name: Option<String>,
+        goal_name: Option<String>,
+        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         module: Option<String>,
@@ -1432,14 +1409,18 @@ fn dafny() {
 
     let object = |hex: &str| {
         let bytes = unhex(hex);
-        assert!(
-            conforms("goal / construction / definition", &bytes),
-            "core CDDL: {hex}"
-        );
+        assert!(conforms("object", &bytes), "core CDDL: {hex}");
         Object::decode(&bytes).unwrap()
     };
     let text = std::fs::read_to_string(root().join("vectors/dafny.json")).unwrap();
-    let vectors = serde_json::from_str::<DafnyFile>(&text).unwrap().vectors;
+    let file = serde_json::from_str::<DafnyFile>(&text).unwrap();
+    let Object::Language(language) = object(&file.language) else {
+        panic!("not a language")
+    };
+    assert_eq!(language, dafny::language());
+    assert_eq!(language.content_hash().to_string(), file.language_hash);
+    assert_eq!(dafny::language_hash(), language.content_hash());
+    let vectors = file.vectors;
     assert!(vectors.iter().any(|v| v.module.is_some()));
     for v in vectors {
         if let Some(d) = &v.definition {
@@ -1448,12 +1429,7 @@ fn dafny() {
             };
             assert_eq!(dafny::check_definition(&d).is_ok(), v.valid, "{}", v.name);
             if v.valid {
-                assert_eq!(
-                    Some(citation_name(&d.content_hash())),
-                    v.citation_name,
-                    "{}",
-                    v.name
-                );
+                assert_eq!(Some(def_name(&d.content_hash())), v.def_name, "{}", v.name);
             }
             if let Some(cited) = &v.objects {
                 let objects: BTreeMap<Hash, Object> = cited
@@ -1477,8 +1453,8 @@ fn dafny() {
             assert_eq!(dafny::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
             if v.valid {
                 assert_eq!(
-                    Some(hole_name(&goal.content_hash())),
-                    v.hole_name,
+                    Some(goal_name(&goal.content_hash())),
+                    v.goal_name,
                     "{}",
                     v.name
                 );
@@ -1488,36 +1464,25 @@ fn dafny() {
         let Object::Construction(c) = object(c) else {
             panic!("not a construction: {}", v.name)
         };
-        assert_eq!(
-            dafny::check_construction(&c, &goal).is_ok(),
-            v.valid,
-            "{}",
-            v.name
-        );
+        assert_eq!(dafny::check_construction(&c).is_ok(), v.valid, "{}", v.name);
         if !v.valid {
             continue;
         }
-        assert_eq!(
-            Some(citation_name(&c.content_hash())),
-            v.citation_name,
-            "{}",
-            v.name
-        );
-        let mut objects: BTreeMap<Hash, Object> = v
+        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
+        let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()
             .iter()
             .map(|hex| object(hex))
             .map(|o| (o.content_hash(), o))
             .collect();
-        objects.insert(goal.content_hash(), Object::Goal(goal));
         let filling = v
             .filling
             .unwrap()
             .iter()
             .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
             .collect();
-        let composed = dafny::module_with_open_holes(&c, &objects, &filling).ok();
+        let composed = dafny::module_with_open_goals(&c, &goal, &objects, &filling).ok();
         assert_eq!(
             composed.as_ref().map(|m| m.formed.clone()),
             v.module,
@@ -1530,7 +1495,7 @@ fn dafny() {
         assert_eq!(open, v.open, "open: {}", v.name);
         let complete = composed.and_then(|m| m.complete().ok());
         assert_eq!(
-            dafny::module(&c, &objects, &filling).ok(),
+            dafny::module(&c, &goal, &objects, &filling).ok(),
             complete,
             "{}",
             v.name
@@ -1553,7 +1518,7 @@ struct DescriptorVector {
     endpoint: Option<String>,
     versions: Option<BTreeSet<u64>>,
     extensions: Option<BTreeSet<String>>,
-    spec_langs: Option<BTreeSet<String>>,
+    languages: Option<BTreeSet<String>>,
     keys: Option<BTreeSet<String>>,
     error: Option<String>,
 }
@@ -1594,7 +1559,8 @@ fn http_descriptors() {
         assert_eq!(Some(d.endpoint()), v.endpoint.as_deref(), "{}", v.name);
         assert_eq!(Some(d.versions()), v.versions.as_ref(), "{}", v.name);
         assert_eq!(Some(d.extensions()), v.extensions.as_ref(), "{}", v.name);
-        assert_eq!(Some(d.spec_langs()), v.spec_langs.as_ref(), "{}", v.name);
+        let languages: BTreeSet<String> = d.languages().iter().map(|h| h.to_string()).collect();
+        assert_eq!(Some(&languages), v.languages.as_ref(), "{}", v.name);
         let keys: BTreeSet<String> = d.keys().iter().map(|k| k.to_string()).collect();
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
     }
@@ -1622,7 +1588,7 @@ fn lean4_identity() {
     struct SourceVector {
         name: String,
         export: String,
-        fixed: BTreeMap<String, (String, String)>,
+        fixed: BTreeMap<String, (String, String, String)>,
         identity_key: String,
         identity: String,
     }
@@ -1643,7 +1609,8 @@ fn lean4_identity() {
         );
     }
     let name = |s: &str| -> Name { s.split('.').map(|p| NamePart::Str(p.into())).collect() };
-    let builtins = lean4::version("lean4@1").unwrap().builtins;
+    let language = lean4::VERSIONS[0].language_hash();
+    let builtins = lean4::VERSIONS[0].builtins;
     for v in file.sources {
         let x = translate::Export::parse(
             &std::fs::read_to_string(root().join("vectors").join(&v.export)).unwrap(),
@@ -1652,14 +1619,14 @@ fn lean4_identity() {
         let fixed: BTreeMap<Name, Ref> = v
             .fixed
             .iter()
-            .map(|(n, (kind, h))| {
+            .map(|(n, (kind, c, g))| {
                 assert_eq!(kind, "value");
-                (name(n), Ref::Value(h.parse().unwrap()))
+                (name(n), Ref::Value(c.parse().unwrap(), g.parse().unwrap()))
             })
             .collect();
-        let t = translate::translate_with(&x, "lean4@1", builtins, &fixed).unwrap();
+        let t = translate::translate_with(&x, &language, builtins, &fixed).unwrap();
         let ty = translate::declared_type(&x, &t, builtins, &name("sha256_identity")).unwrap();
-        let key = lean4::identity_key_of("lean4@1", &ty).expect(&v.name);
+        let key = lean4::identity_key_of(&language, &ty).expect(&v.name);
         assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
         assert_eq!(
             cronch_protocol::Hash::of(&key).to_string(),
@@ -1688,7 +1655,6 @@ struct ExchangeVector {
     receiver: Option<String>,
     ruling_signed_bytes: Option<String>,
     key: Option<String>,
-    term: Option<String>,
     construction: Option<String>,
     opening: Option<String>,
     error: Option<String>,
@@ -1735,7 +1701,7 @@ fn exchange() {
     let open_error = |e: OpenError| match e {
         OpenError::Lock => "lock",
         OpenError::Tag => "tag",
-        OpenError::Term => "term",
+        OpenError::Construction => "construction",
     };
     let text = std::fs::read_to_string(root().join("vectors/exchange-v1.json")).unwrap();
     for v in serde_json::from_str::<ExchangeFile>(&text).unwrap().vectors {
@@ -1802,7 +1768,6 @@ fn exchange() {
                 match exchange::open(&sealed, &unhex(v.key.as_ref().unwrap())) {
                     Ok(c) => {
                         assert!(v.valid, "opened: {}", v.name);
-                        assert_eq!(Some(hex(&c.term)), v.term, "term: {}", v.name);
                         assert_eq!(
                             Some(Object::Construction(c).content_hash().to_string()),
                             v.construction,
@@ -1827,7 +1792,6 @@ fn exchange() {
                     exchange::accept_sealed(&request, &envelope).map(|_| ())
                 };
                 let got = got.map_err(|e| match e {
-                    Discard::OtherGoal => "goal",
                     Discard::OtherExchange => "exchange",
                     Discard::BadSignature => "signature",
                     Discard::Mismatch(_) | Discard::Invalid(_) => "mismatch",
@@ -1844,7 +1808,12 @@ fn exchange() {
                         assert_eq!(Some(evidence.request.to_string()), v.request);
                         assert_eq!(Some(evidence.construction.to_string()), v.construction);
                         match evidence.opened {
-                            Ok(c) => assert_eq!(Some(hex(&c.term)), v.term, "{}", v.name),
+                            Ok(c) => assert_eq!(
+                                Some(c.content_hash().to_string()),
+                                v.construction,
+                                "{}",
+                                v.name
+                            ),
                             Err(e) => {
                                 assert_eq!(v.opening.as_deref(), Some(open_error(e)), "{}", v.name)
                             }
@@ -1857,34 +1826,6 @@ fn exchange() {
                 }
             }
             kind => panic!("unknown kind {kind}: {}", v.name),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-struct FormVector {
-    name: String,
-    hex: String,
-    valid: bool,
-    form: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct FormFile {
-    vectors: Vec<FormVector>,
-}
-
-#[test]
-fn forms() {
-    use cronch_protocol::form::{form, Form};
-    let text = std::fs::read_to_string(root().join("vectors/forms.json")).unwrap();
-    for v in serde_json::from_str::<FormFile>(&text).unwrap().vectors {
-        match form(&unhex(&v.hex)) {
-            Ok(Form::Text) => assert!(v.valid && v.form.is_none(), "{}", v.name),
-            Ok(Form::Typed { name, .. }) => {
-                assert!(v.valid && v.form == Some(name), "{}", v.name)
-            }
-            Err(_) => assert!(!v.valid, "accepted an invalid vector: {}", v.name),
         }
     }
 }
@@ -1921,11 +1862,15 @@ fn signatures() {
         let Object::Definition(d) = Object::decode(&bytes).unwrap() else {
             panic!("{}: not a definition", v.name);
         };
-        assert_eq!(d.spec_lang, "effects@1", "{}", v.name);
-        assert!(d.context.is_empty(), "{}", v.name);
+        // The `effects` language of version 1 (spec/languages/effects.md, Section 2).
+        let effects = cronch_protocol::Language {
+            name: "effects".into(),
+            rules: b"effects, version 1, as specified by spec/languages/effects.md".to_vec(),
+        };
+        assert_eq!(d.language, effects.content_hash(), "{}", v.name);
         let hash = Object::Definition(d.clone()).content_hash();
         assert_eq!(hash.to_string(), v.content_hash, "{}", v.name);
-        let Some(cbor::Value::Map(body)) = cbor::decode(&d.body) else {
+        let cbor::Value::Map(body) = &d.body else {
             panic!("{}: body", v.name);
         };
         let Some((_, cbor::Value::Text(text))) = body.iter().find(|(k, _)| k == b"cddl") else {
