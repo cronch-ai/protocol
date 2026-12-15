@@ -4,6 +4,7 @@
 
 use super::builtins::{Builtin, Role};
 use super::kernel::{reach, Expr, Hints, Item, Kernel, Level, Ref};
+use super::recursors;
 use super::{kernel_form, Name, NamePart, Release};
 use crate::error::Error;
 use crate::hash::Hash;
@@ -267,7 +268,12 @@ pub fn export(
     release: &Release,
     builtins: &[Builtin],
 ) -> Result<Composed<String>, Error> {
-    let (modes, forms) = involve(root, objects, filling)?;
+    let (modes, mut forms) = involve(root, objects, filling)?;
+    for (first, _) in forms.values_mut() {
+        if let Some(k) = recursors::as_derived(first, builtins) {
+            *first = k;
+        }
+    }
     let last = match root {
         Root::Construction(c, _) => Some(c.content_hash()),
         Root::Definition(_) => None,

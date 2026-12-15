@@ -444,6 +444,10 @@ pub fn vectors(dir: &Path) -> Json {
     );
     pool.insert("lean4/tests.ndjson", translation(dir, "lean4/tests.ndjson"));
     pool.insert("lean4/holes.ndjson", translation(dir, "lean4/holes.ndjson"));
+    pool.insert(
+        "lean4/annotations.ndjson",
+        translation(dir, "lean4/annotations.ndjson"),
+    );
     for file in VERSION_2_EXPORTS {
         pool.insert(file, translation(dir, file));
     }
@@ -1417,6 +1421,26 @@ pub fn vectors(dir: &Path) -> Json {
                 construction: c,
                 objects: vec![],
                 translations: vec!["lean4/holes.ndjson"],
+                filling: vec![],
+            },
+            &pool,
+            Some(true),
+        ));
+    }
+
+    // Annotations.lean: `Flat` has the reference of `optParam`, so composition writes the
+    // recursors of `Flat.rel` and `Tree` as Lean's kernel derives them under that name.
+    let annotations = &pool["lean4/annotations.ndjson"];
+    assert_eq!(named(annotations, "Flat"), builtin("optParam"));
+    for n in ["flat_rel", "flat_tree", "opt_fields", "nested"] {
+        let (c, g) = construction_of(annotations, n);
+        compositions.push(composition_vector(
+            &format!("the theorem {n} of Annotations.lean"),
+            Composition {
+                goal: g,
+                construction: c,
+                objects: vec![],
+                translations: vec!["lean4/annotations.ndjson"],
                 filling: vec![],
             },
             &pool,

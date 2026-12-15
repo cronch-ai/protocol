@@ -543,6 +543,28 @@ Note: These are the names that Lean's kernel gives the constructors and recursor
 a constructor's name extends its type's, a recursor is `rec` after its type's, and the auxiliary
 recursors of nested occurrences are `rec_1`, `rec_2` and so on after the first type's.
 
+A block's recursors are written as Lean's kernel derives them under these names. Deriving them,
+Lean's kernel **strips** the type of each variable it binds: while the type is `optParam A d`,
+`autoParam A t`, `outParam A` or `semiOutParam A`, it becomes `A`. A definition whose reference
+is that of one of these four built-ins has its name, whatever name the recursors were first
+derived under. So composition MUST write a `lean4/inductive` with the domain of each of these
+binders stripped, by the built-in names, and its table made canonical again (Section 4.1):
+
+1. in a recursor's `ty`, the first `params + motives + minors + indices + 1` binders;
+2. in the type of a motive, every binder;
+3. in the type of a minor premise, every binder; and, where that binder's type, after its own
+   binders, is an application of a motive (an induction hypothesis), every binder of that type;
+4. in a rule's `rhs`, the first `params + motives + minors + fields` lambdas, and every lambda
+   of each argument of the body that is a lambda (an induction hypothesis); and
+5. in each of these domains that is the type of a motive or of a minor premise, the binders of
+   items 2 and 3.
+
+A block whose recursors Lean's kernel derived under the same names is unchanged. For example,
+`def Flat {α : Sort u} (b : α) := α` has the reference of `optParam`. For
+`inductive Flat.rel {b : α} : Flat b → Flat b → Prop`, Lean's kernel derives a recursor over
+`x : α` where Lean first derived one over `x : Flat b`, and Lean's kernel rejects an export that
+declares the second.
+
 The declarations are **ordered**: of those not yet placed whose needs have all been placed, the
 next is the one whose first name is least, comparing the texts of names (each component, a
 numeric one in decimal, joined by `.`) in bytewise order. The definition of `C` is placed last;

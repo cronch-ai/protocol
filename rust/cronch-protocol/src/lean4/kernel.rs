@@ -909,13 +909,20 @@ pub fn reach(t: &Table, roots: &[usize]) -> (Vec<bool>, Vec<bool>) {
 /// its subexpressions. Every index must refer to an earlier node, as `Kernel::check` ensures
 /// first.
 pub fn canonical(t: &Table, roots: &[usize]) -> (Vec<Level>, Vec<Expr>) {
+    let (levels, exprs, _) = canonical_roots(t, roots);
+    (levels, exprs)
+}
+
+/// `canonical`, with the index in the canonical table of each of `roots`.
+pub fn canonical_roots(t: &Table, roots: &[usize]) -> (Vec<Level>, Vec<Expr>, Vec<usize>) {
     let mut b = Builder::default();
     let mut level_memo: BTreeMap<usize, usize> = BTreeMap::new();
     let mut expr_memo: BTreeMap<usize, usize> = BTreeMap::new();
-    for root in roots {
-        b.expr(t, *root, &mut level_memo, &mut expr_memo);
-    }
-    (b.levels, b.exprs)
+    let at: Vec<usize> = roots
+        .iter()
+        .map(|root| b.expr(t, *root, &mut level_memo, &mut expr_memo))
+        .collect();
+    (b.levels, b.exprs, at)
 }
 
 #[derive(Default)]
