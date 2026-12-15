@@ -39,7 +39,9 @@ implement it from that alone. Language-neutral test vectors in `vectors/` are th
 suite. The reference implementation is a `no_std` Rust library, parts of it formally verified
 with [Verus](https://github.com/verus-lang/verus), and it also ships as a WebAssembly package for
 JavaScript. `cronch-lean4-translate` translates a Lean export into objects, linking to the
-objects of the libraries it uses; each release ships it built for x86-64 Linux.
+objects of the libraries it uses, and `cronch-compose` composes each (construction, goal) pair into
+what its goal's language checks, so a checker can compose where it runs; each release ships both
+built for x86-64 Linux.
 
 ```sh
 cd rust
