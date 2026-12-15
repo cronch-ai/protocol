@@ -65,6 +65,24 @@ implementation of it, and gets no special treatment: nothing here may depend on 
 services, or assume its deployment. A test for any change: could an independent team implement
 it from the spec alone?
 
+## Discover, don't invent
+
+Cronch is found more than it is made up. Most of what a change needs is already implied by
+`spec/core.md`: goals, constructions, links, nodes. A design's job is to make that obvious.
+
+- **Say it in the spec's terms first.** A new term, message or object kind earns a place only when
+  that fails, and the PR shows where it fails.
+- **Give what the spec implies its final shape.** When the spec implies a shape nothing uses yet,
+  write that shape, not a stand-in to replace later.
+- **Two names for one thing is a smell.** Keep one.
+
+Examples:
+
+- A pure program is not a new kind of goal. It is the effects goal with `uses: []`
+  (`spec/languages/effects.md`), so status, the fold and checking take it as they take any other.
+- Citing a construction by value is not a new object. It is one more link, `["value", c, g]`, next
+  to `["goal", g]` (`spec/languages/lean4.md`).
+
 ## The spec decides
 
 The spec is normative, and the code conforms to it, never the other way round.
