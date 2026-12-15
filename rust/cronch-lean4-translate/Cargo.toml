@@ -1,6 +1,6 @@
 [package]
 name = "cronch-lean4-translate"
-version = "0.15.1"
+version = "0.15.2"
 description = "Translates a lean4export export into Cronch objects, linking to the objects of the libraries it uses"
 edition.workspace = true
 license.workspace = true
