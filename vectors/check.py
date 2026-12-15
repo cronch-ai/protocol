@@ -3005,8 +3005,8 @@ def lean_json(v):
 
 
 def lean_involve(c, goal, objects, filling, definition=None):
-    """How each object is involved in kernel composition: hash -> (mode, forms),
-    where mode is ("root", g), ("value", g), ("filled", c), ("open",) or ("def",), and forms are a
+    """How each constant is involved in kernel composition: key -> (mode, forms), where the key
+    of a construction is (its hash, its goal's hash), and of any other object (its hash, None); mode is ("root", g), ("value", g), ("filled", c), ("open",) or ("def",), and forms are a
     definition's body, or a declaration's type and its value or None. The export is rooted at the
     construction `c` checked against `goal`, or at the definition with hash `definition` if `c` is
     None."""
@@ -3055,8 +3055,10 @@ def lean_involve(c, goal, objects, filling, definition=None):
     involved = {}
     while stack:
         h, mode = stack.pop()
-        if h in involved:
-            if involved[h][0] != mode:
+        key = lean_key(h, mode)
+        if key in involved:
+            # `C` cited by value as a construction of its own goal is the root constant itself.
+            if involved[key][0] != mode and (involved[key][0][0], mode[0]) != ("root", "value"):
                 raise Invalid("a reference to an object of the wrong kind")
             continue
         if mode[0] == "def":
@@ -3073,7 +3075,7 @@ def lean_involve(c, goal, objects, filling, definition=None):
         else:
             ty = goal_form(mode[1])
             forms = (ty, term_form(h, ty))
-        involved[h] = (mode, forms)
+        involved[key] = (mode, forms)
         for k in forms:
             if k is None:
                 continue
@@ -3089,18 +3091,29 @@ def lean_involve(c, goal, objects, filling, definition=None):
         for k in forms:
             for r in lean_refs(k) if k else []:
                 if r[0] in ("def", "member"):
-                    target = involved[r[1].hash]
+                    target = involved[(r[1].hash, None)]
                     t = target[1][0]["type"]
                     if r[0] == "def" and t not in ("lean4/def", "lean4/opaque", "lean4/axiom"):
                         raise Invalid("a reference to an object of the wrong kind")
                     if r[0] == "member" and (t not in ("lean4/inductive", "lean4/quot")
                                              or r[2] >= len(lean_members(target[1][0]))):
                         raise Invalid("a reference to an object of the wrong kind")
-                if r[0] == "value" and involved[r[1].hash][0] != ("value", r[2].hash):
+                if r[0] == "value" and involved[(r[1].hash, r[2].hash)][0][0] not in ("root", "value"):
                     raise Invalid("a reference to an object of the wrong kind")
-                if r[0] == "goal" and involved[r[1].hash][0][0] not in ("filled", "open"):
+                if r[0] == "goal" and involved[(r[1].hash, None)][0][0] not in ("filled", "open"):
                     raise Invalid("a reference to an object of the wrong kind")
     return involved
+
+
+def lean_key(h, mode):
+    """The key of a constant: a construction of a goal is one constant per goal."""
+    return (h, mode[1]) if mode[0] in ("root", "value") else (h, None)
+
+
+def lean_key_name(key):
+    """`<c>.<g>` for the construction `c` of the goal `g`; `<h>` for any other object."""
+    h, g = key
+    return (text_form(h),) if g is None else (text_form(h), text_form(g))
 
 
 def composed(result):
@@ -3114,7 +3127,7 @@ def composed(result):
 
 def lean_open(involved):
     """The sorted hashes of the cited goals that composition leaves open."""
-    return sorted(h for h, (mode, _) in involved.items() if mode == ("open",))
+    return sorted(h for (h, _), (mode, _) in involved.items() if mode == ("open",))
 
 
 def lean_composition_language(goal, objects, definition=None):
@@ -3126,7 +3139,7 @@ def lean_axioms(c, goal, objects, filling, definition=None):
     involved = lean_involve(c, goal, objects, filling, definition)
     table = lean_table(lean_composition_language(goal, objects, definition))
     allowed = {ref[1].hash for _, role, ref in table if role == "axiom"}
-    return sorted(h for h, (mode, forms) in involved.items()
+    return sorted(h for (h, _), (mode, forms) in involved.items()
                   if mode == ("def",) and forms[0]["type"] == "lean4/axiom" and h not in allowed)
 
 
@@ -3157,7 +3170,7 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         involved = lean_involve(c, goal, objects, filling, definition)
     except (Invalid, KeyError):
         return None
-    root = None if c is None else content_hash(c)
+    root = None if c is None else (content_hash(c), content_hash(goal))
     language = lean_composition_language(goal, objects, definition)
     if release not in lean_version(language)["releases"]:
         return None
@@ -3169,7 +3182,7 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         ref = ["def", Link(h)] if i is None else ["member", Link(h), i]
         if encode(ref) in builtin_names:
             return builtin_names[encode(ref)]
-        mode, forms = involved[h]
+        mode, forms = involved[(h, None)]
         if mode[0] in ("filled", "open"):
             return (text_form(h),)
         base = (text_form(h),)
@@ -3182,6 +3195,8 @@ def lean_export(c, goal, objects, filling, release, definition=None):
             return constant(r[1].hash, r[2])
         if r[0] == "goal":
             return (text_form(r[1].hash),)
+        if r[0] == "value":
+            return lean_key_name((r[1].hash, r[2].hash))
         return constant(r[1].hash)
 
     def needs_of(k, roots, own):
@@ -3199,16 +3214,19 @@ def lean_export(c, goal, objects, filling, release, definition=None):
                 out |= set(got)
         return out
 
-    decls = []  # (hash, names, needs, quot position or None)
-    for h, (mode, forms) in involved.items():
+    decls = []  # (key, names, needs, quot position or None)
+    for key, (mode, forms) in involved.items():
+        h = key[0]
         k = forms[0]
         if mode == ("def",) and k["type"] == "lean4/quot":
             for i, q in enumerate(k["consts"]):
                 n = constant(h, i)
-                decls.append((h, [n], needs_of(k, [q["ty"]], h) - {n}, i))
+                decls.append((key, [n], needs_of(k, [q["ty"]], h) - {n}, i))
             continue
         if mode == ("def",) and k["type"] == "lean4/inductive":
             names = [constant(h, i) for i in range(len(lean_members(k)))]
+        elif mode[0] in ("root", "value"):
+            names = [lean_key_name(key)]
         else:
             names = [constant(h)]
         needs = set()
@@ -3220,11 +3238,11 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         # name is a cycle.
         if k["type"] == "lean4/inductive" and mode == ("def",):
             needs -= set(names)
-        decls.append((h, names, needs, None))
+        decls.append((key, names, needs, None))
     provided = {n for d in decls for n in d[1]}
     if any(not d[2] <= provided for d in decls):
         return None
-    root_name = None if root is None else constant(root)
+    root_name = None if root is None else lean_key_name(root)
     placed, order = set(), []
     while len(order) < len(decls):
         ready = [d for d in decls if d not in order and d[2] <= placed and (d[1][0] != root_name or len(order) == len(decls) - 1)]
@@ -3299,8 +3317,9 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         return [("u_%d" % i,) for i in range(n)]
 
     decl_lines = []
-    for h, names, _, quot in order:
-        mode, forms = involved[h]
+    for key, names, _, quot in order:
+        h = key[0]
+        mode, forms = involved[key]
         k = forms[0]
         ids = [name(n) for n in names]
         c = ids[0]

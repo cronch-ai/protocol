@@ -518,7 +518,9 @@ names below, can't be composed.
 Each constant is given a **name**:
 
 - a built-in, its Lean name from the first entry of the built-in table that has its reference;
-- `C`, and a construction cited by value, the name of its link;
+- `C` checked against `G`, and a construction `c` cited by `["value", c, g]`: the name `<c>.<g>`
+  of two components, the names (Section 3.5) of the construction and of its goal, so that one
+  construction of two goals is two constants;
 - a cited goal, the name of its link, whether the filling assigns it a construction or leaves it
   open;
 - the constant that a `def`, `opaque` or `axiom` declares, the name of its link;
@@ -534,6 +536,10 @@ Each constant is given a **name**:
   | the constant at index `i` of a `lean4/quot`   | `<n>.i`       |
 
   where `t`, `j` and `i` are numeric components and `k` counts from 1.
+
+Note: A construction's declaration is fixed by its term and its goal, and both are in its name.
+With the empty filling, every name therefore names the same declaration in every export, so a
+checker can add the declarations of many exports to one environment, adding each name once.
 
 The universe parameters of a declaration are named `u_0`, `u_1`, and so on, by position, except
 that a recursor's extra universe parameter (Section 4.4) is named `u`, and those of the `Quot`
