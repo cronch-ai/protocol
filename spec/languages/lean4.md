@@ -214,25 +214,23 @@ cannot see a kernel object. A kernel-form construction may satisfy a source-form
 
 ### 3.5. Names
 
-The name of a link is the text representation of the content hash that it holds ([CORE],
-Section 3.2): 59 characters that begin with `bafyrei`.
+The name of an object is the text representation of its content hash ([CORE], Section 3.2): 59
+characters that begin with `bafyrei`. A text writes each reference as the name of the object it
+names: `["goal", g]` as the name of `g`, and `["value", c, g]` as the name of `c`.
 
-- The reference `["goal", g]` is written `goal_` followed by the name of `g`.
-- The reference `["value", c, g]` is written as the name of `c`.
-
-Note: The prefix `goal_` keeps a cited goal apart from a construction cited by value.
+Note: The text does not say which kind of reference a name is; `links` does. A goal and a
+construction never share a content hash, so each name matches at most one reference.
 
 ### 3.6. References
 
 The names of a text are found in its bytes, encoded in UTF-8 [RFC3629], with no Lean toolchain.
-Each occurrence of the bytes `bafyrei` in it begins a name:
+Each occurrence of the bytes `bafyrei` in it begins a name.
 
-- a cited goal's if the five bytes before it are `goal_`, and
-- a construction's, cited by value, otherwise.
-
-The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
-text's `links` MUST hold exactly one reference for each distinct name: a `goal` reference to the
-goal with that content hash, or a `value` reference to the construction with it. A text may use a name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash, and
+the byte before it, if any, MUST NOT be an ASCII letter or digit, `_` or `'`, so that a name never
+ends a longer identifier. The text's `links` MUST hold exactly one reference for each distinct
+name: a `goal` reference to the goal with that content hash, or a `value` reference to the
+construction with it. A text may use a name more than once.
 
 Note: An occurrence inside a Lean comment or string literal is a name too. This keeps the rule
 independent of Lean's syntax, at the cost of refusing a term that mentions a name it does not use.
@@ -472,8 +470,8 @@ assigns to a cited goal involved. The module has one declaration for each of the
    `def <name> : <spec> :=` and the construction's text, where `<name>` is that of
    the construction and `<spec>` is the text of `G`, or of `g`;
 2. for each cited goal to which the filling assigns a construction,
-   `def goal_<name> : <spec> :=` and the text of that construction; and
-3. for each cited goal that the filling leaves open, `axiom goal_<name> : <spec>`.
+   `def <name> : <spec> :=` and the text of that construction; and
+3. for each cited goal that the filling leaves open, `axiom <name> : <spec>`.
 
 A declaration **declares** its name, and **needs** the names of its text's references and of its
 `<spec>`'s references. The module is the declarations, each followed by two line feeds, in the
@@ -513,8 +511,8 @@ Each constant is given a **name**:
 
 - a built-in, its Lean name from the first entry of the built-in table that has its reference;
 - `C`, and a construction cited by value, the name of its link;
-- a cited goal, `goal_` followed by the name of its link, whether the filling assigns it a
-  construction or leaves it open;
+- a cited goal, the name of its link, whether the filling assigns it a construction or leaves it
+  open;
 - the constant that a `def`, `opaque` or `axiom` declares, the name of its link;
 - a member of a `lean4/inductive` or `lean4/quot` whose link has the name `<n>`, a name
   whose first component is `<n>`, followed by numeric components and strings:
@@ -658,7 +656,7 @@ goal `G` if and only if, for the module `M` that source composition forms:
    another command;
 3. the kernel of that release accepts every declaration of `M`; and
 4. the constant `<name>` of `C`'s declaration depends on no axiom other than `propext`,
-   `Quot.sound`, `Classical.choice`, and the axioms `goal_<name>` of the open cited
+   `Quot.sound`, `Classical.choice`, and the axioms `<name>` of the open cited
    goals, as Lean's `#print axioms` reports.
 
 Note: An open cited goal is an assumption, as `sorry` is, but a named one: its name is its goal's

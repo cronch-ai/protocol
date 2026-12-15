@@ -17,32 +17,13 @@ const NAME: &[u8] = b"bafyrei";
 /// The length of a content hash's text form.
 const NAME_LEN: usize = 59;
 
-fn prefixed(prefix: &str, hash: &Hash) -> String {
-    let mut name = String::from(prefix);
-    name.push_str(&hash.to_string());
-    name
-}
-
-/// The link's text form, `bafyrei...`: the name of a definition, or of a construction cited by
-/// value.
-pub fn def_name(hash: &Hash) -> String {
+/// The name of the object with this content hash: its text form, `bafyrei...`.
+pub fn name(hash: &Hash) -> String {
     hash.to_string()
 }
 
-/// `goal_bafyrei...`: the name by which `dafny`, `lean4` and `verus` cite a goal, and by which
-/// `rocq` names the type a goal states.
-pub fn goal_name(goal: &Hash) -> String {
-    prefixed("goal_", goal)
-}
-
-/// `hole_bafyrei...`: the name by which `rocq` cites a goal.
-#[cfg_attr(not(feature = "rocq"), allow(dead_code))]
-pub fn hole_name(goal: &Hash) -> String {
-    prefixed("hole_", goal)
-}
-
-/// The content hashes that a text names: the goals it cites, whose names follow `marker`, and
-/// the others, which are definitions or constructions cited by value.
+/// The content hashes that a text names, split by the kind of reference `links` holds for each:
+/// the goals it cites, and the others, which are definitions or constructions cited by value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
     pub goals: BTreeSet<Hash>,
@@ -50,25 +31,28 @@ pub struct Names {
 }
 
 /// The names in `text`: each occurrence of `bafyrei`, which must begin the text form of a content
-/// hash, is a cited goal's if `marker` comes just before it.
-pub fn names(text: &[u8], marker: &[u8]) -> Result<Names, Error> {
-    let mut found = Names::default();
+/// hash, and must not continue an identifier.
+pub fn names(text: &[u8]) -> Result<BTreeSet<Hash>, Error> {
+    let mut found = BTreeSet::new();
     let mut at = 0;
     while let Some(offset) = find(&text[at..], NAME) {
         let start = at + offset;
+        if start > 0 && is_identifier_byte(text[start - 1]) {
+            return Err(Error::Invalid("a name that continues an identifier"));
+        }
         let hash = text
             .get(start..start + NAME_LEN)
             .and_then(|name| core::str::from_utf8(name).ok())
             .and_then(|name| name.parse::<Hash>().ok())
             .ok_or(Error::Invalid("a name that isn't a content hash"))?;
-        if text[..start].ends_with(marker) {
-            found.goals.insert(hash);
-        } else {
-            found.others.insert(hash);
-        }
+        found.insert(hash);
         at = start + NAME_LEN;
     }
     Ok(found)
+}
+
+fn is_identifier_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'_' || b == b'\''
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
@@ -150,33 +134,49 @@ pub fn read_links(value: Value) -> Result<Vec<Reference>, Error> {
     Ok(out)
 }
 
-/// Whether `links` holds exactly one reference for each name in `found`: `["goal", g]` for each
-/// cited goal, and `other` for each other name.
+/// The text's names split by kind, if `links` holds exactly one reference for each name in
+/// `found`: `["goal", g]`, or a reference that `other` allows.
 pub fn check_links(
-    found: &Names,
+    found: &BTreeSet<Hash>,
     links: &[Reference],
     other: fn(&Reference) -> bool,
-) -> Result<(), Error> {
-    let mut goals = BTreeSet::new();
-    let mut others = BTreeSet::new();
+) -> Result<Names, Error> {
+    let mut names = Names::default();
+    let mut all = BTreeSet::new();
     for r in links {
-        let fresh = match r {
-            Reference::Goal(g) => goals.insert(*g),
-            r if other(r) => others.insert(*r.named()),
+        match r {
+            Reference::Goal(g) => names.goals.insert(*g),
+            r if other(r) => names.others.insert(*r.named()),
             _ => {
                 return Err(Error::Invalid(
                     "a reference of a kind this language has no use for",
                 ))
             }
         };
-        if !fresh {
+        if !all.insert(*r.named()) {
             return Err(Error::Invalid("two references with the same name"));
         }
     }
-    if goals != found.goals || others != found.others {
+    if all != *found {
         return Err(Error::Invalid("links that aren't the names of the text"));
     }
-    Ok(())
+    Ok(names)
+}
+
+/// The links that the names of `text` call for: for each, the reference that `reference_of`
+/// gives it, which must name it.
+pub fn links_of(
+    text: &str,
+    reference_of: impl Fn(&Hash) -> Option<Reference>,
+) -> Result<Vec<Reference>, Error> {
+    let mut links = Vec::new();
+    for h in names(text.as_bytes())? {
+        match reference_of(&h) {
+            Some(r) if *r.named() == h => links.push(r),
+            _ => return Err(Error::Invalid("a name whose reference is unknown")),
+        }
+    }
+    read_links(links_value(&links))
 }
 
 /// A text form: `{"type": kind, "text": text, "links": links}`.
@@ -211,24 +211,23 @@ impl Source {
         ])
     }
 
-    /// The source of `text`, with the links its names call for: `["goal", g]` for each name after
-    /// `goal_`, and `["def", d]` for each other.
-    pub fn of_text(text: &str) -> Result<Source, Error> {
-        let found = names(text.as_bytes(), b"goal_")?;
-        let mut links: Vec<Reference> = found.goals.iter().map(|g| Reference::Goal(*g)).collect();
-        links.extend(found.others.iter().map(|d| Reference::Def(*d)));
-        let links = read_links(links_value(&links))?;
+    /// The source of `text`, with the links its names call for: `reference_of` gives each name's
+    /// `["goal", g]` or `["def", d]`.
+    pub fn of_text(
+        text: &str,
+        reference_of: impl Fn(&Hash) -> Option<Reference>,
+    ) -> Result<Source, Error> {
         Ok(Source {
             text: String::from(text),
-            links,
+            links: links_of(text, reference_of)?,
         })
     }
 
     /// The cited goals and the definitions, if `links` holds exactly the text's names.
     pub fn checked(&self) -> Result<Names, Error> {
-        let found = names(self.text.as_bytes(), b"goal_")?;
-        check_links(&found, &self.links, |r| matches!(r, Reference::Def(_)))?;
-        Ok(found)
+        check_links(&names(self.text.as_bytes())?, &self.links, |r| {
+            matches!(r, Reference::Def(_))
+        })
     }
 }
 

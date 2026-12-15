@@ -77,9 +77,6 @@ test("lean4.json", () => {
     if (v.construction === undefined) {
       if (v.valid) {
         cronch.lean4CheckGoal(goal);
-        if (v.goal_name !== undefined) {
-          assert.equal(cronch.lean4GoalName(cronch.contentHash(goal)), v.goal_name, v.name);
-        }
       } else {
         rejection(() => cronch.lean4CheckGoal(goal));
       }
@@ -91,9 +88,6 @@ test("lean4.json", () => {
       continue;
     }
     cronch.lean4CheckConstruction(construction, goal);
-    if (v.def_name !== undefined) {
-      assert.equal(cronch.lean4DefName(cronch.contentHash(construction)), v.def_name, v.name);
-    }
   }
   const pool = {};
   for (const t of file.translations) {
@@ -178,10 +172,6 @@ test("rocq.json", () => {
     if (v.construction === undefined) {
       if (v.valid) {
         cronch.rocqCheckGoal(goal);
-        if (v.goal_name !== undefined) {
-          assert.equal(cronch.rocqHoleName(cronch.contentHash(goal)), v.hole_name, v.name);
-          assert.equal(cronch.rocqGoalName(cronch.contentHash(goal)), v.goal_name, v.name);
-        }
       } else {
         rejection(() => cronch.rocqCheckGoal(goal));
       }
@@ -193,8 +183,6 @@ test("rocq.json", () => {
       continue;
     }
     cronch.rocqCheckConstruction(construction);
-    if (v.def_name === undefined) continue;
-    assert.equal(cronch.rocqDefName(cronch.contentHash(construction)), v.def_name, v.name);
     const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
     const args = [construction, goal, objects, v.filling];
     if (v.files === null) {
@@ -224,9 +212,6 @@ test("verus.json", () => {
         continue;
       }
       cronch.verusCheckDefinition(definition);
-      if (v.def_name !== undefined) {
-        assert.equal(cronch.verusDefName(cronch.contentHash(definition)), v.def_name, v.name);
-      }
       if (v.module !== undefined) {
         const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
         if (v.module === null) {
@@ -241,9 +226,6 @@ test("verus.json", () => {
     if (v.construction === undefined) {
       if (v.valid) {
         cronch.verusCheckGoal(goal);
-        if (v.goal_name !== undefined) {
-          assert.equal(cronch.verusGoalName(cronch.contentHash(goal)), v.goal_name, v.name);
-        }
       } else {
         rejection(() => cronch.verusCheckGoal(goal));
       }
@@ -255,8 +237,6 @@ test("verus.json", () => {
       continue;
     }
     cronch.verusCheckConstruction(construction);
-    if (v.def_name === undefined) continue;
-    assert.equal(cronch.verusDefName(cronch.contentHash(construction)), v.def_name, v.name);
     const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
     const args = [construction, goal, objects, v.filling];
     if (v.module === null) {
@@ -286,9 +266,6 @@ test("dafny.json", () => {
         continue;
       }
       cronch.dafnyCheckDefinition(definition);
-      if (v.def_name !== undefined) {
-        assert.equal(cronch.dafnyDefName(cronch.contentHash(definition)), v.def_name, v.name);
-      }
       if (v.module !== undefined) {
         const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
         if (v.module === null) {
@@ -303,9 +280,6 @@ test("dafny.json", () => {
     if (v.construction === undefined) {
       if (v.valid) {
         cronch.dafnyCheckGoal(goal);
-        if (v.goal_name !== undefined) {
-          assert.equal(cronch.dafnyGoalName(cronch.contentHash(goal)), v.goal_name, v.name);
-        }
       } else {
         rejection(() => cronch.dafnyCheckGoal(goal));
       }
@@ -317,8 +291,6 @@ test("dafny.json", () => {
       continue;
     }
     cronch.dafnyCheckConstruction(construction);
-    if (v.def_name === undefined) continue;
-    assert.equal(cronch.dafnyDefName(cronch.contentHash(construction)), v.def_name, v.name);
     const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
     const args = [construction, goal, objects, v.filling];
     if (v.module === null) {

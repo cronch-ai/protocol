@@ -114,27 +114,6 @@ pub fn check_construction(
         .map_err(rejection)
 }
 
-/// The name by which Rocq text refers to the construction with this content hash, by its value.
-#[wasm_bindgen(js_name = rocqDefName)]
-pub fn def_name(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] construction: &str,
-) -> Result<String> {
-    Ok(rocq::def_name(&hash(construction)?))
-}
-
-/// The name by which a term cites the goal with this content hash.
-#[wasm_bindgen(js_name = rocqHoleName)]
-pub fn hole_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
-    Ok(rocq::hole_name(&hash(goal)?))
-}
-
-/// The name of the definition by which composition states the type of the goal with this content
-/// hash.
-#[wasm_bindgen(js_name = rocqGoalName)]
-pub fn goal_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
-    Ok(rocq::goal_name(&hash(goal)?))
-}
-
 /// The files that composition forms for `construction` checked against `goal`, in order, from
 /// `objects` (the goals, constructions and library files that they link to, and the
 /// constructions of the filling) and `filling` (the content hash of the construction assigned to

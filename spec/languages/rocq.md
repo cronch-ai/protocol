@@ -178,30 +178,25 @@ accepted (Section 5), and needs a later version of this document that names its 
 
 ### 3.6. Names
 
-The name of a link is the text representation of the content hash that it holds ([CORE],
-Section 3.2): 59 characters that begin with `bafyrei`.
+The name of an object is the text representation of its content hash ([CORE], Section 3.2): 59
+characters that begin with `bafyrei`. A text writes each reference as the name of the object it
+names: `["value", c, g]` as the name of `c`, and `["goal", g]` as the name of `g`, which is the name
+of a proof of `g` that composition declares. Composition names the type that a goal states `goal_`
+followed by the goal's name.
 
-- The reference `["value", c, g]` is written as the name of `c`.
-- The reference `["goal", g]` is written `hole_` followed by the name of `g`: the name of a proof
-  of `g`, which composition declares.
-- Composition names the type that a goal states `goal_` followed by the name of the goal's link.
-
-Note: These are valid Rocq identifiers. A text cannot name a goal's type: under Section 3.7,
-`goal_<name>` is a construction's name, which `links` would have to hold. It has no need
-to, since Rocq unfolds the name when it checks a term against it.
+Note: These are valid Rocq identifiers. A text cannot name a goal's type, since a name in a text
+cannot continue an identifier (Section 3.7). It has no need to, since Rocq unfolds the name when it
+checks a term against it.
 
 ### 3.7. References
 
 The names of a text are found in its bytes, encoded in UTF-8 [RFC3629]. Each occurrence of the
-bytes `bafyrei` in it begins a name:
+bytes `bafyrei` in it begins a name.
 
-- a cited goal's if the five bytes before it are `hole_`, and
-- a construction's, cited by value, otherwise.
-
-The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
-form's `links` MUST hold exactly one reference for each distinct name, whose first link has that
-content hash. A text may
-use a name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash, and
+the byte before it, if any, MUST NOT be an ASCII letter or digit, `_` or `'`, so that a name never
+ends a longer identifier. The form's `links` MUST hold exactly one reference for each distinct
+name, whose first link has that content hash. A text may use a name more than once.
 
 ## 4. Composition
 
@@ -236,11 +231,11 @@ logical path of a file, with the line `Require Import X.` The logical path of th
    4. `Definition <x> : goal_<g> :=` and a line feed, then the text of `X`'s term,
       `.` and a line feed;
 4. for each cited goal `H` to which the filling assigns a construction, the file
-   `hole_<h>.v`, where `<h>` is the name of `H`'s link, formed as in item 3 with
-   `hole_<h>` in place of `<x>`, `H` as the goal and the term of that construction;
+   `<h>.v`, where `<h>` is the name of `H`'s link, formed as in item 3 with
+   `<h>` in place of `<x>`, `H` as the goal and the term of that construction;
    and
-5. for each cited goal `H` that the filling leaves open, the file `hole_<h>.v`: a line
-   requiring `goal_<h>`, then the line `Axiom hole_<h> : goal_<h>.`
+5. for each cited goal `H` that the filling leaves open, the file `<h>.v`: a line
+   requiring `goal_<h>`, then the line `Axiom <h> : goal_<h>.`
 
 A file **needs** each logical path that it requires. The files are placed in the following order:
 of the files not yet placed whose needs have all been placed, the next is the one whose path is
@@ -273,7 +268,7 @@ which the goal `H` that it cites is open:
 ```
 G:  language 42(rocq)   spec "forall n : nat, n + 0 = n"
 H:  language 42(rocq)   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"
-C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_<h> n"
+C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl <h> n"
     links [["goal", 42(H)]]
 ```
 
@@ -288,15 +283,15 @@ forall n : nat, n + 0 = n.
 Definition goal_<h> :=
 forall k : nat, k + 0 = k -> S k + 0 = S k.
 
-(* hole_<h>.v *)
+(* <h>.v *)
 Require Import goal_<h>.
-Axiom hole_<h> : goal_<h>.
+Axiom <h> : goal_<h>.
 
 (* <c>.v *)
 Require Import goal_<g>.
-Require Import hole_<h>.
+Require Import <h>.
 Definition <c> : goal_<g> :=
-fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_<h> n.
+fun n => nat_ind (fun k => k + 0 = k) eq_refl <h> n.
 ```
 
 `vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in bytewise order of their paths, then the cited goal's, then `C`'s.
@@ -318,7 +313,7 @@ is the following, run in a directory `R` that holds those files and nothing else
 A well-formed construction `C`, with a filling, meets the conditions for a goal `G`, under the
 release `<release>` of Rocq, if and only if the check of the files that composition forms, for
 `<release>` and `C`'s file, succeeds, except that the summary of condition 2 may report the
-axioms `hole_<h>` of the open cited goals, and no other.
+axioms `<h>` of the open cited goals, and no other.
 
 `C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
 cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is

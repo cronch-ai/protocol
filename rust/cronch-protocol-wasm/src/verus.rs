@@ -82,19 +82,6 @@ pub fn check_construction(
         .map_err(rejection)
 }
 
-/// The name by which Verus text refers to the construction or definition with this content
-/// hash.
-#[wasm_bindgen(js_name = verusDefName)]
-pub fn def_name(#[wasm_bindgen(unchecked_param_type = "Hash")] object: &str) -> Result<String> {
-    Ok(verus::def_name(&hash(object)?))
-}
-
-/// The name by which a term cites the goal with this content hash.
-#[wasm_bindgen(js_name = verusGoalName)]
-pub fn goal_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
-    Ok(verus::goal_name(&hash(goal)?))
-}
-
 /// The module that composition forms for `construction` checked against `goal`, from `objects`
 /// (the cited goals, the definitions and the constructions of the filling) and `filling` (the
 /// content hash of the construction assigned to each cited goal, by the goal's content hash).

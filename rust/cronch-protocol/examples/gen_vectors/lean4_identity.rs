@@ -3,7 +3,7 @@ use super::{hex, Json};
 use cronch_protocol::lean4::builtins::VERSION_1;
 use cronch_protocol::lean4::kernel::Ref;
 use cronch_protocol::lean4::translate::{self, Export};
-use cronch_protocol::lean4::{self, def_name, Name, NamePart};
+use cronch_protocol::lean4::{self, Name, NamePart};
 use cronch_protocol::{Construction, Goal, Object};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
@@ -67,7 +67,7 @@ pub fn vectors(dir: &Path) -> Json {
     assert_eq!(distinct.len(), groups.len());
 
     let mut sources = Vec::new();
-    let cited = def_name(&program().content_hash());
+    let cited = program().content_hash().to_string();
     for (file, spec, fixed, same_as) in [
         (
             "lean4/identity-gt.ndjson",
@@ -79,7 +79,7 @@ pub fn vectors(dir: &Path) -> Json {
             "lean4/identity-cites.ndjson",
             format!("{{ y : Nat // y = {cited} 41 }}"),
             BTreeMap::from([(
-                def_name(&program().content_hash()),
+                program().content_hash().to_string(),
                 Ref::Value(program().content_hash(), program_goal().content_hash()),
             )]),
             None,

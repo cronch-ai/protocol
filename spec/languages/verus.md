@@ -179,25 +179,21 @@ are its holes ([CORE], Section 4.3).
 
 ### 3.5. Names
 
-The name of a link is the text representation of the content hash that it holds ([CORE],
-Section 3.2): 59 characters that begin with `bafyrei`.
-
-- The reference `["def", d]` is written as the name of `d`.
-- The reference `["goal", g]` is written `goal_` followed by the name of `g`.
+The name of an object is the text representation of its content hash ([CORE], Section 3.2): 59
+characters that begin with `bafyrei`. A text writes each reference as the name of the object it
+names: `["def", d]` as the name of `d`, and `["goal", g]` as the name of `g`.
 
 Note: These are the names of `lean4` (spec/languages/lean4.md), and are valid Rust identifiers.
 
 ### 3.6. References
 
 The names of a text are found in its bytes. Each occurrence of the bytes `bafyrei` in it begins
-a name:
+a name.
 
-- a cited goal's if the five bytes before it are `goal_`, and
-- a definition's otherwise.
-
-The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
-form's `links` MUST hold exactly one reference for each distinct name, whose link has that content
-hash. A text may use a name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash, and
+the byte before it, if any, MUST NOT be an ASCII letter or digit, `_` or `'`, so that a name never
+ends a longer identifier. The form's `links` MUST hold exactly one reference for each distinct
+name, whose link has that content hash. A text may use a name more than once.
 
 ## 4. Composition
 
@@ -221,10 +217,10 @@ The module has one **declaration** for each of the following, where `<name>` is 
 2. for `C`, the named form of the `spec` of `G`, with the name `<name>` of `C`'s link, a
    line feed, and `C`'s term;
 3. for each cited goal to which the filling assigns a construction, the named form of the goal's
-   `spec`, with the name `goal_<name>` of the goal's link, a line feed, and the term of
+   `spec`, with the name `<name>` of the goal's link, a line feed, and the term of
    that construction; and
 4. for each cited goal that the filling leaves open, `#[verifier::external_body]`, a line feed,
-   the named form of the goal's `spec` with the name `goal_<name>` of its link, a line
+   the named form of the goal's `spec` with the name `<name>` of its link, a line
    feed, and `{ unimplemented!() }`.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or

@@ -1,13 +1,24 @@
-use super::{arr, hex, m, t, Json};
+use super::{arr, cite, hex, is_cited, m, t, Json};
 use cronch_protocol::cbor::Value;
-use cronch_protocol::dafny::{self, def_name, goal_name, Reference, Source};
+use cronch_protocol::dafny::{self, name, Reference, Source};
 use cronch_protocol::{verus, Construction, Definition, Goal, Hash, Object};
 use serde_json::json;
 use std::collections::BTreeMap;
 
+/// The reference a name stands for: a cited goal, or a definition.
+fn reference_of(h: &Hash) -> Option<Reference> {
+    Some(if is_cited(h) {
+        Reference::Goal(*h)
+    } else {
+        Reference::Def(*h)
+    })
+}
+
 /// A `dafny/source` form of `text`, with the links its names call for.
 fn source(text: &str) -> Value {
-    Source::of_text(text).unwrap().to_value(dafny::SOURCE)
+    Source::of_text(text, reference_of)
+        .unwrap()
+        .to_value(dafny::SOURCE)
 }
 
 /// A `dafny/source` form of `text` with `links` as given, in the order given.
@@ -102,28 +113,20 @@ fn rejected(
 
 fn goal_vector(name: &str, goal: &Goal) -> Json {
     let valid = dafny::check_goal(goal).is_ok();
-    let mut v = json!({
+    json!({
         "name": name,
         "goal": encoded(Object::Goal(goal.clone())),
         "valid": valid,
-    });
-    if valid {
-        v["goal_name"] = json!(goal_name(&goal.content_hash()));
-    }
-    v
+    })
 }
 
 fn definition_vector(name: &str, d: &Definition) -> Json {
     let valid = dafny::check_definition(d).is_ok();
-    let mut v = json!({
+    json!({
         "name": name,
         "definition": encoded(Object::Definition(d.clone())),
         "valid": valid,
-    });
-    if valid {
-        v["def_name"] = json!(def_name(&d.content_hash()));
-    }
-    v
+    })
 }
 
 /// A vector of a valid definition, with the definitions it cites, the declarations of its own
@@ -169,7 +172,6 @@ fn construction_vector(
         assert!(composition.declarations.is_none() && composition.objects.is_empty());
         return v;
     }
-    v["def_name"] = json!(def_name(&c.content_hash()));
     let objects: BTreeMap<Hash, Object> = composition
         .objects
         .iter()
@@ -250,10 +252,10 @@ pub fn vectors() -> Json {
     // A definition, one that cites it, and goals that cite them.
     let double_body = "function(n: nat): nat {\n  n * 2\n}";
     let double = def(double_body);
-    let dn = def_name(&double.content_hash());
+    let dn = name(&double.content_hash());
     let quad_body = format!("function(n: nat): nat {{\n  {dn}({dn}(n))\n}}");
     let quad = def(&quad_body);
-    let qn = def_name(&quad.content_hash());
+    let qn = name(&quad.content_hash());
     let double_spec = format!("method(x: nat) returns (r: nat)\n  ensures r == {dn}(x)");
     let double_goal = goal(&double_spec);
     let quad_spec = format!("method(x: nat) returns (r: nat)\n  ensures r == {qn}(x)");
@@ -265,12 +267,12 @@ pub fn vectors() -> Json {
     let max_body =
         "ghost predicate(s: seq<int>, m: int) {\n  m in s && forall i :: 0 <= i < |s| ==> s[i] <= m\n}";
     let max = def(max_body);
-    let mn = def_name(&max.content_hash());
+    let mn = name(&max.content_hash());
     let max_spec =
         format!("method(s: seq<int>) returns (m: int)\n  requires |s| > 0\n  ensures {mn}(s, m)");
     let max_goal = goal(&max_spec);
 
-    let gn_inc = goal_name(&inc_goal.content_hash());
+    let gn_inc = cite(&inc_goal.content_hash());
     let mut out = vec![
         goal_vector("a program's goal", &inc_goal),
         goal_vector("a lemma's goal", &comm_goal),
@@ -398,7 +400,11 @@ pub fn vectors() -> Json {
         ),
         goal_vector(
             "a spec whose `type` is another language's form",
-            &goal_of(Source::of_text(inc_spec).unwrap().to_value(verus::SOURCE)),
+            &goal_of(
+                Source::of_text(inc_spec, reference_of)
+                    .unwrap()
+                    .to_value(verus::SOURCE),
+            ),
         ),
         goal_vector(
             "a spec without `links`",
@@ -452,7 +458,7 @@ pub fn vectors() -> Json {
             &bodiless,
             vec![],
             Some(vec![definition(
-                &def_name(&bodiless.content_hash()),
+                &name(&bodiless.content_hash()),
                 bodiless_body,
             )]),
             false,
@@ -493,7 +499,7 @@ pub fn vectors() -> Json {
     // A complete program, and a complete lemma.
     let inc_term = "{\n  r := x + 1;\n}";
     let inc = construction(inc_term);
-    let inc_name = def_name(&inc.content_hash());
+    let inc_name = name(&inc.content_hash());
     out.push(construction_vector(
         "a program",
         &inc_goal,
@@ -505,7 +511,7 @@ pub fn vectors() -> Json {
         ),
     ));
     let comm = construction("{\n}");
-    let comm_name = def_name(&comm.content_hash());
+    let comm_name = name(&comm.content_hash());
     out.push(construction_vector(
         "a lemma",
         &comm_goal,
@@ -529,7 +535,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&mn, max_body),
-                function(&def_name(&maximum.content_hash()), &max_spec, max_term),
+                function(&name(&maximum.content_hash()), &max_spec, max_term),
             ],
         ),
     ));
@@ -546,11 +552,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(
-                    &def_name(&doubler.content_hash()),
-                    &double_spec,
-                    double_term,
-                ),
+                function(&name(&doubler.content_hash()), &double_spec, double_term),
             ],
         ),
     ));
@@ -567,7 +569,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(&def_name(&helper.content_hash()), helper_spec, &helper_term),
+                function(&name(&helper.content_hash()), helper_spec, &helper_term),
             ],
         ),
     ));
@@ -582,14 +584,14 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(&def_name(&named.content_hash()), &double_spec, &named_term),
+                function(&name(&named.content_hash()), &double_spec, &named_term),
             ],
         ),
     ));
 
     // A program that calls a cited goal, filled: `quad` needs `double`, and the filled goal
     // needs `double`. Once `double` is placed, the lesser of the two names comes first.
-    let gn_double = goal_name(&double_goal.content_hash());
+    let gn_double = cite(&double_goal.content_hash());
     let quad_term = format!("{{\n  var y := {gn_double}(x);\n  r := {gn_double}(y);\n}}");
     let quadrupler = construction(&quad_term);
     let mut ready = vec![
@@ -616,7 +618,7 @@ pub fn vectors() -> Json {
                 .into_iter()
                 .chain(ready.into_iter().map(|(_, d)| d))
                 .chain([function(
-                    &def_name(&quadrupler.content_hash()),
+                    &name(&quadrupler.content_hash()),
                     &quad_spec,
                     &quad_term,
                 )])
@@ -636,7 +638,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 definition(&dn, double_body),
-                function(&def_name(&value.content_hash()), &value_spec, value_term),
+                function(&name(&value.content_hash()), &value_spec, value_term),
             ],
         ),
     ));
@@ -646,7 +648,7 @@ pub fn vectors() -> Json {
     let add2_goal = goal(add2_spec);
     let add2_term = format!("{{\n  var y := {gn_inc}(x);\n  r := {gn_inc}(y);\n}}");
     let add2 = construction(&add2_term);
-    let add2_name = def_name(&add2.content_hash());
+    let add2_name = name(&add2.content_hash());
     out.push(construction_vector(
         "a partial program, filled",
         &add2_goal,
@@ -680,7 +682,7 @@ pub fn vectors() -> Json {
     let one_spec = "method() returns (r: int)\n  ensures r == 1";
     let one_goal = goal(one_spec);
     let one = construction("{\n  r := 1;\n}");
-    let gn_one = goal_name(&one_goal.content_hash());
+    let gn_one = cite(&one_goal.content_hash());
     let inc_via_term = format!("{{\n  var one := {gn_one}();\n  r := x + one;\n}}");
     let inc_via = construction(&inc_via_term);
     out.push(construction_vector(
@@ -727,10 +729,10 @@ pub fn vectors() -> Json {
     // A lemma that uses a cited lemma, open and filled.
     let comm3_spec = "lemma(a: int, b: int, c: int)\n  ensures a + b + c == c + b + a";
     let comm3_goal = goal(comm3_spec);
-    let gn_comm = goal_name(&comm_goal.content_hash());
+    let gn_comm = cite(&comm_goal.content_hash());
     let comm3_term = format!("{{\n  {gn_comm}(a + b, c);\n  {gn_comm}(a, b);\n}}");
     let comm3 = construction(&comm3_term);
-    let comm3_name = def_name(&comm3.content_hash());
+    let comm3_name = name(&comm3.content_hash());
     out.push(construction_vector(
         "a lemma that uses a cited lemma, open",
         &comm3_goal,
@@ -771,11 +773,7 @@ pub fn vectors() -> Json {
         rejected(
             vec![],
             vec![],
-            vec![function(
-                &def_name(&wrong.content_hash()),
-                inc_spec,
-                wrong_term,
-            )],
+            vec![function(&name(&wrong.content_hash()), inc_spec, wrong_term)],
         ),
     ));
     // A loop with no body assumes its invariants and the negation of its guard.
@@ -791,7 +789,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![],
             vec![function(
-                &def_name(&bodiless_loop.content_hash()),
+                &name(&bodiless_loop.content_hash()),
                 count_spec,
                 loop_term,
             )],
@@ -810,7 +808,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![],
             vec![function(
-                &def_name(&bodiless_forall.content_hash()),
+                &name(&bodiless_forall.content_hash()),
                 false_spec,
                 forall_term,
             )],
@@ -844,11 +842,7 @@ pub fn vectors() -> Json {
             vec![],
             vec![
                 assumed(&gn_comm, comm_spec),
-                function(
-                    &def_name(&calls_lemma.content_hash()),
-                    inc_spec,
-                    &gn_comm_term,
-                ),
+                function(&name(&calls_lemma.content_hash()), inc_spec, &gn_comm_term),
             ],
         ),
     ));
@@ -895,7 +889,7 @@ pub fn vectors() -> Json {
     };
     let cites_foreign = construction(&format!(
         "{{\n  r := {}(x);\n}}",
-        goal_name(&foreign_goal.content_hash())
+        cite(&foreign_goal.content_hash())
     ));
     out.push(construction_vector(
         "a program that cites a goal in another language",
@@ -907,7 +901,7 @@ pub fn vectors() -> Json {
         language: verus::language_hash(),
         body: source(double_body),
     };
-    let fdn = def_name(&foreign_double.content_hash());
+    let fdn = name(&foreign_double.content_hash());
     let foreign_def_goal = goal(&format!(
         "method(x: nat) returns (r: nat)\n  ensures r == {fdn}(x)"
     ));
@@ -921,7 +915,7 @@ pub fn vectors() -> Json {
     let bad_cited = goal("function(a: int, b: int): bool");
     let cites_bad = construction(&format!(
         "{{\n  {}(a, b);\n}}",
-        goal_name(&bad_cited.content_hash())
+        cite(&bad_cited.content_hash())
     ));
     out.push(construction_vector(
         "a term that cites a goal that isn't well-formed",
@@ -1042,7 +1036,7 @@ pub fn vectors() -> Json {
     }
 
     json!({
-        "description": "The Dafny language definition (spec/languages/dafny.md). `language` is the encoding of the `dafny` language (Section 2), and `language_hash` its content hash. A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction checked against `goal`; and otherwise `goal` is checked as a goal. `goal_name` and `def_name` are the names of Section 3.5 of a valid goal, definition or construction. For a valid construction, `objects` holds the objects that composition needs, other than the construction and `goal`, `filling` maps the content hash of each cited goal it fills to the content hash of the construction that fills it, and `module` is the module that composition forms (Section 4), or null where composition fails; `open` lists the content hashes of the cited goals that `filling` leaves open. Composition with a closed filling MUST form the same module if `open` is empty, and fail otherwise. `accepted` is whether Dafny 4.11.0 accepts the module (Section 5), assuming the open cited goals, as tools/dafny/check_vectors.py checks.",
+        "description": "The Dafny language definition (spec/languages/dafny.md). `language` is the encoding of the `dafny` language (Section 2), and `language_hash` its content hash. A vector with `definition` is checked as a definition, and for one with `module`, `objects` holds the definitions it cites and `module` is its own module (Section 4), or null where composition fails; one with `construction` as a construction checked against `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the objects that composition needs, other than the construction and `goal`, `filling` maps the content hash of each cited goal it fills to the content hash of the construction that fills it, and `module` is the module that composition forms (Section 4), or null where composition fails; `open` lists the content hashes of the cited goals that `filling` leaves open. Composition with a closed filling MUST form the same module if `open` is empty, and fail otherwise. `accepted` is whether Dafny 4.11.0 accepts the module (Section 5), assuming the open cited goals, as tools/dafny/check_vectors.py checks.",
         "language": encoded(Object::Language(language)),
         "language_hash": dafny::language_hash().to_string(),
         "vectors": out,

@@ -9,7 +9,7 @@ vectors = json.loads((here / "../../vectors/dafny.json").read_text())["vectors"]
 
 
 def allowed(finding, has_open_holes):
-    return has_open_holes and "goal_bafyrei" in finding and "{:axiom}" in finding
+    return has_open_holes and "bafyrei" in finding and "{:axiom}" in finding
 
 
 failures = 0

@@ -40,7 +40,7 @@ def check(files, open_holes):
         if run.returncode != 0:
             return False, "rocqchk: " + run.stderr.strip()
         s = summary(run.stdout + run.stderr)
-        allowed = {f"hole_{h}" for h in open_holes}
+        allowed = set(open_holes)
         axioms = [a for a in s.get("Axioms", []) if a.rsplit(".", 1)[-1] not in allowed]
         theory = s.get("Theory", [])
         problems = axioms + [n for k in ("Constants/Inductives relying on type-in-type",

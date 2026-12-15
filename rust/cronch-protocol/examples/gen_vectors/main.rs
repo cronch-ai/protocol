@@ -50,6 +50,22 @@ fn item(encoding: &[u8]) -> Value {
     cbor::decode(encoding).unwrap()
 }
 
+thread_local! {
+    /// The goals that a text cites by name, so that a source form's links say `["goal", g]` for
+    /// them.
+    static CITED: std::cell::RefCell<std::collections::BTreeSet<Hash>> = Default::default();
+}
+
+/// The name by which a text cites `goal`.
+fn cite(goal: &Hash) -> String {
+    CITED.with(|c| c.borrow_mut().insert(*goal));
+    goal.to_string()
+}
+
+fn is_cited(h: &Hash) -> bool {
+    CITED.with(|c| c.borrow().contains(h))
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
