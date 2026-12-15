@@ -137,7 +137,7 @@ function's parameters, its return type if it has one, and its `requires`, `ensur
 fn(v: Vec<u64>) -> (r: Vec<u64>)
     ensures
         r@.len() == v@.len(),
-        sha256_<digest>(r@),
+        <name>(r@),
 ```
 
 A `spec` may cite definitions, by the names of Section 3.5, and MUST NOT cite a goal: a contract
@@ -151,7 +151,7 @@ would be further kinds of definition, distinguished by the keyword their `body` 
 `spec fn` is here (Section 3.3).
 
 Note: A goal asks for the value of a program at an input through a definition that specifies the
-program, for example `fn() -> (y: u64) ensures y == sha256_<digest>(41)`, where the definition is
+program, for example `fn() -> (y: u64) ensures y == <name>(41)`, where the definition is
 `spec fn(n: u64) -> u64 { n + 1 }`.
 
 ### 3.3. Definitions
@@ -179,25 +179,25 @@ are its holes ([CORE], Section 4.3).
 
 ### 3.5. Names
 
-The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
-written as 64 lowercase hexadecimal digits.
+The name of a link is the text representation of the content hash that it holds ([CORE],
+Section 3.2): 59 characters that begin with `bafyrei`.
 
-- The reference `["def", d]` is written `sha256_` followed by the digest of `d`.
-- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
+- The reference `["def", d]` is written as the name of `d`.
+- The reference `["goal", g]` is written `goal_` followed by the name of `g`.
 
 Note: These are the names of `lean4` (spec/languages/lean4.md), and are valid Rust identifiers.
 
 ### 3.6. References
 
-The names of a text are found in its bytes. Each occurrence of the bytes `sha256_` in it is a
-name:
+The names of a text are found in its bytes. Each occurrence of the bytes `bafyrei` in it begins
+a name:
 
 - a cited goal's if the five bytes before it are `goal_`, and
 - a definition's otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
-hold exactly one reference for each distinct name, whose link has that digest. A text may use a
-name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
+form's `links` MUST hold exactly one reference for each distinct name, whose link has that content
+hash. A text may use a name more than once.
 
 ## 4. Composition
 
@@ -211,20 +211,20 @@ involved name, and each construction that the filling assigns to a cited goal in
 
 A `spec` or `body` is its **keyword**, `fn`, `proof fn` or `spec fn`, followed by the rest of it.
 Its **named** form with the name `N` is its keyword, a space, `N`, and the rest. For example,
-`fn(n: u64) -> u64` named `sha256_ab…` is `fn sha256_ab…(n: u64) -> u64`.
+`fn(n: u64) -> u64` named `bafyreiab…` is `fn bafyreiab…(n: u64) -> u64`.
 
-The module has one **declaration** for each of the following, where `<digest>` is a digest
+The module has one **declaration** for each of the following, where `<name>` is a name
 (Section 3.5):
 
-1. for each definition involved, the named form of its `body`, with the name `sha256_<digest>` of
+1. for each definition involved, the named form of its `body`, with the name `<name>` of
    its link;
-2. for `C`, the named form of the `spec` of `G`, with the name `sha256_<digest>` of `C`'s link, a
+2. for `C`, the named form of the `spec` of `G`, with the name `<name>` of `C`'s link, a
    line feed, and `C`'s term;
 3. for each cited goal to which the filling assigns a construction, the named form of the goal's
-   `spec`, with the name `goal_sha256_<digest>` of the goal's link, a line feed, and the term of
+   `spec`, with the name `goal_<name>` of the goal's link, a line feed, and the term of
    that construction; and
 4. for each cited goal that the filling leaves open, `#[verifier::external_body]`, a line feed,
-   the named form of the goal's `spec` with the name `goal_sha256_<digest>` of its link, a line
+   the named form of the goal's `spec` with the name `goal_<name>` of its link, a line
    feed, and `{ unimplemented!() }`.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or
@@ -294,7 +294,7 @@ Note: Verus checks the termination of every function by default: a recursive fun
 loop, needs a `decreases` clause, and the attribute that turns this off is excluded (Section 3.1).
 An accepted program therefore terminates on every input that meets its `requires` clause.
 
-Note: A function's name is the digest of its own link, so no function can call itself:
+Note: A function's name is the name of its own link, so no function can call itself:
 in this version a program repeats with a loop, and a definition with a quantifier or a function of
 `vstd`, such as `Seq::fold_left`. A later version can give a function a fixed name by which its own
 text calls it, which composition replaces with its name.

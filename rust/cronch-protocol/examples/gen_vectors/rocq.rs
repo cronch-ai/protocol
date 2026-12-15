@@ -636,8 +636,8 @@ pub fn vectors() -> Json {
             ),
         ),
         (
-            "a file whose text holds `sha256_`",
-            file("mylib.Cite", "Definition sha256_x := 0.\n", &[]),
+            "a file whose text holds `bafyrei`",
+            file("mylib.Cite", "Definition bafyrei := 0.\n", &[]),
         ),
         ("an empty file", file("mylib.Empty", "", &[])),
         ("requires in descending order", descending),

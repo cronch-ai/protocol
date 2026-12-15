@@ -125,7 +125,7 @@ reference = ["goal", link] / ["value", link, link]
 ### 3.3. Goals
 
 A goal's `spec` is a type, as written after `:=` in `Definition g := <spec>.`: a proposition, such
-as `forall n : nat, n + 0 = n`, or a type of data, such as `{ y : nat | y = sha256_<digest> 41 }`.
+as `forall n : nat, n + 0 = n`, or a type of data, such as `{ y : nat | y = <name> 41 }`.
 
 Its `links` MUST NOT cite a goal: a statement names programs by value.
 
@@ -161,7 +161,7 @@ rocq-file = {
 `text`
 : The contents of the source file, as Rocq reads it: any Rocq commands, such as `Inductive`,
   `Notation` or `Require`. It MUST NOT be empty, MUST contain no control character other than
-  U+0009 and U+000A, and MUST NOT contain the bytes `sha256_`.
+  U+0009 and U+000A, and MUST NOT contain the bytes `bafyrei`.
 
 `requires`
 : Links to the library files that its text requires, directly, in strictly ascending order of
@@ -178,29 +178,29 @@ accepted (Section 5), and needs a later version of this document that names its 
 
 ### 3.6. Names
 
-The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
-written as 64 lowercase hexadecimal digits.
+The name of a link is the text representation of the content hash that it holds ([CORE],
+Section 3.2): 59 characters that begin with `bafyrei`.
 
-- The reference `["value", c, g]` is written `sha256_` followed by the digest of `c`.
-- The reference `["goal", g]` is written `hole_sha256_` followed by the digest of `g`: the name
-  of a proof of `g`, which composition declares.
-- Composition names the type that a goal states `goal_sha256_` followed by the digest of the
-  goal's link.
+- The reference `["value", c, g]` is written as the name of `c`.
+- The reference `["goal", g]` is written `hole_` followed by the name of `g`: the name of a proof
+  of `g`, which composition declares.
+- Composition names the type that a goal states `goal_` followed by the name of the goal's link.
 
 Note: These are valid Rocq identifiers. A text cannot name a goal's type: under Section 3.7,
-`goal_sha256_<digest>` is a construction's name, which `links` would have to hold. It has no need
+`goal_<name>` is a construction's name, which `links` would have to hold. It has no need
 to, since Rocq unfolds the name when it checks a term against it.
 
 ### 3.7. References
 
 The names of a text are found in its bytes, encoded in UTF-8 [RFC3629]. Each occurrence of the
-bytes `sha256_` in it is a name:
+bytes `bafyrei` in it begins a name:
 
 - a cited goal's if the five bytes before it are `hole_`, and
 - a construction's, cited by value, otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
-hold exactly one reference for each distinct name, whose first link has that digest. A text may
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
+form's `links` MUST hold exactly one reference for each distinct name, whose first link has that
+content hash. A text may
 use a name more than once.
 
 ## 4. Composition
@@ -221,26 +221,26 @@ logical path of a file, with the line `Require Import X.` The logical path of th
 1. for each definition involved, the file whose path is its `path` with each `.` replaced by `/`,
    followed by `.v`, and whose contents are its `text`;
 2. for `G`, for the goal `g` of each `["value", c, g]` involved, and for each cited goal, the file
-   `goal_sha256_<g>.v`, where `<g>` is the digest of that goal's link, made of:
+   `goal_<g>.v`, where `<g>` is the name of that goal's link, made of:
    1. a line requiring the `path` of each import of that goal's `spec`, in order;
    2. a line requiring each name that the `spec` uses, in bytewise order;
-   3. `Definition goal_sha256_<g> :=` and a line feed, then the text of the `spec`, `.` and a line
+   3. `Definition goal_<g> :=` and a line feed, then the text of the `spec`, `.` and a line
       feed;
 3. for `C`, checked against `G`, and for each construction `X` cited by `["value", X, g]`, checked
-   against `g`, the file `sha256_<x>.v`, where `<x>` is the digest of `X`'s link, and `g` is `G`
+   against `g`, the file `<x>.v`, where `<x>` is the name of `X`'s link, and `g` is `G`
    for `C`, made of:
    1. a line requiring the `path` of each import of `g`'s `spec`, in order, then of each import of
       `X`'s term, in order;
-   2. a line requiring `goal_sha256_<g>`;
+   2. a line requiring `goal_<g>`;
    3. a line requiring each name that `X`'s term uses (Section 3.7), in bytewise order;
-   4. `Definition sha256_<x> : goal_sha256_<g> :=` and a line feed, then the text of `X`'s term,
+   4. `Definition <x> : goal_<g> :=` and a line feed, then the text of `X`'s term,
       `.` and a line feed;
 4. for each cited goal `H` to which the filling assigns a construction, the file
-   `hole_sha256_<h>.v`, where `<h>` is the digest of `H`'s link, formed as in item 3 with
-   `hole_sha256_<h>` in place of `sha256_<x>`, `H` as the goal and the term of that construction;
+   `hole_<h>.v`, where `<h>` is the name of `H`'s link, formed as in item 3 with
+   `hole_<h>` in place of `<x>`, `H` as the goal and the term of that construction;
    and
-5. for each cited goal `H` that the filling leaves open, the file `hole_sha256_<h>.v`: a line
-   requiring `goal_sha256_<h>`, then the line `Axiom hole_sha256_<h> : goal_sha256_<h>.`
+5. for each cited goal `H` that the filling leaves open, the file `hole_<h>.v`: a line
+   requiring `goal_<h>`, then the line `Axiom hole_<h> : goal_<h>.`
 
 A file **needs** each logical path that it requires. The files are placed in the following order:
 of the files not yet placed whose needs have all been placed, the next is the one whose path is
@@ -273,33 +273,33 @@ which the goal `H` that it cites is open:
 ```
 G:  language 42(rocq)   spec "forall n : nat, n + 0 = n"
 H:  language 42(rocq)   spec "forall k : nat, k + 0 = k -> S k + 0 = S k"
-C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n"
+C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_<h> n"
     links [["goal", 42(H)]]
 ```
 
-forms these four files, with the digests abbreviated:
+forms these four files, with each name abbreviated to `<g>`, `<h>` or `<c>`:
 
 ```coq
-(* goal_sha256_<g>.v *)
-Definition goal_sha256_<g> :=
+(* goal_<g>.v *)
+Definition goal_<g> :=
 forall n : nat, n + 0 = n.
 
-(* goal_sha256_<h>.v *)
-Definition goal_sha256_<h> :=
+(* goal_<h>.v *)
+Definition goal_<h> :=
 forall k : nat, k + 0 = k -> S k + 0 = S k.
 
-(* hole_sha256_<h>.v *)
-Require Import goal_sha256_<h>.
-Axiom hole_sha256_<h> : goal_sha256_<h>.
+(* hole_<h>.v *)
+Require Import goal_<h>.
+Axiom hole_<h> : goal_<h>.
 
-(* sha256_<c>.v *)
-Require Import goal_sha256_<g>.
-Require Import hole_sha256_<h>.
-Definition sha256_<c> : goal_sha256_<g> :=
-fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_sha256_<h> n.
+(* <c>.v *)
+Require Import goal_<g>.
+Require Import hole_<h>.
+Definition <c> : goal_<g> :=
+fun n => nat_ind (fun k => k + 0 = k) eq_refl hole_<h> n.
 ```
 
-`vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in the order of their digests, then the cited goal's, then `C`'s.
+`vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in bytewise order of their paths, then the cited goal's, then `C`'s.
 
 ## 5. Acceptance
 
@@ -318,7 +318,7 @@ is the following, run in a directory `R` that holds those files and nothing else
 A well-formed construction `C`, with a filling, meets the conditions for a goal `G`, under the
 release `<release>` of Rocq, if and only if the check of the files that composition forms, for
 `<release>` and `C`'s file, succeeds, except that the summary of condition 2 may report the
-axioms `hole_sha256_<h>` of the open cited goals, and no other.
+axioms `hole_<h>` of the open cited goals, and no other.
 
 `C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
 cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is

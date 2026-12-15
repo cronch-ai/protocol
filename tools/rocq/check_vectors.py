@@ -2,17 +2,12 @@
 as spec/languages/rocq.md, Acceptance, says. Needs the release's `rocq` and `rocqchk` on the PATH:
 python3 check_vectors.py"""
 
-import base64, json, os, pathlib, re, shutil, subprocess, sys, tempfile
+import json, os, pathlib, re, shutil, subprocess, sys, tempfile
 
 here = pathlib.Path(__file__).resolve().parent
 vectors = json.loads((here / "../../vectors/rocq.json").read_text())["vectors"]
 # Only the release's own libraries: no user-contrib from XDG_DATA_DIRS, ROCQPATH or COQPATH.
 env = {"PATH": os.environ["PATH"], "HOME": tempfile.gettempdir(), "XDG_DATA_DIRS": "/nonexistent"}
-
-
-def digest_hex(cid):
-    raw = base64.b32decode(cid[1:].upper() + "=" * (-len(cid[1:]) % 8))
-    return raw[-32:].hex()
 
 
 def summary(text):
@@ -45,7 +40,7 @@ def check(files, open_holes):
         if run.returncode != 0:
             return False, "rocqchk: " + run.stderr.strip()
         s = summary(run.stdout + run.stderr)
-        allowed = {f"hole_sha256_{digest_hex(h)}" for h in open_holes}
+        allowed = {f"hole_{h}" for h in open_holes}
         axioms = [a for a in s.get("Axioms", []) if a.rsplit(".", 1)[-1] not in allowed]
         theory = s.get("Theory", [])
         problems = axioms + [n for k in ("Constants/Inductives relying on type-in-type",

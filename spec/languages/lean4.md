@@ -196,7 +196,7 @@ MUST be in source form. A goal thereby states a property of a construction, or a
 of a program at an input:
 
 ```
-{ y : Nat // y = sha256_<digest> 41 }
+{ y : Nat // y = bafyreidhinsvoa7pd6k5rbxhd4sdz5q62shcd73n3q4o7z7k5tb6cwupoe 41 }
 ```
 
 ### 3.4. Constructions
@@ -214,25 +214,25 @@ cannot see a kernel object. A kernel-form construction may satisfy a source-form
 
 ### 3.5. Names
 
-The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
-written as 64 lowercase hexadecimal digits.
+The name of a link is the text representation of the content hash that it holds ([CORE],
+Section 3.2): 59 characters that begin with `bafyrei`.
 
-- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
-- The reference `["value", c, g]` is written `sha256_` followed by the digest of `c`.
+- The reference `["goal", g]` is written `goal_` followed by the name of `g`.
+- The reference `["value", c, g]` is written as the name of `c`.
 
 Note: The prefix `goal_` keeps a cited goal apart from a construction cited by value.
 
 ### 3.6. References
 
 The names of a text are found in its bytes, encoded in UTF-8 [RFC3629], with no Lean toolchain.
-Each occurrence of the bytes `sha256_` in it is a name:
+Each occurrence of the bytes `bafyrei` in it begins a name:
 
 - a cited goal's if the five bytes before it are `goal_`, and
 - a construction's, cited by value, otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The text's `links` MUST
-hold exactly one reference for each distinct name: a `goal` reference whose goal has that digest,
-or a `value` reference whose construction has it. A text may use a name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
+text's `links` MUST hold exactly one reference for each distinct name: a `goal` reference to the
+goal with that content hash, or a `value` reference to the construction with it. A text may use a name more than once.
 
 Note: An occurrence inside a Lean comment or string literal is a name too. This keeps the rule
 independent of Lean's syntax, at the cost of refusing a term that mentions a name it does not use.
@@ -466,14 +466,14 @@ Source composition forms the module that a release elaborates, from a source-for
 a source-form goal `G`, and a filling. The objects involved are `C` and `G`, and, recursively, each
 object that the `links` of an object involved name, and each construction that the filling
 assigns to a cited goal involved. The module has one declaration for each of the following, where
-`<digest>` is a digest (Section 3.5) and a line feed follows `:=`:
+`<name>` is a name (Section 3.5) and a line feed follows `:=`:
 
 1. for `C`, and for each construction `c` cited by value as a construction of `g`,
-   `def sha256_<digest> : <spec> :=` and the construction's text, where `<digest>` is that of
+   `def <name> : <spec> :=` and the construction's text, where `<name>` is that of
    the construction and `<spec>` is the text of `G`, or of `g`;
 2. for each cited goal to which the filling assigns a construction,
-   `def goal_sha256_<digest> : <spec> :=` and the text of that construction; and
-3. for each cited goal that the filling leaves open, `axiom goal_sha256_<digest> : <spec>`.
+   `def goal_<name> : <spec> :=` and the text of that construction; and
+3. for each cited goal that the filling leaves open, `axiom goal_<name> : <spec>`.
 
 A declaration **declares** its name, and **needs** the names of its text's references and of its
 `<spec>`'s references. The module is the declarations, each followed by two line feeds, in the
@@ -512,20 +512,20 @@ built-ins `String.ofList` and `Char.ofNat`, since Lean's kernel unfolds literals
 Each constant is given a **name**:
 
 - a built-in, its Lean name from the first entry of the built-in table that has its reference;
-- `C`, and a construction cited by value, `sha256_<digest>` of its link;
-- a cited goal, `goal_sha256_<digest>` of its link, whether the filling assigns it a construction
-  or leaves it open;
-- the constant that a `def`, `opaque` or `axiom` declares, `sha256_<digest>` of its link;
-- a member of a `lean4/inductive` or `lean4/quot` whose link has digest `<d>`, a name
-  whose first component is `sha256_<d>`, followed by numeric components and strings:
+- `C`, and a construction cited by value, the name of its link;
+- a cited goal, `goal_` followed by the name of its link, whether the filling assigns it a
+  construction or leaves it open;
+- the constant that a `def`, `opaque` or `axiom` declares, the name of its link;
+- a member of a `lean4/inductive` or `lean4/quot` whose link has the name `<n>`, a name
+  whose first component is `<n>`, followed by numeric components and strings:
 
-  | Member                                        | Name                 |
-  | --------------------------------------------- | -------------------- |
-  | the type at index `t` of `types`              | `sha256_<d>.t`       |
-  | the constructor at index `j` of that type     | `sha256_<d>.t.j`     |
-  | the recursor of the type at index `t`         | `sha256_<d>.t.rec`   |
-  | the `k`-th recursor of a nested occurrence    | `sha256_<d>.0.rec_k` |
-  | the constant at index `i` of a `lean4/quot`   | `sha256_<d>.i`       |
+  | Member                                        | Name          |
+  | --------------------------------------------- | ------------- |
+  | the type at index `t` of `types`              | `<n>.t`       |
+  | the constructor at index `j` of that type     | `<n>.t.j`     |
+  | the recursor of the type at index `t`         | `<n>.t.rec`   |
+  | the `k`-th recursor of a nested occurrence    | `<n>.0.rec_k` |
+  | the constant at index `i` of a `lean4/quot`   | `<n>.i`       |
 
   where `t`, `j` and `i` are numeric components and `k` counts from 1.
 
@@ -657,8 +657,8 @@ goal `G` if and only if, for the module `M` that source composition forms:
    type of its definition and each term its value. No spec or term may end its declaration and begin
    another command;
 3. the kernel of that release accepts every declaration of `M`; and
-4. the constant `sha256_<digest>` of `C`'s declaration depends on no axiom other than `propext`,
-   `Quot.sound`, `Classical.choice`, and the axioms `goal_sha256_<digest>` of the open cited
+4. the constant `<name>` of `C`'s declaration depends on no axiom other than `propext`,
+   `Quot.sound`, `Classical.choice`, and the axioms `goal_<name>` of the open cited
    goals, as Lean's `#print axioms` reports.
 
 Note: An open cited goal is an assumption, as `sorry` is, but a named one: its name is its goal's

@@ -149,7 +149,7 @@ clauses, if any:
 ```dafny
 method(s: seq<int>) returns (m: int)
   requires |s| > 0
-  ensures sha256_<digest>(s, m)
+  ensures <name>(s, m)
 ```
 
 A `spec` MUST NOT contain the word `modifies`. A `spec` may cite definitions, by the names of
@@ -164,7 +164,7 @@ valid under this one, since names are inserted after the keyword (Section 4). Da
 and traits would be further kinds of definition, distinguished by their keyword.
 
 Note: A goal asks for the value of a program at an input through a definition that specifies the
-program, for example `method() returns (y: nat) ensures y == sha256_<digest>(21)`, where the
+program, for example `method() returns (y: nat) ensures y == <name>(21)`, where the
 definition is `function(n: nat): nat { n * 2 }`.
 
 ### 3.3. Definitions
@@ -194,25 +194,25 @@ holes ([CORE], Section 4.3).
 
 ### 3.5. Names
 
-The digest of a link is the 32 bytes of the SHA-256 digest that it holds ([CORE], Section 3.2),
-written as 64 lowercase hexadecimal digits.
+The name of a link is the text representation of the content hash that it holds ([CORE],
+Section 3.2): 59 characters that begin with `bafyrei`.
 
-- The reference `["def", d]` is written `sha256_` followed by the digest of `d`.
-- The reference `["goal", g]` is written `goal_sha256_` followed by the digest of `g`.
+- The reference `["def", d]` is written as the name of `d`.
+- The reference `["goal", g]` is written `goal_` followed by the name of `g`.
 
 Note: These are the names of `lean4` and `verus`, and are valid Dafny identifiers.
 
 ### 3.6. References
 
-The names of a text are found in its bytes, as in `verus`: each occurrence of the bytes `sha256_`
-in it is a name,
+The names of a text are found in its bytes, as in `verus`: each occurrence of the bytes `bafyrei`
+in it begins a name,
 
 - a cited goal's if the five bytes before it are `goal_`, and
 - a definition's otherwise.
 
-The 64 bytes after each occurrence MUST be lowercase hexadecimal digits. The form's `links` MUST
-hold exactly one reference for each distinct name, whose link has that digest. A text may use a
-name more than once.
+The 59 bytes that begin at each occurrence MUST be the text representation of a content hash. The
+form's `links` MUST hold exactly one reference for each distinct name, whose link has that content
+hash. A text may use a name more than once.
 
 ## 4. Composition
 
@@ -227,20 +227,20 @@ involved name, and each construction that the filling assigns to a cited goal in
 A `spec` or `body` is its **keyword**, `method`, `lemma`, `function`, `predicate`,
 `ghost function` or `ghost predicate`, followed by the rest of it. Its **named** form with the
 name `N` is its keyword, a space, `N`, and the rest. For example, `function(n: nat): nat` named
-`sha256_ab…` is `function sha256_ab…(n: nat): nat`.
+`bafyreiab…` is `function bafyreiab…(n: nat): nat`.
 
-The module has one **declaration** for each of the following, where `<digest>` is a digest
+The module has one **declaration** for each of the following, where `<name>` is a name
 (Section 3.5):
 
-1. for each definition involved, the named form of its `body`, with the name `sha256_<digest>` of
+1. for each definition involved, the named form of its `body`, with the name `<name>` of
    its link;
-2. for `C`, the named form of the `spec` of `G`, with the name `sha256_<digest>` of `C`'s link, a
+2. for `C`, the named form of the `spec` of `G`, with the name `<name>` of `C`'s link, a
    line feed, and `C`'s term;
 3. for each cited goal to which the filling assigns a construction, the named form of the goal's
-   `spec`, with the name `goal_sha256_<digest>` of the goal's link, a line feed, and the term of
+   `spec`, with the name `goal_<name>` of the goal's link, a line feed, and the term of
    that construction; and
 4. for each cited goal that the filling leaves open, the named form of the goal's `spec`, with the
-   name `{:axiom} goal_sha256_<digest>` of its link, and no body.
+   name `{:axiom} goal_<name>` of its link, and no body.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or
 `body` and of its term (Section 3.6). The declarations are placed in the following order: of the
@@ -249,17 +249,17 @@ least in bytewise order. Since every other declaration is needed by `C`'s, direc
 is last.
 
 The module is each declaration followed by two line feeds, in order. For the goal and the
-construction of Section 3.2 and the definition of Section 3.3, with `<D>` the digest of the
+construction of Section 3.2 and the definition of Section 3.3, with `<D>` the name of the
 definition and `<C>` that of the construction, and an empty filling:
 
 ```dafny
-ghost predicate sha256_<D>(s: seq<int>, m: int) {
+ghost predicate <D>(s: seq<int>, m: int) {
   m in s && forall i :: 0 <= i < |s| ==> s[i] <= m
 }
 
-method sha256_<C>(s: seq<int>) returns (m: int)
+method <C>(s: seq<int>) returns (m: int)
   requires |s| > 0
-  ensures sha256_<D>(s, m)
+  ensures <D>(s, m)
 {
   m := s[0];
   var i := 1;
@@ -326,7 +326,7 @@ refuse to store or serve a definition that is not verified.
 | A loop with no body: `while r < n invariant r <= n` | warning: "this loop has no body" | "Definition contains loop with no body" | no |
 | A `forall` statement with no body, for `ensures false` | warning: "this forall statement has no body" | "Definition contains `forall` statement with no body" | no |
 | A definition `function(n: nat): nat ensures false`, with no body | warning: "part of a bodyless function" | "Compiled declaration has no body and has an ensures clause" | no |
-| An open cited goal, `method {:axiom} goal_sha256_<digest>(...)` | passes | `{:axiom}` on the open cited goal | yes, assuming it |
+| An open cited goal, `method {:axiom} goal_<name>(...)` | passes | `{:axiom}` on the open cited goal | yes, assuming it |
 
 Note: Condition 1 fails on a warning, since Dafny exits with a failure status when it warns unless
 `--allow-warnings` is given ("Compilation failed because warnings were found and --allow-warnings
@@ -337,7 +337,7 @@ Note: Dafny checks the termination of every method and function by default, and 
 only way to turn this off, is excluded (Section 3.1). An accepted program therefore terminates on
 every input that meets its `requires` clause.
 
-Note: A method's name is the digest of its own link, so no method can call itself: in this
+Note: A method's name is the name of its own link, so no method can call itself: in this
 version a program repeats with a loop, and a definition with a quantifier or a sequence
 comprehension. A later version can give a declaration a fixed name by which its own text calls it,
 which composition replaces with its name.
@@ -348,7 +348,7 @@ and 2 check every declaration in `M` and Dafny rejects a second declaration of a
 construction is one body all the same.
 
 Note: Dafny has no notations or overloading, and the module has one namespace, whose names are the
-digests of links. A declaration therefore cannot change the meaning of another's `spec`,
+names of links. A declaration therefore cannot change the meaning of another's `spec`,
 and a goal means the same in every module that includes it.
 
 A node MAY bound the time, memory and size of verification, and MAY reject a construction that

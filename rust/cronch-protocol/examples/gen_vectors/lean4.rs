@@ -597,12 +597,26 @@ pub fn vectors(dir: &Path) -> Json {
             ),
         ),
         (
-            "a reference without its digest",
-            raw("sha256_ is not a name", vec![]),
+            "a reference that is not a content hash",
+            raw("bafyrei is not a name", vec![]),
         ),
         (
-            "a reference with an uppercase digest",
-            raw(&an.to_uppercase().replacen("SHA256_", "sha256_", 1), vec![]),
+            "a reference in uppercase",
+            raw(&an.to_uppercase().replacen("BAFYREI", "bafyrei", 1), vec![]),
+        ),
+        (
+            "a goal cited by its digest in hex, as `goal_sha256_<hex>`",
+            raw(
+                &format!(
+                    "goal_sha256_{}",
+                    h.content_hash()
+                        .digest()
+                        .iter()
+                        .map(|b| format!("{b:02x}"))
+                        .collect::<String>()
+                ),
+                vec![Reference::Goal(h.content_hash())],
+            ),
         ),
         (
             "a term that ends with a line feed",

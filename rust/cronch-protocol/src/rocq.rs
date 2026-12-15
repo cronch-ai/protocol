@@ -187,8 +187,8 @@ impl File {
                 "a file whose text is empty or has a control character",
             ));
         }
-        if text.contains("sha256_") {
-            return Err(Error::Invalid("a file whose text holds `sha256_`"));
+        if text.contains("bafyrei") {
+            return Err(Error::Invalid("a file whose text holds `bafyrei`"));
         }
         if !requires.windows(2).all(|w| w[0] < w[1]) {
             return Err(Error::Invalid("requires not in strictly ascending order"));
@@ -353,7 +353,7 @@ impl Composer<'_> {
         Ok(referred)
     }
 
-    /// The file `goal_sha256_<g>.v` of `goal`, and those it needs.
+    /// The file `goal_<g>.v` of `goal`, and those it needs.
     fn goal_file(&mut self, goal: &Goal) -> Result<String, Error> {
         let name = goal_name(&goal.content_hash());
         if self.files.contains_key(&(name.clone() + ".v")) {
@@ -412,7 +412,7 @@ impl Composer<'_> {
         Ok(name)
     }
 
-    /// The file `hole_sha256_<h>.v` of the cited goal `h`: its construction in the filling, or an
+    /// The file `hole_<h>.v` of the cited goal `h`: its construction in the filling, or an
     /// axiom if it is open.
     fn hole_file(&mut self, h: &Hash, goal: &Goal) -> Result<String, Error> {
         let name = hole_name(h);
