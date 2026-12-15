@@ -1,0 +1,16 @@
+[package]
+name = "cronch-compose"
+version = "0.15.3"
+description = "Composes each (construction, goal) pair into what its goal's language checks, from objects named by CID"
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[dependencies]
+cronch-protocol = { path = "../cronch-protocol", features = ["lean4"] }
+serde_json = "1"
+
+[lints]
+workspace = true
