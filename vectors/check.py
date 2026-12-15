@@ -2101,6 +2101,12 @@ def lean_ref(r):
         raise Invalid("a reference whose parts are not links and positions")
 
 
+def lean_literal_ref(r):
+    """Whether `r` may be a literal's built-in: a reference that is not a goal's or a value's."""
+    lean_ref(r)
+    return r[0] not in ("goal", "value")
+
+
 def lean_parts(k):
     """(universe parameters, roots) of each part, in order."""
     t = k["type"]
@@ -2129,7 +2135,16 @@ def lean_members(k):
 
 def lean_refs(k):
     out = [rule["ctor"] for r in k.get("recs", []) for rule in r["rules"]]
-    return out + [n[1] for n in k["exprs"] if n[0] in ("const", "proj")]
+    return out + [r for n in k["exprs"] for r in lean_node_refs(n)]
+
+
+def lean_node_refs(n):
+    """The references of an expression node: a constant's, or the built-ins a literal names."""
+    if n[0] in ("const", "proj", "nat"):
+        return [n[1] if n[0] != "nat" else n[2]]
+    if n[0] == "str":
+        return [n[2], n[3]]
+    return []
 
 
 def lean_hashes(k):
@@ -2251,8 +2266,9 @@ def lean_kernel(k):
             "lam": lambda: len(n) == 3 and earlier(n[1:]),
             "forall": lambda: len(n) == 3 and earlier(n[1:]),
             "let": lambda: len(n) == 4 and earlier(n[1:]),
-            "nat": lambda: len(n) == 2 and isinstance(n[1], str) and re.fullmatch(r"0|[1-9][0-9]*", n[1]) is not None,
-            "str": lambda: len(n) == 2 and isinstance(n[1], str),
+            "nat": lambda: len(n) == 3 and isinstance(n[1], str) and re.fullmatch(r"0|[1-9][0-9]*", n[1]) is not None
+            and lean_literal_ref(n[2]),
+            "str": lambda: len(n) == 4 and isinstance(n[1], str) and lean_literal_ref(n[2]) and lean_literal_ref(n[3]),
             "proj": lambda: len(n) == 4 and lean_ref(n[1]) is None and isinstance(n[2], int) and earlier(n[3:]),
         }.get(n[0])
         if shape is None or not shape():
@@ -2294,9 +2310,10 @@ def lean_kernel(k):
             raise Invalid("Quot constants that are not Lean's")
     members = lean_members(k)
     for n in k["exprs"]:
-        if n[0] in ("const", "proj") and n[1][0] == "self":
-            if n[1][1] >= len(members):
+        for r in lean_node_refs(n):
+            if r[0] == "self" and r[1] >= len(members):
                 raise Invalid("a position its definition does not have")
+        if n[0] in ("const", "proj") and n[1][0] == "self":
             if n[0] == "const" and members[n[1][1]] != len(n[2]):
                 raise Invalid("a constant of its own with the wrong levels")
     for uparams, roots in lean_parts(k):
@@ -2531,9 +2548,9 @@ class LeanTable:
             elif kind == "letE":
                 node = ["let", at("type"), at("value"), at("body")]
             elif kind == "natVal":
-                node = ["nat", v]
+                node = ["nat", v, self.resolve(("Nat",))]
             elif kind == "strVal":
-                node = ["str", v]
+                node = ["str", v, self.resolve(("String", "ofList")), self.resolve(("Char", "ofNat"))]
             elif kind == "proj":
                 node = ["proj", self.resolve(self.names[v["typeName"]]), v["idx"], at("struct")]
             elif kind == "hole":
@@ -2792,6 +2809,10 @@ def lean_translate(ex, language, fixed=None):
                 stack += [v["type"], v["value"], v["body"]]
             elif kind == "mdata":
                 stack.append(v["expr"])
+            elif kind == "natVal":
+                out.add(("Nat",))
+            elif kind == "strVal":
+                out |= {("String", "ofList"), ("Char", "ofNat")}
         return out
 
     quots = [d for d in decls if "quot" in d]
@@ -3056,10 +3077,6 @@ def lean_involve(c, goal, objects, filling, definition=None):
         for k in forms:
             if k is None:
                 continue
-            kinds = {n[0] for n in k["exprs"]}
-            for lit, ns in (("nat", ["Nat"]), ("str", ["String.ofList", "Char.ofNat"])):
-                if lit in kinds:
-                    stack += [(builtin[n][1].hash, ("def",)) for n in ns]
             for r in lean_refs(k):
                 if r[0] in ("def", "member"):
                     stack.append((r[1].hash, ("def",)))
@@ -3173,10 +3190,13 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         for n, on in zip(k["exprs"], live):
             if on and n[0] in ("const", "proj"):
                 out.add(ref_name(n[1], own))
-            elif on and n[0] == "nat":
-                out.add(("Nat",))
-            elif on and n[0] == "str":
-                out |= {("String", "ofList"), ("Char", "ofNat")}
+            elif on and n[0] in ("nat", "str"):
+                # A literal names the built-ins it unfolds to; the references must be theirs.
+                want = [("Nat",)] if n[0] == "nat" else [("String", "ofList"), ("Char", "ofNat")]
+                got = [ref_name(r, own) for r in lean_node_refs(n)]
+                if got != want:
+                    raise Invalid("a literal whose reference isn't its built-in")
+                out |= set(got)
         return out
 
     decls = []  # (hash, names, needs, quot position or None)
@@ -3495,6 +3515,8 @@ def lean_identity_key(language, k):
             key = digest([n[0]] + [exprs[j] for j in n[1:]])
         elif n[0] == "proj":
             key = digest(["proj", ref_key(n[1]), n[2], exprs[n[3]]])
+        elif n[0] in ("nat", "str"):
+            key = digest(n[:2])
         else:
             key = digest(list(n))
         exprs.append(key)

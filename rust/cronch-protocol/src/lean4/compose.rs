@@ -134,9 +134,6 @@ struct Decl {
 
 type Forms = BTreeMap<Hash, (Kernel, Option<Kernel>)>;
 
-const LITERALS: [(bool, &[&str]); 2] =
-    [(true, &["Nat"]), (false, &["String.ofList", "Char.ofNat"])];
-
 /// What a composition is of: a construction and the goal it is checked against, or the
 /// definition with a content hash.
 #[derive(Clone, Copy)]
@@ -160,7 +157,6 @@ fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    builtins: &[Builtin],
 ) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
     let mut all = objects.clone();
     let (language, start) = match root {
@@ -204,18 +200,6 @@ fn involve(
             }
         };
         for k in core::iter::once(&first).chain(second.as_ref()) {
-            for (nat, names) in LITERALS {
-                if k.has_literal(nat) {
-                    for n in names {
-                        let r = builtins
-                            .iter()
-                            .find(|b| b.name == *n)
-                            .and_then(|b| b.reference.hash())
-                            .ok_or(Error::Invalid("a literal without its built-in"))?;
-                        stack.push((r, Mode::Def));
-                    }
-                }
-            }
             for r in k.refs() {
                 match r {
                     Ref::Def(x) | Ref::Member(x, _) => stack.push((x, Mode::Def)),
@@ -255,7 +239,7 @@ pub fn axioms(
     filling: &BTreeMap<Hash, Hash>,
     builtins: &[Builtin],
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling)?;
     let formed = modes
         .iter()
         .filter(|(h, m)| {
@@ -283,7 +267,7 @@ pub fn export(
     release: &Release,
     builtins: &[Builtin],
 ) -> Result<Composed<String>, Error> {
-    let (modes, forms) = involve(root, objects, filling, builtins)?;
+    let (modes, forms) = involve(root, objects, filling)?;
     let last = match root {
         Root::Construction(c, _) => Some(c.content_hash()),
         Root::Definition(_) => None,
@@ -327,6 +311,16 @@ pub fn export(
             Ref::Goal(g) => Ok(vec![NamePart::Str(crate::names::name(g))]),
         }
     };
+    // A literal names the built-in it unfolds to; the reference must be that built-in's.
+    let built_in = |r: &Ref, own: &Hash, want: &str| -> Result<Name, Error> {
+        let n = ref_name(r, own)?;
+        if n != str_name(want) {
+            return Err(Error::Invalid(
+                "a literal whose reference isn't its built-in",
+            ));
+        }
+        Ok(n)
+    };
 
     // Declarations, and their order.
     let mut decls: Vec<Decl> = Vec::new();
@@ -346,12 +340,12 @@ pub fn export(
                     Expr::Const(r, _) | Expr::Proj(r, _, _) => {
                         needs.insert(ref_name(r, h)?);
                     }
-                    Expr::Nat(_) => {
-                        needs.insert(str_name("Nat"));
+                    Expr::Nat(_, r) => {
+                        needs.insert(built_in(r, h, "Nat")?);
                     }
-                    Expr::Str(_) => {
-                        needs.insert(str_name("String.ofList"));
-                        needs.insert(str_name("Char.ofNat"));
+                    Expr::Str(_, a, b) => {
+                        needs.insert(built_in(a, h, "String.ofList")?);
+                        needs.insert(built_in(b, h, "Char.ofNat")?);
                     }
                     _ => {}
                 }
@@ -695,8 +689,8 @@ impl Writer {
                     let x = self.name(&vec![NamePart::Str("x".into())]);
                     (String::new(), format!("\"letE\":{{\"body\":{},\"name\":{x},\"nondep\":false,\"type\":{},\"value\":{}}}", ex[*b], ex[*ty], ex[*v]))
                 }
-                Expr::Nat(n) => (String::new(), format!("\"natVal\":{}", json_string(n))),
-                Expr::Str(s) => (String::new(), format!("\"strVal\":{}", json_string(s))),
+                Expr::Nat(n, _) => (String::new(), format!("\"natVal\":{}", json_string(n))),
+                Expr::Str(s, _, _) => (String::new(), format!("\"strVal\":{}", json_string(s))),
                 Expr::Proj(r, idx, s) => {
                     let n = self.name(&ref_name(r)?);
                     (

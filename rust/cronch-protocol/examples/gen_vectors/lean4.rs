@@ -239,8 +239,8 @@ fn term(b: &mut TableBuilder, t: &T) -> usize {
             let (ty, body) = (term(b, ty), term(b, body));
             Expr::Forall(ty, body)
         }
-        T::Nat(n) => Expr::Nat((*n).into()),
-        T::Str(s) => Expr::Str((*s).into()),
+        T::Nat(n) => Expr::Nat((*n).into(), builtin("Nat")),
+        T::Str(s) => Expr::Str((*s).into(), builtin("String.ofList"), builtin("Char.ofNat")),
     };
     b.expr(e)
 }
