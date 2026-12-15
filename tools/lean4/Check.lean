@@ -7,6 +7,7 @@ import Lean.CoreM
 import Lean.AddDecl
 import Lean.Util.FoldConsts
 import LeanExport.Parse
+import Lean.Data.Json
 
 open Lean Lean.Kernel
 
@@ -161,7 +162,8 @@ def replay (newConstants : Std.HashMap Name ConstantInfo) (env : Kernel.Environm
   for (n, ci) in newConstants.toList do
     -- We skip unsafe constants, and also partial constants.
     -- Later we may want to handle partial constants.
-    if !ci.isUnsafe && !ci.isPartial then
+    -- A constant `env` already has, the same (`agrees`), was checked when it was added.
+    if !ci.isUnsafe && !ci.isPartial && (env.find? n).isNone then
       remaining := remaining.insert n
   let (_, s) ← StateRefT'.run (s := { env, remaining }) do
     ReaderT.run (r := { newConstants }) do
@@ -174,24 +176,68 @@ def replay (newConstants : Std.HashMap Name ConstantInfo) (env : Kernel.Environm
       checkPostponedRecursors
   return s.env
 
+/-- The quotient's constants, which the kernel makes itself: `Quot` is replayed as a
+declaration, and these are compared with what it makes. -/
+def quotTargets : List Name := [`Quot.mk, `Quot.lift, `Quot.ind]
 
+/-- `constants`, an export's, checked on top of `env`, which holds only constants the kernel
+added: the environment with them added too, or why the kernel refused one. -/
+def check (constants : Std.HashMap Name ConstantInfo) (env : Kernel.Environment) :
+    IO Kernel.Environment := do
+  let kernelConstMap := quotTargets.foldl (init := constants) (·.erase ·)
+  let kenv ← replay kernelConstMap env
+  for q in `Quot :: quotTargets do
+    if let some info := constants[q]? then
+      let some info' := kenv.find? q | throw <| .userError s!"missing {q}"
+      if info != info' then throw <| IO.userError s!"Quotient constant mismatch on: {q}"
+  return kenv
 
-def main (args : List String) : IO UInt32 := do
-  let [exportFile] := args | throw <| IO.userError "usage: check <export>"
+/-- Whether every constant of `constants` that `env` has is the same constant there. -/
+def agrees (constants : Std.HashMap Name ConstantInfo) (env : Kernel.Environment) : Bool :=
+  constants.fold (init := true) fun ok n ci =>
+    ok && match env.find? n with
+      | some ci' => ci == ci'
+      | none => true
+
+def read (exportFile : String) : IO (Std.HashMap Name ConstantInfo) :=
   IO.FS.withFile exportFile .read fun handle => do
-    let exportEnv ← LeanExport.parseStream (.ofHandle handle)
-    let env ← Lean.mkEmptyEnvironment
-    let origConstMap := exportEnv.constMap
-    let quotTargets := [`Quot.mk, `Quot.lift, `Quot.ind]
-    let kernelConstMap := quotTargets.foldl (init := origConstMap) (·.erase ·)
+    return (← LeanExport.parseStream (.ofHandle handle)).constMap
+
+/--
+`cronch-check <export>` prints `accepted` if the kernel adds every declaration of the export to
+an empty environment, and `rejected: <why>` if it refuses one.
+
+`cronch-check --many <export>...` checks each export as the first form does, in one process, and
+prints a line `{"export", "verdict", "reason"?}` for each, in order. The kernel's environment is
+kept from one export to the next: a constant of an export that the environment already has, the
+same, isn't added again, since the kernel checked it once. An export whose names disagree with
+the environment, the same name for a different constant, is checked in an empty environment, so
+each export's verdict is the first form's.
+-/
+def main (args : List String) : IO UInt32 := do
+  let empty := (← Lean.mkEmptyEnvironment).toKernelEnv
+  match args with
+  | [exportFile] =>
+    let constants ← read exportFile
     try
-      let kenv ← replay kernelConstMap env.toKernelEnv
-      for q in `Quot :: quotTargets do
-        if let some info := origConstMap[q]? then
-          let some info' := kenv.find? q | throw <| .userError s!"missing {q}"
-          if info != info' then throw <| IO.userError s!"Quotient constant mismatch on: {q}"
+      discard <| check constants empty
       IO.println "accepted"
       return 0
     catch e =>
       IO.println s!"rejected: {e}"
       return 1
+  | "--many" :: exportFiles =>
+    let mut env := empty
+    for exportFile in exportFiles do
+      let constants ← read exportFile
+      let shared := agrees constants env
+      let verdict ← try
+        let env' ← check constants (if shared then env else empty)
+        if shared then env := env'
+        pure (Json.mkObj [("export", exportFile), ("verdict", "accepted")])
+      catch e =>
+        pure (Json.mkObj [("export", exportFile), ("verdict", "rejected"),
+          ("reason", toString e)])
+      IO.println verdict.compress
+    return 0
+  | _ => throw <| IO.userError "usage: cronch-check <export> | cronch-check --many <export>..."

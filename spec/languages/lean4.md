@@ -699,7 +699,9 @@ the goal is closed, or not, on its own.
 Note: `leanchecker --from-export` of release `4.35.0` adds declarations in an order of its own that
 follows the constants an expression names, but not the built-ins that its literals name, so it
 can add a declaration with a string literal before `String.ofList` and reject a satisfying export.
-`tools/lean4/Check.lean` is the same check with the literal built-ins added first.
+`tools/lean4/Check.lean` is the same check with the literal built-ins added first. With `--many`, it
+checks several exports in one run and gives each the verdict it gets alone: a constant that an
+earlier export added, the same, isn't added again.
 
 Note: The axioms are structural: a node finds them in the objects involved, without Lean. A node
 or a requester MAY allow fewer, for example refusing `Classical.choice` for constructive
