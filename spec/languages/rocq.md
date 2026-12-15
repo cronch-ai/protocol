@@ -275,10 +275,6 @@ C:  term "fun n => nat_ind (fun k => k + 0 = k) eq_refl <h> n"
 forms these four files, with each name abbreviated to `<g>`, `<h>` or `<c>`:
 
 ```coq
-(* goal_<g>.v *)
-Definition goal_<g> :=
-forall n : nat, n + 0 = n.
-
 (* goal_<h>.v *)
 Definition goal_<h> :=
 forall k : nat, k + 0 = k -> S k + 0 = S k.
@@ -287,6 +283,10 @@ forall k : nat, k + 0 = k -> S k + 0 = S k.
 Require Import goal_<h>.
 Axiom <h> : goal_<h>.
 
+(* goal_<g>.v *)
+Definition goal_<g> :=
+forall n : nat, n + 0 = n.
+
 (* <c>.v *)
 Require Import goal_<g>.
 Require Import <h>.
@@ -294,7 +294,8 @@ Definition <c> : goal_<g> :=
 fun n => nat_ind (fun k => k + 0 = k) eq_refl <h> n.
 ```
 
-`vectors/rocq.json` gives this composition in full, with the files in order: the two goals' files come first, in bytewise order of their paths, then the cited goal's, then `C`'s.
+`vectors/rocq.json` gives this composition in full. The files are in the order of Section 4: here
+`goal_<h>` is less than `goal_<g>`, and `<h>`, which begins with `b`, is less than both.
 
 ## 5. Acceptance
 
