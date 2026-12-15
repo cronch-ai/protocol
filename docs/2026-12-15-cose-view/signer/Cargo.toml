@@ -1,0 +1,8 @@
+[package]
+name = "signer"
+version = "0.1.0"
+edition = "2021"
+[dependencies]
+cronch-protocol = { path = "../../../rust/cronch-protocol", features = ["crypto"] }
+hex = "0.4"
+[workspace]
