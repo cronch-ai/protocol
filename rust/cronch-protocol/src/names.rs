@@ -7,99 +7,72 @@ use crate::error::Error;
 use crate::hash::Hash;
 use crate::wire::{self, Fields};
 use alloc::collections::BTreeSet;
-use alloc::string::String;
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 
-const DIGEST: &[u8] = b"sha256_";
+/// The first bytes of every content hash's text form: `b`, then base32 of `01 71 12 20`.
+const NAME: &[u8] = b"bafyrei";
 
-/// The digest of a content hash, as 64 lowercase hexadecimal digits.
-pub fn digest_hex(hash: &Hash) -> String {
-    const DIGITS: &[u8; 16] = b"0123456789abcdef";
-    hash.digest()
-        .iter()
-        .flat_map(|byte| {
-            [
-                DIGITS[usize::from(byte >> 4)],
-                DIGITS[usize::from(byte & 0xf)],
-            ]
-        })
-        .map(char::from)
-        .collect()
-}
+/// The length of a content hash's text form.
+const NAME_LEN: usize = 59;
 
 fn prefixed(prefix: &str, hash: &Hash) -> String {
     let mut name = String::from(prefix);
-    name.push_str(&digest_hex(hash));
+    name.push_str(&hash.to_string());
     name
 }
 
-/// `sha256_<digest>`: the name of a definition, or of a construction cited by value.
+/// The link's text form, `bafyrei...`: the name of a definition, or of a construction cited by
+/// value.
 pub fn def_name(hash: &Hash) -> String {
-    prefixed("sha256_", hash)
+    hash.to_string()
 }
 
-/// `goal_sha256_<digest>`: the name by which `dafny`, `lean4` and `verus` cite a goal, and by
-/// which `rocq` names the type a goal states.
+/// `goal_bafyrei...`: the name by which `dafny`, `lean4` and `verus` cite a goal, and by which
+/// `rocq` names the type a goal states.
 pub fn goal_name(goal: &Hash) -> String {
-    prefixed("goal_sha256_", goal)
+    prefixed("goal_", goal)
 }
 
-/// `hole_sha256_<digest>`: the name by which `rocq` cites a goal.
+/// `hole_bafyrei...`: the name by which `rocq` cites a goal.
 #[cfg_attr(not(feature = "rocq"), allow(dead_code))]
 pub fn hole_name(goal: &Hash) -> String {
-    prefixed("hole_sha256_", goal)
+    prefixed("hole_", goal)
 }
 
-/// The digests that a text names: the goals it cites, whose names follow `marker`, and the
-/// others, which are definitions or constructions cited by value.
+/// The content hashes that a text names: the goals it cites, whose names follow `marker`, and
+/// the others, which are definitions or constructions cited by value.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Names {
     pub goals: BTreeSet<Hash>,
     pub others: BTreeSet<Hash>,
 }
 
-/// The names in `text`: each occurrence of `sha256_`, which must be followed by 64 lowercase
-/// hexadecimal digits, is a cited goal's if `marker` comes just before it.
+/// The names in `text`: each occurrence of `bafyrei`, which must begin the text form of a content
+/// hash, is a cited goal's if `marker` comes just before it.
 pub fn names(text: &[u8], marker: &[u8]) -> Result<Names, Error> {
     let mut found = Names::default();
     let mut at = 0;
-    while let Some(offset) = find(&text[at..], DIGEST) {
+    while let Some(offset) = find(&text[at..], NAME) {
         let start = at + offset;
-        let digits = start + DIGEST.len();
-        let digest = text
-            .get(digits..digits + 64)
-            .and_then(parse_digest)
-            .ok_or(Error::Invalid("a name that isn't followed by a digest"))?;
-        let hash = Hash::from_digest(digest);
+        let hash = text
+            .get(start..start + NAME_LEN)
+            .and_then(|name| core::str::from_utf8(name).ok())
+            .and_then(|name| name.parse::<Hash>().ok())
+            .ok_or(Error::Invalid("a name that isn't a content hash"))?;
         if text[..start].ends_with(marker) {
             found.goals.insert(hash);
         } else {
             found.others.insert(hash);
         }
-        at = digits;
+        at = start + NAME_LEN;
     }
     Ok(found)
 }
 
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
-}
-
-fn parse_digest(hex: &[u8]) -> Option<[u8; 32]> {
-    let nibble = |c: &u8| match c {
-        b'0'..=b'9' => Some(c - b'0'),
-        b'a'..=b'f' => Some(c - b'a' + 10),
-        _ => None,
-    };
-    let mut digest = [0u8; 32];
-    if hex.len() != 2 * digest.len() {
-        return None;
-    }
-    for (byte, [high, low]) in digest.iter_mut().zip(hex.as_chunks::<2>().0) {
-        *byte = nibble(high)? << 4 | nibble(low)?;
-    }
-    Some(digest)
 }
 
 /// One entry of a form's `links`.

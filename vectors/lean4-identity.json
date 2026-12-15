@@ -12,7 +12,7 @@
     {
       "export": "lean4/identity-cites.ndjson",
       "fixed": {
-        "sha256_6743655703ef1f95d886e71f243cf61ed48e21ff6ddc38efe7eaecc3e15a8f71": [
+        "bafyreidhinsvoa7pd6k5rbxhd4sdz5q62shcd73n3q4o7z7k5tb6cwupoe": [
           "value",
           "bafyreidhinsvoa7pd6k5rbxhd4sdz5q62shcd73n3q4o7z7k5tb6cwupoe",
           "bafyreihnzrzovlmlmnqcnn5qxw3nmzgot7q6i5yds3bgtzbzj5smy3g73y"
@@ -20,8 +20,8 @@
       },
       "identity": "bafyreig22vf5nnfhvuzckhoasilnwcrseut3fzcmrilk5hm3e5ncda36le",
       "identity_key": "846e6c65616e342f6964656e74697479d82a58250001711220a94f3c261f4c9f98bbd505942dee5fb92e845e7b90f7fa134803b484fb66c8bf005820298bec2eec74bff8770ce64bf0d1354565bf86cca22c2d09d008d4bac435a9fd",
-      "name": "the source goal `{ y : Nat // y = sha256_6743655703ef1f95d886e71f243cf61ed48e21ff6ddc38efe7eaecc3e15a8f71 41 }`",
-      "spec": "{ y : Nat // y = sha256_6743655703ef1f95d886e71f243cf61ed48e21ff6ddc38efe7eaecc3e15a8f71 41 }"
+      "name": "the source goal `{ y : Nat // y = bafyreidhinsvoa7pd6k5rbxhd4sdz5q62shcd73n3q4o7z7k5tb6cwupoe 41 }`",
+      "spec": "{ y : Nat // y = bafyreidhinsvoa7pd6k5rbxhd4sdz5q62shcd73n3q4o7z7k5tb6cwupoe 41 }"
     }
   ],
   "vectors": [

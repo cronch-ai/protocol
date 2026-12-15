@@ -43,8 +43,7 @@ fn each_object_is_written_under_the_digest_its_hash_names() {
     assert!(!objects.is_empty());
     for (cid, links) in objects {
         let h: Hash = cid.parse().unwrap();
-        let hex: String = h.digest().iter().map(|b| format!("{b:02x}")).collect();
-        let bytes = std::fs::read(out.join(hex)).unwrap();
+        let bytes = std::fs::read(out.join(cid)).unwrap();
         assert_eq!(Hash::of(&bytes), h);
         let object = Object::decode(&bytes).unwrap();
         let listed: Vec<String> = links

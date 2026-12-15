@@ -1949,8 +1949,7 @@ def run_http(directory):
 # --- The Lean 4 language definition (spec/languages/lean4.md)
 
 
-LEAN_NAME = re.compile(rb"sha256_")
-LEAN_DIGEST = re.compile(rb"[0-9a-f]{64}")
+LEAN_NAME = re.compile(rb"bafyrei")
 
 
 def lean_language_object(number):
@@ -2016,10 +2015,7 @@ def lean_names(text):
     b = text.encode()
     goals, values = set(), set()
     for match in LEAN_NAME.finditer(b):
-        digest = LEAN_DIGEST.match(b, match.end())
-        if digest is None:
-            raise Invalid("a name without a digest")
-        h = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        h = from_text(b[match.start() : match.start() + 59].decode(errors="replace"))
         (goals if b[: match.start()].endswith(b"goal_") else values).add(h)
     return goals, values
 
@@ -2352,7 +2348,7 @@ def lean_hash(text):
 
 
 def lean_name(prefix, h):
-    return prefix + h[2:].hex()
+    return prefix + text_form(h)
 
 
 def lean_module(c, goal, objects, filling):
@@ -2388,17 +2384,17 @@ def lean_module(c, goal, objects, filling):
         out = set()
         for s in sources:
             for r in s[3]:
-                out.add(lean_name("goal_sha256_", r[1].hash) if r[0] == "goal" else lean_name("sha256_", r[1].hash))
+                out.add(lean_name("goal_", r[1].hash) if r[0] == "goal" else lean_name("", r[1].hash))
         return out
 
     declarations = {}  # name -> (needs, text)
     open_goals = set()
-    todo = [("def", lean_name("sha256_", content_hash(c)), c, goal)]
+    todo = [("def", lean_name("", content_hash(c)), c, goal)]
 
     def refer(s):
         for r in s[3]:
             if r[0] == "value":
-                todo.append(("def", lean_name("sha256_", r[1].hash), at(r[1].hash, "construction"), at(r[2].hash, "goal")))
+                todo.append(("def", lean_name("", r[1].hash), at(r[1].hash, "construction"), at(r[2].hash, "goal")))
             else:
                 todo.append(("cited", r[1].hash))
 
@@ -2416,7 +2412,7 @@ def lean_module(c, goal, objects, filling):
                 continue
             h = item[1]
             cited = at(h, "goal")
-            name = lean_name("goal_sha256_", h)
+            name = lean_name("goal_", h)
             if h in filling:
                 todo.append(("def", name, at(filling[h], "construction"), cited))
             elif name not in declarations:
@@ -3159,8 +3155,8 @@ def lean_export(c, goal, objects, filling, release, definition=None):
             return builtin_names[encode(ref)]
         mode, forms = involved[h]
         if mode[0] in ("filled", "open"):
-            return (lean_name("goal_sha256_", h),)
-        base = (lean_name("sha256_", h),)
+            return (lean_name("goal_", h),)
+        base = (lean_name("", h),)
         return base if i is None else base + lean_member_suffix(forms[0], i)
 
     def ref_name(r, own):
@@ -3169,7 +3165,7 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         if r[0] == "member":
             return constant(r[1].hash, r[2])
         if r[0] == "goal":
-            return (lean_name("goal_sha256_", r[1].hash),)
+            return (lean_name("goal_", r[1].hash),)
         return constant(r[1].hash)
 
     def needs_of(k, roots, own):
@@ -3384,10 +3380,10 @@ def run_lean4(directory):
             if valid != v["valid"]:
                 failures.append(f"{name}: valid is {valid}")
             elif valid and "construction" in objects:
-                if lean_name("sha256_", content_hash(objects["construction"])) != v["def_name"]:
+                if lean_name("", content_hash(objects["construction"])) != v["def_name"]:
                     failures.append(f"{name}: def name")
             elif valid and "goal" in objects:
-                if lean_name("goal_sha256_", content_hash(objects["goal"])) != v["goal_name"]:
+                if lean_name("goal_", content_hash(objects["goal"])) != v["goal_name"]:
                     failures.append(f"{name}: goal name")
         except Invalid as e:
             failures.append(f"{name}: {e}")
@@ -3590,14 +3586,11 @@ def rocq_text(text):
 
 def rocq_names(text):
     """The digests that a text names, as hashes: those of cited goals, written
-    `hole_sha256_`, and the others."""
+    `hole_<name>`, and the others."""
     b = text.encode()
     goals, values = set(), set()
     for match in LEAN_NAME.finditer(b):
-        digest = LEAN_DIGEST.match(b, match.end())
-        if digest is None:
-            raise Invalid("a name without a digest")
-        h = b"\x12\x20" + bytes.fromhex(digest.group().decode())
+        h = from_text(b[match.start() : match.start() + 59].decode(errors="replace"))
         (goals if b[: match.start()].endswith(b"hole_") else values).add(h)
     return goals, values
 
@@ -3651,8 +3644,8 @@ def rocq_file(value):
         raise Invalid("a path a library file cannot have")
     if text == "" or any((ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F) and c not in "\t\n" for c in text):
         raise Invalid("a file text that is empty or has a control character")
-    if "sha256_" in text:
-        raise Invalid("a file text with sha256_")
+    if "bafyrei" in text:
+        raise Invalid("a file text with bafyrei")
     if any(not a < b for a, b in zip(requires, requires[1:])):
         raise Invalid("requires not in strictly ascending order")
     return path, text, requires
@@ -3723,14 +3716,14 @@ def rocq_compose(language, objects, filling, root):
         for r in refs:
             if r[0] == "value":
                 c, g = r[1].hash, r[2].hash
-                out.append(construction_file(lean_name("sha256_", c), at(c, "construction"), at(g, "goal")))
+                out.append(construction_file(lean_name("", c), at(c, "construction"), at(g, "goal")))
         for r in refs:
             if r[0] == "goal":
                 out.append(hole_file(r[1].hash))
         return sorted(out)
 
     def goal_file(g):
-        name = lean_name("goal_sha256_", content_hash(g))
+        name = lean_name("goal_", content_hash(g))
         if name + ".v" in files:
             return name
         if g["language"] != Link(language):
@@ -3758,7 +3751,7 @@ def rocq_compose(language, objects, filling, root):
         return name
 
     def hole_file(h):
-        name = lean_name("hole_sha256_", h)
+        name = lean_name("hole_", h)
         if name + ".v" in files:
             return name
         goal = at(h, "goal")
@@ -3783,7 +3776,7 @@ def rocq_compose(language, objects, filling, root):
 
 def rocq_files(c, goal, objects, filling):
     def root(library, construction_file):
-        construction_file(lean_name("sha256_", content_hash(c)), c, goal)
+        construction_file(lean_name("", content_hash(c)), c, goal)
     try:
         rocq_goal(goal)
         return rocq_compose(ROCQ_HASH, objects, filling, root)
@@ -3842,7 +3835,7 @@ def run_rocq(directory):
                     failures.append(f"{name}: valid is {ok}")
                 elif ok:
                     h = content_hash(goal)
-                    if (lean_name("goal_sha256_", h), lean_name("hole_sha256_", h)) != (v["goal_name"], v["hole_name"]):
+                    if (lean_name("goal_", h), lean_name("hole_", h)) != (v["goal_name"], v["hole_name"]):
                         failures.append(f"{name}: names")
                 continue
             construction = decode(bytes.fromhex(v["construction"]))
@@ -3853,7 +3846,7 @@ def run_rocq(directory):
                 continue
             if not ok:
                 continue
-            if lean_name("sha256_", content_hash(construction)) != v["def_name"]:
+            if lean_name("", content_hash(construction)) != v["def_name"]:
                 failures.append(f"{name}: def name")
             filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
             if composed(rocq_files(construction, goal, objects_of(v), filling)) != (v["files"], v.get("open")):
@@ -3982,7 +3975,7 @@ class TextLanguage:
 
     @staticmethod
     def needs(*sources):
-        return {lean_name("goal_sha256_" if r[0] == "goal" else "sha256_", r[1].hash) for s in sources for r in s[1]}
+        return {lean_name("goal_" if r[0] == "goal" else "", r[1].hash) for s in sources for r in s[1]}
 
     def compose(self, objects, filling, roots):
         """The declarations of the objects that `roots` involve, as composition gives them: name ->
@@ -4000,7 +3993,7 @@ class TextLanguage:
             item = todo.pop()
             if item[0] == "def":
                 h = item[1]
-                name = lean_name("sha256_", h)
+                name = lean_name("", h)
                 if name in declarations:
                     continue
                 body = self.definition(at(h, "definition"))
@@ -4016,7 +4009,7 @@ class TextLanguage:
             else:
                 h = item[1]
                 g = at(h, "goal")
-                name = lean_name("goal_sha256_", h)
+                name = lean_name("goal_", h)
                 if h in filling:
                     todo.append(("construction", name, at(filling[h], "construction"), g))
                 elif name not in declarations:
@@ -4044,7 +4037,7 @@ class TextLanguage:
         open, or None if composition fails."""
         try:
             self.goal(goal)
-            root = ("construction", lean_name("sha256_", content_hash(c)), c, goal)
+            root = ("construction", lean_name("", content_hash(c)), c, goal)
             declarations, open_goals = self.compose(objects, filling, [root])
         except (Invalid, KeyError):
             return None
@@ -4090,7 +4083,7 @@ class TextLanguage:
                     ok = valid(self.definition, d)
                     if ok != v["valid"]:
                         failures.append(f"{name}: valid is {ok}")
-                    elif ok and lean_name("sha256_", content_hash(d)) != v["def_name"]:
+                    elif ok and lean_name("", content_hash(d)) != v["def_name"]:
                         failures.append(f"{name}: def name")
                     elif "module" in v and self.definition_module(d, objects_of(v)) != v["module"]:
                         failures.append(f"{name}: module")
@@ -4101,7 +4094,7 @@ class TextLanguage:
                     ok = valid(self.goal, goal)
                     if ok != v["valid"]:
                         failures.append(f"{name}: valid is {ok}")
-                    elif ok and lean_name("goal_sha256_", content_hash(goal)) != v["goal_name"]:
+                    elif ok and lean_name("goal_", content_hash(goal)) != v["goal_name"]:
                         failures.append(f"{name}: goal name")
                     continue
                 c = decode(bytes.fromhex(v["construction"]))
@@ -4112,7 +4105,7 @@ class TextLanguage:
                     continue
                 if not ok:
                     continue
-                if lean_name("sha256_", content_hash(c)) != v["def_name"]:
+                if lean_name("", content_hash(c)) != v["def_name"]:
                     failures.append(f"{name}: def name")
                 filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
                 if composed(self.module(c, goal, objects_of(v), filling)) != (v["module"], v.get("open")):

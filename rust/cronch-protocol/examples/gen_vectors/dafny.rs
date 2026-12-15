@@ -1033,9 +1033,9 @@ pub fn vectors() -> Json {
             ),
         ),
         (
-            "a term with a name not followed by a digest",
+            "a term with a name that is not a content hash",
             &inc_goal,
-            raw("{\n  r := sha256_x(x);\n}", &[]),
+            raw("{\n  r := bafyreix(x);\n}", &[]),
         ),
     ] {
         out.push(construction_vector(name, g, &c, none()));

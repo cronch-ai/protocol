@@ -5,9 +5,8 @@
 //!
 //! `version` is the number of the `lean4` version to translate in. Each `summary.json` is the
 //! summary of a library the export uses, as this tool printed it: every name it has a reference
-//! for is passed as already translated. Each object made is written to `<out dir>/<sha256 of its
-//! bytes, in hex>`, which is the digest its content hash names. Then the library's summary is
-//! printed:
+//! for is passed as already translated. Each object made is written to `<out dir>/<its content
+//! hash>`, as `bafy...`. Then the library's summary is printed:
 //!
 //! ```json
 //! {"language": "bafy...",
@@ -59,7 +58,7 @@ fn main() {
     std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[2]));
     let mut objects = Map::new();
     for (h, o) in &made.objects {
-        let file = out.join(hex(h.digest()));
+        let file = out.join(h.to_string());
         std::fs::write(&file, o.encode()).unwrap_or_else(|_| fail(&file.display().to_string()));
         let links: Vec<Value> = o
             .links()
@@ -92,10 +91,6 @@ fn fail<T>(what: &str) -> T {
 
 fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_else(|_| fail(path))
-}
-
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// A name as the JavaScript package writes it: its parts joined by dots.
