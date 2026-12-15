@@ -5,7 +5,7 @@
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-pub use crate::names::{def_name, goal_name, Composed, Names, Reference, Source};
+pub use crate::names::{name, Composed, Names, Reference, Source};
 use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -217,8 +217,8 @@ fn named(text: &[u8], name: &str) -> Result<String, Error> {
 fn needs_of(names: &[&Names]) -> BTreeSet<String> {
     let mut needs = BTreeSet::new();
     for n in names {
-        needs.extend(n.goals.iter().map(goal_name));
-        needs.extend(n.others.iter().map(def_name));
+        needs.extend(n.goals.iter().map(crate::names::name));
+        needs.extend(n.others.iter().map(crate::names::name));
     }
     needs
 }
@@ -296,8 +296,11 @@ pub fn module_with_open_goals(
         _ => Err(Error::Invalid("a construction that is missing")),
     };
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
-    let mut functions: Vec<(String, &Construction, &Goal)> =
-        alloc::vec![(def_name(&construction.content_hash()), construction, goal)];
+    let mut functions: Vec<(String, &Construction, &Goal)> = alloc::vec![(
+        crate::names::name(&construction.content_hash()),
+        construction,
+        goal
+    )];
     let mut definitions: Vec<Hash> = Vec::new();
     let mut open: BTreeSet<Hash> = BTreeSet::new();
     while let Some((name, c, g)) = functions.pop() {
@@ -314,11 +317,13 @@ pub fn module_with_open_goals(
                 return Err(Error::Invalid("a cited goal in another language"));
             }
             match filling.get(cited) {
-                Some(filler) => {
-                    functions.push((goal_name(cited), construction_at(filler)?, cited_goal))
-                }
+                Some(filler) => functions.push((
+                    crate::names::name(cited),
+                    construction_at(filler)?,
+                    cited_goal,
+                )),
                 None => {
-                    let name = goal_name(cited);
+                    let name = crate::names::name(cited);
                     if !declarations.contains_key(&name) {
                         let spec = check_goal(cited_goal)?;
                         definitions.extend(spec.1.others.iter().copied());
@@ -345,7 +350,7 @@ pub fn definition_module(
 ) -> Result<String, Error> {
     let body = check_definition(definition)?;
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
-    let name = def_name(&definition.content_hash());
+    let name = crate::names::name(&definition.content_hash());
     let cited: Vec<Hash> = body.1.others.iter().copied().collect();
     declarations.insert(name.clone(), self::definition(name, &body)?);
     declare_definitions(&mut declarations, cited, objects, &definition.language)?;
@@ -359,7 +364,7 @@ fn declare_definitions(
     language: &Hash,
 ) -> Result<(), Error> {
     while let Some(h) = definitions.pop() {
-        let name = def_name(&h);
+        let name = crate::names::name(&h);
         if declarations.contains_key(&name) {
             continue;
         }

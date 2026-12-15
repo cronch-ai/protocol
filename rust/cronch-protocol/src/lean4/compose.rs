@@ -7,7 +7,7 @@ use super::kernel::{reach, Expr, Hints, Item, Kernel, Level, Ref};
 use super::{kernel_form, Name, NamePart, Release};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::names::{def_name, goal_name, Composed};
+use crate::names::Composed;
 use crate::object::{Construction, Goal, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::format;
@@ -305,9 +305,9 @@ pub fn export(
             return Ok(n.clone());
         }
         if modes.get(h).is_some_and(|m| m.cited()) {
-            return Ok(vec![NamePart::Str(goal_name(h))]);
+            return Ok(vec![NamePart::Str(crate::names::name(h))]);
         }
-        let mut n = vec![NamePart::Str(def_name(h))];
+        let mut n = vec![NamePart::Str(crate::names::name(h))];
         if let Some(i) = position {
             let (k, _) = forms
                 .get(h)
@@ -324,7 +324,7 @@ pub fn export(
             Ref::Own(i) => constant_name(own, Some(*i)),
             Ref::Def(h) | Ref::Value(h, _) => constant_name(h, None),
             Ref::Member(h, i) => constant_name(h, Some(*i)),
-            Ref::Goal(g) => Ok(vec![NamePart::Str(goal_name(g))]),
+            Ref::Goal(g) => Ok(vec![NamePart::Str(crate::names::name(g))]),
         }
     };
 

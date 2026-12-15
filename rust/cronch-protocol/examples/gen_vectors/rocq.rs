@@ -1,6 +1,6 @@
-use super::{arr, hex, m, t, Json};
+use super::{arr, cite, hex, m, t, Json};
 use cronch_protocol::cbor::Value;
-use cronch_protocol::rocq::{self, def_name, goal_name, hole_name, File, Reference, Source};
+use cronch_protocol::rocq::{self, name, File, Reference, Source};
 use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Object};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -96,16 +96,11 @@ fn none() -> Composition {
 
 fn goal_vector(name: &str, goal: &Goal) -> Json {
     let valid = rocq::check_goal(goal).is_ok();
-    let mut v = json!({
+    json!({
         "name": name,
         "goal": encoded(Object::Goal(goal.clone())),
         "valid": valid,
-    });
-    if valid {
-        v["goal_name"] = json!(goal_name(&goal.content_hash()));
-        v["hole_name"] = json!(hole_name(&goal.content_hash()));
-    }
-    v
+    })
 }
 
 fn definition_vector(name: &str, d: &Definition) -> Json {
@@ -162,7 +157,6 @@ fn construction_vector(
         assert!(composition.accepted.is_none() && composition.objects.is_empty());
         return (v, None);
     }
-    v["def_name"] = json!(def_name(&c.content_hash()));
     let objects: BTreeMap<Hash, Object> = composition
         .objects
         .iter()
@@ -216,7 +210,7 @@ pub fn vectors() -> Json {
     let step_spec = "forall k : nat, k + 0 = k -> S k + 0 = S k";
     let step_goal = goal(step_spec);
     let (g, h) = (plus_goal.content_hash(), step_goal.content_hash());
-    let hn = hole_name(&h);
+    let hn = cite(&h);
     let induction_term = format!("fun n => nat_ind (fun k => k + 0 = k) eq_refl {hn} n");
     let induction = Construction {
         term: source(&[], &induction_term, &[Reference::Goal(h)]),
@@ -229,9 +223,9 @@ pub fn vectors() -> Json {
         with(vec![Object::Goal(step_goal.clone())], true),
     );
     let (gn, hg, cn) = (
-        goal_name(&g),
-        goal_name(&h),
-        def_name(&induction.content_hash()),
+        rocq::type_name(&g),
+        rocq::type_name(&h),
+        name(&induction.content_hash()),
     );
     let expected = vec![
         (format!("{gn}.v"), format!("Definition {gn} :=\n{plus_spec}.\n")),
@@ -291,7 +285,7 @@ pub fn vectors() -> Json {
     // A program, and the goal of its value at an input, which cites it by value.
     let fn_goal = goal("nat -> nat");
     let inc = construction("fun n => n + 1");
-    let inc_name = def_name(&inc.content_hash());
+    let inc_name = name(&inc.content_hash());
     let inc_value = Reference::Value(inc.content_hash(), fn_goal.content_hash());
     let value_goal = goal_of(source(
         &[],
@@ -317,7 +311,7 @@ pub fn vectors() -> Json {
         &construction("exist _ 41 eq_refl"),
         with(inc_objects(), false),
     ));
-    let tactics_name = def_name(&tactics.content_hash());
+    let tactics_name = name(&tactics.content_hash());
     let twice_goal = goal("forall m : nat, (m + 0) + 0 = m");
     out.push(cv(
         "a lemma that cites a construction by value",
@@ -471,7 +465,7 @@ pub fn vectors() -> Json {
         language: dafny::language_hash(),
         spec: step_goal.spec.clone(),
     };
-    let foreign_hn = hole_name(&foreign_goal.content_hash());
+    let foreign_hn = cite(&foreign_goal.content_hash());
     out.push(cv(
         "a cited goal in another language",
         &plus_goal,
@@ -513,6 +507,17 @@ pub fn vectors() -> Json {
             "links with a goal the term doesn't cite",
             &plus_goal,
             raw("fun n => eq_refl", &[Reference::Goal(h)]),
+        ),
+        (
+            "a term that names a goal's type, `goal_` and the goal's name",
+            &plus_goal,
+            raw(
+                &format!(
+                    "fun n => (nat_ind (fun k => k + 0 = k) eq_refl {hn} n : {})",
+                    rocq::type_name(&g)
+                ),
+                &[Reference::Goal(h), Reference::Goal(g)],
+            ),
         ),
         (
             "a term whose links lack a construction it names",
@@ -657,7 +662,7 @@ pub fn vectors() -> Json {
     }
 
     json!({
-        "description": "The Rocq language definition (spec/languages/rocq.md). `language` is the encoding of the `rocq` language (Section 2), and `language_hash` its content hash. A vector with `definition` is checked as a definition, and for one with `files`, `objects` holds the definitions it requires and `files` are its own files (Section 4), or null where composition fails; one with `construction` as a construction checked against `goal`; and otherwise `goal` is checked as a goal. `goal_name`, `hole_name` and `def_name` are the names of Section 3.6 of a valid goal or construction. For a valid construction, `objects` holds the objects that composition needs, other than the construction and `goal`, `filling` maps the content hash of each cited goal it fills to the content hash of the construction that fills it, and `files` are the files that composition forms (Section 4), in order, or null where composition fails; `open` lists the content hashes of the cited goals that `filling` leaves open. Composition with a closed filling MUST form the same files if `open` is empty, and fail otherwise. `accepted` is the verdict of the check of Section 5 on the last file, with the axioms of the open cited goals allowed, by Rocq 9.3.0 (tools/rocq/check_vectors.py).",
+        "description": "The Rocq language definition (spec/languages/rocq.md). `language` is the encoding of the `rocq` language (Section 2), and `language_hash` its content hash. A vector with `definition` is checked as a definition, and for one with `files`, `objects` holds the definitions it requires and `files` are its own files (Section 4), or null where composition fails; one with `construction` as a construction checked against `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the objects that composition needs, other than the construction and `goal`, `filling` maps the content hash of each cited goal it fills to the content hash of the construction that fills it, and `files` are the files that composition forms (Section 4), in order, or null where composition fails; `open` lists the content hashes of the cited goals that `filling` leaves open. Composition with a closed filling MUST form the same files if `open` is empty, and fail otherwise. `accepted` is the verdict of the check of Section 5 on the last file, with the axioms of the open cited goals allowed, by Rocq 9.3.0 (tools/rocq/check_vectors.py).",
         "language": encoded(Object::Language(language)),
         "language_hash": rocq::language_hash().to_string(),
         "vectors": out,

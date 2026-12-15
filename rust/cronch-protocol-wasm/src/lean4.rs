@@ -169,21 +169,6 @@ pub fn language_hash(number: u32) -> Result<String> {
         .ok_or_else(|| type_error("not a version of lean4"))
 }
 
-/// The name by which a source-form text refers to the construction with this content hash, by
-/// its value.
-#[wasm_bindgen(js_name = lean4DefName)]
-pub fn def_name(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] construction: &str,
-) -> Result<String> {
-    Ok(lean4::def_name(&hash(construction)?))
-}
-
-/// The name by which a source-form term cites the goal with this content hash.
-#[wasm_bindgen(js_name = lean4GoalName)]
-pub fn goal_name(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<String> {
-    Ok(lean4::goal_name(&hash(goal)?))
-}
-
 /// The module that source composition forms for `construction` checked against `goal`, from
 /// `objects` (the goals and constructions that they link to, and the constructions of the
 /// filling) and `filling` (the content hash of the construction assigned to each cited goal, by

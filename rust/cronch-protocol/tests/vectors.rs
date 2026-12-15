@@ -874,7 +874,7 @@ fn lean4_dotted(n: &cronch_protocol::lean4::Name) -> String {
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4() {
-    use cronch_protocol::lean4::{self, def_name, goal_name};
+    use cronch_protocol::lean4;
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
@@ -905,8 +905,6 @@ fn lean4() {
         construction: Option<String>,
         definition: Option<String>,
         valid: bool,
-        goal_name: Option<String>,
-        def_name: Option<String>,
     }
 
     #[derive(Deserialize)]
@@ -953,14 +951,6 @@ fn lean4() {
         };
         let Some(c) = &v.construction else {
             assert_eq!(lean4::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(
-                    Some(goal_name(&goal.content_hash())),
-                    v.goal_name,
-                    "{}",
-                    v.name
-                );
-            }
             continue;
         };
         let Object::Construction(c) = object(c) else {
@@ -972,9 +962,6 @@ fn lean4() {
             "{}",
             v.name
         );
-        if v.valid {
-            assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
-        }
     }
 
     let mut pool = BTreeMap::new();
@@ -1121,7 +1108,7 @@ fn lean4() {
 #[cfg(feature = "rocq")]
 #[test]
 fn rocq() {
-    use cronch_protocol::rocq::{self, def_name, goal_name, hole_name};
+    use cronch_protocol::rocq;
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
@@ -1139,9 +1126,6 @@ fn rocq() {
         definition: Option<String>,
         construction: Option<String>,
         valid: bool,
-        goal_name: Option<String>,
-        hole_name: Option<String>,
-        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         files: Option<Vec<RocqFileOut>>,
@@ -1201,20 +1185,6 @@ fn rocq() {
         };
         let Some(c) = &v.construction else {
             assert_eq!(rocq::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(
-                    Some(goal_name(&goal.content_hash())),
-                    v.goal_name,
-                    "{}",
-                    v.name
-                );
-                assert_eq!(
-                    Some(hole_name(&goal.content_hash())),
-                    v.hole_name,
-                    "{}",
-                    v.name
-                );
-            }
             continue;
         };
         let Object::Construction(c) = object(c) else {
@@ -1224,7 +1194,6 @@ fn rocq() {
         if !v.valid {
             continue;
         }
-        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
         let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()
@@ -1262,7 +1231,7 @@ fn rocq() {
 #[cfg(feature = "verus")]
 #[test]
 fn verus() {
-    use cronch_protocol::verus::{self, def_name, goal_name};
+    use cronch_protocol::verus;
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
@@ -1280,8 +1249,6 @@ fn verus() {
         definition: Option<String>,
         construction: Option<String>,
         valid: bool,
-        goal_name: Option<String>,
-        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         module: Option<String>,
@@ -1309,9 +1276,6 @@ fn verus() {
                 panic!("not a definition: {}", v.name)
             };
             assert_eq!(verus::check_definition(&d).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(Some(def_name(&d.content_hash())), v.def_name, "{}", v.name);
-            }
             if let Some(cited) = &v.objects {
                 let objects: BTreeMap<Hash, Object> = cited
                     .iter()
@@ -1332,14 +1296,6 @@ fn verus() {
         };
         let Some(c) = &v.construction else {
             assert_eq!(verus::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(
-                    Some(goal_name(&goal.content_hash())),
-                    v.goal_name,
-                    "{}",
-                    v.name
-                );
-            }
             continue;
         };
         let Object::Construction(c) = object(c) else {
@@ -1349,7 +1305,6 @@ fn verus() {
         if !v.valid {
             continue;
         }
-        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
         let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()
@@ -1387,7 +1342,7 @@ fn verus() {
 #[cfg(feature = "dafny")]
 #[test]
 fn dafny() {
-    use cronch_protocol::dafny::{self, def_name, goal_name};
+    use cronch_protocol::dafny;
     use cronch_protocol::Hash;
     use std::collections::BTreeMap;
 
@@ -1405,8 +1360,6 @@ fn dafny() {
         definition: Option<String>,
         construction: Option<String>,
         valid: bool,
-        goal_name: Option<String>,
-        def_name: Option<String>,
         objects: Option<Vec<String>>,
         filling: Option<BTreeMap<String, String>>,
         module: Option<String>,
@@ -1434,9 +1387,6 @@ fn dafny() {
                 panic!("not a definition: {}", v.name)
             };
             assert_eq!(dafny::check_definition(&d).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(Some(def_name(&d.content_hash())), v.def_name, "{}", v.name);
-            }
             if let Some(cited) = &v.objects {
                 let objects: BTreeMap<Hash, Object> = cited
                     .iter()
@@ -1457,14 +1407,6 @@ fn dafny() {
         };
         let Some(c) = &v.construction else {
             assert_eq!(dafny::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
-            if v.valid {
-                assert_eq!(
-                    Some(goal_name(&goal.content_hash())),
-                    v.goal_name,
-                    "{}",
-                    v.name
-                );
-            }
             continue;
         };
         let Object::Construction(c) = object(c) else {
@@ -1474,7 +1416,6 @@ fn dafny() {
         if !v.valid {
             continue;
         }
-        assert_eq!(Some(def_name(&c.content_hash())), v.def_name, "{}", v.name);
         let objects: BTreeMap<Hash, Object> = v
             .objects
             .unwrap()

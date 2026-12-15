@@ -7,7 +7,7 @@ use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::names::{
-    check_links, def_name, goal_name, links_value, names, read_links, Composed, Names, Reference,
+    check_links, links_of, links_value, names, read_links, Composed, Names, Reference,
 };
 use crate::object::{Construction, Goal, Object};
 use crate::wire::{self, map, Fields};
@@ -48,31 +48,25 @@ impl Source {
         })
     }
 
-    /// The source of `text` for `release`, with the links its names call for: `["goal", g]` for
-    /// each name after `goal_`, and `["value", c, goal_of(c)]` for each other.
+    /// The source of `text` for `release`, with the links its names call for: `reference_of`
+    /// gives each name's `["goal", g]` or `["value", c, g]`.
     pub fn of_text(
         release: &str,
         text: &str,
-        goal_of: impl Fn(&Hash) -> Option<Hash>,
+        reference_of: impl Fn(&Hash) -> Option<Reference>,
     ) -> Result<Source, Error> {
-        let found = names(text.as_bytes(), b"goal_")?;
-        let mut links: Vec<Reference> = found.goals.iter().map(|g| Reference::Goal(*g)).collect();
-        for c in &found.others {
-            let g = goal_of(c).ok_or(Error::Invalid("a construction whose goal is unknown"))?;
-            links.push(Reference::Value(*c, g));
-        }
         Ok(Source {
             release: String::from(release),
             text: String::from(text),
-            links: read_links(links_value(&links))?,
+            links: links_of(text, reference_of)?,
         })
     }
 
     /// The names of its text, if its `links` hold exactly one reference for each.
     pub fn names(&self) -> Result<Names, Error> {
-        let found = names(self.text.as_bytes(), b"goal_")?;
-        check_links(&found, &self.links, |r| matches!(r, Reference::Value(..)))?;
-        Ok(found)
+        check_links(&names(self.text.as_bytes())?, &self.links, |r| {
+            matches!(r, Reference::Value(..))
+        })
     }
 
     /// The constructions it cites by value, each with its goal.
@@ -136,8 +130,8 @@ struct Declaration {
 fn needs(sources: &[&Source]) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for s in sources {
-        out.extend(s.goals().map(|g| goal_name(&g)));
-        out.extend(s.values().map(|(c, _)| def_name(&c)));
+        out.extend(s.goals().map(|g| crate::names::name(&g)));
+        out.extend(s.values().map(|(c, _)| crate::names::name(&c)));
     }
     out
 }
@@ -231,14 +225,14 @@ pub fn module_with_open_goals<'o>(
     let mut declarations: BTreeMap<String, Declaration> = BTreeMap::new();
     let mut open: BTreeSet<Hash> = BTreeSet::new();
     let mut pending: Vec<Pending> = vec![Pending::Def(
-        def_name(&construction.content_hash()),
+        crate::names::name(&construction.content_hash()),
         construction,
         goal,
     )];
     let refer = |pending: &mut Vec<Pending<'o>>, s: &Source| -> Result<(), Error> {
         for (c, g) in s.values() {
             pending.push(Pending::Def(
-                def_name(&c),
+                crate::names::name(&c),
                 construction_at(objects, &c)?,
                 goal_at(objects, &g)?,
             ));
@@ -264,7 +258,7 @@ pub fn module_with_open_goals<'o>(
             }
             Pending::Cited(h) => {
                 let cited_goal = goal_at(objects, &h)?;
-                let name = goal_name(&h);
+                let name = crate::names::name(&h);
                 match filling.get(&h) {
                     Some(filler) => pending.push(Pending::Def(
                         name,

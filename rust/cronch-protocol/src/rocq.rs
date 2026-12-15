@@ -6,7 +6,7 @@ use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::names::{check_links, links_value, names, read_links};
-pub use crate::names::{def_name, goal_name, hole_name, Composed, Names, Reference};
+pub use crate::names::{name, Composed, Names, Reference};
 use crate::object::{Construction, Definition, Goal, Language, Object};
 use crate::wire::{self, map, Fields};
 use alloc::collections::{BTreeMap, BTreeSet};
@@ -115,8 +115,9 @@ impl Source {
             return Err(Error::Invalid("a source form that repeats an import"));
         }
         check_text(&text)?;
-        let found = names(text.as_bytes(), b"hole_")?;
-        check_links(&found, &links, |r| matches!(r, Reference::Value(..)))?;
+        let found = check_links(&names(text.as_bytes())?, &links, |r| {
+            matches!(r, Reference::Value(..))
+        })?;
         Ok((
             Source {
                 imports,
@@ -343,7 +344,7 @@ impl Composer<'_> {
         for (c, g) in source.values().collect::<Vec<_>>() {
             let cited = self.construction(&c)?;
             let goal = self.goal(&g)?;
-            referred.push(self.construction_file(def_name(&c), &cited, &goal)?);
+            referred.push(self.construction_file(crate::names::name(&c), &cited, &goal)?);
         }
         for g in source.goals().collect::<Vec<_>>() {
             let goal = self.goal(&g)?;
@@ -355,7 +356,7 @@ impl Composer<'_> {
 
     /// The file `goal_<g>.v` of `goal`, and those it needs.
     fn goal_file(&mut self, goal: &Goal) -> Result<String, Error> {
-        let name = goal_name(&goal.content_hash());
+        let name = type_name(&goal.content_hash());
         if self.files.contains_key(&(name.clone() + ".v")) {
             return Ok(name);
         }
@@ -412,10 +413,10 @@ impl Composer<'_> {
         Ok(name)
     }
 
-    /// The file `hole_<h>.v` of the cited goal `h`: its construction in the filling, or an
+    /// The file `<h>.v` of the cited goal `h`: its construction in the filling, or an
     /// axiom if it is open.
     fn hole_file(&mut self, h: &Hash, goal: &Goal) -> Result<String, Error> {
-        let name = hole_name(h);
+        let name = crate::names::name(h);
         if self.files.contains_key(&(name.clone() + ".v")) {
             return Ok(name);
         }
@@ -494,7 +495,11 @@ pub fn files_with_open_goals(
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<Composed<Vec<(String, String)>>, Error> {
     let mut c = composer(goal.language, objects, filling);
-    c.construction_file(def_name(&construction.content_hash()), construction, goal)?;
+    c.construction_file(
+        crate::names::name(&construction.content_hash()),
+        construction,
+        goal,
+    )?;
     let open = core::mem::take(&mut c.open);
     Ok(Composed {
         formed: c.place()?,
@@ -516,4 +521,12 @@ pub fn definition_files(
     let mut c = composer(definition.language, &with_it, &none);
     c.library(&h)?;
     c.place()
+}
+
+/// `goal_bafyrei...`: the name composition gives the type that a goal states, which no text
+/// can name, since a name in a text can't continue an identifier.
+pub fn type_name(goal: &Hash) -> String {
+    let mut out = String::from("goal_");
+    out.push_str(&crate::names::name(goal));
+    out
 }

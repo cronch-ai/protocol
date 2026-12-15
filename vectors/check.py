@@ -2009,15 +2009,24 @@ def lean_text(text):
     return text
 
 
-def lean_names(text):
-    """The digests of the cited goals and of the constructions cited by value that a text names,
-    as hashes."""
+def text_names(text):
+    """The content hashes that a dafny, lean4, rocq or verus text names: each occurrence of
+    `bafyrei` that does not continue an identifier begins one."""
     b = text.encode()
-    goals, values = set(), set()
+    names = set()
     for match in LEAN_NAME.finditer(b):
-        h = from_text(b[match.start() : match.start() + 59].decode(errors="replace"))
-        (goals if b[: match.start()].endswith(b"goal_") else values).add(h)
-    return goals, values
+        start = match.start()
+        if start > 0 and (chr(b[start - 1]).isascii() and (chr(b[start - 1]).isalnum() or b[start - 1] in b"_'")):
+            raise Invalid("a name that continues an identifier")
+        names.add(from_text(b[start : start + 59].decode(errors="replace")))
+    return names
+
+
+def check_named(text, refs):
+    """That `refs` holds exactly one reference for each name of `text`."""
+    named = [r[1].hash for r in refs]
+    if set(named) != text_names(text) or len(set(named)) != len(named):
+        raise Invalid("links that aren't the names of the text")
 
 
 def lean_source_ref(r):
@@ -2044,13 +2053,7 @@ def lean_source(value, version):
     for r in refs:
         lean_source_ref(r)
     ascending(refs)
-    goals, values = lean_names(text)
-    cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
-    cited_values = [r[1].hash for r in refs if r[0] == "value"]
-    if set(cited_goals) != goals or len(cited_goals) != len(goals):
-        raise Invalid("links whose goals aren't the text's cited goals")
-    if set(cited_values) != values or len(cited_values) != len(values):
-        raise Invalid("links whose values aren't the text's constructions")
+    check_named(text, refs)
     return value["release"], text, refs
 
 
@@ -2347,10 +2350,6 @@ def lean_hash(text):
     return from_text(text)
 
 
-def lean_name(prefix, h):
-    return prefix + text_form(h)
-
-
 def lean_module(c, goal, objects, filling):
     """The module that source composition forms and the sorted hashes of the cited
     goals that `filling` leaves open, or None if composition fails."""
@@ -2384,17 +2383,17 @@ def lean_module(c, goal, objects, filling):
         out = set()
         for s in sources:
             for r in s[3]:
-                out.add(lean_name("goal_", r[1].hash) if r[0] == "goal" else lean_name("", r[1].hash))
+                out.add(text_form(r[1].hash))
         return out
 
     declarations = {}  # name -> (needs, text)
     open_goals = set()
-    todo = [("def", lean_name("", content_hash(c)), c, goal)]
+    todo = [("def", text_form(content_hash(c)), c, goal)]
 
     def refer(s):
         for r in s[3]:
             if r[0] == "value":
-                todo.append(("def", lean_name("", r[1].hash), at(r[1].hash, "construction"), at(r[2].hash, "goal")))
+                todo.append(("def", text_form(r[1].hash), at(r[1].hash, "construction"), at(r[2].hash, "goal")))
             else:
                 todo.append(("cited", r[1].hash))
 
@@ -2412,7 +2411,7 @@ def lean_module(c, goal, objects, filling):
                 continue
             h = item[1]
             cited = at(h, "goal")
-            name = lean_name("goal_", h)
+            name = text_form(h)
             if h in filling:
                 todo.append(("def", name, at(filling[h], "construction"), cited))
             elif name not in declarations:
@@ -3155,8 +3154,8 @@ def lean_export(c, goal, objects, filling, release, definition=None):
             return builtin_names[encode(ref)]
         mode, forms = involved[h]
         if mode[0] in ("filled", "open"):
-            return (lean_name("goal_", h),)
-        base = (lean_name("", h),)
+            return (text_form(h),)
+        base = (text_form(h),)
         return base if i is None else base + lean_member_suffix(forms[0], i)
 
     def ref_name(r, own):
@@ -3165,7 +3164,7 @@ def lean_export(c, goal, objects, filling, release, definition=None):
         if r[0] == "member":
             return constant(r[1].hash, r[2])
         if r[0] == "goal":
-            return (lean_name("goal_", r[1].hash),)
+            return (text_form(r[1].hash),)
         return constant(r[1].hash)
 
     def needs_of(k, roots, own):
@@ -3379,12 +3378,6 @@ def run_lean4(directory):
                 valid = False
             if valid != v["valid"]:
                 failures.append(f"{name}: valid is {valid}")
-            elif valid and "construction" in objects:
-                if lean_name("", content_hash(objects["construction"])) != v["def_name"]:
-                    failures.append(f"{name}: def name")
-            elif valid and "goal" in objects:
-                if lean_name("goal_", content_hash(objects["goal"])) != v["goal_name"]:
-                    failures.append(f"{name}: goal name")
         except Invalid as e:
             failures.append(f"{name}: {e}")
     pool = {}
@@ -3584,17 +3577,6 @@ def rocq_text(text):
     return text
 
 
-def rocq_names(text):
-    """The digests that a text names, as hashes: those of cited goals, written
-    `hole_<name>`, and the others."""
-    b = text.encode()
-    goals, values = set(), set()
-    for match in LEAN_NAME.finditer(b):
-        h = from_text(b[match.start() : match.start() + 59].decode(errors="replace"))
-        (goals if b[: match.start()].endswith(b"hole_") else values).add(h)
-    return goals, values
-
-
 def rocq_link_list(items, what):
     if not isinstance(items, list) or not all(isinstance(x, Link) for x in items):
         raise Invalid(f"{what} that are not links")
@@ -3619,13 +3601,7 @@ def rocq_source(value):
     for r in refs:
         lean_source_ref(r)
     ascending(refs)
-    goals, values = rocq_names(text)
-    cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
-    cited_values = [r[1].hash for r in refs if r[0] == "value"]
-    if set(cited_goals) != goals or len(cited_goals) != len(goals):
-        raise Invalid("links whose goals aren't the text's cited goals")
-    if set(cited_values) != values or len(cited_values) != len(values):
-        raise Invalid("links whose values aren't the text's")
+    check_named(text, refs)
     return imports, text, refs
 
 
@@ -3716,14 +3692,14 @@ def rocq_compose(language, objects, filling, root):
         for r in refs:
             if r[0] == "value":
                 c, g = r[1].hash, r[2].hash
-                out.append(construction_file(lean_name("", c), at(c, "construction"), at(g, "goal")))
+                out.append(construction_file(text_form(c), at(c, "construction"), at(g, "goal")))
         for r in refs:
             if r[0] == "goal":
                 out.append(hole_file(r[1].hash))
         return sorted(out)
 
     def goal_file(g):
-        name = lean_name("goal_", content_hash(g))
+        name = "goal_" + text_form(content_hash(g))
         if name + ".v" in files:
             return name
         if g["language"] != Link(language):
@@ -3751,7 +3727,7 @@ def rocq_compose(language, objects, filling, root):
         return name
 
     def hole_file(h):
-        name = lean_name("hole_", h)
+        name = text_form(h)
         if name + ".v" in files:
             return name
         goal = at(h, "goal")
@@ -3776,7 +3752,7 @@ def rocq_compose(language, objects, filling, root):
 
 def rocq_files(c, goal, objects, filling):
     def root(library, construction_file):
-        construction_file(lean_name("", content_hash(c)), c, goal)
+        construction_file(text_form(content_hash(c)), c, goal)
     try:
         rocq_goal(goal)
         return rocq_compose(ROCQ_HASH, objects, filling, root)
@@ -3833,10 +3809,6 @@ def run_rocq(directory):
                 ok = valid(rocq_goal, goal)
                 if ok != v["valid"]:
                     failures.append(f"{name}: valid is {ok}")
-                elif ok:
-                    h = content_hash(goal)
-                    if (lean_name("goal_", h), lean_name("hole_", h)) != (v["goal_name"], v["hole_name"]):
-                        failures.append(f"{name}: names")
                 continue
             construction = decode(bytes.fromhex(v["construction"]))
             check_object(construction)
@@ -3846,8 +3818,6 @@ def run_rocq(directory):
                 continue
             if not ok:
                 continue
-            if lean_name("", content_hash(construction)) != v["def_name"]:
-                failures.append(f"{name}: def name")
             filling = {lean_hash(g): lean_hash(c) for g, c in v["filling"].items()}
             if composed(rocq_files(construction, goal, objects_of(v), filling)) != (v["files"], v.get("open")):
                 failures.append(f"{name}: files")
@@ -3934,13 +3904,7 @@ class TextLanguage:
             if not (isinstance(r, list) and len(r) == 2 and r[0] in ("goal", "def") and isinstance(r[1], Link)):
                 raise Invalid("a link that is neither a goal nor a def reference")
         ascending(refs)
-        goals, defs = lean_names(text)
-        cited_goals = [r[1].hash for r in refs if r[0] == "goal"]
-        cited_defs = [r[1].hash for r in refs if r[0] == "def"]
-        if set(cited_goals) != goals or len(cited_goals) != len(goals):
-            raise Invalid("links whose goals aren't the text's cited goals")
-        if set(cited_defs) != defs or len(cited_defs) != len(defs):
-            raise Invalid("links whose definitions aren't the text's")
+        check_named(text, refs)
         return text, refs
 
     def check_language(self, m):
@@ -3975,7 +3939,7 @@ class TextLanguage:
 
     @staticmethod
     def needs(*sources):
-        return {lean_name("goal_" if r[0] == "goal" else "", r[1].hash) for s in sources for r in s[1]}
+        return {text_form(r[1].hash) for s in sources for r in s[1]}
 
     def compose(self, objects, filling, roots):
         """The declarations of the objects that `roots` involve, as composition gives them: name ->
@@ -3993,7 +3957,7 @@ class TextLanguage:
             item = todo.pop()
             if item[0] == "def":
                 h = item[1]
-                name = lean_name("", h)
+                name = text_form(h)
                 if name in declarations:
                     continue
                 body = self.definition(at(h, "definition"))
@@ -4009,7 +3973,7 @@ class TextLanguage:
             else:
                 h = item[1]
                 g = at(h, "goal")
-                name = lean_name("goal_", h)
+                name = text_form(h)
                 if h in filling:
                     todo.append(("construction", name, at(filling[h], "construction"), g))
                 elif name not in declarations:
@@ -4037,7 +4001,7 @@ class TextLanguage:
         open, or None if composition fails."""
         try:
             self.goal(goal)
-            root = ("construction", lean_name("", content_hash(c)), c, goal)
+            root = ("construction", text_form(content_hash(c)), c, goal)
             declarations, open_goals = self.compose(objects, filling, [root])
         except (Invalid, KeyError):
             return None
@@ -4083,8 +4047,6 @@ class TextLanguage:
                     ok = valid(self.definition, d)
                     if ok != v["valid"]:
                         failures.append(f"{name}: valid is {ok}")
-                    elif ok and lean_name("", content_hash(d)) != v["def_name"]:
-                        failures.append(f"{name}: def name")
                     elif "module" in v and self.definition_module(d, objects_of(v)) != v["module"]:
                         failures.append(f"{name}: module")
                     continue
@@ -4094,8 +4056,6 @@ class TextLanguage:
                     ok = valid(self.goal, goal)
                     if ok != v["valid"]:
                         failures.append(f"{name}: valid is {ok}")
-                    elif ok and lean_name("goal_", content_hash(goal)) != v["goal_name"]:
-                        failures.append(f"{name}: goal name")
                     continue
                 c = decode(bytes.fromhex(v["construction"]))
                 check_object(c)
@@ -4105,8 +4065,6 @@ class TextLanguage:
                     continue
                 if not ok:
                     continue
-                if lean_name("", content_hash(c)) != v["def_name"]:
-                    failures.append(f"{name}: def name")
                 filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
                 if composed(self.module(c, goal, objects_of(v), filling)) != (v["module"], v.get("open")):
                     failures.append(f"{name}: module")

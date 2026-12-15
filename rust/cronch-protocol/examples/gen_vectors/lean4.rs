@@ -1,9 +1,9 @@
-use super::{hex, Json};
+use super::{cite, hex, is_cited, Json};
 use cronch_protocol::cbor::Value;
 use cronch_protocol::lean4::builtins::{VERSION_1, VERSION_2};
 use cronch_protocol::lean4::kernel::{Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
 use cronch_protocol::lean4::translate::{self, Export, Translation};
-use cronch_protocol::lean4::{self, def_name, goal_name, Name, NamePart, Reference, Source};
+use cronch_protocol::lean4::{self, name, Name, NamePart, Reference, Source};
 
 use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Object};
 use serde_json::json;
@@ -47,16 +47,22 @@ fn encoded(object: &Object) -> String {
 
 // --- Source form
 
-/// A source form of `text`, with the links its names call for: a cited goal for each name after
-/// `goal_`, and for each other the construction of `values` it names, by value.
+/// A source form of `text`, with the links its names call for: a cited goal for each name `cite`
+/// gave, and for each other the construction of `values` it names, by value.
 fn source(text: &str, values: &[(&Construction, &Goal)]) -> Value {
     let values: BTreeMap<Hash, Hash> = values
         .iter()
         .map(|(c, g)| (c.content_hash(), g.content_hash()))
         .collect();
-    Source::of_text(RELEASE, text, |c| values.get(c).copied())
-        .unwrap()
-        .to_value()
+    Source::of_text(RELEASE, text, |h| {
+        if is_cited(h) {
+            Some(Reference::Goal(*h))
+        } else {
+            values.get(h).map(|g| Reference::Value(*h, *g))
+        }
+    })
+    .unwrap()
+    .to_value()
 }
 
 /// A source form of `text`, with `links` as given.
@@ -94,26 +100,17 @@ fn decl(name: &str, spec: &str, term: &str) -> String {
 
 fn goal_vector(name: &str, goal: &Goal) -> Json {
     let valid = lean4::check_goal(goal).is_ok();
-    let mut v =
-        json!({ "name": name, "goal": encoded(&Object::Goal(goal.clone())), "valid": valid });
-    if valid {
-        v["goal_name"] = json!(goal_name(&goal.content_hash()));
-    }
-    v
+    json!({ "name": name, "goal": encoded(&Object::Goal(goal.clone())), "valid": valid })
 }
 
 fn construction_vector(name: &str, goal: &Goal, c: &Construction) -> Json {
     let valid = lean4::check_construction(c, goal).is_ok();
-    let mut v = json!({
+    json!({
         "name": name,
         "goal": encoded(&Object::Goal(goal.clone())),
         "construction": encoded(&Object::Construction(c.clone())),
         "valid": valid,
-    });
-    if valid {
-        v["def_name"] = json!(def_name(&c.content_hash()));
-    }
-    v
+    })
 }
 
 fn definition_vector(name: &str, d: &Definition) -> Json {
@@ -460,7 +457,7 @@ pub fn vectors(dir: &Path) -> Json {
     let g = sgoal(g_spec);
     let h = sgoal(h_spec);
     let k = sgoal(k_spec);
-    let hn = goal_name(&h.content_hash());
+    let hn = cite(&h.content_hash());
     out.push(goal_vector("a source goal", &g));
     out.push(goal_vector(
         "a source goal over two lines, with a tab",
@@ -479,7 +476,7 @@ pub fn vectors(dir: &Path) -> Json {
         out.push(goal_vector(name, &sgoal(text)));
     }
     let direct = sconstruction("Nat.add_comm", &[]);
-    let dn = def_name(&direct.content_hash());
+    let dn = name(&direct.content_hash());
     let source_goal = |spec: Value| Goal {
         language: lean(),
         spec,
@@ -534,7 +531,7 @@ pub fn vectors(dir: &Path) -> Json {
     out.push(goal_vector(
         "a spec in another language's form",
         &source_goal(
-            dafny::Source::of_text("True")
+            dafny::Source::of_text("True", |_| None)
                 .unwrap()
                 .to_value(dafny::SOURCE),
         ),
@@ -570,10 +567,7 @@ pub fn vectors(dir: &Path) -> Json {
     ));
     let for_h = sconstruction("Nat.add_comm", &[]);
     let for_k = sconstruction("fun p q => Nat.add_comm p q", &[]);
-    let (an, bn) = (
-        def_name(&for_h.content_hash()),
-        def_name(&for_k.content_hash()),
-    );
+    let (an, bn) = (name(&for_h.content_hash()), name(&for_k.content_hash()));
     let raw = |term: &str, links: Vec<Reference>| Construction {
         term: raw_source(term, links),
     };
@@ -603,6 +597,10 @@ pub fn vectors(dir: &Path) -> Json {
         (
             "a reference in uppercase",
             raw(&an.to_uppercase().replacen("BAFYREI", "bafyrei", 1), vec![]),
+        ),
+        (
+            "a name that continues an identifier",
+            raw(&format!("x{hn}"), vec![Reference::Goal(h.content_hash())]),
         ),
         (
             "a goal cited by its digest in hex, as `goal_sha256_<hex>`",
@@ -671,7 +669,7 @@ pub fn vectors(dir: &Path) -> Json {
         v["module"],
         json!(format!(
             "axiom {hn} : {h_spec}\n\n{}",
-            decl(&def_name(&sketch.content_hash()), g_spec, &sketch_term)
+            decl(&name(&sketch.content_hash()), g_spec, &sketch_term)
         ))
     );
     compositions.push(v);
@@ -695,7 +693,7 @@ pub fn vectors(dir: &Path) -> Json {
     ));
     let program_goal = sgoal("Nat \u{2192} Nat");
     let program = sconstruction("fun n => n + 1", &[]);
-    let pn = def_name(&program.content_hash());
+    let pn = name(&program.content_hash());
     let value_goal = sgoal_citing(
         &format!("{{ y : Nat // y = {pn} 41 }}"),
         &[(&program, &program_goal)],
@@ -777,7 +775,7 @@ pub fn vectors(dir: &Path) -> Json {
                     }
                     .to_value(),
                 };
-                let cites = sconstruction(&goal_name(&other.content_hash()), &[]);
+                let cites = sconstruction(&cite(&other.content_hash()), &[]);
                 src(&g, &cites, vec![Object::Goal(other)], vec![])
             },
         ),
@@ -785,7 +783,7 @@ pub fn vectors(dir: &Path) -> Json {
             "a source construction that cites a goal that isn't well-formed",
             {
                 let bad = sgoal("True\n");
-                let cites = sconstruction(&goal_name(&bad.content_hash()), &[]);
+                let cites = sconstruction(&cite(&bad.content_hash()), &[]);
                 src(&g, &cites, vec![Object::Goal(bad)], vec![])
             },
         ),
@@ -1465,7 +1463,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. For a valid goal, `goal_name` is the name by which a source-form text cites it (Section 3.5); for a valid construction, `def_name` is the name by which a source-form text cites it by value. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,
