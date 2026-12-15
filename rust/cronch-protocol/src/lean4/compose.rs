@@ -36,6 +36,29 @@ impl Mode {
     fn cited(self) -> bool {
         matches!(self, Mode::Filled(_) | Mode::Open)
     }
+
+    /// The key of the constant: a construction's is its pair with the goal it is a construction
+    /// of, any other object's its content hash alone.
+    fn key(self, h: Hash) -> Key {
+        match self {
+            Mode::Root(g) | Mode::Value(g) => (h, Some(g)),
+            _ => (h, None),
+        }
+    }
+}
+
+/// A constant of a composition: an object's content hash and, for a construction, the content
+/// hash of the goal it is a construction of. One construction of two goals is two constants.
+type Key = (Hash, Option<Hash>);
+
+/// The name of the constant with `key`, for a construction or another object's own constant:
+/// `<c>.<g>` for the construction `c` of the goal `g`, `<h>` otherwise.
+fn key_name(key: &Key) -> Name {
+    let mut n = vec![NamePart::Str(crate::names::name(&key.0))];
+    if let Some(g) = key.1 {
+        n.push(NamePart::Str(crate::names::name(&g)));
+    }
+    n
 }
 
 fn str_name(s: &str) -> Name {
@@ -127,12 +150,12 @@ impl Objects<'_> {
 
 /// One object's declarations, before they are written.
 struct Decl {
-    hash: Hash,
+    key: Key,
     names: Vec<Name>,
     needs: BTreeSet<Name>,
 }
 
-type Forms = BTreeMap<Hash, (Kernel, Option<Kernel>)>;
+type Forms = BTreeMap<Key, (Kernel, Option<Kernel>)>;
 
 /// What a composition is of: a construction and the goal it is checked against, or the
 /// definition with a content hash.
@@ -157,7 +180,7 @@ fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-) -> Result<(BTreeMap<Hash, Mode>, Forms), Error> {
+) -> Result<(BTreeMap<Key, Mode>, Forms), Error> {
     let mut all = objects.clone();
     let (language, start) = match root {
         Root::Construction(c, g) => {
@@ -175,16 +198,20 @@ fn involve(
         objects: &all,
         language,
     };
-    let mut modes: BTreeMap<Hash, Mode> = BTreeMap::new();
+    let mut modes: BTreeMap<Key, Mode> = BTreeMap::new();
     let mut forms: Forms = BTreeMap::new();
     let mut stack: Vec<(Hash, Mode)> = vec![(root.hash(), start)];
     while let Some((h, mode)) = stack.pop() {
-        match modes.get(&h) {
-            Some(p) if *p == mode => continue,
+        let key = mode.key(h);
+        match modes.get(&key) {
+            // `C` cited by value as a construction of `G` is the constant `C` itself.
+            Some(p) if *p == mode || matches!((p, mode), (Mode::Root(_), Mode::Value(_))) => {
+                continue
+            }
             Some(_) => return Err(Error::Invalid("a reference to an object of the wrong kind")),
             None => {}
         }
-        modes.insert(h, mode);
+        modes.insert(key, mode);
         let (first, second) = match mode {
             Mode::Def => (store.definition(&h)?, None),
             Mode::Open => (store.goal(&h)?, None),
@@ -212,7 +239,7 @@ fn involve(
                 }
             }
         }
-        forms.insert(h, (first, second));
+        forms.insert(key, (first, second));
     }
     for (first, second) in forms.values() {
         for k in core::iter::once(first).chain(second.as_ref()) {
@@ -223,11 +250,11 @@ fn involve(
 }
 
 /// The cited goals that composition leaves open, by their content hashes.
-fn open(modes: &BTreeMap<Hash, Mode>) -> BTreeSet<Hash> {
+fn open(modes: &BTreeMap<Key, Mode>) -> BTreeSet<Hash> {
     modes
         .iter()
         .filter(|(_, m)| **m == Mode::Open)
-        .map(|(h, _)| *h)
+        .map(|(k, _)| k.0)
         .collect()
 }
 
@@ -242,14 +269,14 @@ pub fn axioms(
     let (modes, forms) = involve(root, objects, filling)?;
     let formed = modes
         .iter()
-        .filter(|(h, m)| {
+        .filter(|(k, m)| {
             **m == Mode::Def
-                && matches!(forms[*h].0.item, Item::Axiom { .. })
+                && matches!(forms[*k].0.item, Item::Axiom { .. })
                 && !builtins
                     .iter()
-                    .any(|b| b.role == Role::Axiom && b.reference == Ref::Def(**h))
+                    .any(|b| b.role == Role::Axiom && b.reference == Ref::Def(k.0))
         })
-        .map(|(h, _)| *h)
+        .map(|(k, _)| k.0)
         .collect();
     Ok(Composed {
         formed,
@@ -269,7 +296,7 @@ pub fn export(
 ) -> Result<Composed<String>, Error> {
     let (modes, forms) = involve(root, objects, filling)?;
     let last = match root {
-        Root::Construction(c, _) => Some(c.content_hash()),
+        Root::Construction(c, g) => Some(key_name(&(c.content_hash(), Some(g.content_hash())))),
         Root::Definition(_) => None,
     };
     let mut builtin_names: BTreeMap<Ref, Name> = BTreeMap::new();
@@ -288,13 +315,13 @@ pub fn export(
         if let Some(n) = builtin_names.get(&r) {
             return Ok(n.clone());
         }
-        if modes.get(h).is_some_and(|m| m.cited()) {
-            return Ok(vec![NamePart::Str(crate::names::name(h))]);
+        if modes.get(&(*h, None)).is_some_and(|m| m.cited()) {
+            return Ok(key_name(&(*h, None)));
         }
-        let mut n = vec![NamePart::Str(crate::names::name(h))];
+        let mut n = key_name(&(*h, None));
         if let Some(i) = position {
             let (k, _) = forms
-                .get(h)
+                .get(&(*h, None))
                 .ok_or(Error::Invalid("an object that is missing"))?;
             n.extend(
                 member_suffix(k, i)
@@ -306,7 +333,8 @@ pub fn export(
     let ref_name = |r: &Ref, own: &Hash| -> Result<Name, Error> {
         match r {
             Ref::Own(i) => constant_name(own, Some(*i)),
-            Ref::Def(h) | Ref::Value(h, _) => constant_name(h, None),
+            Ref::Def(h) => constant_name(h, None),
+            Ref::Value(c, g) => Ok(key_name(&(*c, Some(*g)))),
             Ref::Member(h, i) => constant_name(h, Some(*i)),
             Ref::Goal(g) => Ok(vec![NamePart::Str(crate::names::name(g))]),
         }
@@ -324,12 +352,14 @@ pub fn export(
 
     // Declarations, and their order.
     let mut decls: Vec<Decl> = Vec::new();
-    for (h, mode) in &modes {
-        let (first, second) = &forms[h];
+    for (key, mode) in &modes {
+        let h = &key.0;
+        let (first, second) = &forms[key];
         let names: Vec<Name> = match (&first.item, mode) {
             (Item::Inductive { .. } | Item::Quot { .. }, Mode::Def) => (0..first.members())
                 .map(|i| constant_name(h, Some(i)))
                 .collect::<Result<_, _>>()?,
+            (_, Mode::Root(_) | Mode::Value(_)) => vec![key_name(key)],
             _ => vec![constant_name(h, None)?],
         };
         let needs_of = |k: &Kernel, roots: &[usize]| -> Result<BTreeSet<Name>, Error> {
@@ -357,7 +387,7 @@ pub fn export(
                 let mut needs = needs_of(first, &[q.ty])?;
                 needs.remove(n);
                 decls.push(Decl {
-                    hash: *h,
+                    key: *key,
                     names: vec![n.clone()],
                     needs,
                 });
@@ -378,12 +408,11 @@ pub fn export(
             }
         }
         decls.push(Decl {
-            hash: *h,
+            key: *key,
             names,
             needs,
         });
     }
-    let last = last.map(|h| constant_name(&h, None)).transpose()?;
     let order = order(&decls, last.as_ref())?;
 
     // Lines.
@@ -391,9 +420,10 @@ pub fn export(
     let mut decl_lines: Vec<String> = Vec::new();
     for i in order {
         let d = &decls[i];
-        let mode = modes[&d.hash];
-        let (first, second) = &forms[&d.hash];
-        decl_lines.push(w.declaration(d, mode, first, second.as_ref(), &|r| ref_name(r, &d.hash))?);
+        let mode = modes[&d.key];
+        let (first, second) = &forms[&d.key];
+        decl_lines
+            .push(w.declaration(d, mode, first, second.as_ref(), &|r| ref_name(r, &d.key.0))?);
     }
     let mut out = format!(
         "{{\"meta\":{{\"exporter\":{{\"name\":\"lean4export\",\"version\":\"3.1.0\"}},\"format\":{{\"version\":\"3.1.0\"}},\"lean\":{{\"githash\":{},\"version\":{}}}}}}}\n",
@@ -411,22 +441,21 @@ pub fn export(
 }
 
 /// Checks that each `def` and `member` reference of a definition names a definition of its kind.
-fn check_kind_refs(
-    k: &Kernel,
-    forms: &BTreeMap<Hash, (Kernel, Option<Kernel>)>,
-    modes: &BTreeMap<Hash, Mode>,
-) -> Result<(), Error> {
+fn check_kind_refs(k: &Kernel, forms: &Forms, modes: &BTreeMap<Key, Mode>) -> Result<(), Error> {
     for r in k.refs() {
         let ok = match r {
             Ref::Def(h) => matches!(
-                forms.get(&h).map(|f| &f.0.item),
+                forms.get(&(h, None)).map(|f| &f.0.item),
                 Some(Item::Def { .. } | Item::Opaque { .. } | Item::Axiom { .. })
             ),
-            Ref::Member(h, i) => forms.get(&h).is_some_and(|f| {
+            Ref::Member(h, i) => forms.get(&(h, None)).is_some_and(|f| {
                 matches!(f.0.item, Item::Inductive { .. } | Item::Quot { .. }) && i < f.0.members()
             }),
-            Ref::Value(c, g) => modes.get(&c) == Some(&Mode::Value(g)),
-            Ref::Goal(g) => modes.get(&g).is_some_and(|m| m.cited()),
+            Ref::Value(c, g) => matches!(
+                modes.get(&(c, Some(g))),
+                Some(Mode::Value(_) | Mode::Root(_))
+            ),
+            Ref::Goal(g) => modes.get(&(g, None)).is_some_and(|m| m.cited()),
             Ref::Own(_) => true,
         };
         if !ok {

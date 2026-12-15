@@ -1037,10 +1037,8 @@ pub fn vectors(dir: &Path) -> Json {
         let v = composition_vector(name, comp, &pool, accepted(name));
         compositions.push(v);
     };
-    let two_plus_two = expr(
-        &eq_nat(app(c("Nat.add"), vec![nat("2"), nat("2")]), nat("4")),
-        0,
-    );
+    let two_plus_two_t = eq_nat(app(c("Nat.add"), vec![nat("2"), nat("2")]), nat("4"));
+    let two_plus_two = expr(&two_plus_two_t, 0);
     let sum_goal = kgoal(&two_plus_two);
     let sum = kconstruction(&expr(&refl_nat(nat("4")), 0));
     let string_type = app(
@@ -1127,6 +1125,37 @@ pub fn vectors(dir: &Path) -> Json {
             &by_value,
             vec![
                 Object::Goal(four_goal.clone()),
+                Object::Construction(four.clone()),
+            ],
+            vec![],
+        ),
+    );
+    // `four` proves `4 = 4` and, as `2 + 2` reduces to `4`, `2 + 2 = 4`: one construction of two
+    // goals, cited by value as each. They are two constants, `<four>.<4 = 4>` and
+    // `<four>.<2 + 2 = 4>`, so one export declares both.
+    let both = kconstruction(&expr(
+        &app(
+            T::Lam(
+                Box::new(two_plus_two_t.clone()),
+                Box::new(T::Const(
+                    Ref::Value(four.content_hash(), four_goal.content_hash()),
+                    vec![],
+                )),
+            ),
+            vec![T::Const(
+                Ref::Value(four.content_hash(), sum_goal.content_hash()),
+                vec![],
+            )],
+        ),
+        0,
+    ));
+    kernel(
+        "a construction that cites one construction by value as a construction of two goals",
+        ktr(
+            &four_goal,
+            &both,
+            vec![
+                Object::Goal(sum_goal.clone()),
                 Object::Construction(four.clone()),
             ],
             vec![],
