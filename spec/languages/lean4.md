@@ -277,15 +277,23 @@ universe parameters, which are referred to by position from 0. `levels` and `exp
 | `["lam", t, b]`            | a function whose binder has type `t`, with body `b`       |
 | `["forall", t, b]`         | a dependent function type: binder type `t`, body `b`      |
 | `["let", t, v, b]`         | `b` with a bound variable of type `t` and value `v`       |
-| `["nat", n]`               | the natural number literal whose decimal text is `n`      |
-| `["str", s]`               | the string literal `s`                                    |
+| `["nat", n, r]`            | the natural number literal whose decimal text is `n`      |
+| `["str", s, o, c]`         | the string literal `s`                                    |
 | `["proj", r, i, e]`        | field `i` of `e`, whose type is the structure `r` names   |
 
 Each `l`, `a`, `b` or `i` in a level node, and each level in an expression node, is the index of
 a level in `levels`; each `f`, `a`, `t`, `v`, `b` or `e` in an expression node is the index of an
 expression in `exprs`. `i` in `bvar`, `param` and `proj` is an unsigned integer. `n` is a text
-string of decimal digits with no leading zero, other than `"0"`. `s` is a text string. `r` is a
-reference (Section 4.2).
+string of decimal digits with no leading zero, other than `"0"`. `s` is a text string. `r`, `o`
+and `c` are references (Section 4.2). A literal names the built-ins that Lean's kernel unfolds it
+to, so that its object links to them: `r` in a `nat` node is the reference of `Nat`, and `o` and
+`c` in a `str` node those of `String.ofList` and `Char.ofNat` (Section 5). Neither is a `goal` or
+`value` reference.
+
+Note: The literal `"hi"` of version 1 is the node
+`["str", "hi", ["def", <String.ofList>], ["def", <Char.ofNat>]]`, where each `<…>` is the link
+of Appendix A; the object that holds it links to both definitions, so a node that follows its
+links fetches everything that composing it needs.
 
 A table is **canonical**: it lists exactly the levels and expressions that its **roots** reach,
 each once, in the order in which a depth-first, post-order traversal first finishes them. The
@@ -503,9 +511,9 @@ The objects involved are `C` and `G`, and each object that a reference of an obj
 names, recursively, together with each construction that the filling assigns to a cited goal
 involved. The references of a goal's `spec` are followed, as are those of the term of `C`, of a
 construction cited by value, and of a construction that the filling assigns; those of a goal that
-a `value` reference names are followed only as the goal of that construction. An object whose
-table has a `nat` node also involves the built-in `Nat`, and one whose table has a `str` node the
-built-ins `String.ofList` and `Char.ofNat`, since Lean's kernel unfolds literals to them.
+a `value` reference names are followed only as the goal of that construction. The references of
+literals are followed like any other. A literal whose reference doesn't name its built-in, by the
+names below, can't be composed.
 
 Each constant is given a **name**:
 
@@ -540,7 +548,7 @@ next is the one whose first name is least, comparing the texts of names (each co
 numeric one in decimal, joined by `.`) in bytewise order. The definition of `C` is placed last;
 in an export of `D`, no declaration is placed last. A
 declaration **needs** the names of the constants that its expressions and its recursors' rules
-name, and of the built-ins that its literals involve; an inductive block or a `Quot` constant
+name, and of the built-ins that its literals name; an inductive block or a `Quot` constant
 doesn't need its own names. An inductive block is one declaration, whose names are those of its
 members in order, and each `Quot` constant is a declaration of its own. A declaration that needs
 its own name, such as a cited goal that the filling assigns a construction citing it, is a
@@ -587,7 +595,7 @@ written once, when first used, as one of:
 | `["lam", t, b]`                        | `{"ie":k,"lam":{"binderInfo":"default","body":b,"name":x,"type":t}}` |
 | `["forall", t, b]`                     | `{"forallE":{"binderInfo":"default","body":b,"name":x,"type":t},"ie":k}` |
 | `["let", t, v, b]`                     | `{"ie":k,"letE":{"body":b,"name":x,"nondep":false,"type":t,"value":v}}` |
-| `["nat", n]`, `["str", s]`             | `{"ie":k,"natVal":n}`, `{"ie":k,"strVal":s}` with `n` and `s` as strings |
+| `["nat", n, r]`, `["str", s, o, c]`   | `{"ie":k,"natVal":n}`, `{"ie":k,"strVal":s}` with `n` and `s` as strings |
 | `["proj", r, i, e]`                    | `{"ie":k,"proj":{"idx":i,"struct":e,"typeName":n}}`          |
 
 where `k` is the item's own number, each other letter the number of the name, level or
@@ -683,7 +691,7 @@ A cited goal's statement enters the export as an axiom, and condition 2 does not
 the goal is closed, or not, on its own.
 
 Note: `leanchecker --from-export` of release `4.35.0` adds declarations in an order of its own that
-follows the constants an expression names, but not the built-ins that its literals involve, so it
+follows the constants an expression names, but not the built-ins that its literals name, so it
 can add a declaration with a string literal before `String.ofList` and reject a satisfying export.
 `tools/lean4/Check.lean` is the same check with the literal built-ins added first.
 
@@ -765,8 +773,8 @@ place of its index. The key of an expression other than an application is that o
 | `["lam", t, b]`        | `["lam", key of t, key of b]`                          |
 | `["forall", t, b]`     | `["forall", key of t, key of b]`                       |
 | `["let", t, v, b]`     | `["let", key of t, key of v, key of b]`                |
-| `["nat", n]`           | `["nat", n]`                                           |
-| `["str", s]`           | `["str", s]`                                           |
+| `["nat", n, r]`        | `["nat", n]`                                           |
+| `["str", s, o, c]`     | `["str", s]`                                           |
 | `["proj", r, i, e]`    | `["proj", ref key of r, i, key of e]`                  |
 
 The **ref key** of `["def", d]` or `["goal", g]` is the hash that `d` or `g` links to, as a byte
@@ -828,7 +836,8 @@ that a recursor's rule names:
    it has one; `["self", i]` within its own block; `["def", d]` or `["member", d, i]` for the
    definition `d` that declares it; and for a theorem with goal `g` and construction `c`,
    `["goal", g]` within the type or value of a theorem, and `["value", c, g]` within a
-   definition.
+   definition. A literal names its built-ins (Section 4.1) the same way, and a declaration with a
+   literal is translated after them.
 4. A partial or unsafe declaration, or one that refers to one, has no translation.
 5. In the value of a theorem, each application of `sorryAx` to a type `T`, a flag `s` and
    further arguments `a1 ... ak` is a hole. When `T` is `∀ tag : Lean.Name, U`, `U` does not use
@@ -924,23 +933,23 @@ vectors of `vectors/lean4.json` hold the same table, with the objects that the r
 | `Nat.zero` | kernel | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 1]` |
 | `Nat.succ` | kernel | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 2]` |
 | `Nat.add` | kernel | `["def", bafyreiefiwops5n2wjiqbjyo7av4emqmrxxtubvmu7mc66tc2lqrpjoyea]` |
-| `Nat.sub` | kernel | `["def", bafyreibt64t7zzvvm3ojotw7wucx4e4ojkfip5ymd6jjyk5posgyhfn3vi]` |
-| `Nat.mul` | kernel | `["def", bafyreifqvbmv4uuk42ff4fxkvtevipiayj44kiw4eh2gliulsfzmbctm5q]` |
-| `Nat.pow` | kernel | `["def", bafyreiakb6hgblvwxc5aoa4sydon73nm4avf5w4p6trtc7umvfusr4gtcq]` |
-| `Nat.gcd` | kernel | `["def", bafyreif36z34vlazmsucjv4ue7qnzsjj67ksy3sp2ztty26wjzhp3uwqla]` |
-| `Nat.div` | kernel | `["def", bafyreicip2frb3cfada2r2btmzxjkah5ji23kzailuel7o2xejcmamfrm4]` |
-| `Nat.mod` | kernel | `["def", bafyreienrmufw2gnlrjmlsyqfnugtkmlgr7te7sgs4uyyptmqa23zoslh4]` |
+| `Nat.sub` | kernel | `["def", bafyreid67kxrcbq3x5try7aovhtiq5muaekg62qifhfrabfpcxwot5d7hq]` |
+| `Nat.mul` | kernel | `["def", bafyreibjdrqkml6bgse7zqaagqgjonpawuui2sesrnvbld2jrpl2vfg7s4]` |
+| `Nat.pow` | kernel | `["def", bafyreieewrdzwjsdz4srapdjz6ulpbljy5zdbnn566slrd4i7lduqc5k6y]` |
+| `Nat.gcd` | kernel | `["def", bafyreif7hfz4tdowft3zewijxt3zoyggzh7irba4zkbl6n76zbkyks6abm]` |
+| `Nat.div` | kernel | `["def", bafyreighmpsvq435xu53oumf76eq7y32xizcduhtip7s7mszal2rlultiq]` |
+| `Nat.mod` | kernel | `["def", bafyreico5mu6wvuob7olhzi5cb7xa2r5mfdlqf5fdxwfzxtqiutfgf6xly]` |
 | `Nat.beq` | kernel | `["def", bafyreigk7x27c7erhdipc2moalnvvts5knpdlnixvkuuprfqbkmgc7uxqq]` |
 | `Nat.ble` | kernel | `["def", bafyreigko3tyh6o2tt7th362ns46svp6xjebpdscs6dcdefrrr64q6qpbu]` |
-| `Nat.land` | kernel | `["def", bafyreifs4xigmp6lqlf6rdjiiic75zhzycejum5pvhvgii4was7j7ajqcu]` |
-| `Nat.lor` | kernel | `["def", bafyreicktfhfst445om6gthaxpifvwgx3jm7sjvi2gs7qd7lmlu7pc6taa]` |
-| `Nat.xor` | kernel | `["def", bafyreif5mjs3fi7nxacyjgfbkmzoe2sv2dpjvkgyopghlv4mlwd7ugbwaa]` |
-| `Nat.shiftLeft` | kernel | `["def", bafyreidewyjaiszisvzwea3yxpccxajcopw3qmyptmvrersz7srdz7ngfm]` |
-| `Nat.shiftRight` | kernel | `["def", bafyreibijgv7c4ravzhv4kreysdxv3ezddxuzwt2xiyzvi2pkknw5baxte]` |
-| `String` | kernel | `["member", bafyreig5bwmam477ipi7joe2wn25mkqnavf3apq6n6y5b5bkjwhiplu6he, 0]` |
-| `String.ofList` | kernel | `["def", bafyreiew7ukovcehez5ddp6ar6kd732ut6q6z75rka4te3gk7w7xkdfowm]` |
-| `Char` | kernel | `["member", bafyreidcayguxi54fnhktfwuulhkbhir4aj3syua5z7l7d7p2yooa5ohni, 0]` |
-| `Char.ofNat` | kernel | `["def", bafyreibdlspf3cc6rucg6j4gxpr4bvmvkqyg3sjooicrnaqyyrg6jcevxu]` |
+| `Nat.land` | kernel | `["def", bafyreihgdxwfhxtnfdwv5nqhpddy5endyyp7fg3fkrvzgt2qtgm4h2s5wu]` |
+| `Nat.lor` | kernel | `["def", bafyreigwmvubxx2geec55zuprktpiglm3mh67zf5tx736oahyrmga4hqvq]` |
+| `Nat.xor` | kernel | `["def", bafyreib5zqgrfnpmreg7duasep7bcqr7muq4dl7anqwzj6dsb225xsfifa]` |
+| `Nat.shiftLeft` | kernel | `["def", bafyreihf4u5g4kxpzjcz3guprrphrve5w7jjg4zmszfoa6jhpb7mfzgije]` |
+| `Nat.shiftRight` | kernel | `["def", bafyreibtkwu44tliuq5eqbyc6ruekl4f33wet5f6ibpflemfoqir7algpm]` |
+| `String` | kernel | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 0]` |
+| `String.ofList` | kernel | `["def", bafyreihqvul3omjyd43cjxsnhkggvznurgrpx5a6yprl2qwxqq56ezuo7e]` |
+| `Char` | kernel | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 0]` |
+| `Char.ofNat` | kernel | `["def", bafyreigexprnp75o7kgubnsxcfztu6p5bmglsskowxjmsqfsfpnx7vdczi]` |
 | `List` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 0]` |
 | `List.nil` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 1]` |
 | `List.cons` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 2]` |
@@ -955,7 +964,7 @@ vectors of `vectors/lean4.json` hold the same table, with the objects that the r
 | `outParam` | kernel | `["def", bafyreiazksywz6r3gspmi4vglepjo44fekobv2zc4n6r4d4mz5hrt5bnzq]` |
 | `semiOutParam` | kernel | `["def", bafyreiazksywz6r3gspmi4vglepjo44fekobv2zc4n6r4d4mz5hrt5bnzq]` |
 | `optParam` | kernel | `["def", bafyreidep3ssmmkevxhv4epytzw5dpkfv4y4szkse5g5vfzqnnrect4f44]` |
-| `autoParam` | kernel | `["def", bafyreihwhfvo6ayloalcuonxvcfzd43rw3npxe7vs2qklrlje53p66fhni]` |
+| `autoParam` | kernel | `["def", bafyreiaj7uttuvukxikhj2zmkofsz57jms34m7lil3qp2qtsld7z2wxv5y]` |
 | `propext` | axiom | `["def", bafyreihihk7jlbn72s3cyk7whiydobyxjtyru7gr5wgjz4mpklhdhlcrbu]` |
 | `Quot.sound` | axiom | `["def", bafyreih63waymfgyw2fxrn2xnnwkztb7ibfga42vrljdhzvl2kcdzxm57y]` |
 | `Classical.choice` | axiom | `["def", bafyreiasgfkbynqqtez2wtdnsnvbyhxmdbkxhpikqzg4hvv5ikn3sny3mm]` |
@@ -968,15 +977,15 @@ vectors of `vectors/lean4.json` hold the same table, with the objects that the r
 | `False` | identity | `["member", bafyreidoyx5wpvw3bg3xt6m4etri3kli33ltwq2kilxk2dhnt2c3i3zv7y, 0]` |
 | `Bool.false` | block | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 1]` |
 | `Bool.rec` | block | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 3]` |
-| `Char.mk` | block | `["member", bafyreidcayguxi54fnhktfwuulhkbhir4aj3syua5z7l7d7p2yooa5ohni, 1]` |
-| `Char.rec` | block | `["member", bafyreidcayguxi54fnhktfwuulhkbhir4aj3syua5z7l7d7p2yooa5ohni, 2]` |
+| `Char.mk` | block | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 1]` |
+| `Char.rec` | block | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 2]` |
 | `Eq.rec` | block | `["member", bafyreibpyf7hmdfg4ktm5rn25koz2rbrkfx5p7w7ozm5lwtzjpdpmedlna, 2]` |
 | `Eq.refl` | block | `["member", bafyreibpyf7hmdfg4ktm5rn25koz2rbrkfx5p7w7ozm5lwtzjpdpmedlna, 1]` |
 | `False.rec` | block | `["member", bafyreidoyx5wpvw3bg3xt6m4etri3kli33ltwq2kilxk2dhnt2c3i3zv7y, 1]` |
 | `List.rec` | block | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 3]` |
 | `Nat.rec` | block | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 3]` |
-| `String.ofByteArray` | block | `["member", bafyreig5bwmam477ipi7joe2wn25mkqnavf3apq6n6y5b5bkjwhiplu6he, 1]` |
-| `String.rec` | block | `["member", bafyreig5bwmam477ipi7joe2wn25mkqnavf3apq6n6y5b5bkjwhiplu6he, 2]` |
+| `String.ofByteArray` | block | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 1]` |
+| `String.rec` | block | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 2]` |
 
 ## Appendix B. The Built-in Table of Version 2
 
@@ -990,23 +999,23 @@ objects that the references name.
 | `Nat.zero` | kernel | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 1]` |
 | `Nat.succ` | kernel | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 2]` |
 | `Nat.add` | kernel | `["def", bafyreiewbatpmkked5nw2wwi3kkaqvw5y4zg5rrxk7whwewyprtya5j4pa]` |
-| `Nat.sub` | kernel | `["def", bafyreictkewqh5qjsjdvzg2qkmqzatbg4yojobheh7a3k2ws2lurtdebpm]` |
-| `Nat.mul` | kernel | `["def", bafyreiaz2zaffxg67t4ccv6sgzilxjcse2jlrc2elyf2fdnkxff4wquyoe]` |
-| `Nat.pow` | kernel | `["def", bafyreied4hz43oorlf5xebxymeje4ikuujacqqkjl7mtzdau7cvcs5xgl4]` |
-| `Nat.gcd` | kernel | `["def", bafyreidukmsoxamv44naw6viecjbbexqu5le6z4d4wmamo2trtwrh3mx6m]` |
-| `Nat.div` | kernel | `["def", bafyreibf6mmmmhgie3hu7tl4qytelt6kmla75evip6odta5ei7vfocmobu]` |
-| `Nat.mod` | kernel | `["def", bafyreihia77bwg6fwguxohipfoajtgxoyghhwovpzq4dtn4n6i6tkhpi2u]` |
+| `Nat.sub` | kernel | `["def", bafyreidysmjdcnzf7ndzzz5uy3zvhgowqosb4jwm4d4rpyvz24kjcqnjta]` |
+| `Nat.mul` | kernel | `["def", bafyreifhnn5dylyar6j76ao2xkx6xnvab35hd4fcrdkflfy3loqroteqaa]` |
+| `Nat.pow` | kernel | `["def", bafyreibozqdybnfd43a74slu2duuwc44hcwm44asexd3kpmbzwkuj57eqe]` |
+| `Nat.gcd` | kernel | `["def", bafyreif3wby66ygiyrdysxhhfx4vdm6krujn5wusm5rcdpk6ndlj5lz5oe]` |
+| `Nat.div` | kernel | `["def", bafyreiaezdyq2kcovnvhin3j7k2uy3dmpnohmbkscvh3j3edxjbpfbuibu]` |
+| `Nat.mod` | kernel | `["def", bafyreigkxvxugk52o3uncw3uxs2zlxzxnmdis6iregurqjade2ozg7hgki]` |
 | `Nat.beq` | kernel | `["def", bafyreib3t7ivof3dz6g7qrpnqqkkg4nbxf4g3jtow224an57mw4wz37dqm]` |
 | `Nat.ble` | kernel | `["def", bafyreigq67tfrrvbg4klcb6dppqq4e5bnji2f53jwklz65p4bez4g2if44]` |
-| `Nat.land` | kernel | `["def", bafyreidkm3rpj7ybuqmallqsgdcziyzvmfebp3t5bti7q2bzbaejl4jefm]` |
-| `Nat.lor` | kernel | `["def", bafyreic6bqlyanzcleqxonees2xrvs527blldo3fqz7zmiden7lq3dxtai]` |
-| `Nat.xor` | kernel | `["def", bafyreibjjzhihevtiolwel7z3qpnmqqshh2unbvf5dud6d7f4b2luelrqu]` |
-| `Nat.shiftLeft` | kernel | `["def", bafyreic7oavgj77mp5qlinnsfzvglc4kevs7gu6eqsyzyj2svnww7diady]` |
-| `Nat.shiftRight` | kernel | `["def", bafyreidbtb3sfz7vjf5rqhvzaq2ajitd6hkrq7gohi2gnfnvq325gqtp6e]` |
-| `String` | kernel | `["member", bafyreiezb5mrdwo7pvtjnixb6pzasr3dtwpklea6bc5kysk7akpnittdu4, 0]` |
-| `String.ofList` | kernel | `["def", bafyreifdjjrqqqudmcsinrtv2t2i3litlrgcrdjouvemkry7qj7fnmfx2u]` |
-| `Char` | kernel | `["member", bafyreid6yqfsx5mvd6e7xnw5b7kgnmaqpfduac6jwyihhklnsfhvhitdla, 0]` |
-| `Char.ofNat` | kernel | `["def", bafyreibubxnewgnk5ipyonuri3kn36cifeyxi6oia4vpdebgyndxucpwi4]` |
+| `Nat.land` | kernel | `["def", bafyreifcfl3ncllcwhzg2m7jhnom25hyr6wccft2vcfuy43x6achutd6sa]` |
+| `Nat.lor` | kernel | `["def", bafyreid4dg5qv7fvdtbpowjro4kccmm5zodefd6qrblrenygwfr4v2seiq]` |
+| `Nat.xor` | kernel | `["def", bafyreibzcda77sdaagdrvzdismo2buzqnm6snwv2oeol2ggzzzie6ghkuu]` |
+| `Nat.shiftLeft` | kernel | `["def", bafyreihfohow6mz73pbooozkyzvlgcgf6ijtk4ppz6f7te2qou7afoiwdy]` |
+| `Nat.shiftRight` | kernel | `["def", bafyreifnulz2nddgpfmi6mdvyjpm5aknzr5xor7fpxhcfqjerxgradbhnm]` |
+| `String` | kernel | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 0]` |
+| `String.ofList` | kernel | `["def", bafyreiczrqdhrksodb7aq5qszmkelxx2uwng3sjkqduom2dwls66xobqkm]` |
+| `Char` | kernel | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 0]` |
+| `Char.ofNat` | kernel | `["def", bafyreigne23jwczed23llfynrxri5vqooyp6kgtf2hua77w4a6zq7apdfi]` |
 | `List` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 0]` |
 | `List.nil` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 1]` |
 | `List.cons` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 2]` |
@@ -1021,7 +1030,7 @@ objects that the references name.
 | `outParam` | kernel | `["def", bafyreihsrfyd2rardwntyleowiddqdsr2vjinzxublrhikr5gjzx45hedu]` |
 | `semiOutParam` | kernel | `["def", bafyreihsrfyd2rardwntyleowiddqdsr2vjinzxublrhikr5gjzx45hedu]` |
 | `optParam` | kernel | `["def", bafyreidp6w2dkgzf46xbugwpwardmhzreotpnlhp73jc4m6gsf7usovihi]` |
-| `autoParam` | kernel | `["def", bafyreic4npfh3upczi6ii7nw2l3sude4ilseda6gpbspnfz2v54uafvfdi]` |
+| `autoParam` | kernel | `["def", bafyreia5abzoccij7o5eaixqvwtzp5i2nzzixs66rdrpw675z22zbt3g34]` |
 | `propext` | axiom | `["def", bafyreiaoh7eqq3r5loh2r4r2cohs2fwvdi6bl7ljstaybb4c3lrbfet3jq]` |
 | `Quot.sound` | axiom | `["def", bafyreid4xoggkzzx7hm7ntb6wg5cl7hvznn3nsdu7lk34x7m2oo2nnijim]` |
 | `Classical.choice` | axiom | `["def", bafyreia7wfxorj3txncghso555ie6qkirgmqdhi4jhhru7nfjd7efiu2se]` |
@@ -1034,12 +1043,12 @@ objects that the references name.
 | `False` | identity | `["member", bafyreid3xfrl2teyk25d7d24cwnff46jnvryqegianbngofilfkhnikvsm, 0]` |
 | `Bool.false` | block | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 1]` |
 | `Bool.rec` | block | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 3]` |
-| `Char.mk` | block | `["member", bafyreid6yqfsx5mvd6e7xnw5b7kgnmaqpfduac6jwyihhklnsfhvhitdla, 1]` |
-| `Char.rec` | block | `["member", bafyreid6yqfsx5mvd6e7xnw5b7kgnmaqpfduac6jwyihhklnsfhvhitdla, 2]` |
+| `Char.mk` | block | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 1]` |
+| `Char.rec` | block | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 2]` |
 | `Eq.rec` | block | `["member", bafyreicfzjwapjctmvbx2pcmqwwurnfsv55thmivnyfvuukxvwt7nhbpdy, 2]` |
 | `Eq.refl` | block | `["member", bafyreicfzjwapjctmvbx2pcmqwwurnfsv55thmivnyfvuukxvwt7nhbpdy, 1]` |
 | `False.rec` | block | `["member", bafyreid3xfrl2teyk25d7d24cwnff46jnvryqegianbngofilfkhnikvsm, 1]` |
 | `List.rec` | block | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 3]` |
 | `Nat.rec` | block | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 3]` |
-| `String.ofByteArray` | block | `["member", bafyreiezb5mrdwo7pvtjnixb6pzasr3dtwpklea6bc5kysk7akpnittdu4, 1]` |
-| `String.rec` | block | `["member", bafyreiezb5mrdwo7pvtjnixb6pzasr3dtwpklea6bc5kysk7akpnittdu4, 2]` |
+| `String.ofByteArray` | block | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 1]` |
+| `String.rec` | block | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 2]` |

@@ -65,9 +65,11 @@ pub enum Expr {
     Lam(usize, usize),
     Forall(usize, usize),
     Let(usize, usize, usize),
-    /// A natural number literal, in decimal.
-    Nat(String),
-    Str(String),
+    /// A natural number literal, in decimal, and the reference of the built-in `Nat`.
+    Nat(String, Ref),
+    /// A string literal, and the references of the built-ins `String.ofList` and `Char.ofNat`,
+    /// which Lean's kernel unfolds it to.
+    Str(String, Ref, Ref),
     Proj(Ref, u64, usize),
 }
 
@@ -267,8 +269,10 @@ impl Kernel {
             );
         }
         for e in &self.table.exprs {
-            if let Expr::Const(r, _) | Expr::Proj(r, _, _) = e {
-                out.push(*r);
+            match e {
+                Expr::Const(r, _) | Expr::Proj(r, _, _) | Expr::Nat(_, r) => out.push(*r),
+                Expr::Str(_, a, b) => out.extend([*a, *b]),
+                _ => {}
             }
         }
         out
@@ -277,14 +281,6 @@ impl Kernel {
     /// The content hashes of the objects it links to.
     pub fn hashes(&self) -> BTreeSet<Hash> {
         self.refs().iter().flat_map(Ref::links).collect()
-    }
-
-    pub fn has_literal(&self, nat: bool) -> bool {
-        self.table.exprs.iter().any(|e| match e {
-            Expr::Nat(_) => nat,
-            Expr::Str(_) => !nat,
-            _ => false,
-        })
     }
 
     pub fn to_value(&self) -> Value {
@@ -551,8 +547,8 @@ impl Kernel {
                 Expr::Const(_, ls) => ls.iter().all(level),
                 Expr::App(a, b) | Expr::Lam(a, b) | Expr::Forall(a, b) => earlier(a) && earlier(b),
                 Expr::Let(a, b, c) => earlier(a) && earlier(b) && earlier(c),
-                Expr::Nat(n) => is_decimal(n),
-                Expr::Str(_) => true,
+                Expr::Nat(n, _) => is_decimal(n),
+                Expr::Str(_, _, _) => true,
                 Expr::Proj(_, _, e) => earlier(e),
             };
             if !ok {
@@ -570,6 +566,22 @@ impl Kernel {
             if let Expr::Proj(Ref::Own(p), _, _) = e {
                 if *p >= members {
                     return Err(Error::Invalid("a position its definition doesn't have"));
+                }
+            }
+            let built_ins: &[Ref] = match e {
+                Expr::Nat(_, r) => core::slice::from_ref(r),
+                Expr::Str(_, a, b) => &[*a, *b],
+                _ => &[],
+            };
+            for r in built_ins {
+                match r {
+                    Ref::Goal(_) | Ref::Value(_, _) => {
+                        return Err(Error::Invalid("a literal whose built-in isn't a constant"))
+                    }
+                    Ref::Own(p) if *p >= members => {
+                        return Err(Error::Invalid("a position its definition doesn't have"))
+                    }
+                    _ => {}
                 }
             }
         }
@@ -683,8 +695,8 @@ fn expr_value(e: &Expr) -> Value {
         Expr::Lam(t, b) => vec![text("lam"), i(t), i(b)],
         Expr::Forall(t, b) => vec![text("forall"), i(t), i(b)],
         Expr::Let(t, v, b) => vec![text("let"), i(t), i(v), i(b)],
-        Expr::Nat(n) => vec![text("nat"), text(n)],
-        Expr::Str(s) => vec![text("str"), text(s)],
+        Expr::Nat(n, r) => vec![text("nat"), text(n), ref_value(r)],
+        Expr::Str(s, a, b) => vec![text("str"), text(s), ref_value(a), ref_value(b)],
         Expr::Proj(r, idx, e) => vec![text("proj"), ref_value(r), Value::Uint(*idx), i(e)],
     })
 }
@@ -762,8 +774,8 @@ fn expr_from(v: &Value) -> Result<Expr, Error> {
         (b"lam", [t, b]) => Expr::Lam(index(t)?, index(b)?),
         (b"forall", [t, b]) => Expr::Forall(index(t)?, index(b)?),
         (b"let", [t, x, b]) => Expr::Let(index(t)?, index(x)?, index(b)?),
-        (b"nat", [n]) => Expr::Nat(string(n)?),
-        (b"str", [s]) => Expr::Str(string(s)?),
+        (b"nat", [n, r]) => Expr::Nat(string(n)?, ref_from(r)?),
+        (b"str", [s, a, b]) => Expr::Str(string(s)?, ref_from(a)?, ref_from(b)?),
         (b"proj", [r, i, e]) => Expr::Proj(ref_from(r)?, uint(i)?, index(e)?),
         _ => return Err(bad()),
     })
@@ -866,7 +878,7 @@ pub fn reach(t: &Table, roots: &[usize]) -> (Vec<bool>, Vec<bool>) {
             Expr::App(a, b) | Expr::Lam(a, b) | Expr::Forall(a, b) => &[*a, *b],
             Expr::Let(a, b, c) => &[*a, *b, *c],
             Expr::Proj(_, _, e) => core::slice::from_ref(e),
-            Expr::BVar(_) | Expr::Nat(_) | Expr::Str(_) => &[],
+            Expr::BVar(_) | Expr::Nat(..) | Expr::Str(..) => &[],
         };
         for c in children.iter().copied() {
             if let Some(x) = exprs.get_mut(c) {
@@ -1027,8 +1039,8 @@ impl Builder {
                             Expr::Lam(a, b) => Expr::Lam(at(a), at(b)),
                             Expr::Forall(a, b) => Expr::Forall(at(a), at(b)),
                             Expr::Let(a, b, c) => Expr::Let(at(a), at(b), at(c)),
-                            Expr::Nat(n) => Expr::Nat(n.clone()),
-                            Expr::Str(s) => Expr::Str(s.clone()),
+                            Expr::Nat(n, r) => Expr::Nat(n.clone(), *r),
+                            Expr::Str(s, a, b) => Expr::Str(s.clone(), *a, *b),
                             Expr::Proj(r, idx, e) => Expr::Proj(*r, *idx, at(e)),
                         },
                     };

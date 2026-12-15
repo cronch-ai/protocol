@@ -368,10 +368,22 @@ fn constants(x: &Export, roots: &[u64]) -> Result<BTreeSet<Name>, Error> {
             XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => stack.extend([*a, *b]),
             XExpr::Let(a, b, c) => stack.extend([*a, *b, *c]),
             XExpr::MData(a) => stack.push(*a),
+            XExpr::Nat(_) => {
+                out.insert(builtin_name("Nat"));
+            }
+            XExpr::Str(_) => {
+                out.insert(builtin_name("String.ofList"));
+                out.insert(builtin_name("Char.ofNat"));
+            }
             _ => {}
         }
     }
     Ok(out)
+}
+
+/// The name of a built-in that a literal unfolds to.
+fn builtin_name(name: &str) -> Name {
+    name.split('.').map(|p| NamePart::Str(p.into())).collect()
 }
 
 fn topological(uses: &[BTreeSet<usize>]) -> Result<Vec<usize>, Error> {
@@ -527,8 +539,12 @@ fn add(
                     XExpr::Lam(t, c) => Expr::Lam(at(memo, t)?, at(memo, c)?),
                     XExpr::Forall(t, c) => Expr::Forall(at(memo, t)?, at(memo, c)?),
                     XExpr::Let(t, v, c) => Expr::Let(at(memo, t)?, at(memo, v)?, at(memo, c)?),
-                    XExpr::Nat(n) => Expr::Nat(n.clone()),
-                    XExpr::Str(s) => Expr::Str(s.clone()),
+                    XExpr::Nat(n) => Expr::Nat(n.clone(), ctx.resolve(&builtin_name("Nat"))?),
+                    XExpr::Str(s) => Expr::Str(
+                        s.clone(),
+                        ctx.resolve(&builtin_name("String.ofList"))?,
+                        ctx.resolve(&builtin_name("Char.ofNat"))?,
+                    ),
                     XExpr::Proj(n, i, s) => Expr::Proj(ctx.resolve(x.name(*n)?)?, *i, at(memo, s)?),
                     XExpr::Hole(k) => {
                         let (g, ups) = ctx.holes.get(*k).ok_or(bad("a hole that isn't made"))?;
