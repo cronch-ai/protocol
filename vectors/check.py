@@ -2176,8 +2176,9 @@ def lean_reach(k, roots):
     return levels, exprs
 
 
-def lean_canonical(k, roots):
-    """The canonical table of the nodes that `roots` reach (lean4, Tables)."""
+def lean_canonical(k, roots, at=None):
+    """The canonical table of the nodes that `roots` reach (lean4, Tables). If `at` is a list,
+    the index of each root in that table is appended to it."""
     levels, level_at, exprs, expr_at = [], {}, [], {}
     level_memo, expr_memo = {}, {}
 
@@ -2231,7 +2232,121 @@ def lean_canonical(k, roots):
             else:
                 node = list(n)
             expr_memo[j] = add(exprs, expr_at, node)
+        if at is not None:
+            at.append(expr_memo[root])
     return levels, exprs
+
+
+LEAN_ANNOTATIONS = {"optParam": 2, "autoParam": 2, "outParam": 1, "semiOutParam": 1}
+
+
+def lean_derived_recursors(k, language):
+    """The block `k` with its recursors as Lean's kernel derives them under composition's names
+    (lean4, Kernel Composition): the four annotations stripped from the binders it lists."""
+    arity = {}
+    for n, _, ref in lean_table(language):
+        if n in LEAN_ANNOTATIONS:
+            arity.setdefault(encode(ref), LEAN_ANNOTATIONS[n])
+    exprs = [list(n) for n in k["exprs"]]
+    if not any(n[0] == "const" and encode(n[1]) in arity for n in exprs):
+        return k
+    index = {encode(n): i for i, n in enumerate(exprs)}
+
+    def add(node):
+        key = encode(node)
+        if key not in index:
+            index[key] = len(exprs)
+            exprs.append(node)
+        return index[key]
+
+    def unapply(e):
+        args = []
+        while exprs[e][0] == "app":
+            args.insert(0, exprs[e][2])
+            e = exprs[e][1]
+        return e, args
+
+    def strip(e):
+        while True:
+            head, args = unapply(e)
+            n = exprs[head]
+            if n[0] == "const" and arity.get(encode(n[1])) == len(args):
+                e = args[0]
+            else:
+                return e
+
+    def rebuild(e, kind, count, depth, domain, body):
+        """`e` with its first `count` binders of `kind` (all if None) each given
+        `domain(position, binders in scope, type)`, and its body `body(binders in scope, body)`."""
+        types = []
+        while (count is None or len(types) < count) and exprs[e][0] == kind:
+            types.append(exprs[e][1])
+            e = exprs[e][2]
+        out = body(depth + len(types), e)
+        new = [domain(i, depth + i, t) for i, t in enumerate(types)]
+        for t in reversed(new):
+            out = add([kind, t, out])
+        return out
+
+    def every(e, kind):
+        return rebuild(e, kind, None, 0, lambda i, d, t: strip(t), lambda d, b: b)
+
+    def minor(e, motives, depth):
+        def domain(i, depth, t):
+            t = strip(t)
+            end, inner = t, 0
+            while exprs[end][0] == "forall":
+                end, inner = exprs[end][2], inner + 1
+            head = exprs[unapply(end)[0]]
+            scope = depth + inner
+            if head[0] == "bvar" and head[1] < scope and motives[0] <= scope - 1 - head[1] < motives[1]:
+                return every(t, "forall")
+            return t
+        return rebuild(e, "forall", None, depth, domain, lambda d, b: b)
+
+    def outer(e, kind, r, rest, body):
+        p = k["params"]
+        motives = (p, p + r["motives"])
+        minors = p + r["motives"] + r["minors"]
+
+        def domain(i, depth, t):
+            t = strip(t)
+            if motives[0] <= i < motives[1]:
+                return every(t, "forall")
+            if motives[1] <= i < minors:
+                return minor(t, motives, depth)
+            return t
+        return rebuild(e, kind, minors + rest, 0, domain, body)
+
+    def rule_body(depth, b):
+        head, args = unapply(b)
+        out = head
+        for a in args:
+            out = add(["app", out, every(a, "lam") if exprs[a][0] == "lam" else a])
+        return out
+
+    recs = []
+    for r in k["recs"]:
+        ty = outer(r["ty"], "forall", r, r["indices"] + 1, lambda d, b: b)
+        rules = [dict(rule, rhs=outer(rule["rhs"], "lam", r, rule["fields"], rule_body)) for rule in r["rules"]]
+        recs.append(dict(r, ty=ty, rules=rules))
+    out = dict(k, exprs=exprs, recs=recs)
+    roots = [root for _, rs in lean_parts(out) for root in rs]
+    at = []
+    out["levels"], out["exprs"] = lean_canonical(out, roots, at)
+    at = iter(at)
+    types = [dict(t) for t in k["types"]]
+    for t in types:
+        t["ty"] = next(at)
+    for t in types:
+        t["ctors"] = [dict(c) for c in t["ctors"]]
+        for c in t["ctors"]:
+            c["ty"] = next(at)
+    for r in recs:
+        r["ty"] = next(at)
+        r["rules"] = [dict(rule, rhs=next(at)) for rule in r["rules"]]
+    out["types"] = types
+    return out
 
 
 def lean_kernel(k):
@@ -3177,6 +3292,9 @@ def lean_export(c, goal, objects, filling, release, definition=None):
     builtin_names = {}
     for n, _, ref in lean_table(language):
         builtin_names.setdefault(encode(ref), tuple(n.split(".")))
+    for h, (mode, forms) in list(involved.items()):
+        if forms[0]["type"] == "lean4/inductive":
+            involved[h] = (mode, (lean_derived_recursors(forms[0], language),) + tuple(forms[1:]))
 
     def constant(h, i=None):
         ref = ["def", Link(h)] if i is None else ["member", Link(h), i]
