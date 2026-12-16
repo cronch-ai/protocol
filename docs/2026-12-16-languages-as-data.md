@@ -154,7 +154,9 @@ and `spec_lang` strings gone, re-encode job).
    so a Verus release that changes `vstd` makes a new language, and one that only changes Z3 or Rust
    is a new checker.** Old goals stay checkable by the releases that make their language, and carry
    over by a bridge (fuzzy goals).
-2. **Which program is `compose`?** **A Wasm build of this repo's composition, by its hash, the same
-   build the JS package already ships.**
+2. **How is `compose` named, given provenance?** Today composition's only Wasm is inside the JS
+   package, built by `release.yml` with every other feature, with no reproducible-build check or
+   attestation. **By the CID of its source archive at a commit, with a compose-only Wasm that
+   rebuilds to the same hash anywhere, tested before it is used.** (Decision pending.)
 3. **Cut over now?** **Yes, before Mathlib's objects exist: one re-encode of core and the
    registry.**
