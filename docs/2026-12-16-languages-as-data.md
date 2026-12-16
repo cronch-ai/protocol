@@ -24,8 +24,8 @@ carries a list of Lean releases in `lean4.md` Section 2, which the translate too
 ```
 F = {"type": "language-family", "name": "lean4",
      "forms": "<CDDL of lean4/expr, lean4/inductive, ...>",
-     "compose": 42(P_compose),                         a program, by hash
-     "negate": 42(P_negate)}                           defined once
+     "compose": 42(S_compose),          its source archive at a commit, by CID
+     "negate": 42(S_negate)}            built reproducibly to the same Wasm anywhere
 T = {"Nat": ["def", 42(N)], "Nat.gcd": ["def", 42(G)], ...}    the 57 built-ins
 L = {"type": "language", "family": 42(F), "prelude": 42(T)}
 {"type": "goal", "language": 42(L), "spec": ...}
@@ -157,6 +157,6 @@ and `spec_lang` strings gone, re-encode job).
 2. **How is `compose` named, given provenance?** Today composition's only Wasm is inside the JS
    package, built by `release.yml` with every other feature, with no reproducible-build check or
    attestation. **By the CID of its source archive at a commit, with a compose-only Wasm that
-   rebuilds to the same hash anywhere, tested before it is used.** (Decision pending.)
+   rebuilds to the same hash anywhere, tested before it is used.** Decided by Nolan 21:58Z.
 3. **Cut over now?** **Yes, before Mathlib's objects exist: one re-encode of core and the
    registry.**
