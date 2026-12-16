@@ -17,33 +17,41 @@ carries a list of Lean releases in `lean4.md` Section 2, which the translate too
 
 ## The rule
 
-> A language is its definition document plus everything its statements may name **without a link**.
-> Both are hashed. A release of a tool is a checker or a translator, never part of a language.
-
-Everything else a statement uses is already a link to an object. Only the unlinked names differ per
-language:
-
-| Language | Named without a link                                                                          | Today, by                        |
-| -------- | --------------------------------------------------------------------------------------------- | -------------------------------- |
-| lean4    | the 57 built-ins Lean's kernel knows by name (`Nat`, `Nat.gcd`, `String`, `Quot`, ...)        | a table in `lean4.md`'s appendix |
-| verus    | `vstd`, the standard library a Verus release ships                                            | the release's name               |
-| rocq     | `Corelib`, `Ltac2` and the plugins a release ships (`Stdlib` is already linked, file by file) | the release's name               |
-| dafny    | the standard library a Dafny release ships                                                    | the release's name               |
-
-So one field answers all four: `prelude`, a link to what statements name without a link.
+> A language is a **family**, defined once, plus a **prelude**: everything its statements may name
+> **without a link**. Both are objects, linked by hash. A release of a tool is a checker or a
+> translator, never part of a language.
 
 ```
-D = h'...lean4.md bytes...'                       raw bytes, bafkrei...
+F = {"type": "language-family", "name": "lean4",
+     "forms": "<CDDL of lean4/expr, lean4/inductive, ...>",
+     "rules": 42(R)}                                    defined once
+R = h'...the rules text, as it was when F was minted...'    raw bytes, bafkrei...
 T = {"Nat": ["def", 42(N)], "Nat.gcd": ["def", 42(G)], ...}    the 57 built-ins
-L = {"type": "language", "name": "lean4", "rules": 42(D), "prelude": 42(T)}
-
-V = h'...vstd sources of the release, as one archive...'
-{"type": "language", "name": "verus", "rules": 42(D_verus), "prelude": 42(V)}
+L = {"type": "language", "family": 42(F), "prelude": 42(T)}
+{"type": "goal", "language": 42(L), "spec": ...}
 ```
 
-`rules` becomes a link to the document's bytes, so a changed document is a new language, as the core
-spec already says ("Changing them makes a new language"). Every language has the same shape. A
-language with nothing unlinked links an empty prelude.
+- **The family is minted once.** It holds the name, its forms as CDDL (data a node can run) and its
+  rules text, frozen at minting. Editing the markdown later changes nothing that is hashed; only a
+  change to validity mints a new family.
+- **A version is a family plus its prelude.** Lean 4.35.0 and 4.37.0 are two `L`s under one `F`,
+  differing only in `T`.
+- **The markdown in `spec/languages/` is where a family's text is written**, and what a reader
+  reads. `vectors/` gives each family's hash, so the file and the object can't drift unseen.
+
+Everything else a statement uses is already a link to an object. Only the prelude differs in kind
+per family:
+
+| Family  | Prelude: named without a link                                                                 | Today, by                        |
+| ------- | --------------------------------------------------------------------------------------------- | -------------------------------- |
+| lean4   | the 57 built-ins Lean's kernel knows by name (`Nat`, `Nat.gcd`, `String`, `Quot`, ...)        | a table in `lean4.md`'s appendix |
+| verus   | `vstd`, the standard library a Verus release ships                                            | the release's name               |
+| rocq    | `Corelib`, `Ltac2` and the plugins a release ships (`Stdlib` is already linked, file by file) | the release's name               |
+| dafny   | the standard library a Dafny release ships                                                    | the release's name               |
+| effects | nothing: an empty prelude                                                                     | `version 1` in its rules         |
+
+Acceptance ("Lean's kernel accepts it") stays prose in the rules: no data can say it. It is decided
+by the checkers the reader trusts for `L`.
 
 ## Lean 4.x.y vs 4.a.b
 
@@ -69,9 +77,10 @@ checker. `tools/lean4/check_release.py` stops deciding versions and becomes a di
 ## The translate tool
 
 `cronch-lean4-translate <export> <out> [<summary> ...]` takes no version. It translates the export's
-built-ins, builds `T` and `L` from them, writes both with the objects, and prints `L`'s hash as
-`language`. Linked summaries carry their language, and a mismatch is refused. A prototype that picks
-among today's two languages this way (no version argument) gives:
+built-ins, builds `T` and `L` from them (with lean4's `F`, which the tool carries), writes `T`, `L`
+and `F` with the objects, and prints `L`'s hash as `language`. Linked summaries carry their
+language, and a mismatch is refused. A prototype that picks among today's two languages this way (no
+version argument) gives:
 
 | Export                          | Language printed                                 | Time               |
 | ------------------------------- | ------------------------------------------------ | ------------------ |
@@ -85,12 +94,12 @@ first piece of `lean` is the built-ins, exported by name as above.
 
 ## Languages as data
 
-No implementation keeps a list of languages. A language is three objects anyone can publish: a
-document, a prelude and the language object linking them. The translate tool derives Lean's from an
-export. A Verus or Rocq checker derives its own from the release it was built from (hash its shipped
-libraries). A node checks a goal in language `L` with whichever checkers its reader trusts for `L`,
-keyed by `L`'s hash. This is the same move as checkers named by hash: the platform stops listing
-what exists and reads it from objects.
+No implementation keeps a list of languages. A family is minted once by whoever defines it; a
+language is a family plus a prelude, two objects anyone can publish. The translate tool derives
+Lean's from an export. A Verus or Rocq checker derives its own from the release it was built from
+(hash its shipped libraries). A node checks a goal in language `L` with whichever checkers its
+reader trusts for `L`, keyed by `L`'s hash. This is the same move as checkers named by hash: the
+platform stops listing what exists and reads it from objects.
 
 ## Specs and programs
 
@@ -105,17 +114,18 @@ what exists and reads it from objects.
 Every language's hash changes, so every goal, definition and construction's hash changes. Stored
 objects are re-encoded once, as for protocol PR 104: Lean core's objects from fills, and the
 registry's goals and constructions. Mathlib has files but no objects yet, so it costs nothing.
-Order: protocol (core `language` shape, `lean4.md` without Section 2's release table and with its
-tables moved to `prelude` objects, verus/rocq/dafny/effects preludes, translate tool, vectors, JS),
-then one platform PR (languages by hash everywhere, `lean_versions()` and `spec_lang` strings gone,
-re-encode job).
+Order: protocol (core `language` and `language-family` shapes, `lean4.md` without Section 2's
+release table and with its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes,
+translate tool, vectors, JS), then one platform PR (languages by hash everywhere, `lean_versions()`
+and `spec_lang` strings gone, re-encode job).
 
 ## Decisions
 
 - Nolan, 2026-12-14 (signed-off spec): a goal names its language by the hash of its definition; a
   new release of a language's tools is a new checker.
 - Nolan, 2026-12-16: languages by hash, never `lean4@N` or a release; all languages, not just Lean;
-  formalize lean4 vs verus vs rocq, Lean 4.x.y vs 4.a.b, how each is hashed, languages as data.
+  formalize lean4 vs verus vs rocq, Lean 4.x.y vs 4.a.b, how each is hashed, languages as data;
+  define a language family once by name, reference versions by hash plus built-ins.
 
 ## Open questions
 
