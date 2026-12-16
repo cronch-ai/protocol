@@ -78,6 +78,6 @@ pub use message::{
     feature = "verus"
 ))]
 pub use names::Composed;
-pub use object::{Construction, Definition, Goal, Language, Object};
+pub use object::{CheckRun, Construction, Definition, Goal, Language, Object, Verdict};
 #[cfg(feature = "signed")]
 pub use signed::{Key, SecretKey, Signatures, Signed};

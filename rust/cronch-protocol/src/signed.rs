@@ -1,11 +1,12 @@
 //! The `signed/v1` extension: signatures over the envelope by its sender's key, a public key of
-//! Ed25519, of ML-DSA-65, or of both. Signing and verification need the `crypto` feature.
+//! Ed25519, of ML-DSA-65, or of both, and over a check run by the key of whoever ran the checker.
+//! Signing and verification need the `crypto` feature.
 
 use crate::cbor;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::message::{Envelope, Failure, Reason};
-use crate::object::decode_value;
+use crate::object::{decode_value, CheckRun};
 use crate::wire::{self, Fields};
 use alloc::string::ToString;
 use alloc::vec;
@@ -20,6 +21,9 @@ pub const REQUIRED: &str = "signed/v1:required";
 
 /// The domain-separation prefix of the signed bytes.
 pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
+
+/// The domain-separation prefix of a check run's signed bytes.
+pub const CHECK_RUN_PREFIX: &[u8; 20] = b"cronch/check-run/v1\0";
 
 /// The algorithms' names in the IANA "JSON Web Signature and Encryption Algorithms" registry:
 /// <https://www.rfc-editor.org/rfc/rfc9864#section-2.2> and
@@ -251,7 +255,7 @@ fn unsigned_entries(key: &Key, audience: Option<&Key>) -> Vec<(&'static str, Val
     entries
 }
 
-/// Why a receiver discards a message because of its `signed/v1` data.
+/// Why a node discards a message, or does not count a check run, because of its `signed/v1` data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
     /// The data is not `signed/v1` data.
@@ -285,6 +289,16 @@ pub fn signed_bytes(envelope: &Envelope, key: &Key, audience: Option<&Key>) -> V
     out
 }
 
+/// The bytes that the signatures of `run` by `key` cover. Any `signed` data that `run` carries is
+/// replaced.
+pub fn check_run_signed_bytes(run: &CheckRun, key: &Key) -> Vec<u8> {
+    let mut unsigned = run.clone();
+    unsigned.signed = cbor::encode(&wire::map(unsigned_entries(key, None)));
+    let mut out = CHECK_RUN_PREFIX.to_vec();
+    out.extend_from_slice(&unsigned.encode());
+    out
+}
+
 /// The failure a responder sends for a call not signed by a key it accepts.
 pub fn required() -> Failure {
     Failure {
@@ -299,17 +313,23 @@ pub fn is_required(envelope: &Envelope) -> bool {
 }
 
 #[cfg(feature = "crypto")]
-pub use crypto::{public_key, sign, sign_bytes, verify, verify_bytes};
+pub use crypto::{
+    public_key, sign, sign_bytes, sign_check_run, verify, verify_bytes, verify_check_run,
+};
 
 #[cfg(feature = "crypto")]
 mod crypto {
     use super::{
-        signed_bytes, unsigned_entries, Discard, Key, PerAlgorithm, SecretKey, Signatures, Signed,
-        NAMESPACE,
+        check_run_signed_bytes, signed_bytes, unsigned_entries, Discard, Key, PerAlgorithm,
+        SecretKey, Signatures, Signed, NAMESPACE,
     };
+    use crate::error::Error;
+    use crate::hash::Hash;
     use crate::message::Envelope;
+    use crate::object::{CheckRun, Verdict};
     use crate::{cbor, wire};
     use alloc::string::ToString;
+    use alloc::vec::Vec;
     use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
     use ml_dsa::{EncodedVerifyingKey, MlDsa65, Signature as MlDsaSignature};
     use ml_dsa::{SigningKey as MlDsaSigningKey, VerifyingKey as MlDsaVerifyingKey};
@@ -419,6 +439,48 @@ mod crypto {
             return Err(Discard::WrongAudience);
         }
         Ok(Some(signed.key))
+    }
+
+    /// The check run that says `checker` gave `verdict` on `construction` against `goal`, signed
+    /// with `secret_key`, or `None` if `sign_bytes` fails.
+    pub fn sign_check_run(
+        construction: Hash,
+        goal: Hash,
+        checker: Hash,
+        verdict: Verdict,
+        secret_key: &SecretKey,
+    ) -> Option<CheckRun> {
+        let key = public_key(secret_key);
+        let mut run = CheckRun {
+            construction,
+            goal,
+            checker,
+            verdict,
+            signed: Vec::new(),
+        };
+        let signature = sign_bytes(secret_key, &check_run_signed_bytes(&run, &key))?;
+        run.signed = Signed {
+            key,
+            audience: None,
+            signature,
+        }
+        .encode();
+        Some(run)
+    }
+
+    /// The key that signed `run`.
+    pub fn verify_check_run(run: &CheckRun) -> Result<Key, Discard> {
+        let signed = Signed::decode(&run.signed).map_err(Discard::Invalid)?;
+        if signed.audience.is_some() {
+            return Err(Discard::Invalid(Error::Invalid(
+                "a check run names no audience",
+            )));
+        }
+        let message = check_run_signed_bytes(run, &signed.key);
+        if !verify_bytes(&signed.key, &message, &signed.signature) {
+            return Err(Discard::BadSignature);
+        }
+        Ok(signed.key)
     }
 
     fn verify_ed25519(key: &[u8; 32], message: &[u8], signature: &[u8; 64]) -> bool {

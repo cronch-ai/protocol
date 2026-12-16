@@ -201,6 +201,64 @@ fn signed() {
     }
 }
 
+#[cfg(feature = "crypto")]
+#[test]
+fn signed_check_runs() {
+    use cronch_protocol::{signed, CheckRun, Signed};
+    for v in load("signed-v1-check-runs.json") {
+        let bytes = unhex(&v.hex);
+        let run = CheckRun::decode(&bytes).unwrap();
+        assert!(conforms("check-run", &bytes), "core CDDL: {}", v.name);
+        match signed::verify_check_run(&run) {
+            Ok(key) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                let decoded = Signed::decode(&run.signed).unwrap();
+                assert_eq!(
+                    decoded.encode(),
+                    run.signed,
+                    "re-encoded differently: {}",
+                    v.name
+                );
+                assert_eq!(Some(key.to_string()), v.key, "key: {}", v.name);
+                assert_eq!(
+                    Some(hex(&signed::check_run_signed_bytes(&run, &key))),
+                    v.signed_bytes,
+                    "signed bytes: {}",
+                    v.name
+                );
+                assert_eq!(
+                    Some(run.content_hash().to_string()),
+                    v.hash,
+                    "hash: {}",
+                    v.name
+                );
+                assert!(
+                    extension_conforms("signed-v1.cddl", "check-run-signed", &run.signed),
+                    "doesn't match the CDDL: {}",
+                    v.name
+                );
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                let kind = match e {
+                    signed::Discard::BadSignature => "signature",
+                    signed::Discard::Invalid(_) => "invalid",
+                    signed::Discard::WrongAudience => panic!("an audience: {}", v.name),
+                };
+                assert_eq!(v.error.as_deref(), Some(kind), "error: {}", v.name);
+                // That `signature` has the same algorithms as `key` is beyond the CDDL.
+                let beyond_cddl = "a key of both algorithms with only an Ed25519 signature";
+                assert_eq!(
+                    extension_conforms("signed-v1.cddl", "check-run-signed", &run.signed),
+                    kind != "invalid" || v.name == beyond_cddl,
+                    "CDDL: {}",
+                    v.name
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn cbor() {
     for v in load("cbor.json") {

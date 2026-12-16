@@ -8,9 +8,9 @@
 This document specifies the core of the Cronch federation protocol, by which a party may ask
 another party to help satisfy a goal and receive results that it can verify independently. It
 defines a canonical encoding based on CBOR, content-addressed identifiers that form a Merkle
-directed acyclic graph, four object types (languages, goals, constructions and definitions), a message
-envelope with an extension mechanism, and two calls (`solve` and `fetch`). Extensions may add
-calls and results of their own.
+directed acyclic graph, five object types (languages, goals, constructions, definitions and check
+runs), a message envelope with an extension mechanism, and two calls (`solve` and `fetch`).
+Extensions may add calls and results of their own.
 
 ## Status of This Document
 
@@ -24,7 +24,8 @@ incompatible revisions before version 1 is finalized.
 The protocol allows any **node** (for example, a language model, a theorem prover, a constraint
 solver, a person, or a platform that aggregates such parties) to request work toward a goal from
 another node. Results are never accepted on the authority of their sender: each receiver checks
-them with a checker of its own choosing.
+them with a checker of its own choosing, or counts the check runs of signers it has chosen
+(Section 4.5).
 
 This document specifies only the core: the objects, the messages and calls that all nodes are
 required to support, and their encoding and identification. Routing, reputation, pricing,
@@ -59,7 +60,7 @@ Requester, Responder
 : The node that sends a call, and the node that answers it.
 
 Object
-: A language, a goal, a construction or a definition (Section 4).
+: A language, a goal, a construction, a definition or a check run (Section 4).
 
 Language
 : An object defining how goals are stated and what satisfies them (Section 4.1).
@@ -75,6 +76,13 @@ Hole
 
 Definition
 : An object that a goal may refer to without requesting its construction (Section 4.4).
+
+Check run
+: An object stating the verdict that one checker gave on one construction against one goal,
+  signed by the node that ran the checker (Section 4.5).
+
+Signer
+: The node that signed a check run, identified by its key (Section 4.5).
 
 Content hash
 : The digest that identifies an object (Section 3.1).
@@ -107,8 +115,8 @@ Form
 
 Note: The following goals informed this design and are not themselves requirements.
 
-1. **Verification by the receiver.** No message asserts correctness. A receiver establishes
-   correctness by checking.
+1. **Verification by the receiver.** No message is correct on its sender's authority. A receiver
+   establishes correctness by checking, or from the check runs of signers it has chosen.
 2. **No authority to act.** No core message causes a node to perform an effect. A construction
    is only a proposal.
 3. **Content-addressed identity.** An object is identified by the hash of its unique encoding.
@@ -249,9 +257,9 @@ coexist during a transition.
 
 ## 4. Objects
 
-Languages, goals, constructions and definitions are **objects**. An object is fully determined by
-its content hash. Any node MAY therefore store an object and supply it in response to `fetch`,
-regardless of which node originally sent it.
+Languages, goals, constructions, definitions and check runs are **objects**. An object is fully
+determined by its content hash. Any node MAY therefore store an object and supply it in response to
+`fetch`, regardless of which node originally sent it.
 
 The **links** of an object are the tag 42 items it contains, at any depth. A node reads them
 without knowing the object's language, and finds what each link refers to by fetching it.
@@ -365,6 +373,61 @@ definition before it stores it, or computes from it anything that a goal or a co
 on, such as an identity hash, and MUST NOT treat a goal or a construction that relies on a
 definition its checker refuses as well-formed.
 
+### 4.5. Check Run
+
+```cddl
+check-run = {
+  "type": "check_run",
+  "construction": link,
+  "goal": link,
+  "checker": link,
+  "verdict": "passed" / "failed",
+  "signed": bstr,
+}
+```
+
+A check run states the verdict that one checker gave on one construction against one goal. The
+node that ran the checker signs it, and is its **signer**.
+
+`construction`
+: A link to the construction that was checked.
+
+`goal`
+: A link to the goal that it was checked against.
+
+`checker`
+: A link to the object that is the program of the checker that ran. A checker is identified by
+  this content hash alone: a changed program is another checker.
+
+`verdict`
+: `passed` if the checker accepted the construction against the goal, and `failed` if it rejected
+  it. For a partial construction, the verdict is that of relative acceptance (Section 7).
+
+`signed`
+: The signer's key, and its signatures of the check run, as [SIGNED], Section 10, specifies.
+
+A signer MUST NOT sign a check run whose `verdict` the checker did not give. A run of a checker
+that ends without a verdict, for example because it was stopped, has no check run.
+
+A node **counts** a check run when it relies on the check run's verdict in place of running the
+checker. A node MUST NOT count a check run unless its signatures verify ([SIGNED],
+Section 10.3). Each node chooses the signers whose check runs it counts, and for which checkers.
+
+Note: For example, the node with key N runs the checkers K and A on the construction C against
+the goal G, and signs a check run for each run. A node that counts N's check runs for K and for
+A relies on C without running either. A node that counts no check runs but its own runs K and A
+itself, and signs a check run for each.
+
+Note: Two check runs with the same `construction`, `goal` and `checker` and different verdicts
+show that one of their signers is wrong. Any node finds out which by running the checker.
+
+Note: A signer is a key. A node that knows a signer by a name for a set of keys, such as a DID,
+counts the check runs of the keys the name stands for when it counts them. How a name is resolved
+to keys is outside the scope of this document.
+
+Note: The content hash of a check run covers its signatures, so the same verdict signed by two
+signers is two check runs.
+
 ## 5. Messages
 
 ### 5.1. Envelope
@@ -380,7 +443,7 @@ envelope = {
 }
 
 payload = object / call / response
-object = language / goal / construction / definition
+object = language / goal / construction / definition / check-run
 extensions = { * namespace => bstr }
 requirement = namespace / extension-name
 ```
@@ -532,8 +595,8 @@ A requester MUST discard a response if:
 - its result is a failure with the reason `unsupported` whose `detail` does not conform to
   Section 5.3.
 
-A requester MUST check any construction it accepts, against the goal of its `solve`, before relying
-on it.
+Before relying on a construction it accepts, a requester MUST check it against the goal of its
+`solve`, or count a check run of it against that goal (Section 4.5).
 
 ### 6.4. Time
 
@@ -670,8 +733,13 @@ vector's file specifies. The test vectors are independent of any programming lan
 ## 11. Security Considerations
 
 **Unauthenticated messages.** Without `signed/v1`, any party can send any message. This does not
-affect correctness, since every result is checked locally, but nodes that bill, rate-limit or
-track reputation should require authentication.
+affect correctness, since every result is checked locally or counted from a signed check run, but
+nodes that bill, rate-limit or track reputation should require authentication.
+
+**Check runs.** A check run shows that the holder of a key stated a verdict, and not that the
+verdict is true. A node that counts a signer's check runs for a checker trusts that signer to
+have run that checker and reported what it said. A false `passed` is exposed by any node that
+runs the checker and signs `failed`.
 
 **Resource exhaustion.** A node may refuse any call and discard any large message. `deadline/v1`
 and `budget/v1` bound the work that a call may request.
@@ -680,8 +748,8 @@ and `budget/v1` bound the work that a call may request.
 determine which nodes receive which goals.
 
 **Checker defects.** A defective checker may accept invalid constructions. Checkers should be kept
-small, independently implemented checkers are preferable, and nodes should record which checker
-accepted each construction, so that affected results can be identified and checked again.
+small, and independently implemented checkers are preferable. A check run names the checker that
+gave its verdict, so that the results of a defective checker can be identified and checked again.
 
 **Hash mismatches.** An object whose content hash does not match its reference is rejected, and
 its sender may be treated as faulty.
@@ -733,6 +801,9 @@ and the invalid test vectors exercise each of its rules.
 [RFC8949]
 : Bormann, C. and P. Hoffman, "Concise Binary Object Representation (CBOR)", STD 94, RFC 8949,
   December 2020, <https://www.rfc-editor.org/info/rfc8949>.
+
+[SIGNED]
+: "Cronch Federation Protocol: Signed Messages (`signed/v1`)", version 1, `spec/signed-v1.md`.
 
 ### 12.2. Informative References
 

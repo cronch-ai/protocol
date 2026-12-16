@@ -13,7 +13,7 @@ the message was sent, unaltered, by a holder of the private keys corresponding t
 message carries. A key of both algorithms remains unforgeable while either algorithm is, so that a
 message signed with it remains attributable after a quantum computer breaks Ed25519. A signer may
 also name the key of the receiver it intends, so that the message cannot be replayed to any
-other.
+other. The same keys sign check runs, which stay signed in whatever message carries them.
 
 ## Status of This Document
 
@@ -28,6 +28,10 @@ Core messages are not authenticated ([CORE], Section 5.1). No requirement of the
 the identity of a sender, but nodes that bill, rate-limit, or track reputation need to attribute
 messages to their senders. This extension provides that attribution, in the form of a signature
 over the envelope by the sender's key.
+
+A check run ([CORE], Section 4.5) is an object, and outlives the message that carries it.
+Section 10 specifies its signatures, which are by the same keys and algorithms, and are
+independent of any signature of an envelope.
 
 This extension authenticates a key, not a node. The association of keys with nodes, persons or
 organizations, the distribution and revocation of keys, and the policies by which a node decides
@@ -51,7 +55,7 @@ Sections and paragraphs marked "Note" are informative.
 This document uses the terms defined in [CORE], Section 1.3, and the following:
 
 Signer
-: The sender of a signed message.
+: The sender of a signed message, or the node that signed a check run (Section 10).
 
 Algorithm
 : A signature algorithm of the table of Section 2: Ed25519 [RFC8032] or ML-DSA-65 [FIPS204].
@@ -134,7 +138,7 @@ A signer SHOULD use a key of both algorithms.
 
 Note: A key of Ed25519 alone is forgeable by a party with a quantum computer large enough to break
 Ed25519 [NIST-IR-8547], and a key of ML-DSA-65 alone by a party that breaks ML-DSA-65, which is
-younger. A key of both is unforgeable while either algorithm is (Section 10).
+younger. A key of both is unforgeable while either algorithm is (Section 11).
 
 Note: Each public key is carried in full, rather than as a digest, so that a receiver can verify a
 message without first obtaining the key.
@@ -316,7 +320,63 @@ computer threatens Ed25519, a node that accepts the key `{"Ed25519": A, "ML-DSA-
 to accept it, since forging it requires forging M as well, and stops accepting the key
 `{"Ed25519": A}`.
 
-## 10. Security Considerations
+## 10. Check Runs
+
+```cddl
+check-run-signed = {
+  "key": key,
+  "signature": signatures,
+}
+```
+
+The `signed` of a check run ([CORE], Section 4.5) MUST be a single data item encoded in the
+profile of [CORE], Section 2, and MUST match the rule `check-run-signed` of `signed-v1.cddl`. In
+addition, `signature` MUST have the same map keys as `key`.
+
+`key`
+: The signer's key (Section 2).
+
+`signature`
+: The signatures of the check run's signed bytes (Section 10.1), one by each public key of `key`,
+  under the same algorithm name.
+
+Note: This is the extension data of Section 2 without `audience`. A check run is for every node.
+
+### 10.1. Signed Bytes
+
+Let D be the map with the one entry `key`. Let R be the check run to be signed, except that its
+`signed` is the encoding of D in the profile of [CORE], Section 2.
+
+The **signed bytes** of the check run are the concatenation of:
+
+1. the 20-byte domain-separation prefix consisting of the ASCII [RFC20] characters
+   `cronch/check-run/v1` followed by one byte of value zero (in hexadecimal,
+   `63 72 6f 6e 63 68 2f 63 68 65 63 6b 2d 72 75 6e 2f 76 31 00`); and
+2. the encoding of R in the profile of [CORE], Section 2.
+
+Equivalently, given a check run, a node obtains R by removing the entry `signature` from the map
+that `signed` holds, and changing nothing else. Each signature covers the whole key, and the
+check run's `construction`, `goal`, `checker` and `verdict`.
+
+### 10.2. Signing
+
+A signer computes the signed bytes of the check run (Section 10.1), and, for each public key of
+its key, the signature of the signed bytes with the corresponding private key, by the algorithms
+and variants that Section 4 requires for an envelope.
+
+### 10.3. Verification
+
+The signatures of a check run **verify** if, and only if:
+
+1. its `signed` conforms to this section; and
+2. every signature verifies under its public key, by Section 5.1 for Ed25519 and Section 5.2 for
+   ML-DSA-65, with the signed bytes of Section 10.1.
+
+Signatures that verify only in part do not verify. If they verify, a node may attribute the check
+run to the holder of the private keys corresponding to `key`, and may count it ([CORE],
+Section 4.5).
+
+## 11. Security Considerations
 
 **Authentication of keys, not of nodes.** Valid signatures show that the message was produced
 by a holder of the private keys. They do not show who that holder is. Nodes establish which keys
@@ -360,9 +420,15 @@ protocol only if that protocol does not sign messages beginning with the same by
 **Disclosure.** The key in a signed message identifies its signer to every party that
 observes the message, and allows the messages of one signer to be linked.
 
-## 11. References
+**Check runs.** The signatures of a check run show that a holder of the private keys stated its
+verdict. They do not show that the checker gave that verdict. A check run carries no time and
+cannot be withdrawn: a node stops counting the check runs of a key by no longer choosing that key.
+Its prefix (Section 10.1) differs from that of an envelope (Section 3), so that a signature of one
+is never valid for the other.
 
-### 11.1. Normative References
+## 12. References
+
+### 12.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
@@ -409,7 +475,7 @@ observes the message, and allows the messages of one signer to be linked.
   Digital Signature Algorithm (ML-DSA) for Use in X.509 Public Key Infrastructure", RFC 10073,
   November 2026, <https://www.rfc-editor.org/info/rfc10073>.
 
-### 11.2. Informative References
+### 12.2. Informative References
 
 [NIST-IR-8547]
 : National Institute of Standards and Technology, "Transition to Post-Quantum Cryptography
