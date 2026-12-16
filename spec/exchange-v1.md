@@ -67,19 +67,19 @@ construction:
 - The log's **host** gives each entry the time at which it received it, and each entry names the
   one before it by hash, so the hash of an entry fixes every entry before it. **Witnesses** sign
   the hashes that they have seen, so that a host cannot show different logs to different parties.
-- The division of the price is a function of the log and of which answers the requester's
-  checkers accept (Section 11). Any party that holds both computes the same payments.
+- The offer lists the requester's checkers, each as a link to its program (Section 3). The
+  division of the price is a function of the log and of those checkers' verdicts (Section 11).
+  Any party that holds both computes the same payments.
 
 The following are outside the scope of this document: the means of payment, the holding of a
 bounty's price, and the movement of money that a ruling or a payout causes; the proof systems of
 Section 6; the association of the keys of solvers, arbiters, hosts and witnesses, and of the
-identifiers of parties, with those that hold them; the means by which a requester states the
-checkers that it accepts; and, in a sale, constructions that link to other objects, which this
-version does not sell (Section 4).
+identifiers of parties, with those that hold them; and, in a sale, constructions that link to
+other objects, which this version does not sell (Section 4).
 
 `exchange-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
-document that CDDL cannot express. It refers to the rules `hash`, `construction` and
+document that CDDL cannot express. It refers to the rules `hash`, `link`, `construction` and
 `extension-name` of `core.cddl`, and to the rules `key` and `signatures` of `signed-v1.cddl`,
 which it repeats.
 
@@ -200,15 +200,15 @@ Note: A bounty proceeds as follows. The times are those of the example that Sect
 through.
 
 1. The requester sends an offer to the host of a log: a signed `solve` whose `exchange/v1` data
-   states the price, the log and the holder. The host appends it to the log, at time 0. The goal
-   of the `solve` is open from then.
+   states the price, the log, the holder and the requester's checkers. The host appends it to the
+   log, at time 0. The goal of the `solve` is open from then.
 2. A party that has a construction for an open goal sends the host a commit, and then a reveal.
    Cy's construction for the goal has two holes, H1 and H2, and Cy commits and reveals at 1. Each
    hole is open from the reveal, the first time that anyone but Cy can see it.
 3. Other parties answer the holes in the same way: Bo commits a construction for H1 at 4, and Di
    one for H2 at 10. The goal is then closed.
-4. The holder checks each revealed construction with the requester's checkers, and divides the
-   price by effort: 1 for Cy, 3 for Bo and 9 for Di, of 13.
+4. The holder checks each revealed construction with the offer's checkers, and divides the price
+   by effort: 1 for Cy, 3 for Bo and 9 for Di, of 13.
 
 ```mermaid
 sequenceDiagram
@@ -218,7 +218,7 @@ sequenceDiagram
     participant C as Cy
     participant B as Bo
     participant D as Di
-    R->>L: solve, signed, with an offer: price, log and holder (Section 3)
+    R->>L: solve, signed, with an offer: price, log, holder and checkers (Section 3)
     L-->>R: the entry, at time 0
     C->>L: exchange/v1:commit, then exchange/v1:reveal, at 1 (Section 10)
     B->>L: exchange/v1:commit, at 4, then exchange/v1:reveal
@@ -240,6 +240,7 @@ bounty = {
   "price": { unit => amount },
   "holder": party,
   "log": hash,
+  "checkers": { + hash-text => rule },
   ? "expiry": duration,
 }
 
@@ -247,12 +248,14 @@ unit = extension-name
 amount = uint
 party = tstr .regexp "did:[a-z0-9]+:[A-Za-z0-9._%:-]+"
 duration = uint .ge 1
+hash-text = tstr .regexp "bafyrei[a-z2-7]{52}"
+rule = { "any": [+ link] } / { "all": [+ link] }
 ```
 
 The data of the extension is the byte string under the key `exchange/v1` in an envelope's `ext`
 ([CORE], Section 5.2). It MUST be a single data item encoded in the profile of [CORE], Section 2,
-and MUST match the rule `offer` of `exchange-v1.cddl`, whose rule `extension-name` is that of
-[CORE].
+and MUST match the rule `offer` of `exchange-v1.cddl`, whose rules `extension-name` and `link`
+are those of [CORE].
 
 An offer is of a **sale** if its data matches the rule `sale`, and of a **bounty** if it matches
 the rule `bounty`. The two have no key but `price` in common, so an offer is of exactly one mode.
@@ -277,6 +280,15 @@ the rule `bounty`. The two have no key but `price` in common, so an offer is of 
 `log`
 : In a bounty, the name of the log on which the bounty is posted (Section 9.1). An offer of a
   bounty is sent to that log's host.
+
+`checkers`
+: In a bounty, the requester's checkers: for each language in which the requester accepts
+  answers, a rule. Each key MUST be the text representation of the content hash of a language
+  ([CORE], Section 3.2), which is how a map names a language, since a key is a text string
+  ([CORE], Section 2.1). A rule is `any` or `all` of a list of checkers, and each is named as a
+  check run names its `checker`: by a link to the object that is its program ([CORE],
+  Section 4.5). The links of a rule MUST appear in strictly ascending bytewise order, and
+  therefore without repetition. Section 11.1 defines what a rule accepts.
 
 `expiry`
 : Optional, in a bounty. A duration, in the quantum of the log's clock, from the time of the
@@ -779,18 +791,40 @@ earlier.
 ## 11. Payout
 
 The payout of a bounty is a function of three things: the offer's entry on a log, the entries of
-that log up to some entry, and, for each answer among them, whether the requester's checkers
-accept it. This section defines it. The holder pays by it.
+that log up to some entry, and, for each answer among them, the verdicts of the offer's checkers
+on it. This section defines it. The holder pays by it.
 
 ### 11.1. Acceptance
 
 The **holes** of an answer are the holes of its construction: the goals that it links to ([CORE],
 Section 4.3).
 
-An answer is **accepted** if a checker that the requester has chosen accepts its construction for
-its goal: as satisfying the goal, if the construction is complete, and as satisfying it relative
-to its holes ([CORE], Section 7), otherwise. An answer that is not accepted has no part in what
-follows.
+A checker of the offer **passes** an answer if its verdict on the answer's construction against
+the answer's goal is `passed`: the construction satisfies the goal, if it is complete, and
+satisfies it relative to its holes ([CORE], Section 7), otherwise.
+
+An answer is **accepted** if the offer's `checkers` has a rule for the language of the answer's
+goal, and:
+
+- the rule is `any`, and at least one of its checkers passes the answer; or
+- the rule is `all`, and every one of its checkers passes the answer.
+
+An answer that is not accepted has no part in what follows. An answer to a goal in a language
+that the offer has no rule for is therefore never accepted.
+
+The holder MUST sign a check run ([CORE], Section 4.5) for each verdict from which it computes
+a payout, whose `construction`, `goal` and `checker` link to the answer's construction, the
+answer's goal and the checker's program. A check run is an object, and is not an entry of the
+log. In computing a payout, a party counts the holder's check runs for the offer's checkers, and
+no other signer's.
+
+Note: A checker of an offer is a program, never a name. A requester that knows a checker by a
+name that others may point at another program lists the program that the name stands for when it
+writes the offer, and the bounty pays by that program for as long as it is open.
+
+Note: This document has no rule for a listed checker that is found to be wrong while a bounty is
+open. The offer pays as written. A requester that fears one wrong checker lists `all` of two that
+were written independently.
 
 Note: No rule of this section reads the language of a goal. A proof, a pure program and an
 effectful program are paid alike.
@@ -877,6 +911,12 @@ Had Cy revealed at 3, `H1` and `H2` would open at 3, and the efforts would be 1,
 also answered `G` at 2, with one hole that Gus closed at 7, Fay's answer would close at 7, before
 Cy's at 10: Fay and Gus would be paid 2 and 5 of 7, and Cy, Bo and Di nothing. Had the holder
 answered `H1` at 4, Cy and Di would be paid 1 and 9 of 10. The vectors hold each of these logs.
+
+Had Eve also answered `H1` at 2, with a construction that one checker, K, passes and another, A,
+fails, the offer's rule would decide the payout. Under `{"all": [A, K]}`, Eve's answer is not
+accepted, and the payments are those of the table. Under `{"any": [A, K]}`, it is accepted, and
+is the first answer to `H1`: Cy, Eve and Di would be paid 9, 9 and 82, for efforts of 1, 1 and
+9 of 11, and Bo nothing. The vectors hold both logs.
 
 Note: A goal may be the root, or a hole, of more than one bounty on a log. One answer then counts
 in each, from that bounty's own opening of the goal.
@@ -967,10 +1007,12 @@ one else is answering gains by committing later, at the expense of the other ans
 bounty. Only a rival's earlier commit prevents it. A requester that posts a bounty relies on
 every open goal's being public, so that a rival can exist.
 
-**Holders are trusted.** The holder holds the price, and chooses the checkers' verdicts that the
-payout is computed from. A payout is a function of the log and those verdicts (Section 11), so a
-party that holds both can show that a holder paid otherwise, but this document gives it no means
-to recover what it is owed.
+**Holders are trusted.** The holder holds the price, and signs the verdicts that the payout is
+computed from. It does not choose the checkers: the offer lists their programs (Section 3). A
+payout is a function of the log and those verdicts (Section 11), so a party that holds both can
+show that a holder paid otherwise. A holder that signs a verdict that a checker did not give is
+contradicted by anyone that runs that program on the same construction and goal, which are
+public. This document gives no party the means to recover what it is owed.
 
 **Signatures of heads.** The domain-separation prefix of a head (Section 9.4) prevents its
 signature from being valid as that of a ruling, a `signed/v1` signature or an `execution/v1`

@@ -1391,11 +1391,40 @@ def check_duration(v):
         raise Invalid("a duration that is not a positive integer")
 
 
+def check_checkers(v):
+    """A bounty's checkers: a rule for each language (exchange/v1, Offers)."""
+    if not isinstance(v, dict) or not v:
+        raise Invalid("checkers that are not a non-empty map")
+    for language, rule in v.items():
+        from_text(language)
+        if not isinstance(rule, dict) or set(rule) not in ({"any"}, {"all"}):
+            raise Invalid("a rule that is neither any nor all")
+        (links,) = rule.values()
+        if not isinstance(links, list) or not links:
+            raise Invalid("a rule that lists no checker")
+        for link in links:
+            check_link(link, "a checker")
+        if any(not a.hash < b.hash for a, b in zip(links, links[1:])):
+            raise Invalid("checkers not in strictly ascending order")
+
+
+def accepts(offer, language, passed):
+    """Whether an answer to a goal in `language` that exactly the checkers in `passed` pass is
+    accepted (exchange/v1, Acceptance)."""
+    rule = offer["checkers"].get(text_form(language))
+    if rule is None:
+        return False
+    if "any" in rule:
+        return any(link.hash in passed for link in rule["any"])
+    return all(link.hash in passed for link in rule["all"])
+
+
 def check_offer(data):
     """The offer of a sale or of a bounty (exchange/v1, Offers)."""
     m = decode(data)
     sale = isinstance(m, dict) and {"price"} <= set(m) <= {"price", "arbiter"}
-    bounty = isinstance(m, dict) and {"price", "holder", "log"} <= set(m) <= {"price", "holder", "log", "expiry"}
+    posting = {"price", "holder", "log", "checkers"}
+    bounty = isinstance(m, dict) and posting <= set(m) <= posting | {"expiry"}
     if not (sale or bounty):
         raise Invalid("neither an offer of a sale nor of a bounty")
     price = m["price"]
@@ -1410,6 +1439,7 @@ def check_offer(data):
             raise Invalid("a bounty not priced in exactly one unit")
         check_party(m["holder"])
         check_hash(m["log"])
+        check_checkers(m["checkers"])
         if "expiry" in m:
             check_duration(m["expiry"])
     return m
@@ -1757,6 +1787,15 @@ def run_exchange_log(directory):
                 failures.append(f"{name}: name, reveal deadline or clock differs")
         elif v["kind"] == "payout":
             accepted = {int(at): [from_text(h) for h in holes] for at, holes in v["accepted"].items()}
+            if "passed" in v:
+                offer, language = read[v["bounty"]][1]["offer"], from_text(v["language"])
+                met = {
+                    int(at)
+                    for at, passed in v["passed"].items()
+                    if accepts(offer, language, {from_text(c) for c in passed})
+                }
+                if met != set(accepted):
+                    failures.append(f"{name}: the offer's rule accepts the reveals at {sorted(met)}")
             state, closed, rows = payout(terms, read, v["bounty"], accepted)
             payments = [dict(zip(("commit", "party", "effort", "amount"), r)) for r in rows]
             if [state, closed, payments] != [v["state"], v.get("closed"), v.get("payments", [])]:
@@ -1870,7 +1909,12 @@ def run_exchange(directory):
         if result is not None:
             failures.append(f"{name}: not a valid message")
             continue
-        if kind == "open":
+        if kind == "acceptance":
+            offer = check_offer(extension_data(envelope, "exchange/v1"))
+            passed = {from_text(c) for c in v["passed"]}
+            if accepts(offer, from_text(v["language"]), passed) != v["accepted"]:
+                failures.append(f"{name}: accepted is not {v['accepted']}")
+        elif kind == "open":
             sealed = envelope["payload"]["result"]
             construction, error = open_sealed(sealed, bytes.fromhex(v["key"]))
             if error != v.get("error"):

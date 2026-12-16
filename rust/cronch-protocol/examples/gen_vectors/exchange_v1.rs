@@ -795,6 +795,29 @@ pub fn vectors() -> Json {
             "name": name, "kind": "message", "hex": hex(&bytes), "valid": false, "error": "invalid",
         }));
     }
+    for a in &posted.acceptances {
+        let posting = Offer::of(&a.offer)
+            .unwrap()
+            .unwrap()
+            .posting()
+            .unwrap()
+            .clone();
+        assert_eq!(
+            posting.accepts(&a.language, &a.passed),
+            a.accepted,
+            "{}",
+            a.name
+        );
+        out.push(json!({
+            "name": a.name,
+            "kind": "acceptance",
+            "hex": hex(&a.offer.encode()),
+            "valid": true,
+            "language": a.language.to_string(),
+            "passed": a.passed.iter().map(Hash::to_string).collect::<Vec<_>>(),
+            "accepted": a.accepted,
+        }));
+    }
     for (name, s, key, error) in openings {
         let response = sealed_response(&call, s);
         let got = exchange::open(s, &key);
@@ -880,7 +903,7 @@ pub fn vectors() -> Json {
         out.push(v);
     }
     json!({
-        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. The host of a log's is test 1024, and its witness's test SHA(abc). A vector of kind `message` is an offer, a dispute, a commit, a reveal, a head, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it; a head's signed bytes are `head_signed_bytes`, and signing those bytes with `secret_key` produces its signature under its `witness`; and the digest of a reveal is `digest`. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the construction whose content hash is `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `construction` if the plaintext's digest is not the sealed content hash, or the plaintext is not the encoding of a construction without links. A vector of kind `exchange` is a response, in `hex`, to the offer, dispute, commit, reveal or head in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, or an entry's body is not the call's envelope, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields that construction, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
+        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. The host of a log's is test 1024, and its witness's test SHA(abc). A vector of kind `message` is an offer, a dispute, a commit, a reveal, a head, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it; a head's signed bytes are `head_signed_bytes`, and signing those bytes with `secret_key` produces its signature under its `witness`; and the digest of a reveal is `digest`. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `acceptance` is an offer of a bounty, the text representation `language` of the content hash of the language of an answer's goal, and `passed`, the checkers that pass the answer: the answer is accepted if and only if `accepted` is true. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the construction whose content hash is `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `construction` if the plaintext's digest is not the sealed content hash, or the plaintext is not the encoding of a construction without links. A vector of kind `exchange` is a response, in `hex`, to the offer, dispute, commit, reveal or head in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, or an entry's body is not the call's envelope, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields that construction, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
         "vectors": out,
     })
 }

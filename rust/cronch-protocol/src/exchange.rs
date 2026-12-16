@@ -6,8 +6,8 @@ use crate::object::{decode_value, Construction, Object};
 use crate::signed::{self, Key, Signatures};
 use crate::wire::{self, Fields};
 use alloc::boxed::Box;
-use alloc::collections::BTreeMap;
-use alloc::string::String;
+use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::string::{String, ToString};
 use alloc::vec;
 use alloc::vec::Vec;
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce, Tag};
@@ -36,13 +36,90 @@ pub const HEAD_PREFIX: &[u8; 24] = b"cronch/exchange/v1/head\0";
 pub const KEY_LEN: usize = 32;
 pub const TAG_LEN: usize = 16;
 
-/// What a bounty adds to its price: who holds it, the log it is posted on, and how long it lasts,
-/// in the quantum of that log's clock.
+/// The checkers whose verdicts a bounty accepts for one language, each named by the content hash
+/// of its program.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Rule {
+    Any(BTreeSet<Hash>),
+    All(BTreeSet<Hash>),
+}
+
+impl Rule {
+    fn checkers(&self) -> &BTreeSet<Hash> {
+        match self {
+            Rule::Any(checkers) | Rule::All(checkers) => checkers,
+        }
+    }
+
+    /// Whether the rule is met when exactly the checkers in `passed` pass an answer.
+    pub fn met(&self, passed: &BTreeSet<Hash>) -> bool {
+        match self {
+            Rule::Any(checkers) => !checkers.is_disjoint(passed),
+            Rule::All(checkers) => checkers.is_subset(passed),
+        }
+    }
+
+    fn as_value(&self) -> Value {
+        let name = match self {
+            Rule::Any(_) => "any",
+            Rule::All(_) => "all",
+        };
+        let links = self.checkers().iter().map(Hash::to_link).collect();
+        wire::map(vec![(name, Value::Array(links))])
+    }
+
+    fn from_value(value: Value) -> Result<Rule, Error> {
+        let Value::Map(entries) = value else {
+            return Err(Error::Invalid("a rule that isn't a map"));
+        };
+        let mut f = Fields::untyped(entries);
+        let (any, all) = (f.optional("any"), f.optional("all"));
+        f.finish()?;
+        let (links, any) = match (any, all) {
+            (Some(links), None) => (links, true),
+            (None, Some(links)) => (links, false),
+            _ => return Err(Error::Invalid("a rule that isn't any or all")),
+        };
+        let Value::Array(links) = links else {
+            return Err(Error::Invalid("a rule's checkers aren't a list"));
+        };
+        let mut checkers = BTreeSet::new();
+        for link in &links {
+            let checker = wire::to_link(link)?;
+            if checkers.last().is_some_and(|last| *last >= checker) {
+                return Err(Error::Invalid(
+                    "a rule's checkers aren't in ascending order",
+                ));
+            }
+            checkers.insert(checker);
+        }
+        Ok(if any {
+            Rule::Any(checkers)
+        } else {
+            Rule::All(checkers)
+        })
+    }
+}
+
+/// What a bounty adds to its price: who holds it, the log it is posted on, the requester's
+/// checkers by the content hash of each language, and how long it lasts, in the quantum of that
+/// log's clock.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Posting {
     pub holder: String,
     pub log: Hash,
+    pub checkers: BTreeMap<Hash, Rule>,
     pub expiry: Option<u64>,
+}
+
+impl Posting {
+    /// Whether an answer to a goal in `language` is accepted when exactly the checkers in
+    /// `passed` pass it.
+    pub fn accepts(&self, language: &Hash, passed: &BTreeSet<Hash>) -> bool {
+        self.checkers
+            .get(language)
+            .is_some_and(|rule| rule.met(passed))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -86,6 +163,8 @@ impl Offer {
     pub fn bounty(unit: &str, amount: u64, posting: Posting) -> Option<Offer> {
         let ok = wire::is_extension_name(unit.as_bytes())
             && is_party(&posting.holder)
+            && !posting.checkers.is_empty()
+            && posting.checkers.values().all(|r| !r.checkers().is_empty())
             && posting.expiry != Some(0);
         ok.then(|| Offer {
             price: BTreeMap::from([(unit.into(), amount)]),
@@ -125,6 +204,12 @@ impl Offer {
             Mode::Bounty(posting) => {
                 entries.push(("holder", wire::text(&posting.holder)));
                 entries.push(("log", wire::hash(&posting.log)));
+                let checkers = posting
+                    .checkers
+                    .iter()
+                    .map(|(language, rule)| (language.to_string().into_bytes(), rule.as_value()))
+                    .collect();
+                entries.push(("checkers", wire::owned_map(checkers)));
                 entries.extend(posting.expiry.map(|e| ("expiry", Value::Uint(e))));
             }
         }
@@ -156,6 +241,7 @@ impl Offer {
                 let posting = Posting {
                     holder: wire::to_text(f.required("holder")?)?,
                     log: wire::to_hash(&log)?,
+                    checkers: to_checkers(f.required("checkers")?)?,
                     expiry: f.optional("expiry").map(to_uint).transpose()?,
                 };
                 match (price.pop_first(), price.is_empty()) {
@@ -176,6 +262,20 @@ impl Offer {
             .map(|d| Offer::decode(d))
             .transpose()
     }
+}
+
+fn to_checkers(value: Value) -> Result<BTreeMap<Hash, Rule>, Error> {
+    let Value::Map(entries) = value else {
+        return Err(Error::Invalid("checkers that aren't a map"));
+    };
+    let mut checkers = BTreeMap::new();
+    for (language, rule) in entries {
+        let language = wire::to_text(Value::Text(language))?
+            .parse()
+            .map_err(|_| Error::Invalid("a language that isn't a hash's text form"))?;
+        checkers.insert(language, Rule::from_value(rule)?);
+    }
+    Ok(checkers)
 }
 
 pub(crate) fn to_uint(value: Value) -> Result<u64, Error> {
