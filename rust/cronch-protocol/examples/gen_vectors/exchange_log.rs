@@ -1,11 +1,16 @@
 use super::exchange_v1::{extension, key_of, offer_with, secret, solve, REQUESTER};
-use super::{arr, b, example_goal, form, hex, m, mh, program_goal, signatures, stated, t, u, Json};
+use super::{
+    arr, b, checker, effects_language, example_goal, example_language, form, hex, m, mh,
+    program_goal, signatures, stated, t, u, Json,
+};
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::exchange::{self, Commit, Entry, Head, Offer, Payout, Posting, Reveal, Terms};
+use cronch_protocol::exchange::{
+    self, Commit, Entry, Head, Offer, Payout, Posting, Reveal, Rule, Terms,
+};
 use cronch_protocol::Response;
 use cronch_protocol::{signed, Call, Construction, Envelope, Goal, Hash, Key, Object, Payload};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// RFC 8032's test keys 1024 and SHA(abc): <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
 pub const HOST: &str = "f5e5767cf153319517630f226876b86c8160cc583bc013744c6bf255f5cc0ee5";
@@ -65,6 +70,19 @@ impl Book {
         self.post(time, &envelope)
     }
 
+    fn offer_by(&mut self, time: u64, goal: &Goal, amount: u64, rule: Rule) -> usize {
+        let checkers = BTreeMap::from([(example_language().content_hash(), rule)]);
+        let envelope = bounty_by(
+            self.name(),
+            amount,
+            None,
+            goal.clone(),
+            self.nonce(),
+            checkers,
+        );
+        self.post(time, &envelope)
+    }
+
     fn made(&self, party: &str, goal: &Goal, holes: &[&Goal]) -> Reveal {
         Reveal {
             log: self.name(),
@@ -116,10 +134,48 @@ impl Book {
     }
 }
 
+/// The checker K of the core's vectors, which checks a term against its goal.
+fn kernel() -> Hash {
+    Object::Construction(checker()).content_hash()
+}
+
+/// The checker A, which fails a term that rests on an axiom of its author's.
+fn axioms() -> Hash {
+    let term = form("text", vec![("text", t("accept t when t uses no axiom"))]);
+    Object::Construction(Construction { term }).content_hash()
+}
+
+fn both() -> BTreeSet<Hash> {
+    BTreeSet::from([kernel(), axioms()])
+}
+
+/// The checkers of most offers: all of K and A for the example language, and K for `effects`.
+fn checkers() -> BTreeMap<Hash, Rule> {
+    BTreeMap::from([
+        (example_language().content_hash(), Rule::All(both())),
+        (
+            effects_language().content_hash(),
+            Rule::Any(BTreeSet::from([kernel()])),
+        ),
+    ])
+}
+
 fn bounty(log: Hash, amount: u64, expiry: Option<u64>, goal: Goal, nonce: Vec<u8>) -> Envelope {
+    bounty_by(log, amount, expiry, goal, nonce, checkers())
+}
+
+fn bounty_by(
+    log: Hash,
+    amount: u64,
+    expiry: Option<u64>,
+    goal: Goal,
+    nonce: Vec<u8>,
+    checkers: BTreeMap<Hash, Rule>,
+) -> Envelope {
     let posting = Posting {
         holder: HOLDER.into(),
         log,
+        checkers,
         expiry,
     };
     Offer::bounty(CENTS, amount, posting)
@@ -180,6 +236,17 @@ pub struct Messages {
     pub valid: Vec<(&'static str, Envelope, Option<Key>)>,
     pub invalid: Vec<(&'static str, Envelope)>,
     pub exchanges: Vec<(&'static str, Envelope, Envelope, Option<&'static str>)>,
+    pub acceptances: Vec<Acceptance>,
+}
+
+/// An offer, the language of an answer's goal, the checkers that pass the answer, and whether
+/// the answer is accepted.
+pub struct Acceptance {
+    pub name: &'static str,
+    pub offer: Envelope,
+    pub language: Hash,
+    pub passed: BTreeSet<Hash>,
+    pub accepted: bool,
 }
 
 fn call(kind: &str, fields: Vec<(&str, Value)>) -> Envelope {
@@ -204,14 +271,61 @@ pub fn messages() -> Messages {
     let headed = Envelope::new(vec![0x54; 16], Payload::Call(head.to_call()));
     let partial = book.made(CY, &example_goal(), &[&h1(), &h2()]);
 
+    let example = example_language().content_hash().to_string();
+    let links = |checkers: &[Hash]| arr(checkers.iter().map(Hash::to_link).collect());
+    let (first, second) = {
+        let mut ordered = both().into_iter();
+        (ordered.next().unwrap(), ordered.next().unwrap())
+    };
+    let all_of = |checkers: Value| m(vec![(example.as_str(), m(vec![("all", checkers)]))]);
+    let posted = |entries: Vec<(&str, Value)>| {
+        offer_with(cbor::encode(&m(entries)), solve(), true, Some(true))
+    };
     let data = |price: Value, rest: Vec<(&str, Value)>| {
-        let mut entries = vec![("price", price), ("log", mh(&log))];
+        let mut entries = vec![
+            ("price", price),
+            ("log", mh(&log)),
+            ("checkers", all_of(links(&[first, second]))),
+        ];
         entries.extend(rest);
-        let data = cbor::encode(&m(entries));
-        offer_with(data, solve(), true, Some(true))
+        posted(entries)
     };
     let cents = |n: u64| m(vec![(CENTS, u(n))]);
     let holder = || ("holder", t(HOLDER));
+    let checked = |checkers: Value| {
+        posted(vec![
+            ("price", cents(100)),
+            ("log", mh(&log)),
+            holder(),
+            ("checkers", checkers),
+        ])
+    };
+    let any_offer = bounty_by(
+        log,
+        100,
+        None,
+        example_goal(),
+        vec![0x51; 16],
+        BTreeMap::from([(example_language().content_hash(), Rule::Any(both()))]),
+    );
+    let padded = {
+        let mut text = example.clone();
+        text.pop();
+        text.push('b');
+        text
+    };
+    let acceptance =
+        |name, offer: &Envelope, language: Hash, passed: &[Hash], accepted| Acceptance {
+            name,
+            offer: offer.clone(),
+            language,
+            passed: passed.iter().copied().collect(),
+            accepted,
+        };
+    let (proofs, programs) = (
+        example_language().content_hash(),
+        effects_language().content_hash(),
+    );
     let reveal_fields = |party: &str, construction: Value| {
         vec![
             ("log", mh(&log)),
@@ -234,6 +348,11 @@ pub fn messages() -> Messages {
             (
                 "an offer of a bounty that expires",
                 bounty(log, 100, Some(86_400_000), example_goal(), vec![0x51; 16]),
+                Some(host),
+            ),
+            (
+                "an offer of a bounty whose rule is any of two checkers",
+                any_offer.clone(),
                 Some(host),
             ),
             ("a commit", commit.clone(), None),
@@ -273,6 +392,52 @@ pub fn messages() -> Messages {
             (
                 "a bounty whose expiry is zero",
                 data(cents(100), vec![holder(), ("expiry", u(0))]),
+            ),
+            (
+                "a bounty without checkers",
+                posted(vec![("price", cents(100)), ("log", mh(&log)), holder()]),
+            ),
+            (
+                "a sale with checkers",
+                posted(vec![
+                    ("price", cents(100)),
+                    ("checkers", all_of(links(&[first, second]))),
+                ]),
+            ),
+            (
+                "a bounty whose checkers have no language",
+                checked(m(vec![])),
+            ),
+            ("a rule that lists no checker", checked(all_of(links(&[])))),
+            (
+                "a rule that is both any and all",
+                checked(m(vec![(
+                    example.as_str(),
+                    m(vec![("any", links(&[first])), ("all", links(&[second]))]),
+                )])),
+            ),
+            (
+                "a rule whose checkers are not in ascending order",
+                checked(all_of(links(&[second, first]))),
+            ),
+            (
+                "a rule that lists a checker twice",
+                checked(all_of(links(&[first, first]))),
+            ),
+            (
+                "a rule whose checker is a hash, not a link",
+                checked(all_of(arr(vec![mh(&first)]))),
+            ),
+            (
+                "a rule for a language named by its name",
+                checked(m(vec![("example", m(vec![("all", links(&[first]))]))])),
+            ),
+            (
+                "a rule for a language whose text has padding bits that are not zero",
+                checked(m(vec![(
+                    padded.as_str(),
+                    m(vec![("all", links(&[first]))]),
+                )])),
             ),
             (
                 "a commit whose digest is a digest, not a hash",
@@ -366,6 +531,50 @@ pub fn messages() -> Messages {
                     e
                 },
                 Some("signature"),
+            ),
+        ],
+        acceptances: vec![
+            acceptance(
+                "all of two checkers, and both pass",
+                &offer,
+                proofs,
+                &[kernel(), axioms()],
+                true,
+            ),
+            acceptance(
+                "all of two checkers, and one passes",
+                &offer,
+                proofs,
+                &[kernel()],
+                false,
+            ),
+            acceptance(
+                "any of two checkers, and one passes",
+                &any_offer,
+                proofs,
+                &[kernel()],
+                true,
+            ),
+            acceptance(
+                "any of two checkers, and neither passes",
+                &any_offer,
+                proofs,
+                &[],
+                false,
+            ),
+            acceptance(
+                "a checker passes that the rule does not list",
+                &offer,
+                programs,
+                &[axioms()],
+                false,
+            ),
+            acceptance(
+                "a language that the offer has no rule for",
+                &any_offer,
+                programs,
+                &[kernel(), axioms()],
+                false,
             ),
         ],
     }
@@ -775,6 +984,48 @@ pub fn vectors() -> Json {
         &[(CY, 1, 25), (BO, 1, 24), (DI, 2, 49)],
     ));
 
+    for (name, rule, paid) in [
+        (
+            "an answer that one of two checkers fails, under all of them",
+            Rule::All(both()),
+            &split[..],
+        ),
+        (
+            "an answer that one of two checkers fails, under any of them",
+            Rule::Any(both()),
+            &[(CY, 1, 9), (EVE, 1, 9), (DI, 9, 82)][..],
+        ),
+    ] {
+        let language = example_language().content_hash();
+        let mut book = Book::new(10, 3);
+        let offer = book.offer_by(0, &g, 100, rule);
+        let log = exchange::read(&book.encodings()).unwrap();
+        let exchange::Item::Bounty { posting, .. } = &log.items[offer] else {
+            unreachable!()
+        };
+        let mut passed = BTreeMap::new();
+        for (time, party, goal, holes, passes) in [
+            (1, CY, &g, &[&h1(), &h2()][..], both()),
+            (2, EVE, &h1(), &[][..], BTreeSet::from([kernel()])),
+            (4, BO, &h1(), &[][..], both()),
+            (10, DI, &h2(), &[][..], both()),
+        ] {
+            let reveal = book.made(party, goal, holes);
+            book.commit(time, &reveal);
+            let at = book.reveal(time, &reveal);
+            if posting.accepts(&language, &passes) {
+                book.accept(at, holes);
+            }
+            let passes: Vec<String> = passes.iter().map(Hash::to_string).collect();
+            passed.insert(at.to_string(), passes);
+        }
+        book.witness(21);
+        let mut v = payout_vector(name, &book, 1, "settled", paid);
+        v["language"] = json!(language.to_string());
+        v["passed"] = json!(passed);
+        out.push(v);
+    }
+
     for (name, expiry, state, paid) in [
         (
             "a bounty that closes after its expiry",
@@ -829,7 +1080,7 @@ pub fn vectors() -> Json {
     ));
 
     json!({
-        "description": "The logs and payouts of the exchange/v1 extension. In every vector, `hex` is the encoding of an array of byte strings: the encodings of a log's entries, in order. The log's host signs with the private key of RFC 8032, Section 7.1, test 1024, its witness with that of test SHA(abc), and the requester with that of test 1. A vector of kind `log` is a log that a party reads: for a valid vector, it accepts the log, whose name is `log`, whose reveal deadline is `reveal` and whose clock is `clock`; for an invalid vector, it MUST reject the log, and `error` is `entry` if an entry does not match the rule `entry`, `terms` if the first entry has a `prev` or a body that is not terms, `chain` if a `prev` is not the hash of the entry before, `time` if a time is less than that of the entry before, and `body` if the body of a later entry is not one that the host could append. A vector of kind `payout` is a log, the position `bounty` of an offer's entry in it, and `accepted`: for each answer that the requester's checkers accept, the position of its reveal, in decimal, and the content hashes of its holes. As of the log's last entry, the bounty's state is `state`: `open`, `expired`, or `settled`. A settled bounty closed at `closed`, and `payments` lists its paid answers in ascending order of `commit`, the position of each one's commit, with its `party`, its `effort`, and the `amount` it is paid in the price's unit; what the amounts leave of the price goes back to the requester.",
+        "description": "The logs and payouts of the exchange/v1 extension. In every vector, `hex` is the encoding of an array of byte strings: the encodings of a log's entries, in order. The log's host signs with the private key of RFC 8032, Section 7.1, test 1024, its witness with that of test SHA(abc), and the requester with that of test 1. A vector of kind `log` is a log that a party reads: for a valid vector, it accepts the log, whose name is `log`, whose reveal deadline is `reveal` and whose clock is `clock`; for an invalid vector, it MUST reject the log, and `error` is `entry` if an entry does not match the rule `entry`, `terms` if the first entry has a `prev` or a body that is not terms, `chain` if a `prev` is not the hash of the entry before, `time` if a time is less than that of the entry before, and `body` if the body of a later entry is not one that the host could append. A vector of kind `payout` is a log, the position `bounty` of an offer's entry in it, and `accepted`: for each answer that is accepted, the position of its reveal, in decimal, and the content hashes of its holes. As of the log's last entry, the bounty's state is `state`: `open`, `expired`, or `settled`. A settled bounty closed at `closed`, and `payments` lists its paid answers in ascending order of `commit`, the position of each one's commit, with its `party`, its `effort`, and the `amount` it is paid in the price's unit; what the amounts leave of the price goes back to the requester. A payout vector that has `passed` also states the verdicts: every goal in it is in the language whose content hash has the text representation `language`, and `passed` lists, for each reveal, by its position, the checkers that pass its answer; `accepted` then has exactly the reveals whose answers the offer's rule for that language accepts.",
         "vectors": out,
     })
 }

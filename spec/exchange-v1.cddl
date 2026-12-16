@@ -2,7 +2,7 @@
 ;
 ; The data carried under "exchange/v1" in the `ext` of an offer, the calls and results that
 ; exchange-v1.md defines, and the entries of a log, each encoded in the profile of core.md. The
-; rules `hash`, `construction` and `extension-name` are those of core.cddl, and `key` and
+; rules `hash`, `link`, `construction` and `extension-name` are those of core.cddl, and `key` and
 ; `signatures` are those of signed-v1.cddl. Requirements that CDDL cannot express are specified
 ; in exchange-v1.md.
 
@@ -17,6 +17,7 @@ bounty = {
   "price": { unit => amount },
   "holder": party,
   "log": hash,
+  "checkers": { + hash-text => rule },
   ? "expiry": duration,
 }
 
@@ -24,6 +25,12 @@ unit = extension-name
 amount = uint
 party = tstr .regexp "did:[a-z0-9]+:[A-Za-z0-9._%:-]+"
 duration = uint .ge 1
+
+; The text representation of the content hash of a language (core.md, Section 3.2).
+hash-text = tstr .regexp "bafyrei[a-z2-7]{52}"
+
+; The checkers whose verdicts are accepted for one language, each a link to its program.
+rule = { "any": [+ link] } / { "all": [+ link] }
 
 sealed = {
   "type": "exchange/v1:sealed",

@@ -1665,9 +1665,13 @@ struct ExchangeVector {
     construction: Option<String>,
     opening: Option<String>,
     error: Option<String>,
+    language: Option<String>,
+    passed: Option<Vec<String>>,
+    accepted: Option<bool>,
 }
 
-// The `cddl` crate cannot match a map key against a `.regexp`, so units are checked as text.
+// The `cddl` crate cannot match a map key against a `.regexp`, so units and languages are checked
+// as text.
 #[cfg(all(feature = "exchange", feature = "crypto"))]
 fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec/exchange-v1.cddl")).unwrap();
@@ -1678,6 +1682,9 @@ fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
         let any_text = format!("\"price\": {{ {occurrence}tstr => amount }},");
         extension = extension.replace(&original, &any_text);
     }
+    let original = "\"checkers\": { + hash-text => rule },";
+    assert!(extension.contains(original));
+    extension = extension.replace(original, "\"checkers\": { + tstr => rule },");
     let spec = format!("{}\n{extension}", cddl(rule));
     cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
@@ -1762,8 +1769,8 @@ fn exchange() {
                     }
                 } else {
                     assert_eq!(v.error.as_deref(), Some("invalid"), "{}", v.name);
-                    // Requirements, the payload's kind, units, and lengths with no upper bound
-                    // are beyond the CDDL.
+                    // Requirements, the payload's kind, units, languages, the order of a rule's
+                    // checkers, and lengths with no upper bound are beyond the CDDL.
                     let beyond_cddl = [
                         "an offer that doesn't require exchange/v1",
                         "an offer whose signature is not required",
@@ -1776,6 +1783,10 @@ fn exchange() {
                         "a dispute whose signature is not required",
                         "an entry whose signature is not required",
                         "an unsigned entry",
+                        "a rule whose checkers are not in ascending order",
+                        "a rule that lists a checker twice",
+                        "a rule for a language named by its name",
+                        "a rule for a language whose text has padding bits that are not zero",
                     ];
                     assert_eq!(
                         matches,
@@ -1852,6 +1863,18 @@ fn exchange() {
                     }
                 }
             }
+            "acceptance" => {
+                let offer = exchange::Offer::of(&envelope).unwrap().unwrap();
+                let passed = v
+                    .passed
+                    .unwrap()
+                    .iter()
+                    .map(|c| c.parse().unwrap())
+                    .collect();
+                let language = v.language.unwrap().parse().unwrap();
+                let accepted = offer.posting().unwrap().accepts(&language, &passed);
+                assert_eq!(Some(accepted), v.accepted, "{}", v.name);
+            }
             kind => panic!("unknown kind {kind}: {}", v.name),
         }
     }
@@ -1876,6 +1899,8 @@ struct LogVector {
     clock: Option<String>,
     bounty: Option<usize>,
     accepted: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    language: Option<String>,
+    passed: Option<std::collections::BTreeMap<String, Vec<String>>>,
     state: Option<String>,
     closed: Option<u64>,
     payments: Option<Vec<PaymentVector>>,
@@ -1935,7 +1960,7 @@ fn exchange_log() {
                 assert_eq!(Some(format!("e{}", log.terms.clock)), v.clock, "{}", v.name);
             }
             "payout" => {
-                let accepted = v
+                let accepted: std::collections::BTreeMap<usize, Vec<cronch_protocol::Hash>> = v
                     .accepted
                     .unwrap()
                     .into_iter()
@@ -1945,9 +1970,24 @@ fn exchange_log() {
                     })
                     .collect();
                 let position = v.bounty.unwrap();
-                let Item::Bounty { amount, .. } = &log.items[position] else {
+                let Item::Bounty {
+                    amount, posting, ..
+                } = &log.items[position]
+                else {
                     panic!("not an offer: {}", v.name)
                 };
+                if let Some(passed) = v.passed {
+                    let language = v.language.unwrap().parse().unwrap();
+                    let met: std::collections::BTreeSet<usize> = passed
+                        .iter()
+                        .filter(|(_, checkers)| {
+                            let checkers = checkers.iter().map(|c| c.parse().unwrap()).collect();
+                            posting.accepts(&language, &checkers)
+                        })
+                        .map(|(at, _)| at.parse().unwrap())
+                        .collect();
+                    assert!(met.iter().eq(accepted.keys()), "{}", v.name);
+                }
                 let (state, closed, payments) = match exchange::payout(&log, position, &accepted) {
                     Some(Payout::Open) => ("open", None, None),
                     Some(Payout::Expired) => ("expired", None, None),
