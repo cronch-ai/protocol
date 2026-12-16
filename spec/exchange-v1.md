@@ -14,6 +14,13 @@ construction, and checks it as the core requires. If it does not satisfy the goa
 show an **arbiter** named in its offer that the solver sold a construction that fails, without
 the solver's cooperation. A sealed construction can also carry a proof that it is valid.
 
+That is one of the extension's two modes, the **sale**: one construction, sold in private to one
+requester. The other is the **bounty**: a requester posts a price for a goal on a public **log**,
+anyone answers on that log, first with a digest of its answer and then with the answer, and the
+price is divided among the answers that first close the goal together, each by the time from its
+goal's opening to its commit. The two modes share the offer, the units of the price, and the rule
+that the goal as written decides what is paid for.
+
 ## Status of This Document
 
 This document is a draft and is subject to change. Implementations based on it should expect
@@ -48,15 +55,33 @@ This extension makes the third party's work as small as the problems allow:
   With a zero-knowledge proof that the requester trusts, no arbiter is needed. This is a
   zero-knowledge contingent payment [ZKCP] [CGGN17].
 
-The following are outside the scope of this document: the means of payment, and the movement of
-money that a ruling causes; the proof systems of Section 6; the association of the keys of solvers
-and arbiters with the parties that hold them; and constructions that link to other objects, which
-this version does not sell (Section 4).
+A sale has one solver, and a construction that no one else sees until it is paid for. A bounty
+has neither. Its goal is public, and its answers come from anyone, in parts: a construction that
+leaves holes ([CORE], Section 4.3) is an answer, and each hole is a goal that anyone may answer in
+turn. A bounty therefore needs an order of events that every party accepts, in place of a sealed
+construction:
+
+- Each answer is recorded twice on an append-only log (Section 9): as a **commit**, a digest that
+  discloses nothing, and then as a **reveal**, the answer itself (Section 10). The time of the
+  commit is the answer's time, so a party that copies a revealed answer is later than its author.
+- The log's **host** gives each entry the time at which it received it, and each entry names the
+  one before it by hash, so the hash of an entry fixes every entry before it. **Witnesses** sign
+  the hashes that they have seen, so that a host cannot show different logs to different parties.
+- The division of the price is a function of the log and of which answers the requester's
+  checkers accept (Section 11). Any party that holds both computes the same payments.
+
+The following are outside the scope of this document: the means of payment, the holding of a
+bounty's price, and the movement of money that a ruling or a payout causes; the proof systems of
+Section 6; the association of the keys of solvers, arbiters, hosts and witnesses, and of the
+identifiers of parties, with those that hold them; the means by which a requester states the
+checkers that it accepts; and, in a sale, constructions that link to other objects, which this
+version does not sell (Section 4).
 
 `exchange-v1.cddl`, which accompanies this document, defines the structure of the extension's
 data, calls and results in CDDL [RFC8610]. It is normative, together with the requirements in this
-document that CDDL cannot express. It refers to the rules `hash` and `extension-name` of
-`core.cddl`, and to the rules `key` and `signatures` of `signed-v1.cddl`, which it repeats.
+document that CDDL cannot express. It refers to the rules `hash`, `construction` and
+`extension-name` of `core.cddl`, and to the rules `key` and `signatures` of `signed-v1.cddl`,
+which it repeats.
 
 ### 1.2. Conventions
 
@@ -75,8 +100,12 @@ the following:
 Offer
 : A `solve` call that carries `exchange/v1` data, which states a price (Section 3).
 
+Sale, Bounty
+: The two modes of an offer: a price for one sealed construction from the solver that the offer
+  is sent to, or a price for the answers that first close the goal on a log.
+
 Solver
-: The responder to an offer.
+: The responder to an offer of a sale.
 
 Price
 : The amount that the requester offers to pay for a construction, in one or more units.
@@ -100,9 +129,38 @@ Arbiter
 Ruling
 : An arbiter's signed statement of whether a sealed construction satisfies its goal.
 
+Log
+: An append-only sequence of entries, kept by its host (Section 9).
+
+Host
+: The node that keeps a log, and gives each entry its time.
+
+Witness
+: A node that signs the heads of a log that it has seen.
+
+Head
+: The number of entries in a log, and the hash of the last of them.
+
+Party
+: The sender of an answer, named by a decentralized identifier [DID-CORE]: the identity that is
+  paid.
+
+Holder
+: The party that holds a bounty's price until it is paid or returned.
+
+Commit, Reveal
+: The two entries by which an answer is recorded: a digest of it, and then the answer
+  (Section 10).
+
+Answer
+: A commit and the reveal that it commits to: a party's construction for a goal.
+
+Effort
+: The time from the opening of an answer's goal to the answer's commit (Section 11).
+
 ## 2. Overview
 
-Note: An exchange proceeds as follows.
+Note: A sale proceeds as follows.
 
 1. The requester sends an offer: a signed `solve` whose `exchange/v1` data states the price, and
    optionally an arbiter.
@@ -138,16 +196,57 @@ sequenceDiagram
     end
 ```
 
+Note: A bounty proceeds as follows. The times are those of the example that Section 11.4 works
+through.
+
+1. The requester sends an offer to the host of a log: a signed `solve` whose `exchange/v1` data
+   states the price, the log and the holder. The host appends it to the log, at time 0. The goal
+   of the `solve` is open from then.
+2. A party that has a construction for an open goal sends the host a commit, and then a reveal.
+   Cy's construction for the goal has two holes, H1 and H2, and Cy commits and reveals at 1. Each
+   hole is open from the reveal, the first time that anyone but Cy can see it.
+3. Other parties answer the holes in the same way: Bo commits a construction for H1 at 4, and Di
+   one for H2 at 10. The goal is then closed.
+4. The holder checks each revealed construction with the requester's checkers, and divides the
+   price by effort: 1 for Cy, 3 for Bo and 9 for Di, of 13.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant R as Requester
+    participant L as Host of the log
+    participant C as Cy
+    participant B as Bo
+    participant D as Di
+    R->>L: solve, signed, with an offer: price, log and holder (Section 3)
+    L-->>R: the entry, at time 0
+    C->>L: exchange/v1:commit, then exchange/v1:reveal, at 1 (Section 10)
+    B->>L: exchange/v1:commit, at 4, then exchange/v1:reveal
+    D->>L: exchange/v1:commit, at 10, then exchange/v1:reveal
+    Note over R,D: the holder pays 1/13, 3/13 and 9/13 of the price (Section 11)
+```
+
 ## 3. Offers
 
 ```cddl
-offer = {
+offer = sale / bounty
+
+sale = {
   "price": { + unit => amount },
   ? "arbiter": key,
 }
 
+bounty = {
+  "price": { unit => amount },
+  "holder": party,
+  "log": hash,
+  ? "expiry": duration,
+}
+
 unit = extension-name
 amount = uint
+party = tstr .regexp "did:[a-z0-9]+:[A-Za-z0-9._%:-]+"
+duration = uint .ge 1
 ```
 
 The data of the extension is the byte string under the key `exchange/v1` in an envelope's `ext`
@@ -155,19 +254,39 @@ The data of the extension is the byte string under the key `exchange/v1` in an e
 and MUST match the rule `offer` of `exchange-v1.cddl`, whose rule `extension-name` is that of
 [CORE].
 
+An offer is of a **sale** if its data matches the rule `sale`, and of a **bounty** if it matches
+the rule `bounty`. The two have no key but `price` in common, so an offer is of exactly one mode.
+
 `price`
 : A map from each unit in which the requester offers to pay to the amount, as a count of the
   unit's quantum. A unit is named as in [BUDGET], Section 3. Money is named as in [BUDGET],
   Section 3.2: `budget/v1:iso4217_<code>_e<k>` for a currency of ISO 4217, such as
   `budget/v1:iso4217_usd_e6` for millionths of a US dollar, and `budget/v1:dti_<code>_e<k>` for a
-  digital token. If the map has more than one unit, the requester offers to pay the amount in any
-  one of them, at the solver's choice.
+  digital token. In a sale, if the map has more than one unit, the requester offers to pay the
+  amount in any one of them, at the solver's choice. In a bounty, the map MUST have exactly one
+  unit, since the price is divided (Section 11.2).
 
 `arbiter`
-: Optional. The key of the arbiter ([SIGNED], Section 2). An offer
+: Optional, in a sale. The key of the arbiter ([SIGNED], Section 2). An offer
   without an arbiter admits no dispute (Section 8).
 
-The map is closed, as are the maps of the core ([CORE], Section 2.3).
+`holder`
+: In a bounty, the party that holds the price until it is paid or returned. An answer by the
+  holder has no effort, and is not paid (Section 11.2).
+
+`log`
+: In a bounty, the name of the log on which the bounty is posted (Section 9.1). An offer of a
+  bounty is sent to that log's host.
+
+`expiry`
+: Optional, in a bounty. A duration, in the quantum of the log's clock, from the time of the
+  offer's entry on the log. The price is paid only for answers that close the goal within it
+  (Section 11.3). A bounty without `expiry` does not expire.
+
+A party is named by a decentralized identifier [DID-CORE], such as `did:web:node.example` or a
+`did:key`. Two parties are the same only if their identifiers are equal as text.
+
+Each map is closed, as are the maps of the core ([CORE], Section 2.3).
 
 `exchange/v1` data applies only to a `solve` call. An offer MUST list `exchange/v1` in
 `required`, MUST carry `signed/v1` [SIGNED], and MUST list `signed/v1` in `required`, so that only
@@ -182,12 +301,22 @@ A receiver that implements this extension MUST discard, without responding, a me
 - whose call or result has a `type` qualified by `exchange/v1` and does not match the rules of
   this document.
 
-A solver that does not accept the price MAY respond with the reason `refused`. A solver MAY also
-answer an offer with an unsealed construction, which discloses it without payment, or with a
-failure.
+A solver that does not accept the price of a sale MAY respond with the reason `refused`. A solver
+MAY also answer such an offer with an unsealed construction, which discloses it without payment,
+or with a failure.
 
 Note: A unit that a requester names in a price is not a limit of `budget/v1`, and a price is not a
 budget. An offer may carry both.
+
+### 3.1. The Goal Is the Contract
+
+In both modes, what is paid for is a construction that satisfies the goal of the offer's `solve`,
+under the rules of the goal's language ([CORE], Section 7), and nothing else. An arbiter rules
+(Section 8.1), and a holder pays (Section 11), by that check alone. A goal that does not state
+what its requester meant is paid for as it is written.
+
+Note: A goal is an object, so the offer's signature commits the requester to every byte of it and,
+through its links, of every object it refers to ([CORE], Section 3.1).
 
 ## 4. Sealed Constructions
 
@@ -208,7 +337,7 @@ validity-proof = {
 ```
 
 `exchange/v1:sealed` is a result of `solve` ([CORE], Section 6.5), permitted only in answer to an
-offer.
+offer of a sale. Sections 4 to 8 specify the sale.
 
 `construction`
 : The content hash of the construction being sold: the **sealed content hash**. The construction
@@ -245,7 +374,7 @@ that it will be paid (Section 7).
 A requester that implements this extension MUST discard a response whose result is a sealed
 construction, in addition to the responses that [CORE], Section 6.3, requires it to discard, if:
 
-- the call it answers is not an offer;
+- the call it answers is not an offer of a sale;
 - the response's `signed/v1` signature does not verify ([SIGNED], Section 5).
 
 A sealed construction that is not discarded shows the requester the content hash of the
@@ -369,10 +498,10 @@ The envelope of a dispute MUST carry `signed/v1`, and MUST list `signed/v1` in `
 
 An arbiter that implements this extension decodes `offer` and `response` as envelopes ([CORE],
 Section 8), and MUST respond to the dispute with a failure with the reason
-`exchange/v1:evidence` (Section 9), without ruling, if:
+`exchange/v1:evidence` (Section 13), without ruling, if:
 
 - either fails to decode, or does not conform to [CORE] or to this document;
-- `offer` is not an offer, or its `arbiter` is absent or is not the arbiter's key;
+- `offer` is not an offer of a sale, or its `arbiter` is absent or is not the arbiter's key;
 - the signatures of `offer` do not verify by the conditions 1 and 2 of [SIGNED], Section 5;
 - the dispute is not signed by the offer's `key`;
 - `response` is not a response whose `request` is the request hash of `offer`, or its result is
@@ -432,7 +561,347 @@ object, has no content hash, and is not supplied in answer to `fetch`. Its signa
 independent of any `signed/v1` signature of the response that carries it, so that it may be kept,
 and shown to others, apart from that response.
 
-## 9. Failure Reason
+## 9. Logs
+
+```cddl
+terms = {
+  "host": key,
+  "reveal": duration,
+  ? "clock": clock,
+}
+
+clock = "e0" / "e1" / "e2" / "e4" / "e5" / "e6" / "e7" / "e8" / "e9"
+
+entry = {
+  "type": "exchange/v1:entry",
+  "time": uint,
+  "body": bstr,
+  ? "prev": hash,
+}
+```
+
+A **log** is a sequence of entries, kept by its host. The **position** of an entry is the number
+of entries before it. The **hash** of an entry is the SHA-256 digest [FIPS180-4] of its encoding
+in the profile of [CORE], Section 2, encoded as a hash ([CORE], Section 3.2). The **name** of a
+log is the hash of its first entry.
+
+`time`
+: The host's time when it appended the entry: a count of the quantum of the log's clock since
+  1970-01-01T00:00:00Z, not counting leap seconds.
+
+`body`
+: In the first entry, the encoding of the log's terms, which MUST match the rule `terms`. In every
+  other entry, the encoding of the envelope of a call that the host received (Section 9.1).
+
+`prev`
+: The hash of the entry before. It MUST be absent in the first entry, and present in every other.
+
+The terms of a log are:
+
+`host`
+: The host's key ([SIGNED], Section 2).
+
+`reveal`
+: The **reveal deadline**: the longest time, in the quantum of the log's clock, from a commit to
+  its reveal (Section 10.1). It is the same for every answer on the log.
+
+`clock`
+: Optional. The quantum of the log's clock: `e<b>` is 10^-b seconds, as `e<k>` is 10^-k of a
+  currency in a unit of money ([BUDGET], Section 3.2). If absent, the quantum is 10^-3 seconds,
+  the millisecond of `timeout_ms` [DEADLINE]. Terms MUST NOT state `e3`, so that each log's terms
+  have one encoding.
+
+Every time and every duration of a log, and of the bounties posted on it, counts the quantum of
+that log's clock.
+
+### 9.1. Appending
+
+A host appends an entry for each of the following calls that it accepts, and for no other
+message:
+
+- an offer of a bounty (Section 3) whose `log` is the log's name; and
+- an `exchange/v1:commit`, an `exchange/v1:reveal` (Section 10) or an `exchange/v1:head`
+  (Section 9.3) whose `log` is the log's name.
+
+To accept a call, a host MUST append an entry whose `body` is the encoding of the call's
+envelope as it received it, whose `prev` is the hash of the last entry, and whose `time` is its
+time on receipt of the call, which MUST NOT be less than the `time` of the last entry. It then
+responds with that entry. `exchange/v1:entry` is a result of each of these calls ([CORE],
+Section 6.5), and of no other.
+
+The envelope of a response whose result is an entry MUST carry `signed/v1`, signed by the host's
+key, and MUST list `signed/v1` in `required`.
+
+A host MUST NOT append an entry that would make a reader reject the log (Section 9.2), and MUST
+NOT remove or alter an entry. A host does not check a revealed construction. It MAY refuse any
+call with the reason `refused`.
+
+A requester MUST discard a response whose result is an entry if:
+
+- the call it answers is not one of those above;
+- the entry's `body` is not the encoding of that call's envelope; or
+- the response's `signed/v1` signature does not verify ([SIGNED], Section 5).
+
+Note: The entry is the host's signed statement of the time at which it received the call. A
+sender that holds it can show a host that later publishes a log without it.
+
+### 9.2. Reading
+
+A party that reads a log MUST reject it if:
+
+- an entry is not encoded in the profile of [CORE], Section 2, or does not match the rule `entry`;
+- it has no entry, or its first entry has a `prev`, or a `body` that is not the encoding of terms;
+- another entry's `prev` is not the hash of the entry before it;
+- an entry's `time` is less than that of the entry before it; or
+- the `body` of an entry other than the first is not the encoding of an envelope that conforms
+  to [CORE] and to this document, and whose call is one that Section 9.1 lists for this log; that
+  is an offer whose `signed/v1` signature does not verify, by the conditions 1 and 2 of [SIGNED],
+  Section 5; or that is a head that does not verify against the entries before it (Section 9.3).
+
+Section 12 specifies one way of publishing a log. Others are outside the scope of this document.
+
+### 9.3. Heads
+
+```cddl
+head = {
+  "type": "exchange/v1:head",
+  "log": hash,
+  "size": uint .ge 1,
+  "entry": hash,
+  "witness": key,
+  "signature": signatures,
+}
+```
+
+A **head** is a witness's signed statement that the log named `log` has at least `size` entries,
+and that the hash of the entry at position `size` - 1 is `entry`. Since each entry names the one
+before it, a head fixes every entry up to that position.
+
+`witness`
+: The witness's key ([SIGNED], Section 2).
+
+`signature`
+: The signatures of the head's signed bytes under `witness`, one by each of its public keys, as
+  `signature` of [SIGNED], Section 2.
+
+The **signed bytes** of a head are the concatenation of the 24-byte domain-separation prefix
+consisting of the ASCII characters `cronch/exchange/v1/head` followed by one byte of value zero,
+and the encoding, in the profile of [CORE], Section 2, of the head without `signature`. A witness
+signs them as [SIGNED], Section 4, specifies for an envelope.
+
+A head **verifies against** a sequence of entries if the hash of the first is `log`, the sequence
+has at least `size` entries, the hash of the entry at position `size` - 1 is `entry`, and the
+head's signatures verify under `witness`, by the conditions 1 and 2 of [SIGNED], Section 5,
+applied to its signed bytes.
+
+A witness MUST NOT sign a head unless it has read the log's first `size` entries (Section 9.2),
+and every head that it has signed for that log verifies against them.
+
+`exchange/v1:head` is a call ([CORE], Section 6.5), by which a witness sends its head to the
+log's host. The host appends it (Section 9.1), so that a log carries its witnesses' signatures.
+
+Two heads of one log that no sequence of entries verifies both of show that its host has shown
+two logs. A party that holds a head, signed by a witness that it relies on, that does not verify
+against the log that it reads MUST NOT rely on that log. Which witnesses a party relies on is
+that party's choice.
+
+Note: This is the role of the signed tree heads and the monitors of Certificate Transparency
+[CT]. A log of this document has a chain where [CT] has a Merkle tree, so that an entry is shown
+to be in a log by the entries from it to a head.
+
+## 10. Answers
+
+```cddl
+commit = {
+  "type": "exchange/v1:commit",
+  "log": hash,
+  "digest": hash,
+}
+
+reveal = {
+  "type": "exchange/v1:reveal",
+  "log": hash,
+  "party": party,
+  "goal": hash,
+  "construction": construction,
+}
+```
+
+`exchange/v1:commit` and `exchange/v1:reveal` are calls ([CORE], Section 6.5), sent to the host
+of the log named `log`. Each permits the result `exchange/v1:entry` (Section 9.1), and a failure.
+
+The **digest of a reveal** is the SHA-256 digest of the encoding of the reveal, in the profile of
+[CORE], Section 2, encoded as a hash.
+
+`digest`
+: The digest of the reveal that the sender of the commit will send.
+
+`party`
+: The party that is paid for the answer.
+
+`goal`
+: The content hash of the goal that the construction is for: the goal of an offer on the log, or
+  a hole of another answer.
+
+`construction`
+: The construction, which may have holes ([CORE], Section 4.3).
+
+Neither call is required to be signed. The digest covers `party` and `log`, so a commit can be
+revealed only for the party, and on the log, that its sender chose.
+
+### 10.1. The Answers of a Log
+
+The **reveal of a commit** is the first reveal after it on the log whose digest is the commit's
+`digest`. A commit is **void** if it has no reveal, or if the `time` of its reveal is more than
+the reveal deadline (Section 9) after its own.
+
+An **answer** is a commit that is not void, with its reveal. Its party, its goal and its
+construction are those of the reveal. Its **time** is the `time` of the commit, its **order** is
+the position of the commit, and it is **revealed** at the `time` of the reveal.
+
+A sender SHOULD send a reveal only once it holds the host's entry for the commit.
+
+Note: With a reveal deadline of 10, on this log, the answer to `H1` is Bo's, at 4. Eve could not
+have committed before she saw the construction at 5, and Bo's commit cannot be revealed as Eve's,
+since the digest covers the party.
+
+| Time | Entry                                      |
+| ---- | ------------------------------------------ |
+| 4    | commit, by Bo                              |
+| 5    | reveal: Bo, `H1`, a construction           |
+| 5    | commit, by Eve                             |
+| 6    | reveal: Eve, `H1`, the same construction   |
+
+Note: Had Bo revealed at 15, his commit would be void, and the construction public. If Eve then
+commits it at 16 and Bo again at 17, and both reveal in time, both are answers, and Eve's is the
+earlier.
+
+## 11. Payout
+
+The payout of a bounty is a function of three things: the offer's entry on a log, the entries of
+that log up to some entry, and, for each answer among them, whether the requester's checkers
+accept it. This section defines it. The holder pays by it.
+
+### 11.1. Acceptance
+
+The **holes** of an answer are the holes of its construction: the goals that it links to ([CORE],
+Section 4.3).
+
+An answer is **accepted** if a checker that the requester has chosen accepts its construction for
+its goal: as satisfying the goal, if the construction is complete, and as satisfying it relative
+to its holes ([CORE], Section 7), otherwise. An answer that is not accepted has no part in what
+follows.
+
+Note: No rule of this section reads the language of a goal. A proof, a pure program and an
+effectful program are paid alike.
+
+### 11.2. Closing and Effort
+
+An **opening** is a goal and the time from which it is open. The offer opens the goal of its
+`solve`, the **root**, at the `time` of the offer's entry. Each accepted answer opens each of its
+holes at the time at which the answer is revealed.
+
+An accepted answer **counts** for an opening if its goal is the opening's goal, and its time is
+not less than the opening's time.
+
+An answer that counts for an opening **closes** at the latest of its own time and the times at
+which the openings of its holes close. An opening closes when its **first answer** does: of the
+answers that count for it and close, the one that closes earliest and, of those that close at the
+same time, the one of least order. An answer does not close if the opening of one of its holes
+does not, or if the goal of one of its holes is the goal of the opening that it counts for, or of
+an opening above that one, up to the root.
+
+The **paid answers** of a bounty are the first answer of the root's opening, and the first answer
+of the opening of each hole of a paid answer. The bounty **closes** when the root's opening does.
+
+Note: An answer with holes does not reserve its goal. Every answer to a goal races the others,
+whole: the one whose holes are all closed first is paid, with the answers that closed them, and
+no other answer to that goal is paid anything.
+
+The **effort** of a paid answer is the sum, over each opening that it is the first answer of, of
+its time less the opening's time. The effort of an answer whose party is the offer's `holder` is
+zero.
+
+Let P be the amount of the price, and E the sum of the efforts of the paid answers. If E is
+zero, nothing is paid. Otherwise, a paid answer of effort e is paid the integer part of
+P × e / E in the price's unit, and each unit of P that this leaves unpaid goes to one paid
+answer more, taken in descending order of the remainder of P × e by E and, among equal
+remainders, in ascending order of the answers' order. The payments sum to P.
+
+### 11.3. Settlement
+
+Let T be the `time` of the last entry read, D the reveal deadline, and X the time of the offer's
+entry plus the offer's `expiry`, if it has one. The bounty is:
+
+- **settled**, if it closes at a time C that is not more than X, and T is more than C + D. If E
+  is not zero, each paid answer's party is paid as Section 11.2 specifies. If E is zero, the
+  price goes back to the requester;
+- **expired**, if it has an `expiry`, T is more than X + D, and it does not close at a time that
+  is not more than X: the price goes back to the requester; and
+- **open**, otherwise.
+
+A holder MUST NOT pay or return the price of a bounty that is open.
+
+Note: A commit at or before C may be revealed up to D later, and may then make another answer
+the first. Once T is more than C + D, no later entry changes the paid answers or their efforts:
+every reveal still to come is of a commit later than C.
+
+A result that has been revealed is public, whether or not its bounty is paid. Nothing in this
+document pays for its use by others.
+
+### 11.4. Example
+
+Note: This section is informative. Times count from the offer's entry. The price is 100 of
+`budget/v1:iso4217_usd_e2`, the reveal deadline is 10, and each party reveals at the time of its
+commit.
+
+| Time | Entry                                                    |
+| ---- | -------------------------------------------------------- |
+| 0    | the offer, for the goal `G`                              |
+| 1    | Cy's commit and reveal: for `G`, with holes `H1`, `H2`   |
+| 4    | Bo's commit and reveal: for `H1`, complete               |
+| 10   | Di's commit and reveal: for `H2`, complete               |
+| 21   | any entry                                                |
+
+`G` opens at 0, and `H1` and `H2` at 1. The bounty closes at 10, and is settled once an entry has
+a time over 20:
+
+| Answer    | Opened | Time | Effort | P × e / E | Paid |
+| --------- | ------ | ---- | ------ | --------- | ---- |
+| Cy, `G`   | 0      | 1    | 1      | 7 + 9/13  | 8    |
+| Bo, `H1`  | 1      | 4    | 3      | 23 + 1/13 | 23   |
+| Di, `H2`  | 1      | 10   | 9      | 69 + 3/13 | 69   |
+| total     |        |      | 13     | 100       | 100  |
+
+Had Cy revealed at 3, `H1` and `H2` would open at 3, and the efforts would be 1, 1 and 7. Had Fay
+also answered `G` at 2, with one hole that Gus closed at 7, Fay's answer would close at 7, before
+Cy's at 10: Fay and Gus would be paid 2 and 5 of 7, and Cy, Bo and Di nothing. Had the holder
+answered `H1` at 4, Cy and Di would be paid 1 and 9 of 10. The vectors hold each of these logs.
+
+Note: A goal may be the root, or a hole, of more than one bounty on a log. One answer then counts
+in each, from that bounty's own opening of the goal.
+
+## 12. A Log as a Git Branch
+
+A host MAY publish a log as a branch of a Git repository [GIT]. If it does:
+
+- the branch's first commit has no parent, and every other commit on it has exactly one;
+- the commit at distance n from the first adds one file to the tree of its parent, at the path
+  that is n in decimal digits with no leading zero, whose content is the encoding of the entry
+  at position n, and changes nothing else; and
+- the host is the only writer of the branch, and never moves it to a commit that is not a
+  descendant of the one it names.
+
+A reader takes the entries from the files of the branch's latest commit, and reads the log as
+Section 9.2 specifies. It MUST NOT take an entry's time, or anything else, from a commit's own
+metadata.
+
+Note: Git gives the publication, and the entries give the log. A commit's identifier already
+fixes its history, but its time is whatever its author wrote, in seconds, and nothing in Git
+keeps a host from showing two branches. The entries' `time`, their `prev`, and the witnesses'
+heads supply these. A bounty's log can thus be a branch of the repository that holds its problem.
+
+## 13. Failure Reason
 
 This extension defines one failure reason ([CORE], Section 5.3):
 
@@ -444,7 +913,7 @@ A failure with this reason MAY carry a `detail`, which, if present, MUST be UTF-
 intended for people. A receiver MUST NOT act on its content. A receiver that does not implement
 this extension treats the reason as `unsolved` ([CORE], Section 5.3).
 
-## 10. Security Considerations
+## 14. Security Considerations
 
 **What the requester learns before paying.** A sealed construction discloses the content hash of
 the construction, the goal's being solved, and the length of the term, which the length of
@@ -478,9 +947,38 @@ from being valid as a `signed/v1` signature or an `execution/v1` receipt, and co
 **Resale.** A requester that has opened a term holds it, and may disclose it to others. This
 document does not restrict what a requester does with a term it has paid for.
 
-## 11. References
+**Hosts are trusted for time.** The time of an entry is whatever its host writes. A host can
+favour a party by the times and the order it gives, by delaying a call, or by refusing one. The
+chain of entries and the witnesses' heads (Section 9.4) show a host that rewrites what it has
+shown. They do not show one that misstates a time when it first appends an entry. A party that
+does not trust a log's host should not answer on it.
 
-### 11.1. Normative References
+**Guessable answers.** A commit is the digest of a reveal (Section 10), which holds nothing
+secret but the construction. A party that can guess the construction can confirm the guess
+against the commit. It could as well have committed the guess itself, so it gains only the
+knowledge that another party has it.
+
+**Late reveals.** A reveal that comes after the log's reveal deadline discloses the construction
+and earns nothing (Section 10.1). Any party may then commit it. A sender that misses the deadline
+should commit again, and reveal in time.
+
+**Stalling.** Effort is time (Section 11.2), so a party that holds an answer to a goal that no
+one else is answering gains by committing later, at the expense of the other answers in the same
+bounty. Only a rival's earlier commit prevents it. A requester that posts a bounty relies on
+every open goal's being public, so that a rival can exist.
+
+**Holders are trusted.** The holder holds the price, and chooses the checkers' verdicts that the
+payout is computed from. A payout is a function of the log and those verdicts (Section 11), so a
+party that holds both can show that a holder paid otherwise, but this document gives it no means
+to recover what it is owed.
+
+**Signatures of heads.** The domain-separation prefix of a head (Section 9.4) prevents its
+signature from being valid as that of a ruling, a `signed/v1` signature or an `execution/v1`
+receipt, and conversely.
+
+## 15. References
+
+### 15.1. Normative References
 
 [BUDGET]
 : "Cronch Federation Protocol: Budgets", version 1, `spec/budget-v1.md`.
@@ -488,8 +986,15 @@ document does not restrict what a requester does with a term it has paid for.
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
 
+[DEADLINE]
+: "Cronch Federation Protocol: Deadlines", version 1, `spec/deadline-v1.md`.
+
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages", version 1, `spec/signed-v1.md`.
+
+[DID-CORE]
+: Sporny, M., Longley, D., Sabadello, M., Reed, D., Steele, O., and C. Allen, "Decentralized
+  Identifiers (DIDs) v1.0", W3C Recommendation, July 2022, <https://www.w3.org/TR/did-core/>.
 
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
@@ -519,7 +1024,7 @@ document does not restrict what a requester does with a term it has paid for.
 : Birkholz, H., Vigano, C., and C. Bormann, "Concise Data Definition Language (CDDL)", RFC 8610,
   June 2019, <https://www.rfc-editor.org/info/rfc8610>.
 
-### 11.2. Informative References
+### 15.2. Informative References
 
 [ASW98]
 : Asokan, N., Shoup, V., and M. Waidner, "Optimistic Fair Exchange of Digital Signatures",
@@ -538,6 +1043,10 @@ document does not restrict what a requester does with a term it has paid for.
   Payments Revisited: Attacks and Payments for Services", ACM CCS 2017,
   <https://eprint.iacr.org/2017/566>.
 
+[CT]
+: Laurie, B., Messeri, E., and R. Stradling, "Certificate Transparency Version 2.0", RFC 9162,
+  December 2021, <https://www.rfc-editor.org/info/rfc9162>.
+
 [FAIRSWAP]
 : Dziembowski, S., Eckey, L., and S. Faust, "FairSwap: How to fairly exchange digital goods", ACM
   CCS 2018, <https://eprint.iacr.org/2018/740>.
@@ -545,6 +1054,9 @@ document does not restrict what a requester does with a term it has paid for.
 [FUCHSBAUER19]
 : Fuchsbauer, G., "WI Is Not Enough: Zero-Knowledge Contingent (Service) Payments Revisited", ACM
   CCS 2019, <https://doi.org/10.1145/3319535.3354234>.
+
+[GIT]
+: "Git", <https://git-scm.com/docs>.
 
 [ILPV4]
 : Interledger, "Interledger Protocol V4 (ILPv4)", Interledger RFC 27,

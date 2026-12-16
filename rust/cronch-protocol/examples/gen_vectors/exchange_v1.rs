@@ -1,3 +1,4 @@
+use super::exchange_log;
 use super::{
     b, example_goal, hex, item, m, mh, named, nonce, respond, secret_json, secret_key, t, u, Json,
 };
@@ -11,7 +12,8 @@ use serde_json::json;
 use std::collections::BTreeMap;
 
 /// RFC 8032's test keys 1, 2 and 3: <https://www.rfc-editor.org/rfc/rfc8032#section-7.1>.
-const REQUESTER: &str = "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
+pub(super) const REQUESTER: &str =
+    "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60";
 const SOLVER: &str = "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb";
 const ARBITER: &str = "c5aa8df43f9f837bedb7442f31dcb7b166d38535076f094b85ce3a2e0b4458f7";
 
@@ -19,11 +21,11 @@ const USD: &str = cronch_protocol::budget::MICRO_USD;
 const TERM: &str = "fun a b => Nat.add_comm a b";
 const KEY: [u8; 32] = [0x42; 32];
 
-fn secret(hex: &str) -> SecretKey {
+pub(super) fn secret(hex: &str) -> SecretKey {
     secret_key(Some(hex), None)
 }
 
-fn key_of(hex: &str) -> Key {
+pub(super) fn key_of(hex: &str) -> Key {
     signed::public_key(&secret(hex))
 }
 
@@ -103,7 +105,7 @@ fn with(
     fields
 }
 
-fn extension(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
+pub(super) fn extension(kind: &str, fields: Vec<(&str, Value)>) -> Extension {
     let fields = fields
         .into_iter()
         .map(|(k, v)| (k.to_string(), v))
@@ -136,7 +138,12 @@ fn signed_result(
 
 /// A solve carrying `data` under `exchange/v1`, whose `exchange/v1` requirement and signature are
 /// as given.
-fn offer_with(data: Vec<u8>, payload: Payload, require: bool, sign: Option<bool>) -> Envelope {
+pub(super) fn offer_with(
+    data: Vec<u8>,
+    payload: Payload,
+    require: bool,
+    sign: Option<bool>,
+) -> Envelope {
     let mut envelope = Envelope::new(nonce(), payload);
     envelope.insert_extension(exchange::NAMESPACE.into(), data, require);
     if let Some(required) = sign {
@@ -151,7 +158,7 @@ fn offer_with(data: Vec<u8>, payload: Payload, require: bool, sign: Option<bool>
     envelope
 }
 
-fn solve() -> Payload {
+pub(super) fn solve() -> Payload {
     Payload::Call(Call::Solve(example_goal()))
 }
 
@@ -245,7 +252,8 @@ pub fn vectors() -> Json {
         detail: Some(b"the key is not the sealed construction's".to_vec()),
     };
 
-    let valid: Vec<(&str, Envelope, Option<Key>)> = vec![
+    let posted = exchange_log::messages();
+    let mut valid: Vec<(&str, Envelope, Option<Key>)> = vec![
         (
             "an offer with an arbiter",
             call.clone(),
@@ -298,7 +306,9 @@ pub fn vectors() -> Json {
         ),
     ];
 
-    let invalid: Vec<(&str, Envelope)> = vec![
+    valid.extend(posted.valid);
+
+    let mut invalid: Vec<(&str, Envelope)> = vec![
         (
             "an offer that doesn't require exchange/v1",
             offer_with(
@@ -523,6 +533,8 @@ pub fn vectors() -> Json {
         ),
     ];
 
+    invalid.extend(posted.invalid);
+
     let garbage = tampered(&sealed);
     let plaintext = Object::Construction(sold()).encode();
     let mismatched = seal_raw(&KEY, Hash::of(b"some other construction"), &plaintext);
@@ -576,7 +588,7 @@ pub fn vectors() -> Json {
     };
     let construction = Object::Construction(sold());
     let ruling_reply = |r: &Ruling| respond(dispute.request_hash(), r.to_outcome());
-    let exchanges: Vec<(&str, &Envelope, Envelope, Option<&str>)> = vec![
+    let mut exchanges: Vec<(&str, &Envelope, Envelope, Option<&str>)> = vec![
         ("a sealed construction", &call, response.clone(), None),
         (
             "an unsealed construction",
@@ -655,6 +667,19 @@ pub fn vectors() -> Json {
             Some("signature"),
         ),
     ];
+
+    exchanges.push((
+        "an entry for an offer of a sale",
+        &call,
+        exchange_log::entry_response(&call),
+        Some("mismatch"),
+    ));
+    exchanges.extend(
+        posted
+            .exchanges
+            .iter()
+            .map(|(name, request, response, error)| (*name, request, response.clone(), *error)),
+    );
 
     let garbage_response = sealed_response(&call, &garbage);
     let mismatched_response = sealed_response(&call, &mismatched);
@@ -751,6 +776,15 @@ pub fn vectors() -> Json {
                 v["secret_key"] = secret_json(&secret(ARBITER));
             }
         }
+        if let Payload::Call(c) = &decoded.payload {
+            if let Some(head) = exchange::Head::of(c).unwrap() {
+                v["head_signed_bytes"] = json!(hex(&head.signed_bytes()));
+                v["secret_key"] = secret_json(&secret(exchange_log::WITNESS));
+            }
+            if let Some(reveal) = exchange::Reveal::of(c).unwrap() {
+                v["digest"] = json!(reveal.digest().unwrap().to_string());
+            }
+        }
         out.push(v);
     }
     for (name, envelope) in invalid {
@@ -789,7 +823,9 @@ pub fn vectors() -> Json {
             unreachable!()
         };
         let is_dispute = matches!(&request.payload, Payload::Call(Call::Extension(_)));
-        let got = if is_dispute {
+        let got = if exchange::Entry::of(&r.result).is_ok_and(|e| e.is_some()) {
+            exchange::accept_entry(request, &response).map(|_| ())
+        } else if is_dispute {
             exchange::accept_ruling(request, r).map(|_| ())
         } else {
             exchange::accept_sealed(request, &response).map(|_| ())
@@ -844,7 +880,7 @@ pub fn vectors() -> Json {
         out.push(v);
     }
     json!({
-        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. A vector of kind `message` is an offer, a dispute, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; and a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the construction whose content hash is `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `construction` if the plaintext's digest is not the sealed content hash, or the plaintext is not the encoding of a construction without links. A vector of kind `exchange` is a response, in `hex`, to the offer or dispute in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields that construction, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
+        "description": "The exchange/v1 extension. Every vector is a valid envelope under the core, and every key is a private key of RFC 8032, Section 7.1: the requester's is test 1, the solver's test 2, and the arbiter's test 3. The host of a log's is test 1024, and its witness's test SHA(abc). A vector of kind `message` is an offer, a dispute, a commit, a reveal, a head, or a response to one: for a valid vector, it decodes, re-encodes to the same bytes, and has the request hash `request_hash`; its signed/v1 signature verifies for the receiver whose key is `receiver`, if given; a ruling's signed bytes are `ruling_signed_bytes`, its signature verifies under its `arbiter`, and signing those bytes with `secret_key` produces it; a head's signed bytes are `head_signed_bytes`, and signing those bytes with `secret_key` produces its signature under its `witness`; and the digest of a reveal is `digest`. For an invalid vector of kind `message`, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `open` is a response whose result is a sealed construction, and a candidate key, `key`: for a valid vector, opening it with the key yields the construction whose content hash is `construction`; for an invalid vector, the opening fails, and `error` is `lock` if the key's digest is not the lock, `tag` if the tag does not verify, and `construction` if the plaintext's digest is not the sealed content hash, or the plaintext is not the encoding of a construction without links. A vector of kind `exchange` is a response, in `hex`, to the offer, dispute, commit, reveal or head in `request`: for a valid vector, the requester accepts it; for an invalid vector, it MUST discard it, and `error` is `mismatch` if the core or this extension does not permit the result for the call, or an entry's body is not the call's envelope, `exchange` if a ruling is about another offer or construction or is by another arbiter, and `signature` if a signature does not verify. A vector of kind `dispute` is a dispute received by the arbiter whose key is `receiver`: for a valid vector, the evidence establishes the exchange whose offer has the request hash `request` and whose sealed content hash is `construction`, and opening it with the dispute's key yields that construction, or fails as `opening` states; for an invalid vector, the arbiter responds with the reason `exchange/v1:evidence`, and `error` is `evidence`.",
         "vectors": out,
     })
 }

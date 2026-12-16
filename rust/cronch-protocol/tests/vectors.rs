@@ -1601,6 +1601,8 @@ struct ExchangeVector {
     request_hash: Option<String>,
     receiver: Option<String>,
     ruling_signed_bytes: Option<String>,
+    head_signed_bytes: Option<String>,
+    digest: Option<String>,
     key: Option<String>,
     construction: Option<String>,
     opening: Option<String>,
@@ -1611,9 +1613,13 @@ struct ExchangeVector {
 #[cfg(all(feature = "exchange", feature = "crypto"))]
 fn exchange_conforms(rule: &str, bytes: &[u8]) -> bool {
     let extension = std::fs::read_to_string(root().join("spec/exchange-v1.cddl")).unwrap();
-    let original = "\"price\": { + unit => amount },";
-    assert!(extension.contains(original));
-    let extension = extension.replace(original, "\"price\": { + tstr => amount },");
+    let mut extension = extension;
+    for occurrence in ["+ ", ""] {
+        let original = format!("\"price\": {{ {occurrence}unit => amount }},");
+        assert!(extension.contains(&original));
+        let any_text = format!("\"price\": {{ {occurrence}tstr => amount }},");
+        extension = extension.replace(&original, &any_text);
+    }
     let spec = format!("{}\n{extension}", cddl(rule));
     cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
 }
@@ -1635,7 +1641,11 @@ fn exchange_parts_conform(envelope: &Envelope, bytes: &[u8]) -> bool {
         }) => e.namespace() == NAMESPACE,
         _ => false,
     };
-    let part = !ours || exchange_conforms("sealed / dispute / ruling", &extension_part(bytes));
+    let part = !ours
+        || exchange_conforms(
+            "sealed / dispute / ruling / entry / commit / reveal / head",
+            &extension_part(bytes),
+        );
     data && part
 }
 
@@ -1684,6 +1694,14 @@ fn exchange() {
                             assert_eq!(Some(hex(&ruling.signed_bytes())), v.ruling_signed_bytes);
                         }
                     }
+                    if let Payload::Call(c) = &envelope.payload {
+                        if let Some(head) = exchange::Head::of(c).unwrap() {
+                            assert_eq!(Some(hex(&head.signed_bytes())), v.head_signed_bytes);
+                        }
+                        if let Some(reveal) = exchange::Reveal::of(c).unwrap() {
+                            assert_eq!(reveal.digest().map(|d| d.to_string()), v.digest);
+                        }
+                    }
                 } else {
                     assert_eq!(v.error.as_deref(), Some("invalid"), "{}", v.name);
                     // Requirements, the payload's kind, units, and lengths with no upper bound
@@ -1698,6 +1716,8 @@ fn exchange() {
                         "a sealed construction whose signature is not required",
                         "an unsigned sealed construction",
                         "a dispute whose signature is not required",
+                        "an entry whose signature is not required",
+                        "an unsigned entry",
                     ];
                     assert_eq!(
                         matches,
@@ -1733,7 +1753,9 @@ fn exchange() {
                 let Payload::Response(r) = &envelope.payload else {
                     panic!("not a response: {}", v.name)
                 };
-                let got = if matches!(request.payload, Payload::Call(Call::Extension(_))) {
+                let got = if exchange::Entry::of(&r.result).is_ok_and(|e| e.is_some()) {
+                    exchange::accept_entry(&request, &envelope).map(|_| ())
+                } else if matches!(request.payload, Payload::Call(Call::Extension(_))) {
                     exchange::accept_ruling(&request, r).map(|_| ())
                 } else {
                     exchange::accept_sealed(&request, &envelope).map(|_| ())
@@ -1771,6 +1793,126 @@ fn exchange() {
                         assert_eq!(v.error.as_deref(), Some("evidence"), "{}", v.name);
                     }
                 }
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        }
+    }
+}
+
+#[cfg(all(feature = "exchange", feature = "crypto"))]
+#[derive(Deserialize)]
+struct LogFile {
+    vectors: Vec<LogVector>,
+}
+
+#[cfg(all(feature = "exchange", feature = "crypto"))]
+#[derive(Deserialize)]
+struct LogVector {
+    name: String,
+    kind: String,
+    hex: String,
+    valid: bool,
+    error: Option<String>,
+    log: Option<String>,
+    reveal: Option<u64>,
+    clock: Option<String>,
+    bounty: Option<usize>,
+    accepted: Option<std::collections::BTreeMap<String, Vec<String>>>,
+    state: Option<String>,
+    closed: Option<u64>,
+    payments: Option<Vec<PaymentVector>>,
+}
+
+#[cfg(all(feature = "exchange", feature = "crypto"))]
+#[derive(Deserialize, Debug, PartialEq)]
+struct PaymentVector {
+    commit: usize,
+    party: String,
+    effort: u64,
+    amount: u64,
+}
+
+#[cfg(all(feature = "exchange", feature = "crypto"))]
+#[test]
+fn exchange_log() {
+    use cronch_protocol::exchange::{self, Item, LogError, Payout};
+
+    let text = std::fs::read_to_string(root().join("vectors/exchange-v1-log.json")).unwrap();
+    for v in serde_json::from_str::<LogFile>(&text).unwrap().vectors {
+        let cbor::Value::Array(items) = cbor::decode(&unhex(&v.hex)).unwrap() else {
+            panic!("not an array: {}", v.name)
+        };
+        let encodings: Vec<Vec<u8>> = items
+            .into_iter()
+            .map(|item| match item {
+                cbor::Value::Bytes(b) => b,
+                _ => panic!("not a byte string: {}", v.name),
+            })
+            .collect();
+        let got = exchange::read(&encodings);
+        let error = got.as_ref().err().map(|e| match e {
+            LogError::Entry => "entry",
+            LogError::Terms => "terms",
+            LogError::Chain => "chain",
+            LogError::Time => "time",
+            LogError::Body => "body",
+        });
+        assert_eq!(error, v.error.as_deref(), "{}", v.name);
+        assert_eq!(got.is_ok(), v.valid, "{}", v.name);
+        let Ok(log) = got else {
+            let entries = encodings.iter().all(|e| exchange_conforms("entry", e));
+            assert_eq!(entries, error != Some("entry"), "{}", v.name);
+            continue;
+        };
+        for (at, entry) in log.entries.iter().enumerate() {
+            assert_eq!(entry.encode(), encodings[at], "{}", v.name);
+            assert!(exchange_conforms("entry", &encodings[at]), "{}", v.name);
+            let terms = exchange_conforms("terms", &entry.body);
+            assert_eq!(terms, at == 0, "{}", v.name);
+        }
+        match v.kind.as_str() {
+            "log" => {
+                assert_eq!(Some(log.name.to_string()), v.log, "{}", v.name);
+                assert_eq!(Some(log.terms.reveal), v.reveal, "{}", v.name);
+                assert_eq!(Some(format!("e{}", log.terms.clock)), v.clock, "{}", v.name);
+            }
+            "payout" => {
+                let accepted = v
+                    .accepted
+                    .unwrap()
+                    .into_iter()
+                    .map(|(at, holes)| {
+                        let holes = holes.iter().map(|h| h.parse().unwrap()).collect();
+                        (at.parse().unwrap(), holes)
+                    })
+                    .collect();
+                let position = v.bounty.unwrap();
+                let Item::Bounty { amount, .. } = &log.items[position] else {
+                    panic!("not an offer: {}", v.name)
+                };
+                let (state, closed, payments) = match exchange::payout(&log, position, &accepted) {
+                    Some(Payout::Open) => ("open", None, None),
+                    Some(Payout::Expired) => ("expired", None, None),
+                    Some(Payout::Settled { closed, payments }) => {
+                        let rows: Vec<PaymentVector> = payments
+                            .into_iter()
+                            .map(|p| PaymentVector {
+                                commit: p.order,
+                                party: p.party,
+                                effort: p.effort,
+                                amount: p.amount,
+                            })
+                            .collect();
+                        let paid: u64 = rows.iter().map(|r| r.amount).sum();
+                        let effort: u64 = rows.iter().map(|r| r.effort).sum();
+                        assert_eq!(paid, if effort == 0 { 0 } else { *amount }, "{}", v.name);
+                        ("settled", Some(closed), Some(rows))
+                    }
+                    None => panic!("no bounty: {}", v.name),
+                };
+                assert_eq!(Some(state), v.state.as_deref(), "{}", v.name);
+                assert_eq!(closed, v.closed, "{}", v.name);
+                assert_eq!(payments, v.payments, "{}", v.name);
             }
             kind => panic!("unknown kind {kind}: {}", v.name),
         }
