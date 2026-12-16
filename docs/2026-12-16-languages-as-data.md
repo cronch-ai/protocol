@@ -101,6 +101,20 @@ Lean's from an export. A Verus or Rocq checker derives its own from the release 
 reader trusts for `L`, keyed by `L`'s hash. This is the same move as checkers named by hash: the
 platform stops listing what exists and reads it from objects.
 
+## Each release, automatically
+
+A new release needs no person:
+
+| Family             | Step on a new tag                                           | Same language as before when            |
+| ------------------ | ----------------------------------------------------------- | --------------------------------------- |
+| lean4              | export the 57 built-ins, translate them: `T`, then `L`      | `T` is unchanged (4.36.0-rc2 vs 4.35.0) |
+| verus, rocq, dafny | hash the libraries the release ships: the prelude, then `L` | the libraries are unchanged             |
+
+The release's kernel or verifier is then built as a checker for that `L`, from kept sources, as the
+platform does today. The platform already follows Lean's and Verus's tags (`follow-releases`); this
+adds the `L` step. A person is needed only to mint a new family: a new name the kernel recognizes, a
+new form, new composition or negation.
+
 ## Specs and programs
 
 | Kind              | Goal                                        | Changes                                       |
