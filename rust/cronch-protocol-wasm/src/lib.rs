@@ -9,6 +9,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
 mod dafny;
+mod exchange;
 mod extensions;
 mod lean4;
 mod rocq;
@@ -189,7 +190,7 @@ fn to_js(value: &impl Serialize) -> JsValue {
         .expect("every protocol structure has a JavaScript form")
 }
 
-fn from_js<T: DeserializeOwned>(value: &JsValue) -> Result<T> {
+pub(crate) fn from_js<T: DeserializeOwned>(value: &JsValue) -> Result<T> {
     if let Some(defect) = invalid_utf16(value, 0) {
         return Err(type_error(&defect));
     }
