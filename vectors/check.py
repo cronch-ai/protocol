@@ -524,6 +524,13 @@ def check_reuse_message(envelope):
     elif part["type"] == "reuse/v1:matches":
         fields(part, "reuse/v1:matches", ("constructions",))
         check_hash_set(part["constructions"])
+    elif part["type"] == "reuse/v1:runs":
+        fields(part, "reuse/v1:runs", ("construction", "goal", "checker"))
+        for key in ("construction", "goal", "checker"):
+            check_hash(part[key])
+    elif part["type"] == "reuse/v1:found":
+        fields(part, "reuse/v1:found", ("runs",))
+        check_hash_set(part["runs"])
     else:
         raise Invalid("a reuse/v1 call or result that reuse-v1.md does not define")
 
@@ -532,13 +539,16 @@ def reuse_accepts(request, response):
     payload = response["payload"]
     if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
         return False
-    is_lookup = request["payload"].get("type") == "reuse/v1:lookup"
+    asked = request["payload"].get("type")
+    ours = asked in ("reuse/v1:lookup", "reuse/v1:runs")
     kind = payload["result"]["type"]
     if kind == "failure":
         return True
     if kind == "reuse/v1:matches":
-        return is_lookup
-    if is_lookup:
+        return asked == "reuse/v1:lookup"
+    if kind == "reuse/v1:found":
+        return asked == "reuse/v1:runs"
+    if ours:
         return False  # An extension call permits no other core result.
     return kind in OBJECTS or kind == "not_found"
 
@@ -581,6 +591,11 @@ def run_reuse(directory):
             failures.append(f"{name}: identity differs")
         if "constructions" in v and [text_form(h) for h in part["constructions"]] != v["constructions"]:
             failures.append(f"{name}: constructions differ")
+        for key in ("construction", "goal", "checker"):
+            if key in v and text_form(part[key]) != v[key]:
+                failures.append(f"{name}: {key} differs")
+        if "runs" in v and [text_form(h) for h in part["runs"]] != v["runs"]:
+            failures.append(f"{name}: runs differ")
     return len(vectors), failures
 
 
@@ -1408,15 +1423,31 @@ def check_checkers(v):
             raise Invalid("checkers not in strictly ascending order")
 
 
-def accepts(offer, language, passed):
-    """Whether an answer to a goal in `language` that exactly the checkers in `passed` pass is
-    accepted (exchange/v1, Acceptance)."""
+def rule_met(offer, language, passed):
+    """Whether the offer's rule for `language` is met when exactly the checkers in `passed` pass
+    an answer (exchange/v1, Acceptance)."""
     rule = offer["checkers"].get(text_form(language))
     if rule is None:
         return False
     if "any" in rule:
         return any(link.hash in passed for link in rule["any"])
     return all(link.hash in passed for link in rule["all"])
+
+
+def accepts(offer, goal, construction, runs, holder):
+    """Whether the answer `construction` to `goal` is accepted by those of the check runs `runs`
+    whose signatures verify under a key in `holder` (exchange/v1, Acceptance)."""
+    goal_hash, verdicts = content_hash(goal), {"passed": set(), "failed": set()}
+    for run in runs:
+        if run["construction"].hash != construction or run["goal"].hash != goal_hash:
+            continue
+        try:
+            signer = check_run_signer(run)
+        except (Invalid, BadSignature):
+            continue
+        if signer in holder:
+            verdicts[run["verdict"]].add(run["checker"].hash)
+    return rule_met(offer, goal["language"].hash, verdicts["passed"] - verdicts["failed"])
 
 
 def check_offer(data):
@@ -1792,7 +1823,7 @@ def run_exchange_log(directory):
                 met = {
                     int(at)
                     for at, passed in v["passed"].items()
-                    if accepts(offer, language, {from_text(c) for c in passed})
+                    if rule_met(offer, language, {from_text(c) for c in passed})
                 }
                 if met != set(accepted):
                     failures.append(f"{name}: the offer's rule accepts the reveals at {sorted(met)}")
@@ -1911,8 +1942,13 @@ def run_exchange(directory):
             continue
         if kind == "acceptance":
             offer = check_offer(extension_data(envelope, "exchange/v1"))
-            passed = {from_text(c) for c in v["passed"]}
-            if accepts(offer, from_text(v["language"]), passed) != v["accepted"]:
+            goal = decode(bytes.fromhex(v["goal"]))
+            check_goal(goal)
+            runs = [decode(bytes.fromhex(r)) for r in v["runs"]]
+            for run in runs:
+                check_check_run(run)
+            holder = [key_of_text(k) for k in v["holder"]]
+            if accepts(offer, goal, from_text(v["construction"]), runs, holder) != v["accepted"]:
                 failures.append(f"{name}: accepted is not {v['accepted']}")
         elif kind == "open":
             sealed = envelope["payload"]["result"]

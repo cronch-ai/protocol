@@ -9,6 +9,8 @@ use alloc::vec::Vec;
 pub const NAMESPACE: &str = "reuse/v1";
 pub const LOOKUP: &str = "reuse/v1:lookup";
 pub const MATCHES: &str = "reuse/v1:matches";
+pub const RUNS: &str = "reuse/v1:runs";
+pub const FOUND: &str = "reuse/v1:found";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lookup {
@@ -18,6 +20,20 @@ pub struct Lookup {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Matches {
     pub constructions: BTreeSet<Hash>,
+}
+
+/// A request for the check runs of one checker on one construction against one goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Runs {
+    pub construction: Hash,
+    pub goal: Hash,
+    pub checker: Hash,
+}
+
+/// The content hashes of the check runs that answer a `Runs`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Found {
+    pub runs: BTreeSet<Hash>,
 }
 
 impl Lookup {
@@ -40,7 +56,10 @@ impl Lookup {
                 f.finish()?;
                 Ok(Some(Lookup { identity }))
             }
-            Some(_) => Err(Error::Invalid("a reuse/v1 call that isn't a lookup")),
+            Some(e) if e.kind() == RUNS => Ok(None),
+            Some(_) => Err(Error::Invalid(
+                "a reuse/v1 call that isn't a lookup or runs",
+            )),
             None => Ok(None),
         }
     }
@@ -66,16 +85,79 @@ impl Matches {
                 f.finish()?;
                 Ok(Some(Matches { constructions }))
             }
-            Some(_) => Err(Error::Invalid("a reuse/v1 result that isn't matches")),
+            Some(e) if e.kind() == FOUND => Ok(None),
+            Some(_) => Err(Error::Invalid(
+                "a reuse/v1 result that isn't matches or found",
+            )),
             None => Ok(None),
+        }
+    }
+}
+
+impl Runs {
+    pub fn to_call(&self) -> Call {
+        Call::Extension(Extension::known(
+            RUNS,
+            vec![
+                ("construction", wire::hash(&self.construction)),
+                ("goal", wire::hash(&self.goal)),
+                ("checker", wire::hash(&self.checker)),
+            ],
+        ))
+    }
+
+    pub fn envelope(&self, nonce: Vec<u8>) -> Envelope {
+        Envelope::new(nonce, Payload::Call(self.to_call()))
+    }
+
+    pub fn of(call: &Call) -> Result<Option<Runs>, Error> {
+        match ours(call_extension(call)) {
+            Some(e) if e.kind() == RUNS => {
+                let mut f = e.reader();
+                let construction = wire::to_hash(&f.required("construction")?)?;
+                let goal = wire::to_hash(&f.required("goal")?)?;
+                let checker = wire::to_hash(&f.required("checker")?)?;
+                f.finish()?;
+                Ok(Some(Runs {
+                    construction,
+                    goal,
+                    checker,
+                }))
+            }
+            _ => Lookup::of(call).map(|_| None),
+        }
+    }
+}
+
+impl Found {
+    pub fn to_outcome(&self) -> Outcome {
+        Outcome::Extension(Extension::known(
+            FOUND,
+            vec![("runs", wire::hash_set(&self.runs))],
+        ))
+    }
+
+    pub fn of(outcome: &Outcome) -> Result<Option<Found>, Error> {
+        let e = match outcome {
+            Outcome::Extension(e) => Some(e),
+            _ => None,
+        };
+        match ours(e) {
+            Some(e) if e.kind() == FOUND => {
+                let mut f = e.reader();
+                let runs = wire::to_hash_set(f.required("runs")?)?;
+                f.finish()?;
+                Ok(Some(Found { runs }))
+            }
+            _ => Matches::of(outcome).map(|_| None),
         }
     }
 }
 
 pub fn check(envelope: &Envelope) -> Result<(), Error> {
     match &envelope.payload {
-        Payload::Call(call) => Lookup::of(call).map(|_| ()),
-        Payload::Response(r) => Matches::of(&r.result).map(|_| ()),
+        Payload::Call(call) => Runs::of(call).map(|_| ()),
+        Payload::Response(r) => Found::of(&r.result).map(|_| ()),
         Payload::Object(_) => Ok(()),
     }
 }
@@ -97,6 +179,24 @@ pub fn accept(request: &Envelope, response: &Response) -> Result<Option<Matches>
         Outcome::Failure(_) => Ok(None),
         outcome => match Matches::of(outcome).map_err(Discard::Invalid)? {
             Some(matches) => Ok(Some(matches)),
+            None => Err(Discard::Mismatch(Mismatch::WrongKind)),
+        },
+    }
+}
+
+/// The check runs that `response` lists in answer to the `runs` call `request`, or `None` for a
+/// failure.
+pub fn accept_runs(request: &Envelope, response: &Response) -> Result<Option<Found>, Discard> {
+    let Payload::Call(call) = &request.payload else {
+        return Err(Discard::Mismatch(Mismatch::NotACall));
+    };
+    if Runs::of(call).map_err(Discard::Invalid)?.is_none() {
+        return Err(Discard::Mismatch(Mismatch::NotACall));
+    }
+    match message::accept(request, response).map_err(Discard::Mismatch)? {
+        Outcome::Failure(_) => Ok(None),
+        outcome => match Found::of(outcome).map_err(Discard::Invalid)? {
+            Some(found) => Ok(Some(found)),
             None => Err(Discard::Mismatch(Mismatch::WrongKind)),
         },
     }

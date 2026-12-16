@@ -1,6 +1,6 @@
 ; Cronch Federation Protocol: the reuse/v1 extension.
 ;
-; The call and result that reuse-v1.md defines. The rule `hash` is that of core.cddl.
+; The calls and results that reuse-v1.md defines. The rule `hash` is that of core.cddl.
 ; Requirements that CDDL cannot express are specified in reuse-v1.md.
 
 lookup = {
@@ -11,4 +11,16 @@ lookup = {
 matches = {
   "type": "reuse/v1:matches",
   "constructions": [* hash],
+}
+
+runs = {
+  "type": "reuse/v1:runs",
+  "construction": hash,
+  "goal": hash,
+  "checker": hash,
+}
+
+found = {
+  "type": "reuse/v1:found",
+  "runs": [* hash],
 }

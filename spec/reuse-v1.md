@@ -11,7 +11,8 @@ language may define an **identity hash** that equivalent goals share: the conten
 goal to which its normalization procedure maps them, or the hash of a key that its identity
 function computes from each. A requester
 asks another node, by identity hash, for the constructions it knows, and checks any that it uses
-against its own goal.
+against its own goal. A node also asks another for the check runs it knows of one checker on one
+construction against one goal, so that it can count them in place of running the checker.
 
 ## Status of This Document
 
@@ -29,11 +30,16 @@ found by a node that asks about the other. This extension provides a second iden
 the identity hash, under which such goals coincide, and a call by which a node asks another for the
 constructions it knows under that identifier.
 
+A check run ([CORE], Section 4.5) is an object, and is named by a content hash that covers its
+signatures. A node that knows a construction, a goal and a checker therefore cannot compute the
+content hash of a check run of them, and cannot `fetch` it. This extension provides a second
+call, by which a node asks another for the content hashes of the check runs it knows of them.
+
 The normalization procedure or identity function of each language is defined by that language
 ([CORE], Section 7), and is outside the scope of this document.
 
-`reuse-v1.cddl`, which accompanies this document, defines the structure of the extension's call
-and result in CDDL [RFC8610]. It is normative, together with the requirements in this document
+`reuse-v1.cddl`, which accompanies this document, defines the structure of the extension's calls
+and results in CDDL [RFC8610]. It is normative, together with the requirements in this document
 that CDDL cannot express. It refers to the rule `hash` of `core.cddl`.
 
 ### 1.2. Conventions
@@ -82,7 +88,7 @@ complete terms for both, and SHOULD give the same identity hash to as many such 
 practical.
 
 Note: An identity hash shared by goals with different constructions causes lookups to return
-constructions that fail to check (Section 5). It cannot cause an invalid construction to be
+constructions that fail to check (Section 6). It cannot cause an invalid construction to be
 accepted.
 
 ### 2.1. Normalization
@@ -146,14 +152,53 @@ result `reuse/v1:matches`, and a failure.
 
 Both maps are closed: neither may contain any key that this section does not define. A receiver
 that implements this extension MUST discard, without responding, a message whose payload or
-result has a `type` qualified by `reuse/v1` and does not match `lookup` or `matches`, or whose
-`constructions` is not in strictly ascending order. A requester MUST discard a response whose
-result is `matches` and that does not answer a `lookup` ([CORE], Section 6.3).
+result has a `type` qualified by `reuse/v1` and does not match `lookup`, `matches`, `runs` or
+`found` (Section 4), or whose `constructions` is not in strictly ascending order. A requester
+MUST discard a response whose result is `matches` and that does not answer a `lookup` ([CORE],
+Section 6.3).
 
 This extension defines no data for `ext`. A message MUST NOT carry `reuse/v1` in `ext`, and a
 receiver that implements this extension MUST ignore it there.
 
-## 4. Processing by the Responder
+## 4. Check Runs
+
+```cddl
+runs = {
+  "type": "reuse/v1:runs",
+  "construction": hash,
+  "goal": hash,
+  "checker": hash,
+}
+
+found = {
+  "type": "reuse/v1:found",
+  "runs": [* hash],
+}
+```
+
+`reuse/v1:runs` is a call ([CORE], Section 6.5). It requests the content hashes of the check runs
+that the responder knows whose `construction`, `goal` and `checker` link to the objects with the
+content hashes `construction`, `goal` and `checker`. It permits the result `reuse/v1:found`, and a
+failure.
+
+`runs`
+: The content hashes of check runs. The hashes MUST appear in strictly ascending bytewise order,
+  and therefore without repetition. The list MAY be empty.
+
+Both maps are closed. A receiver that implements this extension MUST discard, without responding,
+a message whose `runs` is not in strictly ascending order. A requester MUST discard a response
+whose result is `found` and that does not answer a `runs` call.
+
+A responder SHOULD list only check runs that it can supply in answer to `fetch`, and SHOULD
+respond with an empty `runs`, rather than a failure, if it knows none. A requester obtains each
+listed check run with `fetch`, and counts it only as [CORE], Section 4.5 permits: if its
+signatures verify, and if it has chosen to count its signer's check runs for its checker.
+
+Note: A check run listed in answer to `runs` names the construction, goal and checker that were
+asked for, or it is a check run of something else. A requester that fetches it reads all three
+before it counts it.
+
+## 5. Processing by the Responder
 
 A responder that implements this extension SHOULD index the constructions it holds by the identity
 hash of the goal each claims to satisfy, computed with its own implementation of each language's
@@ -169,10 +214,10 @@ goal. Since its result must be a construction for the goal of the `solve` ([CORE
 it responds with a construction whose `goal` is that goal's content hash, and whose term it
 expects to satisfy that goal.
 
-## 5. Processing by the Requester
+## 6. Processing by the Requester
 
-A requester obtains each listed construction with `fetch` ([CORE], Section 6.2), from the
-responder or from any other node, and checks its content hash as that section requires.
+A requester obtains each construction listed in `matches` with `fetch` ([CORE], Section 6.2),
+from the responder or from any other node, and checks its content hash as that section requires.
 
 A construction obtained through this extension claims to satisfy an equivalent goal, not
 necessarily the requester's own. A requester:
@@ -185,7 +230,7 @@ necessarily the requester's own. A requester:
 The holes of such a construction are goals like any other, and may be the subject of further
 calls.
 
-## 6. Security Considerations
+## 7. Security Considerations
 
 **Correctness is unaffected.** Every construction obtained through this extension is checked
 against the requester's goal before it is relied on, so neither a faulty responder nor a
@@ -199,13 +244,17 @@ SHOULD accompany it with test vectors of goals and their identity hashes.
 **Resource exhaustion.** A responder may list many constructions, each of which a requester may
 fetch and check. A requester may fetch as few as it chooses.
 
+**Check runs.** A responder may omit check runs that it knows, for example a check run whose
+verdict a requester would rather not see. A requester that needs every verdict of a checker on a
+construction asks more than one node, or runs the checker itself.
+
 **Disclosure.** An identity hash reveals as much about a goal as its content hash, and also
 reveals which goals the requester considers equivalent to it: any node that holds a goal can
 compute its identity hash and recognize lookups for it.
 
-## 7. References
+## 8. References
 
-### 7.1. Normative References
+### 8.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.

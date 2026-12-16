@@ -3,7 +3,7 @@ use super::{
     partial, respond, stated, t, wrong_code, Json,
 };
 use cronch_protocol::cbor::{self, Value};
-use cronch_protocol::reuse::{self, Lookup, Matches};
+use cronch_protocol::reuse::{self, Found, Lookup, Matches, Runs};
 use cronch_protocol::Goal;
 use cronch_protocol::{Budget, Call, Construction, Envelope, Object, Outcome, Payload};
 use serde_json::json;
@@ -34,8 +34,34 @@ pub fn vectors() -> Json {
     let none = Matches {
         constructions: BTreeSet::new(),
     };
+    let asked = Runs {
+        construction: complete().content_hash(),
+        goal: example_goal().content_hash(),
+        checker: super::checker().content_hash(),
+    };
+    let runs = asked.envelope(nonce());
+    let found_runs = |list: BTreeSet<cronch_protocol::Hash>| {
+        respond(runs.request_hash(), Found { runs: list }.to_outcome())
+    };
+    let two_runs: BTreeSet<_> = [
+        super::example_check_run(),
+        cronch_protocol::signed::sign_check_run(
+            asked.construction,
+            asked.goal,
+            asked.checker,
+            cronch_protocol::Verdict::Failed,
+            &super::signed_v1::ed25519_1(),
+        )
+        .unwrap(),
+    ]
+    .into_iter()
+    .map(|r| Object::CheckRun(r).content_hash())
+    .collect();
     let valid = vec![
         ("a lookup", lookup.clone()),
+        ("a request for check runs", runs.clone()),
+        ("found: two check runs", found_runs(two_runs.clone())),
+        ("found: none", found_runs(BTreeSet::new())),
         ("a lookup with a budget", with_budget),
         (
             "matches: two constructions",
@@ -124,12 +150,53 @@ pub fn vectors() -> Json {
         (
             "a reuse/v1 result that this document does not define",
             result(vec![
-                ("type", t("reuse/v1:found")),
+                ("type", t("reuse/v1:other")),
                 ("constructions", arr(vec![])),
+            ]),
+        ),
+        (
+            "runs without checker",
+            call(vec![
+                ("type", t(reuse::RUNS)),
+                ("construction", mh(&lo)),
+                ("goal", mh(&hi)),
+            ]),
+        ),
+        (
+            "runs whose checker is a link",
+            call(vec![
+                ("type", t(reuse::RUNS)),
+                ("construction", mh(&lo)),
+                ("goal", mh(&hi)),
+                ("checker", lo.to_link()),
+            ]),
+        ),
+        (
+            "found out of order",
+            result(vec![
+                ("type", t(reuse::FOUND)),
+                ("runs", arr(vec![mh(&hi), mh(&lo)])),
+            ]),
+        ),
+        (
+            "found with a repeat",
+            result(vec![
+                ("type", t(reuse::FOUND)),
+                ("runs", arr(vec![mh(&lo), mh(&lo)])),
+            ]),
+        ),
+        (
+            "found whose runs are named constructions",
+            result(vec![
+                ("type", t(reuse::FOUND)),
+                ("constructions", arr(vec![mh(&lo)])),
             ]),
         ),
     ];
 
+    let found_matches = Matches {
+        constructions: constructions.clone(),
+    };
     let fetch = Envelope::new(nonce(), Payload::Call(Call::Fetch(identity)));
     let construction = Object::Construction(complete());
     let exchanges = vec![
@@ -150,6 +217,24 @@ pub fn vectors() -> Json {
                 }),
             ),
             None,
+        ),
+        (
+            "found in answer to a request for check runs",
+            &runs,
+            found_runs(two_runs.clone()),
+            None,
+        ),
+        (
+            "found in answer to a lookup",
+            &lookup,
+            respond(lookup.request_hash(), Found { runs: two_runs }.to_outcome()),
+            Some("mismatch"),
+        ),
+        (
+            "matches in answer to a request for check runs",
+            &runs,
+            respond(runs.request_hash(), found_matches.to_outcome()),
+            Some("mismatch"),
         ),
         (
             "matches in answer to a fetch",
@@ -178,19 +263,27 @@ pub fn vectors() -> Json {
             "valid": true,
             "request_hash": envelope.request_hash().to_string(),
         });
+        let texts = |set: &BTreeSet<cronch_protocol::Hash>| -> Vec<String> {
+            set.iter().map(|h| h.to_string()).collect()
+        };
         match &decoded.payload {
-            Payload::Call(c) => {
-                v["identity"] = json!(Lookup::of(c).unwrap().unwrap().identity.to_string());
-            }
-            Payload::Response(r) => {
-                let matches = Matches::of(&r.result).unwrap().unwrap();
-                let list: Vec<String> = matches
-                    .constructions
-                    .iter()
-                    .map(|h| h.to_string())
-                    .collect();
-                v["constructions"] = json!(list);
-            }
+            Payload::Call(c) => match Runs::of(c).unwrap() {
+                Some(r) => {
+                    v["construction"] = json!(r.construction.to_string());
+                    v["goal"] = json!(r.goal.to_string());
+                    v["checker"] = json!(r.checker.to_string());
+                }
+                None => {
+                    v["identity"] = json!(Lookup::of(c).unwrap().unwrap().identity.to_string());
+                }
+            },
+            Payload::Response(r) => match Found::of(&r.result).unwrap() {
+                Some(f) => v["runs"] = json!(texts(&f.runs)),
+                None => {
+                    let matches = Matches::of(&r.result).unwrap().unwrap();
+                    v["constructions"] = json!(texts(&matches.constructions));
+                }
+            },
             Payload::Object(_) => unreachable!(),
         }
         out.push(v);
@@ -207,7 +300,12 @@ pub fn vectors() -> Json {
         let Payload::Response(r) = &response.payload else {
             unreachable!()
         };
-        let got = reuse::accept(request, r);
+        let got = match &request.payload {
+            Payload::Call(c) if Runs::of(c).unwrap().is_some() => {
+                reuse::accept_runs(request, r).map(|_| ())
+            }
+            _ => reuse::accept(request, r).map(|_| ()),
+        };
         assert_eq!(got.is_ok(), error.is_none(), "{name}: {got:?}");
         let mut v = json!({
             "name": name,
@@ -222,7 +320,7 @@ pub fn vectors() -> Json {
         out.push(v);
     }
     json!({
-        "description": "The reuse/v1 extension. Every vector is a valid envelope under the core. A vector of kind `message` is a message whose payload or result is the extension's: for a valid vector, it decodes, re-encodes to the same bytes, has the request hash `request_hash`, and states the identity hash `identity` (a lookup) or the content hashes `constructions` (matches); for an invalid vector, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `exchange` is a response, in `hex`, to the call in `request`: for a valid vector, the requester accepts it; for an invalid vector, the requester MUST discard it, and `error` is `mismatch`.",
+        "description": "The reuse/v1 extension. Every vector is a valid envelope under the core. A vector of kind `message` is a message whose payload or result is the extension's: for a valid vector, it decodes, re-encodes to the same bytes, has the request hash `request_hash`, and states the identity hash `identity` (a lookup), the content hashes `construction`, `goal` and `checker` (a request for check runs), the content hashes `constructions` (matches), or the content hashes `runs` (found); for an invalid vector, a receiver that implements the extension MUST discard the message, and `error` is `invalid`. A vector of kind `exchange` is a response, in `hex`, to the call in `request`: for a valid vector, the requester accepts it; for an invalid vector, the requester MUST discard it, and `error` is `mismatch`.",
         "vectors": out,
     })
 }
