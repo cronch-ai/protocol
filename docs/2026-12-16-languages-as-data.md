@@ -23,29 +23,42 @@ carries a list of Lean releases in `lean4.md` Section 2, which the translate too
 
 ```
 F = {"type": "language-family", "name": "lean4",
-     "forms": "<CDDL of lean4/expr, lean4/inductive, ...>",
-     "compose": 42(S_compose),          its source archive at a commit, by CID
-     "negate": 42(S_negate)}            built reproducibly to the same Wasm anywhere
-T = {"Nat": ["def", 42(N)], "Nat.gcd": ["def", 42(G)], ...}    the 57 built-ins
+     "forms": "<CDDL of lean4/expr, lean4/inductive, ...>"}        written once, by hand
+T = {"Nat": ["def", 42(N)], "Nat.gcd": ["def", 42(G)], ...}       the 57 built-ins
 L = {"type": "language", "family": 42(F), "prelude": 42(T)}
 {"type": "goal", "language": 42(L), "spec": ...}
 ```
 
-A family holds what core Section 7 asks a language to define, each as data or a program:
+A family is a name and its forms: data, no program and no prose.
 
-| Core asks for | In the family                                                             | Lean today                      |
-| ------------- | ------------------------------------------------------------------------- | ------------------------------- |
-| encoding      | `forms`: CDDL                                                             | CDDL in `lean4.md` Sections 3-4 |
-| composition   | `compose`: a program, by hash                                             | `rust/.../lean4/compose.rs`     |
-| negation      | `negate`: a program, by hash; absent if the family has none (Verus today) | `lean4.md`                      |
-| acceptance    | nothing: the checkers the reader trusts for `L`                           | Lean's kernel at a release      |
-
-- **No prose is hashed.** `spec/languages/*.md` documents a family; it is not part of its identity.
-- **The family is minted once.** Changing a form, composition or negation mints a new family.
+- **Agreeing on a family is linking the same hash.** `F1` and `F2` with the same name but different
+  `forms` are two families, as two git commits are two trees. The name is display only (core 4.1).
+  This repo's vectors publish the hash of each family it defines; anyone may mint another, and
+  readers choose which to trust.
 - **A version is a family plus its prelude.** Lean 4.35.0 and 4.37.0 are two `L`s under one `F`,
   differing only in `T`.
-- **Until `compose` and `negate` are published as programs** (Wasm builds of the Rust code in this
-  repo), they are named by the hash of that build and run by this repo's code.
+- **Composition is checker code.** A construction is checked on its own, with the goals it cites
+  assumed, and the fold over check runs closes the rest. No step needs one composed term:
+
+  ```
+  t : T   cites goal g    checker K checks t assuming g   -> run (t, T, K, passed)
+  c : g                   checker K checks c              -> run (c, g, K, passed)
+  fold: T closed, because g closed                        -> no composed term anywhere
+  ```
+
+  Building a lean4export file from objects is what Lean's checker does to feed its kernel. It is
+  named by the checker's hash and trusted as the checker is. `lean4.md` Section 6 moves to the Lean
+  checker's spec.
+
+- **Negation is a core combinator,** like all-of and any-of:
+  `{"type": "goal", "language": 42(NOT), "spec": [42(G)]}`. A construction for it is checked by the
+  checkers the reader trusts for `G`'s language: Lean's kernel checks a term of type
+  `¬(∀ n, odd n → prime n)`, and `9 = 3 * 3` refutes "every odd n is prime". A language whose
+  checkers don't check `NOT` has no refutations (Verus today).
+- **Acceptance is the checkers the reader trusts for `L`.** Every program in the system is a
+  checker, whose provenance is the existing "built from kept sources" question. None is part of a
+  language's identity.
+- **`spec/languages/*.md` documents a family**; it is not hashed.
 
 Everything else a statement uses is already a link to an object. Only the prelude differs in kind
 per family:
@@ -117,8 +130,8 @@ A new release needs no person:
 
 The release's kernel or verifier is then built as a checker for that `L`, from kept sources, as the
 platform does today. The platform already follows Lean's and Verus's tags (`follow-releases`); this
-adds the `L` step. A person is needed only to mint a new family: a new name the kernel recognizes, a
-new form, new composition or negation.
+adds the `L` step. A person is needed only for a new form (a new family) or a new name Lean's kernel
+recognizes (the tool's list of built-ins grows).
 
 ## Specs and programs
 
@@ -133,10 +146,11 @@ new form, new composition or negation.
 Every language's hash changes, so every goal, definition and construction's hash changes. Stored
 objects are re-encoded once, as for protocol PR 104: Lean core's objects from fills, and the
 registry's goals and constructions. Mathlib has files but no objects yet, so it costs nothing.
-Order: protocol (core `language` and `language-family` shapes, `lean4.md` without Section 2's
-release table and with its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes,
-translate tool, vectors, JS), then one platform PR (languages by hash everywhere, `lean_versions()`
-and `spec_lang` strings gone, re-encode job).
+Order: protocol (core `language` and `language-family` shapes, `NOT` beside all-of and any-of,
+Section 7 without composition and negation, `lean4.md` without Section 2's release table and with
+its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes, translate tool, vectors,
+JS), then one platform PR (languages by hash everywhere, `lean_versions()` and `spec_lang` strings
+gone, re-encode job).
 
 ## Decisions
 
@@ -145,7 +159,11 @@ and `spec_lang` strings gone, re-encode job).
 - Nolan, 2026-12-16: languages by hash, never `lean4@N` or a release; all languages, not just Lean;
   formalize lean4 vs verus vs rocq, Lean 4.x.y vs 4.a.b, how each is hashed, languages as data;
   define a language family once by name, reference versions by hash plus built-ins; no prose in the
-  hash (composition and negation as programs); compute each release's language automatically.
+  hash; compute each release's language automatically.
+- Nolan, 2026-12-16 21:57Z: yes to open questions 1 and 3 below.
+- Nolan, 2026-12-16 22:18Z (review threads): a family is `{name, forms}`; composition is checker
+  code and negation the core `NOT` combinator, so no program pulled from a repo is in a language's
+  identity.
 
 ## Open questions
 
@@ -154,9 +172,7 @@ and `spec_lang` strings gone, re-encode job).
    so a Verus release that changes `vstd` makes a new language, and one that only changes Z3 or Rust
    is a new checker.** Old goals stay checkable by the releases that make their language, and carry
    over by a bridge (fuzzy goals).
-2. **How is `compose` named, given provenance?** Today composition's only Wasm is inside the JS
-   package, built by `release.yml` with every other feature, with no reproducible-build check or
-   attestation. **By the CID of its source archive at a commit, with a compose-only Wasm that
-   rebuilds to the same hash anywhere, tested before it is used.** Decided by Nolan 21:58Z.
+2. **What does a family hold besides its name?** **Only `forms`. Composition is checker code and
+   negation is the core `NOT` combinator (Nolan, convinced 22:18Z, review threads on this PR).**
 3. **Cut over now?** **Yes, before Mathlib's objects exist: one re-encode of core and the
    registry.**
