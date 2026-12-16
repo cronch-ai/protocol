@@ -799,9 +799,13 @@ on it. This section defines it. The holder pays by it.
 The **holes** of an answer are the holes of its construction: the goals that it links to ([CORE],
 Section 4.3).
 
-A checker of the offer **passes** an answer if its verdict on the answer's construction against
-the answer's goal is `passed`: the construction satisfies the goal, if it is complete, and
-satisfies it relative to its holes ([CORE], Section 7), otherwise.
+A checker of the offer **passes** an answer if the holder has signed a check run ([CORE],
+Section 4.5) of that checker on the answer's construction against the answer's goal whose
+`verdict` is `passed`, and none whose `verdict` is `failed`. A `passed` verdict states that the
+construction satisfies the goal, if it is complete, and satisfies it relative to its holes
+([CORE], Section 7), otherwise. Only check runs whose signatures verify ([SIGNED], Section 10.3)
+and whose signer is a key of the holder count, and no other signer's check runs count, whoever
+signed them.
 
 An answer is **accepted** if the offer's `checkers` has a rule for the language of the answer's
 goal, and:
@@ -812,11 +816,17 @@ goal, and:
 An answer that is not accepted has no part in what follows. An answer to a goal in a language
 that the offer has no rule for is therefore never accepted.
 
-The holder MUST sign a check run ([CORE], Section 4.5) for each verdict from which it computes
-a payout, whose `construction`, `goal` and `checker` link to the answer's construction, the
-answer's goal and the checker's program. A check run is an object, and is not an entry of the
-log. In computing a payout, a party counts the holder's check runs for the offer's checkers, and
-no other signer's.
+The holder MUST sign a check run for each verdict from which it computes a payout, whose
+`construction`, `goal` and `checker` link to the answer's construction, the answer's goal and the
+checker's program. A check run is an object, and is not an entry of the log. The holder MUST
+supply each such check run in answer to `fetch` ([CORE], Section 6.2), and MUST list it in answer
+to a `reuse/v1:runs` call for its construction, goal and checker ([REUSE], Section 4), from each
+node by which it answers calls.
+
+Note: A party finds the holder's verdicts on an answer by sending `reuse/v1:runs` for the answer's
+construction and goal and each checker of the offer's rule. How a party learns the keys and the
+nodes of the holder, a decentralized identifier, is outside the scope of this document
+(Section 1.1).
 
 Note: A checker of an offer is a program, never a name. A requester that knows a checker by a
 name that others may point at another program lists the program that the name stands for when it
@@ -1012,7 +1022,8 @@ computed from. It does not choose the checkers: the offer lists their programs (
 payout is a function of the log and those verdicts (Section 11), so a party that holds both can
 show that a holder paid otherwise. A holder that signs a verdict that a checker did not give is
 contradicted by anyone that runs that program on the same construction and goal, which are
-public. This document gives no party the means to recover what it is owed.
+public, and a payout that disagrees with the holder's own check runs is shown wrong by the bytes
+of those check runs alone. This document gives no party the means to recover what it is owed.
 
 **Signatures of heads.** The domain-separation prefix of a head (Section 9.4) prevents its
 signature from being valid as that of a ruling, a `signed/v1` signature or an `execution/v1`
@@ -1030,6 +1041,9 @@ receipt, and conversely.
 
 [DEADLINE]
 : "Cronch Federation Protocol: Deadlines", version 1, `spec/deadline-v1.md`.
+
+[REUSE]
+: "Cronch Federation Protocol: Reuse of Equivalent Goals", version 1, `spec/reuse-v1.md`.
 
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages", version 1, `spec/signed-v1.md`.

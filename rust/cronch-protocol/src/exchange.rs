@@ -113,12 +113,39 @@ pub struct Posting {
 }
 
 impl Posting {
-    /// Whether an answer to a goal in `language` is accepted when exactly the checkers in
-    /// `passed` pass it.
-    pub fn accepts(&self, language: &Hash, passed: &BTreeSet<Hash>) -> bool {
-        self.checkers
-            .get(language)
-            .is_some_and(|rule| rule.met(passed))
+    /// The rule for goals in `language`, if the offer has one.
+    pub fn rule(&self, language: &Hash) -> Option<&Rule> {
+        self.checkers.get(language)
+    }
+
+    /// Whether the answer `construction` to `goal` is accepted by the check runs among `runs`
+    /// that a key in `holder` signed: the keys of the offer's holder.
+    #[cfg(feature = "crypto")]
+    pub fn accepts(
+        &self,
+        goal: &crate::object::Goal,
+        construction: &Hash,
+        runs: &[crate::object::CheckRun],
+        holder: &[Key],
+    ) -> bool {
+        use crate::object::Verdict;
+        let Some(rule) = self.rule(&goal.language) else {
+            return false;
+        };
+        let goal = goal.content_hash();
+        let (mut passed, mut failed) = (BTreeSet::new(), BTreeSet::new());
+        for run in runs {
+            let counted = run.construction == *construction
+                && run.goal == goal
+                && signed::verify_check_run(run).is_ok_and(|key| holder.contains(&key));
+            if counted {
+                match run.verdict {
+                    Verdict::Passed => passed.insert(run.checker),
+                    Verdict::Failed => failed.insert(run.checker),
+                };
+            }
+        }
+        rule.met(&passed.difference(&failed).copied().collect())
     }
 }
 
