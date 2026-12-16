@@ -117,17 +117,17 @@ No object records which checker passed which construction against which goal.
 After: two new objects, sent unsolicited or fetched like any other.
 
 ```
-{"type": "check-run", "construction": 42(X), "goal": 42(G_fermat_4),
+{"type": "check_run", "construction": 42(X), "goal": 42(G_fermat_4),
  "checker": 42(K), "verdict": "passed",
- "by": <node key>, "signature": h'...'}
+ "signed": <<{"key": <node key>, "signature": {...}}>>}
 
 {"type": "break", "yes": 42(R1), "no": 42(R2)}
 ```
 
 - A checker is named by the content hash of its program.
-- A check run carries its runner's signature over the rest of the object, so it stays signed when
-  forwarded. A reader trusts checkers, not runners: anyone can rerun `K` on `X` against
-  `G_fermat_4`.
+- A check run carries its signer's key and signatures over the rest of the object, so it stays
+  signed when forwarded. A reader chooses whose check runs count for which checker, and anyone can
+  rerun `K` on `X` against `G_fermat_4` and sign the result.
 - A break holds two check runs by the same checker, both `passed`, against `g` and `negate(g)`.
   Anyone verifies it by rerunning that checker on both. A node that holds a break passes it on.
 
