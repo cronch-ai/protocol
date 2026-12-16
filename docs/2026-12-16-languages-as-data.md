@@ -24,20 +24,28 @@ carries a list of Lean releases in `lean4.md` Section 2, which the translate too
 ```
 F = {"type": "language-family", "name": "lean4",
      "forms": "<CDDL of lean4/expr, lean4/inductive, ...>",
-     "rules": 42(R)}                                    defined once
-R = h'...the rules text, as it was when F was minted...'    raw bytes, bafkrei...
+     "compose": 42(P_compose),                         a program, by hash
+     "negate": 42(P_negate)}                           defined once
 T = {"Nat": ["def", 42(N)], "Nat.gcd": ["def", 42(G)], ...}    the 57 built-ins
 L = {"type": "language", "family": 42(F), "prelude": 42(T)}
 {"type": "goal", "language": 42(L), "spec": ...}
 ```
 
-- **The family is minted once.** It holds the name, its forms as CDDL (data a node can run) and its
-  rules text, frozen at minting. Editing the markdown later changes nothing that is hashed; only a
-  change to validity mints a new family.
+A family holds what core Section 7 asks a language to define, each as data or a program:
+
+| Core asks for | In the family                                                             | Lean today                      |
+| ------------- | ------------------------------------------------------------------------- | ------------------------------- |
+| encoding      | `forms`: CDDL                                                             | CDDL in `lean4.md` Sections 3-4 |
+| composition   | `compose`: a program, by hash                                             | `rust/.../lean4/compose.rs`     |
+| negation      | `negate`: a program, by hash; absent if the family has none (Verus today) | `lean4.md`                      |
+| acceptance    | nothing: the checkers the reader trusts for `L`                           | Lean's kernel at a release      |
+
+- **No prose is hashed.** `spec/languages/*.md` documents a family; it is not part of its identity.
+- **The family is minted once.** Changing a form, composition or negation mints a new family.
 - **A version is a family plus its prelude.** Lean 4.35.0 and 4.37.0 are two `L`s under one `F`,
   differing only in `T`.
-- **The markdown in `spec/languages/` is where a family's text is written**, and what a reader
-  reads. `vectors/` gives each family's hash, so the file and the object can't drift unseen.
+- **Until `compose` and `negate` are published as programs** (Wasm builds of the Rust code in this
+  repo), they are named by the hash of that build and run by this repo's code.
 
 Everything else a statement uses is already a link to an object. Only the prelude differs in kind
 per family:
@@ -49,9 +57,6 @@ per family:
 | rocq    | `Corelib`, `Ltac2` and the plugins a release ships (`Stdlib` is already linked, file by file) | the release's name               |
 | dafny   | the standard library a Dafny release ships                                                    | the release's name               |
 | effects | nothing: an empty prelude                                                                     | `version 1` in its rules         |
-
-Acceptance ("Lean's kernel accepts it") stays prose in the rules: no data can say it. It is decided
-by the checkers the reader trusts for `L`.
 
 ## Lean 4.x.y vs 4.a.b
 
@@ -139,7 +144,8 @@ and `spec_lang` strings gone, re-encode job).
   new release of a language's tools is a new checker.
 - Nolan, 2026-12-16: languages by hash, never `lean4@N` or a release; all languages, not just Lean;
   formalize lean4 vs verus vs rocq, Lean 4.x.y vs 4.a.b, how each is hashed, languages as data;
-  define a language family once by name, reference versions by hash plus built-ins.
+  define a language family once by name, reference versions by hash plus built-ins; no prose in the
+  hash (composition and negation as programs); compute each release's language automatically.
 
 ## Open questions
 
@@ -148,8 +154,7 @@ and `spec_lang` strings gone, re-encode job).
    so a Verus release that changes `vstd` makes a new language, and one that only changes Z3 or Rust
    is a new checker.** Old goals stay checkable by the releases that make their language, and carry
    over by a bridge (fuzzy goals).
-2. **Is the whole document in the hash?** Then fixing a typo in `lean4.md` is a new language. **Yes:
-   notes and examples move out of the four language documents into `docs/`, so what's left changes
-   only when validity does.**
+2. **Which program is `compose`?** **A Wasm build of this repo's composition, by its hash, the same
+   build the JS package already ships.**
 3. **Cut over now?** **Yes, before Mathlib's objects exist: one re-encode of core and the
    registry.**
