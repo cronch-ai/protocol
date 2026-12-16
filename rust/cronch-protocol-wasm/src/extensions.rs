@@ -1,5 +1,5 @@
 //! The extensions: `deadline/v1`, `budget/v1`, `jobs/v1`, `signed/v1` and `inclusion/v1`, each
-//! read from and written to an envelope's structure.
+//! read from and written to an envelope's structure, and `signed/v1`'s signatures of check runs.
 
 use super::{from_js, rejection, set, to_js, type_error, valid_object, Result};
 use cronch_protocol::budget::{self, Budget, Exhausted};
@@ -7,7 +7,7 @@ use cronch_protocol::deadline::Deadline;
 use cronch_protocol::inclusion::{self, Carried, Proof, Request};
 use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
 use cronch_protocol::signed::{self, Key, SecretKey, Signatures, Signed, ED25519, ML_DSA_65};
-use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome};
+use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome, Verdict};
 use js_sys::Uint8Array;
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
@@ -411,6 +411,43 @@ pub fn verify_envelope(
         .collect::<Result<Vec<_>>>()?;
     match signed::verify(&valid_envelope(&envelope)?, &receiver) {
         Ok(key) => Ok(key.map(|k| k.to_string())),
+        Err(signed::Discard::Invalid(e)) => Err(rejection(e)),
+        Err(_) => Err(rejection(Error::Invalid("a signature that doesn't verify"))),
+    }
+}
+
+/// The check run that says `checker` gave `verdict` on `construction` against `goal`, signed
+/// with the private keys `secret`.
+#[wasm_bindgen(js_name = signCheckRun, unchecked_return_type = "CronchObject")]
+pub fn sign_check_run(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] construction: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] checker: &str,
+    #[wasm_bindgen(unchecked_param_type = "Verdict")] verdict: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
+) -> Result<JsValue> {
+    let run = signed::sign_check_run(
+        hash(construction)?,
+        hash(goal)?,
+        hash(checker)?,
+        from_js::<Verdict>(&verdict)?,
+        &secret_key(&secret)?,
+    )
+    .ok_or_else(|| type_error("ML-DSA-65 could not sign within its loop bound"))?;
+    Ok(to_js(&Object::CheckRun(run)))
+}
+
+/// The key that signed the check run `object`. Throws a `CronchError` if `object` is not a check
+/// run or its signatures do not verify, so that a node must not count it.
+#[wasm_bindgen(js_name = verifyCheckRun)]
+pub fn verify_check_run(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
+) -> Result<String> {
+    let Object::CheckRun(run) = valid_object(&object)? else {
+        return Err(rejection(Error::Invalid("not a check run")));
+    };
+    match signed::verify_check_run(&run) {
+        Ok(key) => Ok(key.to_string()),
         Err(signed::Discard::Invalid(e)) => Err(rejection(e)),
         Err(_) => Err(rejection(Error::Invalid("a signature that doesn't verify"))),
     }
