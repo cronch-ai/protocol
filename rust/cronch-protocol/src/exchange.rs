@@ -5,42 +5,109 @@ use crate::message::{Call, Envelope, Extension, Outcome, Payload};
 use crate::object::{decode_value, Construction, Object};
 use crate::signed::{self, Key, Signatures};
 use crate::wire::{self, Fields};
+use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce, Tag};
 
+mod bounty;
+#[cfg(feature = "crypto")]
+pub use bounty::{accept_entry, payout, read, sign_head, verify_head};
+pub use bounty::{Commit, Entry, Head, Reveal, Terms};
+#[cfg(feature = "crypto")]
+pub use bounty::{Item, Log, LogError, Payment, Payout};
+
 pub const NAMESPACE: &str = "exchange/v1";
 pub const SEALED: &str = "exchange/v1:sealed";
 pub const DISPUTE: &str = "exchange/v1:dispute";
 pub const RULING: &str = "exchange/v1:ruling";
+pub const ENTRY: &str = "exchange/v1:entry";
+pub const COMMIT: &str = "exchange/v1:commit";
+pub const REVEAL: &str = "exchange/v1:reveal";
+pub const HEAD: &str = "exchange/v1:head";
 
 pub const EVIDENCE: &str = "exchange/v1:evidence";
 
 pub const RULING_PREFIX: &[u8; 26] = b"cronch/exchange/v1/ruling\0";
+pub const HEAD_PREFIX: &[u8; 24] = b"cronch/exchange/v1/head\0";
 
 pub const KEY_LEN: usize = 32;
 pub const TAG_LEN: usize = 16;
 
-/// The `exchange/v1` data of a `solve`: what the requester offers to pay, and to whom disputes go.
+/// What a bounty adds to its price: who holds it, the log it is posted on, and how long it lasts,
+/// in the quantum of that log's clock.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Posting {
+    pub holder: String,
+    pub log: Hash,
+    pub expiry: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Mode {
+    Sale { arbiter: Option<Box<Key>> },
+    Bounty(Posting),
+}
+
+/// The `exchange/v1` data of a `solve`: a price, for one sealed construction from one solver (a
+/// sale), or for the answers that first close the goal on a log (a bounty).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Offer {
     price: BTreeMap<String, u64>,
-    arbiter: Option<Key>,
+    mode: Mode,
+}
+
+/// Whether `s` names a party: a decentralized identifier.
+pub fn is_party(s: &str) -> bool {
+    let mut parts = s.splitn(3, ':');
+    let (scheme, method, id) = (parts.next(), parts.next(), parts.next());
+    let lower = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let id_char = |c: char| c.is_ascii_alphanumeric() || "._%:-".contains(c);
+    scheme == Some("did")
+        && method.is_some_and(|m| !m.is_empty() && m.chars().all(lower))
+        && id.is_some_and(|i| !i.is_empty() && i.chars().all(id_char))
 }
 
 impl Offer {
+    /// An offer of a sale.
     pub fn new(price: BTreeMap<String, u64>, arbiter: Option<Key>) -> Option<Offer> {
         let units_ok = price.keys().all(|u| wire::is_extension_name(u.as_bytes()));
-        (!price.is_empty() && units_ok).then_some(Offer { price, arbiter })
+        (!price.is_empty() && units_ok).then_some(Offer {
+            price,
+            mode: Mode::Sale {
+                arbiter: arbiter.map(Box::new),
+            },
+        })
+    }
+
+    /// An offer of a bounty of `amount` of `unit`.
+    pub fn bounty(unit: &str, amount: u64, posting: Posting) -> Option<Offer> {
+        let ok = wire::is_extension_name(unit.as_bytes())
+            && is_party(&posting.holder)
+            && posting.expiry != Some(0);
+        ok.then(|| Offer {
+            price: BTreeMap::from([(unit.into(), amount)]),
+            mode: Mode::Bounty(posting),
+        })
     }
 
     pub fn price(&self) -> &BTreeMap<String, u64> {
         &self.price
     }
     pub fn arbiter(&self) -> Option<&Key> {
-        self.arbiter.as_ref()
+        match &self.mode {
+            Mode::Sale { arbiter } => arbiter.as_deref(),
+            Mode::Bounty(_) => None,
+        }
+    }
+    /// The bounty's posting, or `None` for a sale.
+    pub fn posting(&self) -> Option<&Posting> {
+        match &self.mode {
+            Mode::Sale { .. } => None,
+            Mode::Bounty(posting) => Some(posting),
+        }
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -51,8 +118,15 @@ impl Offer {
                 .collect(),
         );
         let mut entries = vec![("price", price)];
-        if let Some(arbiter) = &self.arbiter {
-            entries.push(("arbiter", arbiter.as_value()));
+        match &self.mode {
+            Mode::Sale { arbiter } => {
+                entries.extend(arbiter.as_ref().map(|a| ("arbiter", a.as_value())))
+            }
+            Mode::Bounty(posting) => {
+                entries.push(("holder", wire::text(&posting.holder)));
+                entries.push(("log", wire::hash(&posting.log)));
+                entries.extend(posting.expiry.map(|e| ("expiry", Value::Uint(e))));
+            }
         }
         cbor::encode(&wire::map(entries))
     }
@@ -73,10 +147,27 @@ impl Offer {
             };
             price.insert(unit, amount);
         }
-        let arbiter = f.optional("arbiter").map(Key::from_value).transpose()?;
+        let offer = match f.optional("log") {
+            None => {
+                let arbiter = f.optional("arbiter").map(Key::from_value).transpose()?;
+                Offer::new(price, arbiter)
+            }
+            Some(log) => {
+                let posting = Posting {
+                    holder: wire::to_text(f.required("holder")?)?,
+                    log: wire::to_hash(&log)?,
+                    expiry: f.optional("expiry").map(to_uint).transpose()?,
+                };
+                match (price.pop_first(), price.is_empty()) {
+                    (Some((unit, amount)), true) => Offer::bounty(&unit, amount, posting),
+                    _ => None,
+                }
+            }
+        };
         f.finish()?;
-        Offer::new(price, arbiter)
-            .ok_or(Error::Invalid("an empty price, or one that isn't in units"))
+        offer.ok_or(Error::Invalid(
+            "a price or a posting that isn't well formed",
+        ))
     }
 
     pub fn of(envelope: &Envelope) -> Result<Option<Offer>, Error> {
@@ -84,6 +175,13 @@ impl Offer {
             .data(NAMESPACE)
             .map(|d| Offer::decode(d))
             .transpose()
+    }
+}
+
+pub(crate) fn to_uint(value: Value) -> Result<u64, Error> {
+    match value {
+        Value::Uint(n) => Ok(n),
+        _ => Err(Error::Invalid("not an integer")),
     }
 }
 
@@ -286,8 +384,11 @@ impl Dispute {
         if e.namespace() != NAMESPACE {
             return Ok(None);
         }
+        if [COMMIT, REVEAL, HEAD].contains(&e.kind()) {
+            return Ok(None);
+        }
         if e.kind() != DISPUTE {
-            return Err(Error::Invalid("an exchange/v1 call that isn't a dispute"));
+            return Err(Error::Invalid("an exchange/v1 call that isn't defined"));
         }
         let mut f = e.reader();
         let offer = wire::to_bytes(f.required("offer")?)?;
@@ -383,14 +484,14 @@ impl Ruling {
 }
 
 /// The fields of an `exchange/v1` result of kind `kind`, or `None` for any other result.
-fn fields_of(outcome: &Outcome, kind: &str) -> Result<Option<Fields>, Error> {
+pub(crate) fn fields_of(outcome: &Outcome, kind: &str) -> Result<Option<Fields>, Error> {
     let Outcome::Extension(e) = outcome else {
         return Ok(None);
     };
     if e.namespace() != NAMESPACE {
         return Ok(None);
     }
-    if e.kind() != SEALED && e.kind() != RULING {
+    if ![SEALED, RULING, ENTRY].contains(&e.kind()) {
         return Err(Error::Invalid("an exchange/v1 result that isn't defined"));
     }
     Ok((e.kind() == kind).then(|| e.reader()))
@@ -416,6 +517,9 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
             if Dispute::of(call)?.is_some() && !signed_required {
                 return Err(Error::Invalid("a dispute without signed/v1 required"));
             }
+            Commit::of(call)?;
+            Reveal::of(call)?;
+            Head::of(call)?;
         }
         Payload::Response(r) => {
             if Sealed::of(&r.result)?.is_some() && !signed_required {
@@ -424,6 +528,9 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
                 ));
             }
             Ruling::of(&r.result)?;
+            if Entry::of(&r.result)?.is_some() && !signed_required {
+                return Err(Error::Invalid("an entry without signed/v1 required"));
+            }
         }
         Payload::Object(_) => {}
     }
@@ -436,7 +543,7 @@ pub use crypto::{accept_ruling, accept_sealed, arbitrate, sign_ruling, verify_ru
 pub use crypto::{Discard, Evidence};
 
 #[cfg(feature = "crypto")]
-mod crypto {
+pub(crate) mod crypto {
     use super::{check, open, Dispute, Offer, OpenError, Ruling, Sealed, Verdict};
     use crate::error::Error;
     use crate::hash::Hash;
@@ -525,7 +632,7 @@ mod crypto {
     }
 
     /// The signer of `envelope`, by the conditions of signed/v1 other than its audience.
-    fn signer(envelope: &Envelope) -> Option<Key> {
+    pub(crate) fn signer(envelope: &Envelope) -> Option<Key> {
         let audience = Signed::of(envelope).ok().flatten()?.audience().copied();
         signed::verify(envelope, audience.as_slice()).ok().flatten()
     }
@@ -546,7 +653,10 @@ mod crypto {
         let Payload::Call(Call::Solve(_)) = &offer.payload else {
             return Err(Discard::Mismatch(Mismatch::WrongKind));
         };
-        if Offer::of(offer).map_err(Discard::Invalid)?.is_none() {
+        let sale = Offer::of(offer)
+            .map_err(Discard::Invalid)?
+            .is_some_and(|o| o.posting().is_none());
+        if !sale {
             return Err(Discard::Mismatch(Mismatch::WrongKind));
         }
         if signer(response).is_none() {
@@ -581,7 +691,10 @@ mod crypto {
                 _ => None,
             })
             .ok_or(Discard::OtherExchange)?;
-        let arbiter = Offer::of(&offer).ok().flatten().and_then(|o| o.arbiter);
+        let arbiter = Offer::of(&offer)
+            .ok()
+            .flatten()
+            .and_then(|o| o.arbiter().copied());
         if ruling.request != offer.request_hash()
             || ruling.construction != *sealed.content_hash()
             || arbiter != Some(ruling.arbiter)

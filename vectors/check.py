@@ -1302,6 +1302,10 @@ def extension_outcome(namespace, check, b):
 # --- exchange/v1
 
 RULING_PREFIX = b"cronch/exchange/v1/ruling\x00"
+HEAD_PREFIX = b"cronch/exchange/v1/head\x00"
+PARTY = re.compile(r"did:[a-z0-9]+:[A-Za-z0-9._%:-]+")
+CLOCKS = {f"e{b}": b for b in range(10) if b != 3}
+POSTED = ("exchange/v1:commit", "exchange/v1:reveal", "exchange/v1:head")
 MASK32 = 0xFFFFFFFF
 
 
@@ -1377,10 +1381,23 @@ def check_key(v, size, what):
         raise Invalid(f"{what} is not {size} bytes")
 
 
+def check_party(v):
+    if not (isinstance(v, str) and PARTY.fullmatch(v)):
+        raise Invalid("a party that is not a decentralized identifier")
+
+
+def check_duration(v):
+    if not (isinstance(v, int) and v >= 1):
+        raise Invalid("a duration that is not a positive integer")
+
+
 def check_offer(data):
+    """The offer of a sale or of a bounty (exchange/v1, Offers)."""
     m = decode(data)
-    if not isinstance(m, dict) or not {"price"} <= set(m) <= {"price", "arbiter"}:
-        raise Invalid("not a map of price and an optional arbiter")
+    sale = isinstance(m, dict) and {"price"} <= set(m) <= {"price", "arbiter"}
+    bounty = isinstance(m, dict) and {"price", "holder", "log"} <= set(m) <= {"price", "holder", "log", "expiry"}
+    if not (sale or bounty):
+        raise Invalid("neither an offer of a sale nor of a bounty")
     price = m["price"]
     if not isinstance(price, dict) or not price:
         raise Invalid("a price that is not a non-empty map")
@@ -1388,7 +1405,62 @@ def check_offer(data):
         raise Invalid("a price not of units and amounts")
     if "arbiter" in m:
         check_signer_key(m["arbiter"], "arbiter")
+    if bounty:
+        if len(price) != 1:
+            raise Invalid("a bounty not priced in exactly one unit")
+        check_party(m["holder"])
+        check_hash(m["log"])
+        if "expiry" in m:
+            check_duration(m["expiry"])
     return m
+
+
+def is_bounty(envelope):
+    data = extension_data(envelope, "exchange/v1")
+    return envelope["payload"]["type"] == "solve" and data is not None and "log" in decode(data)
+
+
+def check_terms(data):
+    m = decode(data)
+    if not isinstance(m, dict) or not {"host", "reveal"} <= set(m) <= {"host", "reveal", "clock"}:
+        raise Invalid("not a map of host, reveal and an optional clock")
+    check_signer_key(m["host"], "host")
+    check_duration(m["reveal"])
+    if "clock" in m and m["clock"] not in CLOCKS:
+        raise Invalid("a clock that is not e0 to e9, or that states e3")
+    return m
+
+
+def check_entry(part):
+    fields(part, "exchange/v1:entry", ("time", "body"), ("prev",))
+    if not isinstance(part["time"], int):
+        raise Invalid("a time that is not an integer")
+    check_bytes(part["body"])
+    if "prev" in part:
+        check_hash(part["prev"])
+
+
+def check_posted(part):
+    """A commit, a reveal or a head (exchange/v1, Answers and Heads)."""
+    kind = part["type"]
+    if kind == "exchange/v1:commit":
+        fields(part, kind, ("log", "digest"))
+        check_hash(part["digest"])
+    elif kind == "exchange/v1:reveal":
+        fields(part, kind, ("log", "party", "goal", "construction"))
+        check_party(part["party"])
+        check_hash(part["goal"])
+        if not isinstance(part["construction"], dict) or part["construction"].get("type") != "construction":
+            raise Invalid("a reveal of something other than a construction")
+        check_object(part["construction"])
+    else:
+        fields(part, kind, ("log", "size", "entry", "witness", "signature"))
+        if not (isinstance(part["size"], int) and part["size"] >= 1):
+            raise Invalid("a head of no entries")
+        check_hash(part["entry"])
+        check_signer_key(part["witness"], "witness")
+        check_signatures(part["signature"], part["witness"])
+    check_hash(part["log"])
 
 
 def check_sealed(part):
@@ -1446,6 +1518,12 @@ def check_exchange_message(envelope):
             raise Invalid("a dispute that does not require signed/v1")
     elif kind == "exchange/v1:ruling" and envelope["payload"]["type"] == "response":
         check_ruling(part)
+    elif kind == "exchange/v1:entry" and envelope["payload"]["type"] == "response":
+        check_entry(part)
+        if "signed/v1" not in required:
+            raise Invalid("an entry that does not require signed/v1")
+    elif kind in POSTED and envelope["payload"]["type"] != "response":
+        check_posted(part)
     else:
         raise Invalid("an exchange/v1 call or result that exchange-v1.md does not define")
 
@@ -1500,9 +1578,190 @@ def sealed_outcome(offer, response):
         return None if result["type"] in ("construction", "failure") else "mismatch"
     if offer["payload"]["type"] != "solve" or extension_data(offer, "exchange/v1") is None:
         return "mismatch"
+    if is_bounty(offer):
+        return "mismatch"
     if signer(response) is None:
         return "signature"
     return None
+
+
+def entry_outcome(call, response):
+    """None if the sender of the call accepts the entry that answers it, else why not (exchange/v1,
+    Appending)."""
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(call)):
+        return "mismatch"
+    if not (is_bounty(call) or call["payload"]["type"] in POSTED):
+        return "mismatch"
+    if payload["result"]["body"] != encode(call):
+        return "mismatch"
+    if signer(response) is None:
+        return "signature"
+    return None
+
+
+def head_signed_bytes(head):
+    return HEAD_PREFIX + encode({k: v for k, v in head.items() if k != "signature"})
+
+
+def head_verifies(head, entries):
+    """Whether a head verifies against the encodings of a log's first entries (exchange/v1, Heads)."""
+    size = head["size"]
+    return (
+        bool(entries)
+        and multihash(entries[0]) == head["log"]
+        and size <= len(entries)
+        and multihash(entries[size - 1]) == head["entry"]
+        and verify_signatures(head["witness"], head_signed_bytes(head), head["signature"])
+    )
+
+
+class Rejected(Exception):
+    """A log that its reader rejects (exchange/v1, Reading)."""
+
+
+def read_log(encodings):
+    """The name and terms of a log, and for each entry its time and the call or terms of its body."""
+    entries = []
+    for b in encodings:
+        try:
+            entry = decode(b)
+            if not isinstance(entry, dict):
+                raise Invalid("an entry that is not a map")
+            check_entry(entry)
+        except Invalid:
+            raise Rejected("entry")
+        entries.append(entry)
+    try:
+        if not entries or "prev" in entries[0]:
+            raise Invalid("a first entry with a prev")
+        terms = check_terms(entries[0]["body"])
+    except Invalid:
+        raise Rejected("terms")
+    name, read = multihash(encodings[0]), [(entries[0]["time"], terms)]
+    for at in range(1, len(entries)):
+        entry, before = entries[at], entries[at - 1]
+        if entry.get("prev") != multihash(encodings[at - 1]):
+            raise Rejected("chain")
+        if entry["time"] < before["time"]:
+            raise Rejected("time")
+        try:
+            envelope = decode(entry["body"])
+            check_envelope(envelope)
+            check_exchange_message(envelope)
+            call = envelope["payload"]
+            if is_bounty(envelope):
+                offer = decode(extension_data(envelope, "exchange/v1"))
+                if signer(envelope) is None:
+                    raise Invalid("an offer whose signature does not verify")
+                call = {"type": "offer", "log": offer["log"], "offer": offer, "goal": content_hash(call["goal"])}
+            elif call["type"] not in POSTED:
+                raise Invalid("a call that a host does not append")
+            if call["log"] != name:
+                raise Invalid("a call for another log")
+            if call["type"] == "exchange/v1:head" and not head_verifies(call, encodings[:at]):
+                raise Invalid("a head that does not verify against the entries before it")
+        except Invalid:
+            raise Rejected("body")
+        read.append((entry["time"], call))
+    return name, terms, read
+
+
+def log_answers(terms, read, accepted):
+    """The accepted answers of a log, in order (exchange/v1, The Answers of a Log and Acceptance)."""
+    answers = []
+    for order, (time, call) in enumerate(read):
+        if call.get("type") != "exchange/v1:commit":
+            continue
+        for at in range(order + 1, len(read)):
+            revealed, reveal = read[at]
+            if reveal["type"] == "exchange/v1:reveal" and multihash(encode(reveal)) == call["digest"]:
+                if revealed - time <= terms["reveal"] and at in accepted:
+                    answers.append(
+                        {
+                            "order": order,
+                            "time": time,
+                            "revealed": revealed,
+                            "party": reveal["party"],
+                            "goal": reveal["goal"],
+                            "holes": accepted[at],
+                        }
+                    )
+                break
+    return answers
+
+
+def first_answer(answers, goal, opened, above):
+    """The first answer of an opening, with the time it closes at and each (answer, opening time) it
+    pays, or None if the opening does not close (exchange/v1, Closing and Effort)."""
+    best = None
+    for a in answers:
+        if a["goal"] != goal or a["time"] < opened or any(h in above + [goal] for h in a["holes"]):
+            continue
+        closes, paid = a["time"], [(a, opened)]
+        for hole in a["holes"]:
+            below = first_answer(answers, hole, a["revealed"], above + [goal])
+            if below is None:
+                break
+            closes, paid = max(closes, below[0]), paid + below[1]
+        else:
+            if best is None or closes < best[0]:
+                best = (closes, paid)
+    return best
+
+
+def payout(terms, read, position, accepted):
+    """The state of a bounty as of the last entry read, the time it closed at, and its payments
+    (exchange/v1, Payout)."""
+    opened, bounty = read[position]
+    offer = bounty["offer"]
+    (amount,) = offer["price"].values()
+    last, deadline = read[-1][0], terms["reveal"]
+    expires = opened + offer["expiry"] if "expiry" in offer else None
+    first = first_answer(log_answers(terms, read, accepted), bounty["goal"], opened, [])
+    if first is not None and expires is not None and first[0] > expires:
+        first = None
+    if first is None:
+        return ("expired" if expires is not None and last > expires + deadline else "open"), None, []
+    closed, paid = first
+    if last <= closed + deadline:
+        return "open", None, []
+    efforts = {}
+    for a, at in paid:
+        effort = 0 if a["party"] == offer["holder"] else a["time"] - at
+        efforts[a["order"]] = (a["party"], efforts.get(a["order"], (None, 0))[1] + effort)
+    total = sum(e for _, e in efforts.values())
+    rows = [[order, party, e, amount * e // total if total else 0] for order, (party, e) in sorted(efforts.items())]
+    if total:
+        left = amount - sum(r[3] for r in rows)
+        for r in sorted(rows, key=lambda r: (-(amount * r[2] % total), r[0]))[:left]:
+            r[3] += 1
+    return "settled", closed, rows
+
+
+def run_exchange_log(directory):
+    failures, vectors = [], json.loads((directory / "exchange-v1-log.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"exchange-v1-log.json: {v['name']}"
+        encodings = decode(bytes.fromhex(v["hex"]))
+        try:
+            log, terms, read = read_log(encodings)
+            error = None
+        except Rejected as e:
+            error = str(e)
+        if error != v.get("error") or (error is None) != v["valid"]:
+            failures.append(f"{name}: read as {error}, not {v.get('error')}")
+        elif v["kind"] == "log" and error is None:
+            got = [text_form(log), terms["reveal"], terms.get("clock", "e3")]
+            if got != [v["log"], v["reveal"], v["clock"]]:
+                failures.append(f"{name}: name, reveal deadline or clock differs")
+        elif v["kind"] == "payout":
+            accepted = {int(at): [from_text(h) for h in holes] for at, holes in v["accepted"].items()}
+            state, closed, rows = payout(terms, read, v["bounty"], accepted)
+            payments = [dict(zip(("commit", "party", "effort", "amount"), r)) for r in rows]
+            if [state, closed, payments] != [v["state"], v.get("closed"), v.get("payments", [])]:
+                failures.append(f"{name}: {state} at {closed}, paying {payments}")
+    return len(vectors), failures
 
 
 def ruling_outcome(dispute, response):
@@ -1595,6 +1854,18 @@ def run_exchange(directory):
                     failures.append(f"{name}: not the secret key's public key")
                 if sign_with(secret, message) != part["signature"]:
                     failures.append(f"{name}: ruling signature differs")
+            if "head_signed_bytes" in v:
+                part = exchange_part(envelope)
+                message = head_signed_bytes(part)
+                if message.hex() != v["head_signed_bytes"]:
+                    failures.append(f"{name}: head signed bytes differ")
+                secret = secret_key(v["secret_key"])
+                if public_key_of(secret) != part["witness"]:
+                    failures.append(f"{name}: not the secret key's public key")
+                if sign_with(secret, message) != part["signature"]:
+                    failures.append(f"{name}: head signature differs")
+            if "digest" in v and text_form(multihash(encode(exchange_part(envelope)))) != v["digest"]:
+                failures.append(f"{name}: digest of the reveal differs")
             continue
         if result is not None:
             failures.append(f"{name}: not a valid message")
@@ -1609,7 +1880,9 @@ def run_exchange(directory):
         elif kind == "exchange":
             request = decode(bytes.fromhex(v["request"]))
             check_envelope(request)
-            if request["payload"]["type"] == "exchange/v1:dispute":
+            if envelope["payload"]["result"]["type"] == "exchange/v1:entry":
+                got = entry_outcome(request, envelope)
+            elif request["payload"]["type"] == "exchange/v1:dispute":
                 got = ruling_outcome(request, envelope)
             else:
                 got = sealed_outcome(request, envelope)
@@ -4497,6 +4770,7 @@ def main():
         run_check_runs,
         run_dafny,
         run_exchange,
+        run_exchange_log,
         run_execution,
         run_http,
         run_inclusion,

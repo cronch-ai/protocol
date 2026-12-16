@@ -229,6 +229,14 @@ fn no_input_panics() {
         if let Ok(offer) = cronch_protocol::exchange::Offer::decode(&bytes) {
             assert_eq!(offer.encode(), bytes);
         }
+        #[cfg(feature = "exchange")]
+        if let Ok(entry) = cronch_protocol::exchange::Entry::decode(&bytes) {
+            assert_eq!(entry.encode(), bytes);
+        }
+        #[cfg(feature = "exchange")]
+        if let Ok(terms) = cronch_protocol::exchange::Terms::decode(&bytes) {
+            assert_eq!(terms.encode(), bytes);
+        }
         if let Ok(object) = Object::decode(&bytes) {
             assert_eq!(object.encode(), bytes);
         }

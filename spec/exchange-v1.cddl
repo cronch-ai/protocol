@@ -1,17 +1,29 @@
 ; Cronch Federation Protocol: the exchange/v1 extension.
 ;
-; The data carried under "exchange/v1" in the `ext` of an offer, and the calls and results that
-; exchange-v1.md defines, each encoded in the profile of core.md. The rules `hash` and
-; `extension-name` are those of core.cddl, and `key` and `signatures` are those of
-; signed-v1.cddl. Requirements that CDDL cannot express are specified in exchange-v1.md.
+; The data carried under "exchange/v1" in the `ext` of an offer, the calls and results that
+; exchange-v1.md defines, and the entries of a log, each encoded in the profile of core.md. The
+; rules `hash`, `construction` and `extension-name` are those of core.cddl, and `key` and
+; `signatures` are those of signed-v1.cddl. Requirements that CDDL cannot express are specified
+; in exchange-v1.md.
 
-offer = {
+offer = sale / bounty
+
+sale = {
   "price": { + unit => amount },
   ? "arbiter": key,
 }
 
+bounty = {
+  "price": { unit => amount },
+  "holder": party,
+  "log": hash,
+  ? "expiry": duration,
+}
+
 unit = extension-name
 amount = uint
+party = tstr .regexp "did:[a-z0-9]+:[A-Za-z0-9._%:-]+"
+duration = uint .ge 1
 
 sealed = {
   "type": "exchange/v1:sealed",
@@ -41,6 +53,46 @@ ruling = {
   "verdict": "valid" / "invalid",
   "arbiter": key,
   "signature": signatures,
+}
+
+; The body of a log's first entry.
+terms = {
+  "host": key,
+  "reveal": duration,
+  ? "clock": clock,
+}
+
+; 10^-b seconds. Absent, the quantum is 10^-3 seconds, which terms never state.
+clock = "e0" / "e1" / "e2" / "e4" / "e5" / "e6" / "e7" / "e8" / "e9"
+
+entry = {
+  "type": "exchange/v1:entry",
+  "time": uint,
+  "body": bstr,
+  ? "prev": hash,
+}
+
+head = {
+  "type": "exchange/v1:head",
+  "log": hash,
+  "size": uint .ge 1,
+  "entry": hash,
+  "witness": key,
+  "signature": signatures,
+}
+
+commit = {
+  "type": "exchange/v1:commit",
+  "log": hash,
+  "digest": hash,
+}
+
+reveal = {
+  "type": "exchange/v1:reveal",
+  "log": hash,
+  "party": party,
+  "goal": hash,
+  "construction": construction,
 }
 
 key = {
