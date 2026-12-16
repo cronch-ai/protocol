@@ -1,0 +1,16 @@
+; The forms of the verus language family (verus.md).
+
+verus-source = {
+  "type": "verus/source",
+  "text": tstr,
+  "links": [* reference],
+}
+
+verus-prelude = {
+  "type": "verus/prelude",
+  "vstd": tstr,
+}
+
+reference = ["goal", link] / ["def", link]
+
+link = #6.42(bstr .size 37)

@@ -1,0 +1,74 @@
+; The forms of the lean4 language family (lean4.md).
+
+lean4-source = {
+  "type": "lean4/source",
+  "release": tstr,
+  "text": tstr,
+  "links": [* reference],
+}
+
+lean4-expr = {
+  "type": "lean4/expr",
+  "uparams": uint,
+  "levels": [* level-node],
+  "exprs": [+ expr-node],
+}
+
+lean4-def = {
+  "type": "lean4/def",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "ty": uint, "value": uint,
+  "hints": "opaque" / "abbrev" / uint,
+}
+
+lean4-opaque = {
+  "type": "lean4/opaque",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "ty": uint, "value": uint,
+}
+
+lean4-axiom = {
+  "type": "lean4/axiom",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "ty": uint,
+}
+
+lean4-inductive = {
+  "type": "lean4/inductive",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "params": uint,
+  "types": [+ {
+    "ty": uint, "indices": uint, "rec": uint, "reflexive": uint, "nested": uint,
+    "ctors": [* { "ty": uint, "fields": uint }],
+  }],
+  "recs": [+ {
+    "uparams": uint, "ty": uint, "indices": uint, "motives": uint, "minors": uint, "k": uint,
+    "rules": [* { "ctor": reference, "fields": uint, "rhs": uint }],
+  }],
+}
+
+lean4-quot = {
+  "type": "lean4/quot",
+  "uparams": 0, "levels": [* level-node], "exprs": [+ expr-node],
+  "consts": [4*4 { "uparams": uint, "ty": uint }],
+}
+
+lean4-builtins = {
+  "type": "lean4/builtins",
+  "table": [* builtin],
+}
+
+builtin = [name: tstr, role: "kernel" / "axiom" / "identity" / "block", reference]
+
+level-node = ["zero"] / ["succ", uint] / ["max", uint, uint] / ["imax", uint, uint]
+  / ["param", uint]
+
+expr-node = ["bvar", uint] / ["sort", uint] / ["const", reference, [* uint]]
+  / ["app", uint, uint] / ["lam", uint, uint] / ["forall", uint, uint]
+  / ["let", uint, uint, uint] / ["nat", tstr, reference] / ["str", tstr, reference, reference]
+  / ["proj", reference, uint, uint]
+
+reference = ["def", link] / ["member", link, uint] / ["self", uint] / ["goal", link]
+  / ["value", link, link]
+
+link = #6.42(bstr .size 37)

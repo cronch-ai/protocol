@@ -23,7 +23,7 @@ pub fn as_derived(k: &Kernel, builtins: &[Builtin]) -> Option<Kernel> {
     };
     let mut arity: BTreeMap<Ref, usize> = BTreeMap::new();
     for b in builtins {
-        let n = match b.name {
+        let n = match b.name.as_str() {
             "optParam" | "autoParam" => 2,
             "outParam" | "semiOutParam" => 1,
             _ => continue,

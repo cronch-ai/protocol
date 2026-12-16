@@ -418,6 +418,7 @@ fn extensions(entries: Vec<(Vec<u8>, Value)>) -> (r: Result<
 
 /// The requirements: namespaces and extension names, strictly ascending in key order, each
 /// namespace a key of `ext`.
+#[verifier::spinoff_prover]
 fn requirements(items: Vec<Value>, ext: &BTreeMap<String, Vec<u8>>) -> (r: Result<
     Vec<String>,
     Error,

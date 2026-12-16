@@ -1,0 +1,15 @@
+; The forms of the dafny language family (dafny.md).
+
+dafny-source = {
+  "type": "dafny/source",
+  "text": tstr,
+  "links": [* reference],
+}
+
+dafny-prelude = {
+  "type": "dafny/prelude",
+}
+
+reference = ["goal", link] / ["def", link]
+
+link = #6.42(bstr .size 37)

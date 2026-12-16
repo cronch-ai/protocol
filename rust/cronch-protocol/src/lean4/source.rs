@@ -2,7 +2,7 @@
 //! it and the links its names stand for, and source composition, which forms the module that the
 //! release elaborates.
 
-use super::{read, Form, Version};
+use super::{read, Form};
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
@@ -105,11 +105,8 @@ pub fn check_text(text: &str) -> Result<(), Error> {
     Ok(())
 }
 
-/// Whether `s` is well-formed source of version `v`.
-pub(crate) fn check(v: &Version, s: &Source) -> Result<(), Error> {
-    if v.release(&s.release).is_none() {
-        return Err(Error::Invalid("a release that the version doesn't list"));
-    }
+/// Whether `s` is well-formed source.
+pub(crate) fn check(s: &Source) -> Result<(), Error> {
     check_text(&s.text)?;
     s.names().map(|_| ())
 }
@@ -203,14 +200,14 @@ pub fn module_with_open_goals<'o>(
             _ => Err(Error::Invalid("a construction that is missing")),
         }
     }
-    let v = super::known(&goal.language)?;
+    super::table_in(objects, &goal.language)?;
     let release = source(&goal.spec)?.release;
     let checked = |g: &Goal| -> Result<Source, Error> {
         if g.language != goal.language {
             return Err(Error::Invalid("a goal in another language"));
         }
         let s = source(&g.spec)?;
-        check(v, &s)?;
+        check(&s)?;
         if s.release != release {
             return Err(Error::Invalid("an object for another release"));
         }
@@ -248,7 +245,7 @@ pub fn module_with_open_goals<'o>(
                 }
                 let spec = checked(g)?;
                 let term = source(&c.term)?;
-                check(v, &term)?;
+                check(&term)?;
                 if term.release != release {
                     return Err(Error::Invalid("an object for another release"));
                 }

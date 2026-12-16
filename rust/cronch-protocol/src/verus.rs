@@ -57,12 +57,21 @@ impl Kind {
     }
 }
 
-/// The `verus` language.
+/// The git tree id of `source/vstd` in the commit of release `0.2026.11.02.8bf68ee`.
+pub const VSTD: &str = "63d4b2526a2957d848aa677fb6052cbd967bdea3";
+
+/// The `verus` language whose prelude is the `vstd` with this git tree id.
+pub fn language_of(vstd: &str) -> Language {
+    use crate::language::{form, language, verus};
+    language(
+        &verus(),
+        form("verus/prelude", alloc::vec![("vstd", crate::wire::text(vstd))]),
+    )
+}
+
+/// The `verus` language of release `0.2026.11.02.8bf68ee`.
 pub fn language() -> Language {
-    Language {
-        name: String::from("verus"),
-        rules: b"verus, as specified by spec/languages/verus.md".to_vec(),
-    }
+    language_of(VSTD)
 }
 
 /// The content hash of the `verus` language.

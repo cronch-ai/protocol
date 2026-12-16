@@ -85,6 +85,9 @@ fn name_text(n: &Name) -> String {
 struct Objects<'a> {
     objects: &'a BTreeMap<Hash, Object>,
     language: Hash,
+    /// The base language, in which the built-ins are declared: an object in it may be involved
+    /// in composing an object of any language of `lean4`.
+    base: Hash,
 }
 
 impl Objects<'_> {
@@ -97,7 +100,7 @@ impl Objects<'_> {
     }
 
     fn form(&self, language: &Hash, form: &crate::cbor::Value) -> Result<Kernel, Error> {
-        if *language != self.language {
+        if *language != self.language && *language != self.base {
             return Err(Error::Invalid("an object in another language"));
         }
         let k = kernel_form(form)?;
@@ -198,6 +201,7 @@ fn involve(
     let store = Objects {
         objects: &all,
         language,
+        base: Object::Language(super::base()).content_hash(),
     };
     let mut modes: BTreeMap<Key, Mode> = BTreeMap::new();
     let mut forms: Forms = BTreeMap::new();
@@ -309,7 +313,7 @@ pub fn export(
     for b in builtins {
         builtin_names
             .entry(b.reference)
-            .or_insert_with(|| str_name(b.name));
+            .or_insert_with(|| str_name(&b.name));
     }
 
     // Names.
@@ -433,8 +437,8 @@ pub fn export(
     }
     let mut out = format!(
         "{{\"meta\":{{\"exporter\":{{\"name\":\"lean4export\",\"version\":\"3.1.0\"}},\"format\":{{\"version\":\"3.1.0\"}},\"lean\":{{\"githash\":{},\"version\":{}}}}}}}\n",
-        json_string(release.commit),
-        json_string(release.name)
+        json_string(&release.commit),
+        json_string(&release.name)
     );
     for line in w.lines.iter().chain(&decl_lines) {
         out.push_str(line);

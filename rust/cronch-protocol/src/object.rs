@@ -1,7 +1,7 @@
 //! Objects: languages, goals, constructions, definitions and check runs, identified by their
 //! content hashes.
 //!
-//! Verified for `Language`, `Goal`, `Construction`, `Definition`, `CheckRun` and `Object`, with
+//! Verified for `LanguageFamily`, `Language`, `Goal`, `Construction`, `Definition`, `CheckRun`, `Tool` and `Object`, with
 //! each object compared by its view (`SGoal` and so on):
 //!
 //! - `decode` never panics. If it returns an object, the bytes are that object's encoding and the
@@ -13,8 +13,8 @@
 //! - Distinct well-formed objects have distinct content hashes, unless SHA-256 has a collision
 //!   (`theorem_content_hash_injective`).
 //!
-//! An object is well formed if a language's `name` is not empty, every `spec`, `term` and `body`
-//! is a form (a map whose `"type"` is a non-empty text string, core.md), and no
+//! An object is well formed if a family's `name` is not empty, every `prelude`, `spec`, `term`
+//! and `body` is a form (a map whose `"type"` is a non-empty text string, core.md), and no
 //! length reaches 2^64.
 
 // Verified code is written in the subset Verus reasons about, which these lints would rewrite
@@ -65,18 +65,30 @@ broadcast use {
     crate::hash::lemma_hash_len,
 };
 
-/// A language: how goals are stated in it, and what satisfies them.
+/// A language family: the forms that its languages' goals, constructions and definitions take.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+pub struct LanguageFamily {
+    /// A name for display, such as `lean4`. It carries no meaning.
+    pub name: String,
+    /// The CDDL of the family's forms.
+    pub forms: String,
+}
+
+/// A language: a family, and what its statements may name without a link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Language {
-    /// A name for display, such as `lean4`. It carries no meaning.
-    pub name: String,
-    /// The document that defines the language.
-    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
-    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
-    pub rules: Vec<u8>,
+    /// The content hash of the language's family.
+    pub family: Hash,
+    /// The prelude: a form of the family.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::form"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "unknown"))]
+    pub prelude: Value,
 }
 
 /// What must be constructed.
@@ -144,6 +156,36 @@ pub struct CheckRun {
     pub signed: Vec<u8>,
 }
 
+/// What a tool does for the language it links.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+pub enum Role {
+    Checker,
+    Translator,
+    Elaborator,
+}
+
+/// A program that works with a language, and the sources it was built from, signed by the node
+/// that built it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+pub struct Tool {
+    pub role: Role,
+    pub language: Hash,
+    /// The content hash of the tool's program.
+    pub program: Hash,
+    /// The content hash of the sources the program was built from.
+    pub built_from: Hash,
+    /// The signer's key and signatures: `signed/v1` data, which `signed::verify_tool` reads.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
+    pub signed: Vec<u8>,
+}
+
 /// Any object: what `fetch` returns, or a message can carry unasked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
@@ -151,11 +193,13 @@ pub struct CheckRun {
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 #[cfg_attr(feature = "tsify", tsify(rename = "CronchObject"))]
 pub enum Object {
+    LanguageFamily(LanguageFamily),
     Language(Language),
     Goal(Goal),
     Construction(Construction),
     Definition(Definition),
     CheckRun(CheckRun),
+    Tool(Tool),
 }
 
 impl Verdict {
@@ -171,6 +215,20 @@ impl Verdict {
     }
 }
 
+impl Role {
+    /// The role as a tool object writes it.
+    pub fn as_str(&self) -> (s: &'static str)
+        ensures
+            s@ == role_text(*self),
+    {
+        match self {
+            Role::Checker => "checker",
+            Role::Translator => "translator",
+            Role::Elaborator => "elaborator",
+        }
+    }
+}
+
 pub(crate) fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
     ensures
         r.0@ == utf8(key),
@@ -179,10 +237,16 @@ pub(crate) fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
     (wire::copy(key.as_bytes()), value)
 }
 
+/// A language family as a value.
+pub struct SLanguageFamily {
+    pub name: Seq<char>,
+    pub forms: Seq<char>,
+}
+
 /// A language as a value.
 pub struct SLanguage {
-    pub name: Seq<char>,
-    pub rules: Seq<u8>,
+    pub family: Hash,
+    pub prelude: SValue,
 }
 
 /// A goal as a value.
@@ -211,20 +275,53 @@ pub struct SCheckRun {
     pub signed: Seq<u8>,
 }
 
+/// A tool as a value.
+pub struct STool {
+    pub role: Role,
+    pub language: Hash,
+    pub program: Hash,
+    pub built_from: Hash,
+    pub signed: Seq<u8>,
+}
+
 /// An object as a value.
 pub enum SObject {
+    LanguageFamily(SLanguageFamily),
     Language(SLanguage),
     Goal(SGoal),
     Construction(SConstruction),
     Definition(SDefinition),
     CheckRun(SCheckRun),
+    Tool(STool),
+}
+
+impl View for LanguageFamily {
+    type V = SLanguageFamily;
+
+    open spec fn view(&self) -> SLanguageFamily {
+        SLanguageFamily { name: self.name@, forms: self.forms@ }
+    }
 }
 
 impl View for Language {
     type V = SLanguage;
 
     open spec fn view(&self) -> SLanguage {
-        SLanguage { name: self.name@, rules: self.rules@ }
+        SLanguage { family: self.family, prelude: view_value(self.prelude) }
+    }
+}
+
+impl View for Tool {
+    type V = STool;
+
+    open spec fn view(&self) -> STool {
+        STool {
+            role: self.role,
+            language: self.language,
+            program: self.program,
+            built_from: self.built_from,
+            signed: self.signed@,
+        }
     }
 }
 
@@ -271,11 +368,13 @@ impl View for Object {
 
     open spec fn view(&self) -> SObject {
         match self {
+            Object::LanguageFamily(f) => SObject::LanguageFamily(f@),
             Object::Language(l) => SObject::Language(l@),
             Object::Goal(g) => SObject::Goal(g@),
             Object::Construction(c) => SObject::Construction(c@),
             Object::Definition(d) => SObject::Definition(d@),
             Object::CheckRun(r) => SObject::CheckRun(r@),
+            Object::Tool(t) => SObject::Tool(t@),
         }
     }
 }
@@ -290,12 +389,21 @@ pub open spec fn three(a: (Seq<u8>, SValue), kind: Seq<char>, c: (Seq<u8>, SValu
     seq![a, (utf8("type"), text_sv(kind)), c]
 }
 
-pub open spec fn language_entries(l: SLanguage) -> Seq<(Seq<u8>, SValue)> {
+pub open spec fn family_entries(f: SLanguageFamily) -> Seq<(Seq<u8>, SValue)> {
     three(
-        (utf8("name"), text_sv(l.name)),
-        "language"@,
-        (utf8("rules"), SValue::Bytes(l.rules)),
+        (utf8("name"), text_sv(f.name)),
+        "language_family"@,
+        (utf8("forms"), text_sv(f.forms)),
     )
+}
+
+/// The entries of a language: `"type"` first, then its family and its prelude.
+pub open spec fn language_entries(l: SLanguage) -> Seq<(Seq<u8>, SValue)> {
+    seq![
+        (utf8("type"), text_sv("language"@)),
+        (utf8("family"), link_sv(l.family)),
+        (utf8("prelude"), l.prelude),
+    ]
 }
 
 pub open spec fn goal_entries(g: SGoal) -> Seq<(Seq<u8>, SValue)> {
@@ -354,13 +462,60 @@ pub open spec fn check_run_entries(r: SCheckRun) -> Seq<(Seq<u8>, SValue)> {
     )
 }
 
+pub open spec fn role_text(r: Role) -> Seq<char> {
+    match r {
+        Role::Checker => "checker"@,
+        Role::Translator => "translator"@,
+        Role::Elaborator => "elaborator"@,
+    }
+}
+
+/// `tool_six` without `"type"`.
+pub open spec fn tool_five(role: SValue, signed: SValue, program: SValue, language: SValue, built_from: SValue) -> Seq<
+    (Seq<u8>, SValue),
+> {
+    seq![
+        (utf8("role"), role),
+        (utf8("signed"), signed),
+        (utf8("program"), program),
+        (utf8("language"), language),
+        (utf8("built_from"), built_from),
+    ]
+}
+
+/// The entries of a tool, given the values of its fields other than `"type"`.
+pub open spec fn tool_six(role: SValue, signed: SValue, program: SValue, language: SValue, built_from: SValue) -> Seq<
+    (Seq<u8>, SValue),
+> {
+    seq![
+        (utf8("role"), role),
+        (utf8("type"), text_sv("tool"@)),
+        (utf8("signed"), signed),
+        (utf8("program"), program),
+        (utf8("language"), language),
+        (utf8("built_from"), built_from),
+    ]
+}
+
+pub open spec fn tool_entries(t: STool) -> Seq<(Seq<u8>, SValue)> {
+    tool_six(
+        text_sv(role_text(t.role)),
+        SValue::Bytes(t.signed),
+        link_sv(t.program),
+        link_sv(t.language),
+        link_sv(t.built_from),
+    )
+}
+
 pub open spec fn entries_of(o: SObject) -> Seq<(Seq<u8>, SValue)> {
     match o {
+        SObject::LanguageFamily(f) => family_entries(f),
         SObject::Language(l) => language_entries(l),
         SObject::Goal(g) => goal_entries(g),
         SObject::Construction(c) => construction_entries(c),
         SObject::Definition(d) => definition_entries(d),
         SObject::CheckRun(r) => check_run_entries(r),
+        SObject::Tool(t) => tool_entries(t),
     }
 }
 
@@ -378,11 +533,13 @@ pub open spec fn construction_sv(c: SConstruction) -> SValue {
 
 pub open spec fn kind_of(o: SObject) -> Seq<char> {
     match o {
+        SObject::LanguageFamily(_) => "language_family"@,
         SObject::Language(_) => "language"@,
         SObject::Goal(_) => "goal"@,
         SObject::Construction(_) => "construction"@,
         SObject::Definition(_) => "definition"@,
         SObject::CheckRun(_) => "check_run"@,
+        SObject::Tool(_) => "tool"@,
     }
 }
 
@@ -411,10 +568,18 @@ pub open spec fn wf_form(v: SValue) -> bool {
     is_form(v) && wf(v, (MAX_DEPTH - 1) as nat)
 }
 
+pub open spec fn wf_family(f: SLanguageFamily) -> bool {
+    &&& f.name.len() > 0
+    &&& encode_utf8(f.name).len() < limit()
+    &&& encode_utf8(f.forms).len() < limit()
+}
+
 pub open spec fn wf_language(l: SLanguage) -> bool {
-    &&& l.name.len() > 0
-    &&& encode_utf8(l.name).len() < limit()
-    &&& l.rules.len() < limit()
+    wf_form(l.prelude)
+}
+
+pub open spec fn wf_tool(t: STool) -> bool {
+    t.signed.len() < limit()
 }
 
 pub open spec fn wf_goal(g: SGoal) -> bool {
@@ -435,11 +600,13 @@ pub open spec fn wf_check_run(r: SCheckRun) -> bool {
 
 pub open spec fn wf_object(o: SObject) -> bool {
     match o {
+        SObject::LanguageFamily(f) => wf_family(f),
         SObject::Language(l) => wf_language(l),
         SObject::Goal(g) => wf_goal(g),
         SObject::Construction(c) => wf_construction(c),
         SObject::Definition(d) => wf_definition(d),
         SObject::CheckRun(r) => wf_check_run(r),
+        SObject::Tool(t) => wf_tool(t),
     }
 }
 
@@ -517,9 +684,73 @@ pub(crate) proof fn lemma_keys()
     assert(utf8("construction") =~= seq![99u8, 111, 110, 115, 116, 114, 117, 99, 116, 105, 111, 110]);
 }
 
+/// The keys of the objects that link languages to their families and tools.
+pub(crate) proof fn lemma_keys_2()
+    ensures
+        utf8("family") == seq![102u8, 97, 109, 105, 108, 121],
+        utf8("prelude") == seq![112u8, 114, 101, 108, 117, 100, 101],
+        utf8("forms") == seq![102u8, 111, 114, 109, 115],
+        utf8("role") == seq![114u8, 111, 108, 101],
+        utf8("program") == seq![112u8, 114, 111, 103, 114, 97, 109],
+        utf8("built_from") == seq![98u8, 117, 105, 108, 116, 95, 102, 114, 111, 109],
+        utf8("tool") == seq![116u8, 111, 111, 108],
+        utf8("language_family") == seq![108u8, 97, 110, 103, 117, 97, 103, 101, 95, 102, 97, 109, 105, 108, 121],
+        utf8("translator") == seq![116u8, 114, 97, 110, 115, 108, 97, 116, 111, 114],
+        utf8("elaborator") == seq![101u8, 108, 97, 98, 111, 114, 97, 116, 111, 114],
+        utf8("type") == seq![116u8, 121, 112, 101],
+        utf8("language") == seq![108u8, 97, 110, 103, 117, 97, 103, 101],
+        utf8("signed") == seq![115u8, 105, 103, 110, 101, 100],
+        utf8("name") == seq![110u8, 97, 109, 101],
+{
+    broadcast use vstd::string::group_string_axioms;
+
+    reveal_strlit("family");
+    assert(is_ascii("family"));
+    assert(utf8("family") =~= seq![102u8, 97, 109, 105, 108, 121]);
+    reveal_strlit("prelude");
+    assert(is_ascii("prelude"));
+    assert(utf8("prelude") =~= seq![112u8, 114, 101, 108, 117, 100, 101]);
+    reveal_strlit("forms");
+    assert(is_ascii("forms"));
+    assert(utf8("forms") =~= seq![102u8, 111, 114, 109, 115]);
+    reveal_strlit("role");
+    assert(is_ascii("role"));
+    assert(utf8("role") =~= seq![114u8, 111, 108, 101]);
+    reveal_strlit("program");
+    assert(is_ascii("program"));
+    assert(utf8("program") =~= seq![112u8, 114, 111, 103, 114, 97, 109]);
+    reveal_strlit("built_from");
+    assert(is_ascii("built_from"));
+    assert(utf8("built_from") =~= seq![98u8, 117, 105, 108, 116, 95, 102, 114, 111, 109]);
+    reveal_strlit("tool");
+    assert(is_ascii("tool"));
+    assert(utf8("tool") =~= seq![116u8, 111, 111, 108]);
+    reveal_strlit("language_family");
+    assert(is_ascii("language_family"));
+    assert(utf8("language_family") =~= seq![108u8, 97, 110, 103, 117, 97, 103, 101, 95, 102, 97, 109, 105, 108, 121]);
+    reveal_strlit("translator");
+    assert(is_ascii("translator"));
+    assert(utf8("translator") =~= seq![116u8, 114, 97, 110, 115, 108, 97, 116, 111, 114]);
+    reveal_strlit("elaborator");
+    assert(is_ascii("elaborator"));
+    assert(utf8("elaborator") =~= seq![101u8, 108, 97, 98, 111, 114, 97, 116, 111, 114]);
+    reveal_strlit("type");
+    assert(is_ascii("type"));
+    assert(utf8("type") =~= seq![116u8, 121, 112, 101]);
+    reveal_strlit("language");
+    assert(is_ascii("language"));
+    assert(utf8("language") =~= seq![108u8, 97, 110, 103, 117, 97, 103, 101]);
+    reveal_strlit("signed");
+    assert(is_ascii("signed"));
+    assert(utf8("signed") =~= seq![115u8, 105, 103, 110, 101, 100]);
+    reveal_strlit("name");
+    assert(is_ascii("name"));
+    assert(utf8("name") =~= seq![110u8, 97, 109, 101]);
+}
+
 /// The keys of a three-field object: a four-byte first key before `"type"`, and a longer third.
 pub open spec fn three_keys(a: Seq<u8>, c: Seq<u8>) -> bool {
-    ||| a == utf8("name") && c == utf8("rules")
+    ||| a == utf8("name") && c == utf8("forms")
     ||| a == utf8("spec") && c == utf8("language")
     ||| a == utf8("body") && c == utf8("language")
 }
@@ -538,11 +769,12 @@ proof fn lemma_three_keys(a: Seq<u8>, c: Seq<u8>)
         a != c,
 {
     lemma_keys();
+    lemma_keys_2();
     lemma_short_key_lt(a, utf8("type"));
     lemma_short_key_lt(utf8("type"), c);
     lemma_encode_utf8_valid("name"@);
     lemma_encode_utf8_valid("type"@);
-    lemma_encode_utf8_valid("rules"@);
+    lemma_encode_utf8_valid("forms"@);
     lemma_encode_utf8_valid("spec"@);
     lemma_encode_utf8_valid("body"@);
     lemma_encode_utf8_valid("language"@);
@@ -596,7 +828,84 @@ proof fn lemma_kinds()
     assert(utf8("check_run").len() != utf8("construction").len());
     assert(utf8("check_run").len() != utf8("definition").len());
     assert(utf8("passed")[0] != utf8("failed")[0]);
+
 }
+
+/// The kinds of families and tools are not the other kinds.
+proof fn lemma_kinds_new()
+    ensures
+        "language_family"@ != "language"@,
+        "language_family"@ != "goal"@,
+        "language_family"@ != "definition"@,
+        "language_family"@ != "construction"@,
+        "language_family"@ != "check_run"@,
+        "tool"@ != "language"@,
+        "tool"@ != "goal"@,
+        "tool"@ != "definition"@,
+        "tool"@ != "construction"@,
+        "tool"@ != "check_run"@,
+{
+    lemma_kinds_2();
+}
+
+proof fn lemma_kinds_2()
+    ensures
+        encode_utf8("language"@) == utf8("language"),
+        encode_utf8("goal"@) == utf8("goal"),
+        encode_utf8("definition"@) == utf8("definition"),
+        encode_utf8("construction"@) == utf8("construction"),
+        encode_utf8("check_run"@) == utf8("check_run"),
+        encode_utf8("language_family"@) == utf8("language_family"),
+        wf_text(utf8("language_family")),
+        "language_family"@ != "language"@,
+        "language_family"@ != "goal"@,
+        "language_family"@ != "definition"@,
+        "language_family"@ != "construction"@,
+        "language_family"@ != "check_run"@,
+        encode_utf8("tool"@) == utf8("tool"),
+        wf_text(utf8("tool")),
+        "tool"@ != "language"@,
+        "tool"@ != "goal"@,
+        "tool"@ != "definition"@,
+        "tool"@ != "construction"@,
+        "tool"@ != "check_run"@,
+        "tool"@ != "language_family"@,
+        encode_utf8("checker"@) == utf8("checker"),
+        encode_utf8("translator"@) == utf8("translator"),
+        wf_text(utf8("translator")),
+        encode_utf8("elaborator"@) == utf8("elaborator"),
+        wf_text(utf8("elaborator")),
+        wf_text(utf8("checker")),
+        "checker"@ != "translator"@,
+        "checker"@ != "elaborator"@,
+        "translator"@ != "elaborator"@,
+{
+    lemma_keys();
+    lemma_keys_2();
+    lemma_encode_utf8_valid("language"@);
+    lemma_encode_utf8_valid("goal"@);
+    lemma_encode_utf8_valid("definition"@);
+    lemma_encode_utf8_valid("construction"@);
+    lemma_encode_utf8_valid("check_run"@);
+    lemma_encode_utf8_valid("language_family"@);
+    lemma_encode_utf8_valid("tool"@);
+    lemma_encode_utf8_valid("checker"@);
+    lemma_encode_utf8_valid("translator"@);
+    lemma_encode_utf8_valid("elaborator"@);
+    assert(utf8("language_family").len() != utf8("language").len());
+    assert(utf8("language_family").len() != utf8("goal").len());
+    assert(utf8("language_family").len() != utf8("definition").len());
+    assert(utf8("language_family").len() != utf8("construction").len());
+    assert(utf8("language_family").len() != utf8("check_run").len());
+    assert(utf8("tool").len() != utf8("language").len());
+    assert(utf8("tool").len() != utf8("definition").len());
+    assert(utf8("tool").len() != utf8("construction").len());
+    assert(utf8("tool").len() != utf8("check_run").len());
+    assert(utf8("tool").len() != utf8("language_family").len());
+    assert(utf8("tool")[0] != utf8("goal")[0]);
+    assert(utf8("checker").len() != utf8("translator").len());
+    assert(utf8("checker").len() != utf8("elaborator").len());
+    assert(utf8("translator")[0] != utf8("elaborator")[0]);}
 
 proof fn lemma_check_run_keys()
     ensures
@@ -629,6 +938,58 @@ proof fn lemma_check_run_keys()
     assert(seq_lt(utf8("goal"), utf8("type")));
     assert(utf8("checker")[0] == 99u8 && utf8("verdict")[0] == 118u8);
     assert(seq_lt(utf8("checker"), utf8("verdict")));
+}
+
+proof fn lemma_language_keys()
+    ensures
+        crate::cbor::spec::key_lt(utf8("type"), utf8("family")),
+        crate::cbor::spec::key_lt(utf8("family"), utf8("prelude")),
+        wf_text(utf8("type")),
+        wf_text(utf8("family")),
+        wf_text(utf8("prelude")),
+        utf8("family") != utf8("type"),
+        utf8("prelude") != utf8("type"),
+        utf8("family") != utf8("prelude"),
+{
+    lemma_keys();
+    lemma_keys_2();
+    lemma_short_key_lt(utf8("type"), utf8("family"));
+    lemma_short_key_lt(utf8("family"), utf8("prelude"));
+    lemma_encode_utf8_valid("type"@);
+    lemma_encode_utf8_valid("family"@);
+    lemma_encode_utf8_valid("prelude"@);
+}
+
+proof fn lemma_tool_keys()
+    ensures
+        crate::cbor::spec::key_lt(utf8("role"), utf8("type")),
+        crate::cbor::spec::key_lt(utf8("type"), utf8("signed")),
+        crate::cbor::spec::key_lt(utf8("signed"), utf8("program")),
+        crate::cbor::spec::key_lt(utf8("program"), utf8("language")),
+        crate::cbor::spec::key_lt(utf8("language"), utf8("built_from")),
+        wf_text(utf8("role")),
+        wf_text(utf8("type")),
+        wf_text(utf8("signed")),
+        wf_text(utf8("program")),
+        wf_text(utf8("language")),
+        wf_text(utf8("built_from")),
+        utf8("role") != utf8("type"),
+{
+    lemma_keys();
+    lemma_keys_2();
+    lemma_short_key_lt(utf8("role"), utf8("type"));
+    lemma_short_key_lt(utf8("type"), utf8("signed"));
+    lemma_short_key_lt(utf8("signed"), utf8("program"));
+    lemma_short_key_lt(utf8("program"), utf8("language"));
+    lemma_short_key_lt(utf8("language"), utf8("built_from"));
+    lemma_encode_utf8_valid("role"@);
+    lemma_encode_utf8_valid("type"@);
+    lemma_encode_utf8_valid("signed"@);
+    lemma_encode_utf8_valid("program"@);
+    lemma_encode_utf8_valid("language"@);
+    lemma_encode_utf8_valid("built_from"@);
+    assert(utf8("role")[0] == 114u8 && utf8("type")[0] == 116u8);
+    assert(seq_lt(utf8("role"), utf8("type")));
 }
 
 proof fn lemma_wf_entries_6(es: Seq<(Seq<u8>, SValue)>, d: nat)
@@ -722,12 +1083,101 @@ proof fn lemma_construction_keys()
 /// `spec`, `term` and `body` is a form.
 pub open spec fn shaped(o: SObject) -> bool {
     match o {
-        SObject::Language(l) => l.name.len() > 0,
+        SObject::LanguageFamily(f) => f.name.len() > 0,
+        SObject::Language(l) => is_form(l.prelude),
         SObject::Goal(g) => is_form(g.spec),
         SObject::Construction(c) => is_form(c.term),
         SObject::Definition(d) => is_form(d.body),
         SObject::CheckRun(_) => true,
+        SObject::Tool(_) => true,
     }
+}
+
+proof fn lemma_kind_text_language()
+    ensures
+        encode_utf8("language"@) == utf8("language"),
+        wf_text(utf8("language")),
+{
+    lemma_keys();
+    lemma_encode_utf8_valid("language"@);
+}
+
+proof fn lemma_kind_text_family()
+    ensures
+        encode_utf8("language_family"@) == utf8("language_family"),
+        wf_text(utf8("language_family")),
+{
+    lemma_keys_2();
+    lemma_encode_utf8_valid("language_family"@);
+}
+
+proof fn lemma_kind_text_tool()
+    ensures
+        encode_utf8("tool"@) == utf8("tool"),
+        wf_text(utf8("tool")),
+        encode_utf8("checker"@) == utf8("checker"),
+        encode_utf8("translator"@) == utf8("translator"),
+        encode_utf8("elaborator"@) == utf8("elaborator"),
+        wf_text(utf8("checker")),
+        wf_text(utf8("translator")),
+        wf_text(utf8("elaborator")),
+{
+    lemma_kinds_2();
+    lemma_keys_2();
+    lemma_encode_utf8_valid("tool"@);
+    lemma_encode_utf8_valid("checker"@);
+    lemma_encode_utf8_valid("translator"@);
+    lemma_encode_utf8_valid("elaborator"@);
+}
+
+proof fn lemma_family_wf(f: SLanguageFamily)
+    ensures
+        wf_object(SObject::LanguageFamily(f)) ==> shaped(SObject::LanguageFamily(f)) && wf(
+            object_sv(SObject::LanguageFamily(f)),
+            MAX_DEPTH as nat,
+        ),
+        shaped(SObject::LanguageFamily(f)) && wf(object_sv(SObject::LanguageFamily(f)), MAX_DEPTH as nat)
+            ==> wf_object(SObject::LanguageFamily(f)),
+{
+    lemma_kind_text_family();
+    lemma_three_keys(utf8("name"), utf8("forms"));
+    lemma_encode_utf8_valid(f.name);
+    lemma_encode_utf8_valid(f.forms);
+    lemma_wf_entries_3(family_entries(f), (MAX_DEPTH - 1) as nat);
+}
+
+proof fn lemma_language_wf(l: SLanguage)
+    ensures
+        wf_object(SObject::Language(l)) ==> shaped(SObject::Language(l)) && wf(
+            object_sv(SObject::Language(l)),
+            MAX_DEPTH as nat,
+        ),
+        shaped(SObject::Language(l)) && wf(object_sv(SObject::Language(l)), MAX_DEPTH as nat)
+            ==> wf_object(SObject::Language(l)),
+{
+    lemma_kind_text_language();
+    lemma_language_keys();
+    lemma_link_sv_wf(l.family);
+    lemma_wf_entries_3(language_entries(l), (MAX_DEPTH - 1) as nat);
+}
+
+proof fn lemma_tool_wf(t: STool)
+    ensures
+        wf_object(SObject::Tool(t)) ==> shaped(SObject::Tool(t)) && wf(
+            object_sv(SObject::Tool(t)),
+            MAX_DEPTH as nat,
+        ),
+        shaped(SObject::Tool(t)) && wf(object_sv(SObject::Tool(t)), MAX_DEPTH as nat) ==> wf_object(
+            SObject::Tool(t),
+        ),
+{
+    lemma_kind_text_tool();
+    lemma_encode_utf8_valid(role_text(t.role));
+    lemma_tool_keys();
+    lemma_link_sv_wf(t.language);
+    lemma_link_sv_wf(t.program);
+    lemma_link_sv_wf(t.built_from);
+    lemma_wf_entries_6(tool_entries(t), (MAX_DEPTH - 1) as nat);
 }
 
 /// A well-formed object's value is well formed, and a well-formed value of a shaped object is a
@@ -741,11 +1191,8 @@ proof fn lemma_object_wf(o: SObject)
     let d = (MAX_DEPTH - 1) as nat;
     let es = entries_of(o);
     match o {
-        SObject::Language(l) => {
-            lemma_three_keys(utf8("name"), utf8("rules"));
-            lemma_encode_utf8_valid(l.name);
-            lemma_wf_entries_3(es, d);
-        },
+        SObject::LanguageFamily(f) => lemma_family_wf(f),
+        SObject::Language(l) => lemma_language_wf(l),
         SObject::Goal(g) => {
             lemma_three_keys(utf8("spec"), utf8("language"));
             lemma_link_sv_wf(g.language);
@@ -768,28 +1215,32 @@ proof fn lemma_object_wf(o: SObject)
             lemma_encode_utf8_valid(verdict_text(r.verdict));
             lemma_wf_entries_6(es, d);
         },
+        SObject::Tool(t) => lemma_tool_wf(t),
     }
 }
 
 /// Where `"type"` is among an object's entries.
 pub open spec fn type_index(o: SObject) -> int {
     match o {
-        SObject::Construction(_) => 1,
+        SObject::Language(_) => 0,
         _ => 1,
     }
 }
 
+#[verifier::rlimit(40)]
 proof fn lemma_type_entry(o: SObject)
     ensures
-        first(entries_of(o), utf8("type"), 1),
-        entries_of(o)[1].1 == text_sv(kind_of(o)),
+        first(entries_of(o), utf8("type"), type_index(o)),
+        entries_of(o)[type_index(o)].1 == text_sv(kind_of(o)),
 {
     match o {
-        SObject::Language(_) => lemma_three_keys(utf8("name"), utf8("rules")),
+        SObject::LanguageFamily(_) => lemma_three_keys(utf8("name"), utf8("forms")),
+        SObject::Language(_) => lemma_language_keys(),
         SObject::Goal(_) => lemma_three_keys(utf8("spec"), utf8("language")),
         SObject::Definition(_) => lemma_three_keys(utf8("body"), utf8("language")),
         SObject::Construction(_) => lemma_construction_keys(),
         SObject::CheckRun(_) => lemma_check_run_keys(),
+        SObject::Tool(_) => lemma_tool_keys(),
     }
 }
 
@@ -967,6 +1418,199 @@ fn check_run_fields(f: Fields) -> (r: Result<(Value, Value, Value, Value, Value)
     Ok((a, b, x, y, z))
 }
 
+/// The fields of a tool other than `"type"`, in the order of `tool_six`.
+fn tool_fields(f: Fields) -> (r: Result<(Value, Value, Value, Value, Value), Error>)
+    requires
+        f.inv(),
+        f.taken@ == 1,
+        f.orig@.contains((utf8("type"), text_sv("tool"@))),
+    ensures
+        r matches Ok((g, s, k, v, c)) ==> (sorted_by(f.orig@, entry_lt()) ==> f.orig@ == tool_six(
+            view_value(g),
+            view_value(s),
+            view_value(k),
+            view_value(v),
+            view_value(c),
+        )),
+        forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            f@ == (#[trigger] tool_six(g, s, k, v, c)).remove(1) ==> (r matches Ok((a, b, x, y, z))
+                && view_value(a) == g && view_value(b) == s && view_value(x) == k && view_value(y)
+                == v && view_value(z) == c),
+{
+    proof {
+        lemma_tool_keys();
+    }
+    let mut f = f;
+    let ghost orig = f.orig@;
+    let ghost r0 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] tool_six(g, s, k, v, c)).remove(1) implies first(r0, utf8("role"), 0)
+            && r0 =~= tool_five(g, s, k, v, c) by {
+            assert(tool_six(g, s, k, v, c).remove(1) =~= tool_five(g, s, k, v, c));
+        }
+    }
+    let a = f.required("role")?;
+    let ghost r1 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] tool_six(g, s, k, v, c)).remove(1) implies first(r1, utf8("signed"), 0)
+            && r1 =~= tool_five(g, s, k, v, c).skip(1) by {
+            assert(first(r0, utf8("role"), 0));
+            assert(r0 =~= tool_five(g, s, k, v, c));
+            assert(r0.remove(0) =~= tool_five(g, s, k, v, c).skip(1));
+        }
+    }
+    let b = f.required("signed")?;
+    let ghost r2 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] tool_six(g, s, k, v, c)).remove(1) implies first(r2, utf8("program"), 0)
+            && r2 =~= tool_five(g, s, k, v, c).skip(2) by {
+            assert(first(r1, utf8("signed"), 0));
+            assert(r1 =~= tool_five(g, s, k, v, c).skip(1));
+            assert(r1.remove(0) =~= tool_five(g, s, k, v, c).skip(2));
+        }
+    }
+    let x = f.required("program")?;
+    let ghost r3 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] tool_six(g, s, k, v, c)).remove(1) implies first(r3, utf8("language"), 0)
+            && r3 =~= tool_five(g, s, k, v, c).skip(3) by {
+            assert(first(r2, utf8("program"), 0));
+            assert(r2 =~= tool_five(g, s, k, v, c).skip(2));
+            assert(r2.remove(0) =~= tool_five(g, s, k, v, c).skip(3));
+        }
+    }
+    let y = f.required("language")?;
+    let ghost r4 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] tool_six(g, s, k, v, c)).remove(1) implies first(
+            r4,
+            utf8("built_from"),
+            0,
+        ) && r4 =~= tool_five(g, s, k, v, c).skip(4) && r4.remove(0).len() == 0 by {
+            assert(first(r3, utf8("language"), 0));
+            assert(r3 =~= tool_five(g, s, k, v, c).skip(3));
+            assert(r3.remove(0) =~= tool_five(g, s, k, v, c).skip(4));
+        }
+    }
+    let z = f.required("built_from")?;
+    f.finish()?;
+    proof {
+        let e = tool_six(view_value(a), view_value(b), view_value(x), view_value(y), view_value(z));
+        assert(orig.len() == 6);
+        assert(orig.contains(e[0]));
+        assert(orig.contains(e[1]));
+        assert(orig.contains(e[2]));
+        assert(orig.contains(e[3]));
+        assert(orig.contains(e[4]));
+        assert(orig.contains(e[5]));
+        if sorted_by(orig, entry_lt()) {
+            lemma_entry_lt_strict();
+            assert(entry_lt()(e[0], e[1]));
+            assert(entry_lt()(e[1], e[2]));
+            assert(entry_lt()(e[2], e[3]));
+            assert(entry_lt()(e[3], e[4]));
+            assert(entry_lt()(e[4], e[5]));
+            assert forall|i: int| 0 <= i < e.len() - 1 implies #[trigger] entry_lt()(e[i], e[i + 1]) by {}
+            lemma_sorted_by_chain(e, entry_lt());
+            lemma_entries_determined(orig, e);
+        }
+    }
+    Ok((a, b, x, y, z))
+}
+
+/// The fields of a language other than `"type"`: its family and its prelude.
+fn language_fields(f: Fields) -> (r: Result<(Value, Value), Error>)
+    requires
+        f.inv(),
+        f.taken@ == 1,
+        f.orig@.contains((utf8("type"), text_sv("language"@))),
+    ensures
+        r matches Ok((a, c)) ==> (sorted_by(f.orig@, entry_lt()) ==> f.orig@ == seq![
+            (utf8("type"), text_sv("language"@)),
+            (utf8("family"), view_value(a)),
+            (utf8("prelude"), view_value(c)),
+        ]),
+        forall|x: SValue, y: SValue|
+            f@ == #[trigger] seq![(utf8("family"), x), (utf8("prelude"), y)] ==> (r matches Ok(
+                (a, c),
+            ) && view_value(a) == x && view_value(c) == y),
+{
+    proof {
+        lemma_language_keys();
+    }
+    let mut f = f;
+    let ghost orig = f.orig@;
+    let ghost rest = f@;
+    proof {
+        assert forall|x: SValue, y: SValue|
+            rest == #[trigger] seq![(utf8("family"), x), (utf8("prelude"), y)] implies first(
+            rest,
+            utf8("family"),
+            0,
+        ) && rest[0].1 == x by {}
+    }
+    let a = f.required("family")?;
+    let ghost rest2 = f@;
+    proof {
+        assert forall|x: SValue, y: SValue|
+            rest == #[trigger] seq![(utf8("family"), x), (utf8("prelude"), y)] implies first(
+            rest2,
+            utf8("prelude"),
+            0,
+        ) && rest2[0].1 == y && rest2.remove(0).len() == 0 by {
+            assert(first(rest, utf8("family"), 0));
+            assert(rest2 =~= seq![(utf8("prelude"), y)]);
+        }
+    }
+    let c = f.required("prelude")?;
+    f.finish()?;
+    proof {
+        let e = seq![
+            (utf8("type"), text_sv("language"@)),
+            (utf8("family"), view_value(a)),
+            (utf8("prelude"), view_value(c)),
+        ];
+        assert(orig.len() == 3);
+        assert(orig.contains(e[0]));
+        assert(orig.contains(e[1]));
+        assert(orig.contains(e[2]));
+        if sorted_by(orig, entry_lt()) {
+            lemma_entry_lt_strict();
+            assert forall|i: int| 0 <= i < e.len() - 1 implies #[trigger] entry_lt()(e[i], e[i + 1]) by {}
+            lemma_sorted_by_chain(e, entry_lt());
+            lemma_entries_determined(orig, e);
+        }
+    }
+    Ok((a, c))
+}
+
+fn to_role(value: Value) -> (r: Result<Role, Error>)
+    ensures
+        r matches Ok(v) ==> view_value(value) == text_sv(role_text(v)),
+        forall|v: Role|
+            view_value(value) == #[trigger] text_sv(role_text(v)) ==> r == Ok::<Role, Error>(v),
+{
+    proof {
+        lemma_kinds_2();
+    }
+    let s = wire::to_text(value)?;
+    if wire::str_eq(s.as_str(), "checker") {
+        return Ok(Role::Checker);
+    }
+    if wire::str_eq(s.as_str(), "translator") {
+        return Ok(Role::Translator);
+    }
+    if wire::str_eq(s.as_str(), "elaborator") {
+        return Ok(Role::Elaborator);
+    }
+    Err(Error::Invalid("a role is `checker`, `translator` or `elaborator`"))
+}
+
 fn to_verdict(value: Value) -> (r: Result<Verdict, Error>)
     ensures
         r matches Ok(v) ==> view_value(value) == text_sv(verdict_text(v)),
@@ -1110,7 +1754,7 @@ impl Object {
         let ghost v = view_value(value);
         proof {
             assert forall|o: SObject| wf_object(o) && bytes@ == #[trigger] enc(object_sv(o)) implies v
-                == object_sv(o) && first(entries_of(o), utf8("type"), 1) && entries_of(o)[1].1
+                == object_sv(o) && first(entries_of(o), utf8("type"), type_index(o)) && entries_of(o)[type_index(o)].1
                 == text_sv(kind_of(o)) by {
                 lemma_object_wf(o);
                 theorem_injective(v, object_sv(o));
@@ -1127,16 +1771,22 @@ impl Object {
         r
     }
 
+    #[verifier::rlimit(30)]
     pub(crate) fn to_value(&self) -> (v: Value)
         ensures
             view_value(v) == object_sv(self@),
     {
         let mut entries: Vec<(Vec<u8>, Value)> = Vec::new();
         match self {
+            Object::LanguageFamily(f) => {
+                entries.push(entry("name", wire::text(f.name.as_str())));
+                entries.push(entry("type", wire::text("language_family")));
+                entries.push(entry("forms", wire::text(f.forms.as_str())));
+            },
             Object::Language(l) => {
-                entries.push(entry("name", wire::text(l.name.as_str())));
                 entries.push(entry("type", wire::text("language")));
-                entries.push(entry("rules", wire::bytes(l.rules.as_slice())));
+                entries.push(entry("family", wire::link(&l.family)));
+                entries.push(entry("prelude", wire::clone_value(&l.prelude)));
             },
             Object::Goal(g) => {
                 entries.push(entry("spec", wire::clone_value(&g.spec)));
@@ -1159,6 +1809,14 @@ impl Object {
                 entries.push(entry("checker", wire::link(&r.checker)));
                 entries.push(entry("verdict", wire::text(r.verdict.as_str())));
                 entries.push(entry("construction", wire::link(&r.construction)));
+            },
+            Object::Tool(t) => {
+                entries.push(entry("role", wire::text(t.role.as_str())));
+                entries.push(entry("type", wire::text("tool")));
+                entries.push(entry("signed", wire::bytes(t.signed.as_slice())));
+                entries.push(entry("program", wire::link(&t.program)));
+                entries.push(entry("language", wire::link(&t.language)));
+                entries.push(entry("built_from", wire::link(&t.built_from)));
             },
         }
         proof {
@@ -1183,8 +1841,8 @@ impl Object {
             assert forall|o: SObject| v == #[trigger] object_sv(o) implies first(
                 entries_of(o),
                 utf8("type"),
-                1,
-            ) && entries_of(o)[1].1 == text_sv(kind_of(o)) by {
+                type_index(o),
+            ) && entries_of(o)[type_index(o)].1 == text_sv(kind_of(o)) by {
                 lemma_type_entry(o);
             }
         }
@@ -1236,6 +1894,77 @@ impl Object {
     }
 
     /// The object of this kind.
+    #[verifier::spinoff_prover]
+    fn from_kind_2(kind: &str, fields: Fields) -> (r: Result<Object, Error>)
+        requires
+            fields.inv(),
+            fields.taken@ == 1,
+            fields.orig@.contains((utf8("type"), text_sv(kind@))),
+            kind@ == "language_family"@ || kind@ == "language"@ || kind@ == "tool"@,
+        ensures
+            r matches Ok(o) ==> shaped(o@),
+            r matches Ok(o) ==> (sorted_by(fields.orig@, entry_lt()) ==> fields.orig@ == entries_of(
+                o@,
+            )),
+            forall|o: SObject|
+                wf_object(o) && kind@ == kind_of(o) && fields@ == (#[trigger] entries_of(o)).remove(
+                    type_index(o),
+                ) ==> (r matches Ok(x) && x@ == o),
+    {
+        proof {
+            lemma_kinds();
+            lemma_kinds_2();
+        }
+        let ghost rest = fields@;
+        if wire::str_eq(kind, "language_family") {
+            let (a, c) = three_fields(fields, "name", "forms", Ghost("language_family"@))?;
+            let name = to_name(a)?;
+            let forms = wire::to_text(c)?;
+            return Ok(Object::LanguageFamily(LanguageFamily { name, forms }));
+        }
+        if wire::str_eq(kind, "language") {
+            proof {
+                assert forall|o: SObject|
+                    wf_object(o) && kind@ == kind_of(o) && rest == (#[trigger] entries_of(o)).remove(
+                        type_index(o),
+                    ) implies o is Language && rest == seq![
+                    (utf8("family"), link_sv(o->Language_0.family)),
+                    (utf8("prelude"), o->Language_0.prelude),
+                ] by {
+                    assert(entries_of(o).remove(0) =~= seq![entries_of(o)[1], entries_of(o)[2]]);
+                }
+            }
+            let (a, c) = language_fields(fields)?;
+            let family = wire::to_link(&a)?;
+            let prelude = to_form(c)?;
+            return Ok(Object::Language(Language { family, prelude }));
+        }
+        if wire::str_eq(kind, "tool") {
+            proof {
+                assert forall|o: SObject|
+                    wf_object(o) && kind@ == kind_of(o) && rest == (#[trigger] entries_of(o)).remove(
+                        type_index(o),
+                    ) implies o is Tool && rest == tool_six(
+                    text_sv(role_text(o->Tool_0.role)),
+                    SValue::Bytes(o->Tool_0.signed),
+                    link_sv(o->Tool_0.program),
+                    link_sv(o->Tool_0.language),
+                    link_sv(o->Tool_0.built_from),
+                ).remove(1) by {}
+            }
+            let (a, b, x, y, z) = tool_fields(fields)?;
+            let role = to_role(a)?;
+            let signed = wire::to_bytes(b)?;
+            let program = wire::to_link(&x)?;
+            let language = wire::to_link(&y)?;
+            let built_from = wire::to_link(&z)?;
+            return Ok(Object::Tool(Tool { role, language, program, built_from, signed }));
+        }
+        Err(Error::Invalid("not an object"))
+    }
+
+    #[verifier::spinoff_prover]
+    #[verifier::rlimit(40)]
     pub(crate) fn from_kind(kind: &str, fields: Fields) -> (r: Result<Object, Error>)
         requires
             fields.inv(),
@@ -1248,19 +1977,20 @@ impl Object {
             )),
             forall|o: SObject|
                 wf_object(o) && kind@ == kind_of(o) && fields@ == (#[trigger] entries_of(o)).remove(
-                    1,
+                    type_index(o),
                 ) ==> (r matches Ok(x) && x@ == o),
     {
         proof {
             lemma_kinds();
+            lemma_kinds_new();
             lemma_keys();
         }
         let ghost rest = fields@;
-        if wire::str_eq(kind, "language") {
-            let (a, c) = three_fields(fields, "name", "rules", Ghost("language"@))?;
-            let name = to_name(a)?;
-            let rules = wire::to_bytes(c)?;
-            return Ok(Object::Language(Language { name, rules }));
+        if wire::str_eq(kind, "language_family") || wire::str_eq(kind, "language") || wire::str_eq(
+            kind,
+            "tool",
+        ) {
+            return Object::from_kind_2(kind, fields);
         }
         if wire::str_eq(kind, "goal") {
             let (a, c) = three_fields(fields, "spec", "language", Ghost("goal"@))?;
@@ -1619,6 +2349,49 @@ proof fn lemma_check_run_injective(r: SCheckRun, q: SCheckRun)
     assert(r.signed == q.signed);
 }
 
+proof fn lemma_family_injective(f: SLanguageFamily, m: SLanguageFamily)
+    requires
+        family_entries(f) == family_entries(m),
+    ensures
+        f == m,
+{
+    let x = family_entries(f);
+    let y = family_entries(m);
+    assert(x[0] == y[0] && x[2] == y[2]);
+    lemma_text_sv_injective(f.name, m.name);
+    lemma_text_sv_injective(f.forms, m.forms);
+}
+
+proof fn lemma_language_injective(l: SLanguage, m: SLanguage)
+    requires
+        language_entries(l) == language_entries(m),
+    ensures
+        l == m,
+{
+    let x = language_entries(l);
+    let y = language_entries(m);
+    assert(x[1] == y[1] && x[2] == y[2]);
+    lemma_link_sv_injective(l.family, m.family);
+}
+
+proof fn lemma_tool_injective(r: STool, q: STool)
+    requires
+        tool_entries(r) == tool_entries(q),
+    ensures
+        r == q,
+{
+    lemma_kinds_2();
+    let x = tool_entries(r);
+    let y = tool_entries(q);
+    assert(x[0].1 == y[0].1 && x[2].1 == y[2].1 && x[3].1 == y[3].1 && x[4].1 == y[4].1 && x[5].1
+        == y[5].1);
+    lemma_link_sv_injective(r.program, q.program);
+    lemma_link_sv_injective(r.language, q.language);
+    lemma_link_sv_injective(r.built_from, q.built_from);
+    lemma_text_sv_injective(role_text(r.role), role_text(q.role));
+    assert(r.signed == q.signed);
+}
+
 /// Objects with the same value are of the same kind.
 proof fn lemma_same_kind(a: SObject, b: SObject)
     requires
@@ -1628,11 +2401,39 @@ proof fn lemma_same_kind(a: SObject, b: SObject)
 {
     lemma_type_entry(a);
     lemma_type_entry(b);
-    assert(entries_of(a)[1] == entries_of(b)[1]);
+    let es = entries_of(a);
+    assert(es == entries_of(b));
+    assert(type_index(a) == type_index(b)) by {
+        if type_index(a) < type_index(b) {
+            assert(es[type_index(a)].0 == utf8("type"));
+        } else if type_index(b) < type_index(a) {
+            assert(es[type_index(b)].0 == utf8("type"));
+        }
+    }
+    assert(entries_of(a)[type_index(a)] == entries_of(b)[type_index(b)]);
     lemma_text_sv_injective(kind_of(a), kind_of(b));
 }
 
+/// Objects of the same kind are of the same variant.
+#[verifier::spinoff_prover]
+proof fn lemma_kind_variant(a: SObject, b: SObject)
+    requires
+        kind_of(a) == kind_of(b),
+    ensures
+        a is LanguageFamily <==> b is LanguageFamily,
+        a is Language <==> b is Language,
+        a is Goal <==> b is Goal,
+        a is Construction <==> b is Construction,
+        a is Definition <==> b is Definition,
+        a is CheckRun <==> b is CheckRun,
+        a is Tool <==> b is Tool,
+{
+    lemma_kinds();
+    lemma_kinds_2();
+}
+
 /// Objects with the same value are the same object.
+#[verifier::spinoff_prover]
 pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
     requires
         object_sv(a) == object_sv(b),
@@ -1640,17 +2441,13 @@ pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
         a == b,
 {
     lemma_same_kind(a, b);
-    lemma_kinds();
+    lemma_kind_variant(a, b);
     let x = entries_of(a);
     let y = entries_of(b);
     assert(x == y);
     match a {
-        SObject::Language(l) => {
-            let m = b->Language_0;
-            assert(x[0] == y[0] && x[2] == y[2]);
-            lemma_text_sv_injective(l.name, m.name);
-            assert(l.rules == m.rules);
-        },
+        SObject::LanguageFamily(f) => lemma_family_injective(f, b->LanguageFamily_0),
+        SObject::Language(l) => lemma_language_injective(l, b->Language_0),
         SObject::Goal(g) => {
             let h = b->Goal_0;
             assert(x[0] == y[0] && x[2] == y[2]);
@@ -1665,6 +2462,7 @@ pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
             assert(x[0] == y[0]);
         },
         SObject::CheckRun(r) => lemma_check_run_injective(r, b->CheckRun_0),
+        SObject::Tool(t) => lemma_tool_injective(t, b->Tool_0),
     }
 }
 
@@ -1755,6 +2553,40 @@ impl Language {
     }
 }
 
+impl LanguageFamily {
+    pub fn encode(&self) -> Vec<u8> {
+        Object::LanguageFamily(self.clone()).encode()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<LanguageFamily, Error> {
+        match Object::decode(bytes)? {
+            Object::LanguageFamily(f) => Ok(f),
+            _ => Err(Error::Invalid("not a language family")),
+        }
+    }
+
+    pub fn content_hash(&self) -> Hash {
+        Object::LanguageFamily(self.clone()).content_hash()
+    }
+}
+
+impl Tool {
+    pub fn encode(&self) -> Vec<u8> {
+        Object::Tool(self.clone()).encode()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<Tool, Error> {
+        match Object::decode(bytes)? {
+            Object::Tool(t) => Ok(t),
+            _ => Err(Error::Invalid("not a tool")),
+        }
+    }
+
+    pub fn content_hash(&self) -> Hash {
+        Object::Tool(self.clone()).content_hash()
+    }
+}
+
 impl CheckRun {
     pub fn encode(&self) -> Vec<u8> {
         Object::CheckRun(self.clone()).encode()
@@ -1778,7 +2610,11 @@ impl Object {
         let mut out = Vec::new();
         let mut push = |v: &Value| collect_links(v, &mut out);
         match self {
-            Object::Language(_) => {}
+            Object::LanguageFamily(_) => {}
+            Object::Language(l) => {
+                push(&Hash::to_link(&l.family));
+                push(&l.prelude);
+            }
             Object::Goal(g) => {
                 push(&g.spec);
                 push(&Hash::to_link(&g.language));
@@ -1792,6 +2628,11 @@ impl Object {
                 push(&Hash::to_link(&r.goal));
                 push(&Hash::to_link(&r.checker));
                 push(&Hash::to_link(&r.construction));
+            }
+            Object::Tool(t) => {
+                push(&Hash::to_link(&t.program));
+                push(&Hash::to_link(&t.language));
+                push(&Hash::to_link(&t.built_from));
             }
         }
         out

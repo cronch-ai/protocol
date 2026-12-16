@@ -15,7 +15,7 @@ use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
 pub use crate::names::{name, Composed, Reference};
-use crate::object::{Construction, Definition, Goal, Language, Object};
+use crate::object::{Construction, Definition, Goal, Language, LanguageFamily, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,65 +23,42 @@ use builtins::Builtin;
 use kernel::{Item, Kernel, Ref};
 pub use source::Source;
 
-/// A release of Lean, and the commit it was built from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// A release of Lean, and the commit it was built from: what an export names in its header.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
-    pub name: &'static str,
-    pub commit: &'static str,
+    pub name: String,
+    pub commit: String,
 }
 
-/// A version of the language: the releases that implement its kernel, and its built-in table.
-#[derive(Debug, Clone, Copy)]
-pub struct Version {
-    pub number: u64,
-    pub releases: &'static [Release],
-    pub builtins: &'static [Builtin],
+/// The `lean4` family.
+pub fn family() -> LanguageFamily {
+    crate::language::lean4()
 }
 
-pub const VERSIONS: [Version; 2] = [
-    Version {
-        number: 1,
-        releases: &[Release {
-            name: "4.35.0",
-            commit: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc",
-        }],
-        builtins: &builtins::VERSION_1,
-    },
-    Version {
-        number: 2,
-        releases: &[Release {
-            name: "4.37.0-rc1",
-            commit: "0b77e12952ad39077d80d8bd6b66d601f225c321",
-        }],
-        builtins: &builtins::VERSION_2,
-    },
-];
-
-/// The version whose language has this content hash, if this implementation knows it.
-pub fn version(language: &Hash) -> Option<&'static Version> {
-    VERSIONS.iter().find(|v| v.language_hash() == *language)
+/// The language of `lean4` with this built-in table: empty, or the built-ins of
+/// `builtins::NAMES`, each with its reference.
+pub fn language(table: &[Builtin]) -> Language {
+    crate::language::language(&family(), builtins::prelude(table))
 }
 
-impl Version {
-    pub fn release(&self, name: &str) -> Option<&'static Release> {
-        self.releases.iter().find(|r| r.name == name)
+/// The base language: the one whose table is empty, in which every built-in is declared.
+pub fn base() -> Language {
+    language(&[])
+}
+
+/// The built-in table of `language`, if it is a language of `lean4`.
+pub fn table_of(language: &Language) -> Result<Vec<Builtin>, Error> {
+    if language.family != Object::LanguageFamily(family()).content_hash() {
+        return Err(Error::Invalid("a language that isn't one of lean4's"));
     }
+    builtins::table(&language.prelude)
+}
 
-    /// The language object of this version.
-    pub fn language(&self) -> Language {
-        Language {
-            name: String::from("lean4"),
-            rules: alloc::format!(
-                "lean4, version {}, as specified by spec/languages/lean4.md",
-                self.number
-            )
-            .into_bytes(),
-        }
-    }
-
-    /// The content hash of the language of this version.
-    pub fn language_hash(&self) -> Hash {
-        Object::Language(self.language()).content_hash()
+/// The built-in table of the language with content hash `h`, which `objects` holds.
+pub fn table_in(objects: &BTreeMap<Hash, Object>, h: &Hash) -> Result<Vec<Builtin>, Error> {
+    match objects.get(h) {
+        Some(Object::Language(l)) => table_of(l),
+        _ => Err(Error::Invalid("a language that is missing")),
     }
 }
 
@@ -130,10 +107,6 @@ pub(crate) fn kernel_form(form: &Value) -> Result<Kernel, Error> {
     }
 }
 
-fn known(language: &Hash) -> Result<&'static Version, Error> {
-    version(language).ok_or(Error::Invalid("a language that isn't a version of lean4"))
-}
-
 fn expression(k: &Kernel) -> Result<(), Error> {
     if !matches!(k.item, Item::Expr) {
         return Err(Error::Invalid("a kernel form that isn't an expression"));
@@ -141,12 +114,12 @@ fn expression(k: &Kernel) -> Result<(), Error> {
     k.check()
 }
 
-/// The goal's `spec`, if the goal is well-formed.
+/// The goal's `spec`, if the goal is well-formed. That its language is one of `lean4`'s needs the
+/// language object: `table_of`.
 pub fn check_goal(goal: &Goal) -> Result<Form, Error> {
-    let v = known(&goal.language)?;
     let spec = read(&goal.spec)?;
     match &spec {
-        Form::Source(s) => source::check(v, s)?,
+        Form::Source(s) => source::check(s)?,
         Form::Kernel(k) => expression(k)?,
     }
     Ok(spec)
@@ -154,10 +127,9 @@ pub fn check_goal(goal: &Goal) -> Result<Form, Error> {
 
 /// The construction's `term`, if the construction is well-formed as a construction for `goal`.
 pub fn check_construction(construction: &Construction, goal: &Goal) -> Result<Form, Error> {
-    let v = known(&goal.language)?;
     let term = read(&construction.term)?;
     match (check_goal(goal)?, &term) {
-        (Form::Source(_), Form::Source(t)) => source::check(v, t)?,
+        (Form::Source(_), Form::Source(t)) => source::check(t)?,
         (_, Form::Source(_)) => {
             return Err(Error::Invalid("a source-form term for a kernel-form goal"))
         }
@@ -175,7 +147,6 @@ pub fn check_construction(construction: &Construction, goal: &Goal) -> Result<Fo
 
 /// The definition's `body`, if the definition is well-formed.
 pub fn check_definition(definition: &Definition) -> Result<Kernel, Error> {
-    known(&definition.language)?;
     let k = kernel_form(&definition.body)?;
     if matches!(k.item, Item::Expr) {
         return Err(Error::Invalid("a definition that is an expression"));
@@ -189,22 +160,27 @@ pub fn check_definition(definition: &Definition) -> Result<Kernel, Error> {
 
 /// The identity key of a goal in `language` that states the type `t`, a `lean4/expr`: a
 /// kernel-form goal's `spec`, or a source-form goal's elaborated type.
-pub fn identity_key_of(language: &Hash, t: &Kernel) -> Option<Vec<u8>> {
-    let v = version(language)?;
+pub fn identity_key_of(language: &Language, t: &Kernel) -> Option<Vec<u8>> {
+    let table = table_of(language).ok()?;
     expression(t).ok()?;
-    identity::identity_key(language, v.builtins, &t.table, t.root()?)
+    let h = Object::Language(language.clone()).content_hash();
+    identity::identity_key(&h, &table, &t.table, t.root()?)
 }
 
-/// The identity key of a kernel-form goal, or `None` if it isn't one.
-pub fn identity_key(goal: &Goal) -> Option<Vec<u8>> {
+/// The identity key of a kernel-form goal in `language`, the object its `language` links, or
+/// `None` if it isn't one.
+pub fn identity_key(goal: &Goal, language: &Language) -> Option<Vec<u8>> {
+    if Object::Language(language.clone()).content_hash() != goal.language {
+        return None;
+    }
     match check_goal(goal).ok()? {
-        Form::Kernel(k) => identity_key_of(&goal.language, &k),
+        Form::Kernel(k) => identity_key_of(language, &k),
         Form::Source(_) => None,
     }
 }
 
-pub fn identity(goal: &Goal) -> Option<Hash> {
-    identity_key(goal).map(|k| Hash::of(&k))
+pub fn identity(goal: &Goal, language: &Language) -> Option<Hash> {
+    identity_key(goal, language).map(|k| Hash::of(&k))
 }
 
 /// The export that kernel composition forms for `construction` checked against `goal`, with a
@@ -216,7 +192,7 @@ pub fn export(
     goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    release: &str,
+    release: &Release,
 ) -> Result<String, Error> {
     export_with_open_goals(construction, goal, objects, filling, release)?.complete()
 }
@@ -230,18 +206,15 @@ pub fn export_with_open_goals(
     goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
-    release: &str,
+    release: &Release,
 ) -> Result<Composed<String>, Error> {
-    let v = known(&goal.language)?;
-    let r = v
-        .release(release)
-        .ok_or(Error::Invalid("a release that the version doesn't list"))?;
+    let table = table_in(objects, &goal.language)?;
     compose::export(
         compose::Root::Construction(construction, goal),
         objects,
         filling,
-        r,
-        v.builtins,
+        release,
+        &table,
     )
 }
 
@@ -252,18 +225,15 @@ pub fn export_with_open_goals(
 pub fn export_definition(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
-    release: &str,
+    release: &Release,
 ) -> Result<Composed<String>, Error> {
-    let v = known(definition_language(definition, objects)?)?;
-    let r = v
-        .release(release)
-        .ok_or(Error::Invalid("a release that the version doesn't list"))?;
+    let table = table_in(objects, definition_language(definition, objects)?)?;
     compose::export(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
-        r,
-        v.builtins,
+        release,
+        &table,
     )
 }
 
@@ -274,12 +244,12 @@ pub fn definition_axioms(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let v = known(definition_language(definition, objects)?)?;
+    let table = table_in(objects, definition_language(definition, objects)?)?;
     compose::axioms(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
-        v.builtins,
+        &table,
     )
 }
 
@@ -317,6 +287,6 @@ pub fn axioms_with_open_goals(
         compose::Root::Construction(construction, goal),
         objects,
         filling,
-        known(&goal.language)?.builtins,
+        &table_in(objects, &goal.language)?,
     )
 }

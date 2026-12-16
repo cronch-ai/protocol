@@ -1,0 +1,25 @@
+; The forms of the combinators language family (core.md, Section 7.2).
+
+; Satisfied by a construction that refutes `goal`.
+combinators-not = {
+  "type": "combinators/not",
+  "goal": link,
+}
+
+; Satisfied by one construction that satisfies every one of `goals`.
+combinators-all-of = {
+  "type": "combinators/all_of",
+  "goals": [2* link],
+}
+
+; Satisfied by a construction that satisfies any one of `goals`.
+combinators-any-of = {
+  "type": "combinators/any_of",
+  "goals": [2* link],
+}
+
+combinators-prelude = {
+  "type": "combinators/prelude",
+}
+
+link = #6.42(bstr .size 37)
