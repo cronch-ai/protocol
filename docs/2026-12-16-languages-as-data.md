@@ -119,6 +119,39 @@ Lean's from an export. A Verus or Rocq checker derives its own from the release 
 reader trusts for `L`, keyed by `L`'s hash. This is the same move as checkers named by hash: the
 platform stops listing what exists and reads it from objects.
 
+## Tools link to languages
+
+A language is fixed when it is minted and tools keep arriving, so links run from a tool to a
+language, never back. Runs and outputs already link them:
+
+```
+goal    = {"type": "goal", "language": 42(L), ...}
+run     = {"type": "check_run", "goal": 42(G), "checker": 42(P), "verdict": "passed", ...}
+summary = {"language": "bafy...L", "objects": ..., "refs": ...}        the translate tool's output
+```
+
+To find the tools for `L` before any run exists, the node that built a tool signs one object (signed
+as a check run is, core 4.5):
+
+```
+{"type": "tool", "role": "checker", "language": 42(L), "program": 42(P), "built_from": 42(S)}
+```
+
+| `role`     | `program` does                                        | Lean example                         |
+| ---------- | ----------------------------------------------------- | ------------------------------------ |
+| checker    | decides a construction against a goal in `L`          | Lean's kernel at 4.37.0, plus export |
+| translator | turns a tool's output (an export) into objects in `L` | `cronch-lean4-translate`             |
+| elaborator | turns source text into what the translator reads      | `lean` at 4.37.0                     |
+
+- **An entry is not trust.** A reader still chooses `P` for `L`; a false entry yields failed runs or
+  objects that link another `L`, which any node sees.
+- **`built_from`** is the CID of the kept sources `P` was built from, so anyone can rebuild `P` and
+  compare hashes.
+- **One tool, several languages** is several entries. Lean's kernel at 4.36.0-rc2 checks `L_A`; if a
+  future release's kernel accepts two tables, it gets two entries.
+- The platform keeps these today in a private table (library-manager's built tools). The cutover
+  publishes them as `tool` objects, one per release it follows.
+
 ## Each release, automatically
 
 A new release needs no person:
@@ -129,9 +162,9 @@ A new release needs no person:
 | verus, rocq, dafny | hash the libraries the release ships: the prelude, then `L` | the libraries are unchanged             |
 
 The release's kernel or verifier is then built as a checker for that `L`, from kept sources, as the
-platform does today. The platform already follows Lean's and Verus's tags (`follow-releases`); this
-adds the `L` step. A person is needed only for a new form (a new family) or a new name Lean's kernel
-recognizes (the tool's list of built-ins grows).
+platform does today, and published as a `tool` object. The platform already follows Lean's and
+Verus's tags (`follow-releases`); this adds the `L` step. A person is needed only for a new form (a
+new family) or a new name Lean's kernel recognizes (the tool's list of built-ins grows).
 
 ## Specs and programs
 
@@ -146,11 +179,11 @@ recognizes (the tool's list of built-ins grows).
 Every language's hash changes, so every goal, definition and construction's hash changes. Stored
 objects are re-encoded once, as for protocol PR 104: Lean core's objects from fills, and the
 registry's goals and constructions. Mathlib has files but no objects yet, so it costs nothing.
-Order: protocol (core `language` and `language-family` shapes, `NOT` beside all-of and any-of,
-Section 7 without composition and negation, `lean4.md` without Section 2's release table and with
-its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes, translate tool, vectors,
-JS), then one platform PR (languages by hash everywhere, `lean_versions()` and `spec_lang` strings
-gone, re-encode job).
+Order: protocol (core `language`, `language-family` and `tool` shapes, `NOT` beside all-of and
+any-of, Section 7 without composition and negation, `lean4.md` without Section 2's release table and
+with its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes, translate tool,
+vectors, JS), then one platform PR (languages by hash everywhere, `lean_versions()` and `spec_lang`
+strings gone, re-encode job).
 
 ## Decisions
 
@@ -164,6 +197,7 @@ gone, re-encode job).
 - Nolan, 2026-12-16 22:18Z (review threads): a family is `{name, forms}`; composition is checker
   code and negation the core `NOT` combinator, so no program pulled from a repo is in a language's
   identity.
+- Nolan, 2026-12-16 23:04Z: tools link to languages by a signed `tool` object, designed in this PR.
 
 ## Open questions
 
