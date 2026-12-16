@@ -37,12 +37,10 @@ impl Kind {
     }
 }
 
-/// The `dafny` language.
+/// The `dafny` language: a statement names no library.
 pub fn language() -> Language {
-    Language {
-        name: String::from("dafny"),
-        rules: b"dafny, as specified by spec/languages/dafny.md".to_vec(),
-    }
+    use crate::language::{dafny, form, language};
+    language(&dafny(), form("dafny/prelude", alloc::vec![]))
 }
 
 /// The content hash of the `dafny` language.

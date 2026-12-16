@@ -1,0 +1,25 @@
+; The forms of the rocq language family (rocq.md).
+
+rocq-source = {
+  "type": "rocq/source",
+  "imports": [* link],
+  "text": tstr,
+  "links": [* reference],
+}
+
+rocq-file = {
+  "type": "rocq/file",
+  "path": tstr,
+  "text": tstr,
+  "requires": [* link],
+}
+
+rocq-prelude = {
+  "type": "rocq/prelude",
+  "theories": tstr,
+  "plugins": tstr,
+}
+
+reference = ["goal", link] / ["value", link, link]
+
+link = #6.42(bstr .size 37)

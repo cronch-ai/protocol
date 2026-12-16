@@ -1,7 +1,7 @@
 //! Translation (spec/languages/lean4.md, "Translation"): the declarations of an export that
 //! lean4export (<https://github.com/leanprover/lean4export>) wrote, as kernel-form objects.
 
-use super::builtins::Builtin;
+use super::builtins::{Builtin, NAMES};
 use super::json::{self, Json};
 use super::kernel::{
     Constructor, Expr, Hints, InductiveType, Item, Kernel, Level, QuotConstant, Recursor, Ref,
@@ -10,7 +10,7 @@ use super::kernel::{
 use super::{Name, NamePart};
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::object::{Construction, Definition, Goal, Object};
+use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec;
@@ -186,6 +186,91 @@ pub fn translate_with(
     builtins: &[Builtin],
     fixed: &BTreeMap<Name, Ref>,
 ) -> Result<Translation, Error> {
+    translate_only(x, language, builtins, fixed, None)
+}
+
+/// The constants that the export declares.
+pub fn declared(x: &Export) -> Result<BTreeSet<Name>, Error> {
+    let mut out = BTreeSet::new();
+    for d in &x.decls {
+        let (kind, v) = kind_of(d).ok_or(bad("a declaration of no kind"))?;
+        if kind == "inductive" {
+            for key in ["types", "ctors", "recs"] {
+                for t in list(v, key)? {
+                    out.insert(x.name(num(t.get("name"))?)?.clone());
+                }
+            }
+        } else {
+            out.insert(x.name(num(v.get("name"))?)?.clone());
+        }
+    }
+    Ok(out)
+}
+
+/// The language of an export and its translation (spec/languages/lean4.md, "Translation"). The
+/// built-ins come from `fixed` if it has a reference for each, as the summary of the library that
+/// declares them gives; otherwise the export declares every one of them, and they and the
+/// declarations they use are translated in the base language first. Each built-in's reference
+/// makes the table, and the table the language.
+pub fn translate_language(
+    x: &Export,
+    fixed: &BTreeMap<Name, Ref>,
+) -> Result<(Language, Translation), Error> {
+    let names: Vec<Name> = NAMES.iter().map(|(n, _)| builtin_name(n)).collect();
+    let table_from = |refs: &BTreeMap<Name, Ref>| -> Option<Vec<Builtin>> {
+        NAMES
+            .iter()
+            .zip(&names)
+            .map(|((n, role), name)| {
+                Some(Builtin {
+                    name: (*n).into(),
+                    role: *role,
+                    reference: *refs.get(name)?,
+                })
+            })
+            .collect()
+    };
+    if let Some(table) = table_from(fixed) {
+        let l = super::language(&table);
+        let h = Object::Language(l.clone()).content_hash();
+        let mut t = translate_with(x, &h, &table, fixed)?;
+        t.objects.insert(h, Object::Language(l.clone()));
+        return Ok((l, t));
+    }
+    let own = declared(x)?;
+    if !names.iter().all(|n| own.contains(n)) {
+        return Err(bad(
+            "an export that declares not every built-in, without a summary that has them",
+        ));
+    }
+    let base = super::base();
+    let base_hash = Object::Language(base.clone()).content_hash();
+    let first = translate_only(x, &base_hash, &[], fixed, Some(&names))?;
+    let table = table_from(&first.refs)
+        .ok_or(bad("a built-in that has no translation in the base language"))?;
+    let l = super::language(&table);
+    let h = Object::Language(l.clone()).content_hash();
+    let mut both = fixed.clone();
+    both.extend(first.refs.iter().map(|(n, r)| (n.clone(), *r)));
+    let mut t = translate_with(x, &h, &table, &both)?;
+    t.objects.extend(first.objects);
+    t.untranslated.extend(first.untranslated);
+    t.objects.insert(base_hash, Object::Language(base));
+    t.objects.insert(h, Object::Language(l.clone()));
+    let f = super::family();
+    t.objects
+        .insert(Object::LanguageFamily(f.clone()).content_hash(), Object::LanguageFamily(f));
+    Ok((l, t))
+}
+
+/// `translate_with`, of only the declarations that `roots` need, if given.
+fn translate_only(
+    x: &Export,
+    language: &Hash,
+    builtins: &[Builtin],
+    fixed: &BTreeMap<Name, Ref>,
+    roots: Option<&[Name]>,
+) -> Result<Translation, Error> {
     let builtin_refs = builtin_refs(builtins);
     let mut groups: Vec<Group> = Vec::new();
     let mut quot = Group {
@@ -260,7 +345,17 @@ pub fn translate_with(
             Ok(out)
         })
         .collect::<Result<_, Error>>()?;
-    let order = topological(&uses)?;
+    let mut order = topological(&uses)?;
+    if let Some(roots) = roots {
+        let mut needed = BTreeSet::new();
+        let mut stack: Vec<usize> = roots.iter().filter_map(|n| owner.get(n).copied()).collect();
+        while let Some(g) = stack.pop() {
+            if needed.insert(g) {
+                stack.extend(uses[g].iter().copied());
+            }
+        }
+        order.retain(|g| needed.contains(g));
+    }
 
     let mut t = Translation {
         refs: fixed.clone(),

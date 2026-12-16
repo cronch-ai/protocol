@@ -20,12 +20,29 @@ pub const FILE: &str = "rocq/file";
 /// The first identifiers of the libraries that a release ships.
 pub const RESERVED: [&str; 2] = ["Corelib", "Ltac2"];
 
-/// The `rocq` language.
+/// The git tree ids of `theories` (`Corelib` and `Ltac2`) and `plugins` in the commit of release
+/// `9.3.0`.
+pub const THEORIES: &str = "ee16b4a05d720d9f8a8a358507d545d94c777284";
+pub const PLUGINS: &str = "012a36b0080080ff17f24c2b2690a0e307b2f56d";
+
+/// The `rocq` language whose prelude is the libraries and plugins with these git tree ids.
+pub fn language_of(theories: &str, plugins: &str) -> Language {
+    use crate::language::{form, language, rocq};
+    language(
+        &rocq(),
+        form(
+            "rocq/prelude",
+            alloc::vec![
+                ("theories", crate::wire::text(theories)),
+                ("plugins", crate::wire::text(plugins)),
+            ],
+        ),
+    )
+}
+
+/// The `rocq` language of release `9.3.0`.
 pub fn language() -> Language {
-    Language {
-        name: String::from("rocq"),
-        rules: b"rocq, as specified by spec/languages/rocq.md".to_vec(),
-    }
+    language_of(THEORIES, PLUGINS)
 }
 
 /// The content hash of the `rocq` language.

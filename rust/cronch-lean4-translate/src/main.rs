@@ -1,11 +1,12 @@
 //! Translates a library's export into objects, once, linking to the objects of the libraries it
 //! uses instead of translating them again.
 //!
-//! cronch-lean4-translate <version> <export.ndjson> <out dir> [<summary.json> ...]
+//! cronch-lean4-translate <export.ndjson> <out dir> [<summary.json> ...]
 //!
-//! `version` is the number of the `lean4` version to translate in. Each `summary.json` is the
-//! summary of a library the export uses, as this tool printed it: every name it has a reference
-//! for is passed as already translated. Each object made is written to `<out dir>/<its content
+//! Each `summary.json` is the summary of a library the export uses, as this tool printed it: every
+//! name it has a reference for is passed as already translated. The language is the one that the
+//! built-ins' references make (spec/languages/lean4.md, "Translation"): those of a summary, or,
+//! if no summary has them, those of the export, which then declares every built-in. Each object made is written to `<out dir>/<its content
 //! hash>`, as `bafy...`. Then the library's summary is printed:
 //!
 //! ```json
@@ -15,12 +16,15 @@
 //!  "untranslated": ["..."]}
 //! ```
 //!
-//! `objects` names each object made, with the objects it links to besides its language. `refs`
-//! has the export's own names only, not those of a used library.
+//! `objects` names each object made, with the objects it links to besides its language and the
+//! base language. The family, the base language and the language are among the objects when the
+//! export declares the built-ins. `refs` has the export's own names only, not those of a used
+//! library. Every summary passed must have the same `language` as the result.
 
 use cronch_protocol::lean4::kernel::Ref;
 use cronch_protocol::lean4::translate::{self, Export};
 use cronch_protocol::lean4::{self, Name, NamePart};
+use cronch_protocol::object::Object;
 use cronch_protocol::Hash;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
@@ -28,22 +32,21 @@ use std::process::exit;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() < 3 {
-        eprintln!(
-            "usage: cronch-lean4-translate <version> <export.ndjson> <out dir> [<summary.json> ...]"
-        );
+    if args.len() < 2 {
+        eprintln!("usage: cronch-lean4-translate <export.ndjson> <out dir> [<summary.json> ...]");
         exit(2);
     }
-    let number: u64 = args[0].parse().unwrap_or_else(|_| fail("a version number"));
-    let version = lean4::VERSIONS
-        .iter()
-        .find(|v| v.number == number)
-        .unwrap_or_else(|| fail("an unknown version of lean4"));
-    let language = version.language_hash();
     let mut fixed = BTreeMap::new();
-    for path in &args[3..] {
+    let mut linked = Vec::new();
+    for path in &args[2..] {
         let text = read(path);
         let summary: Value = serde_json::from_str(&text).unwrap_or_else(|_| fail(path));
+        linked.push(
+            summary["language"]
+                .as_str()
+                .unwrap_or_else(|| fail("a summary without a language"))
+                .to_string(),
+        );
         let refs = summary["refs"]
             .as_object()
             .unwrap_or_else(|| fail("a summary without refs"));
@@ -51,11 +54,16 @@ fn main() {
             fixed.insert(name(n), ref_of(r).unwrap_or_else(|| fail(n)));
         }
     }
-    let export = Export::parse(&read(&args[1])).unwrap_or_else(|e| fail(&format!("{e:?}")));
-    let made = translate::translate_with(&export, &language, version.builtins, &fixed)
-        .unwrap_or_else(|e| fail(&format!("{e:?}")));
-    let out = std::path::Path::new(&args[2]);
-    std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[2]));
+    let export = Export::parse(&read(&args[0])).unwrap_or_else(|e| fail(&format!("{e:?}")));
+    let (l, made) =
+        translate::translate_language(&export, &fixed).unwrap_or_else(|e| fail(&format!("{e:?}")));
+    let language = Object::Language(l).content_hash();
+    let base = Object::Language(lean4::base()).content_hash();
+    if linked.iter().any(|h| *h != language.to_string()) {
+        fail::<()>("a summary in another language than the built-ins make");
+    }
+    let out = std::path::Path::new(&args[1]);
+    std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[1]));
     let mut objects = Map::new();
     for (h, o) in &made.objects {
         let file = out.join(h.to_string());
@@ -63,7 +71,7 @@ fn main() {
         let links: Vec<Value> = o
             .links()
             .iter()
-            .filter(|l| **l != language)
+            .filter(|l| **l != language && **l != base)
             .map(|l| Value::from(l.to_string()))
             .collect();
         objects.insert(h.to_string(), links.into());

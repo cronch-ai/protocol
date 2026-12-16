@@ -37,6 +37,7 @@ pub mod http;
 pub mod inclusion;
 #[cfg(feature = "jobs")]
 pub mod jobs;
+pub mod language;
 #[cfg(feature = "lean4")]
 pub mod lean4;
 mod lemmas;
