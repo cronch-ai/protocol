@@ -259,9 +259,19 @@ def check_definition(m):
     check_form(m["body"])
 
 
+def check_check_run(m):
+    fields(m, "check_run", ("construction", "goal", "checker", "verdict", "signed"))
+    for key in ("construction", "goal", "checker"):
+        check_link(m[key], key)
+    if m["verdict"] not in ("passed", "failed"):
+        raise Invalid("a verdict is passed or failed")
+    check_bytes(m["signed"])
+
+
 OBJECTS = {
     "language": check_language,
-    "goal": check_goal, "construction": check_construction, "definition": check_definition}
+    "goal": check_goal, "construction": check_construction, "definition": check_definition,
+    "check_run": check_check_run}
 
 
 def check_object(m):
@@ -1102,6 +1112,7 @@ def mldsa_verify(public, message, signature, context=b""):
 # --- signed/v1
 
 SIGNED_PREFIX = b"cronch/signed/v1\x00"
+CHECK_RUN_PREFIX = b"cronch/check-run/v1\x00"
 
 # Each algorithm's sizes of public key and signature, under its JOSE name.
 SIGNED_ALGORITHMS = {"Ed25519": (32, 64), "ML-DSA-65": (1952, 3309)}
@@ -1195,6 +1206,77 @@ def check_signed(envelope, receiver):
     if "audience" in m and m["audience"] not in receiver:
         raise WrongAudience()
     return m["key"]
+
+
+def check_run_signed(run):
+    """The key and signatures in a check run's `signed`."""
+    m = decode(run["signed"])
+    if not isinstance(m, dict) or set(m) != {"key", "signature"}:
+        raise Invalid("not a map of key and signature")
+    check_signer_key(m["key"])
+    check_signatures(m["signature"], m["key"])
+    return m
+
+
+def check_run_signed_bytes(run):
+    """The prefix, then the check run with signature removed from its `signed`."""
+    unsigned = {"key": check_run_signed(run)["key"]}
+    return CHECK_RUN_PREFIX + encode({**run, "signed": encode(unsigned)})
+
+
+def check_run_signer(run):
+    """The signer's key, if the check run's signatures verify."""
+    m = check_run_signed(run)
+    if not verify_signatures(m["key"], check_run_signed_bytes(run), m["signature"]):
+        raise BadSignature()
+    return m["key"]
+
+
+def check_run_outcome(b):
+    """None if the signatures of the check run `b` verify, else why not."""
+    try:
+        run = decode(b)
+        check_check_run(run)
+    except Invalid:
+        return "not a valid check run"
+    try:
+        check_run_signer(run)
+    except BadSignature:
+        return "signature"
+    except Invalid:
+        return "invalid"
+    return None
+
+
+def run_check_runs(directory):
+    failures, total = [], 0
+
+    def expect(condition, name, what):
+        if not condition:
+            failures.append(f"{name}: {what}")
+
+    file = "signed-v1-check-runs.json"
+    for v in json.loads((directory / file).read_text())["vectors"]:
+        total += 1
+        name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
+        result = check_run_outcome(b)
+        if not v["valid"]:
+            expect(result == v["error"], name, f"outcome {result}, not {v['error']}")
+            continue
+        expect(result is None, name, f"rejected a valid vector ({result})")
+        if result is not None:
+            continue
+        run = decode(b)
+        m = check_run_signed(run)
+        message = check_run_signed_bytes(run)
+        expect(encode(m) == run["signed"], name, "signed re-encodes to different bytes")
+        expect(message.hex() == v["signed_bytes"], name, "signed bytes differ")
+        expect(key_text(m["key"]) == v["key"], name, "key differs")
+        secret = secret_key(v["secret_key"])
+        expect(public_key_of(secret) == m["key"], name, "not the secret key's public key")
+        expect(sign_with(secret, message) == m["signature"], name, "signature differs")
+        expect(text_form(multihash(b)) == v["hash"], name, "content hash differs")
+    return total, failures
 
 
 def extension_outcome(namespace, check, b):
@@ -4412,6 +4494,7 @@ def main():
     total, failures = run(directory)
     for run_extension in (
         run_budget,
+        run_check_runs,
         run_dafny,
         run_exchange,
         run_execution,

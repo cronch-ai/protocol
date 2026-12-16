@@ -26,7 +26,7 @@ requirement = namespace / extension-name
 
 ; --- Objects (core.md, Section 4).
 
-object = language / goal / construction / definition
+object = language / goal / construction / definition / check-run
 
 language = {
   "type": "language",
@@ -49,6 +49,16 @@ definition = {
   "type": "definition",
   "language": link,
   "body": form,
+}
+
+; The content of `signed` is specified in signed-v1.md, Section 10.
+check-run = {
+  "type": "check_run",
+  "construction": link,
+  "goal": link,
+  "checker": link,
+  "verdict": "passed" / "failed",
+  "signed": bstr,
 }
 
 ; A spec, term or body: a map whose "type" names the form (core.md, Section 7.1). The language

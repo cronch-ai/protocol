@@ -1,11 +1,11 @@
 //! The `signed/v1` vectors.
 
 use super::{b, carrying, complete, example_goal, hex, item, m, nonce, respond, secret_json};
-use super::{secret_key, t, Json};
+use super::{checker, example_check_run, secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
 use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
-use cronch_protocol::{Call, Envelope, Object, Outcome, Payload};
+use cronch_protocol::{Call, CheckRun, Envelope, Object, Outcome, Payload, Verdict};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::{EdwardsPoint, Scalar};
 use serde_json::json;
@@ -34,7 +34,7 @@ fn hybrid_2() -> SecretKey {
     secret_key(Some(ED25519_2), Some(ML_DSA_2))
 }
 
-fn ed25519_1() -> SecretKey {
+pub fn ed25519_1() -> SecretKey {
     secret_key(Some(ED25519_1), None)
 }
 
@@ -453,6 +453,197 @@ pub fn vectors() -> Json {
     }
     json!({
         "description": "The signed/v1 extension. Every vector is a valid envelope under the core. A key's text form, in `key` and `receiver`, is the hex of its encoding. For a valid vector, the data under `signed/v1` in `ext` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, Ed25519 as RFC 8032, Section 5.1.6 (https://www.rfc-editor.org/rfc/rfc8032#section-5.1.6) specifies, and ML-DSA-65 by ML-DSA.KeyGen_internal from the seed, then the deterministic variant of ML-DSA.Sign of FIPS 204 with the empty context string; and `request_hash` is the SHA-256 digest of the envelope's bytes. For an invalid vector, a receiver that implements the extension MUST discard the message; `error` is `invalid` if the data violates the encoding profile, does not match spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify. A vector with `receiver` is processed by a receiver whose only key is `receiver`, and one without it by a receiver with no key; `error` is `audience` if the data names an audience that is not a key of the receiver.",
+        "vectors": out,
+    })
+}
+
+pub fn check_run_vectors() -> Json {
+    let sign = |verdict, secret: &SecretKey| {
+        signed::sign_check_run(
+            complete().content_hash(),
+            example_goal().content_hash(),
+            checker().content_hash(),
+            verdict,
+            secret,
+        )
+        .unwrap()
+    };
+    let by_ed25519 = example_check_run();
+    let by_hybrid = sign(Verdict::Passed, &hybrid_1());
+    let valid = vec![
+        (
+            "a check run signed by an Ed25519 key alone",
+            ed25519_1(),
+            by_ed25519.clone(),
+        ),
+        (
+            "a failed check run signed by an Ed25519 key alone",
+            ed25519_1(),
+            sign(Verdict::Failed, &ed25519_1()),
+        ),
+        (
+            "a check run signed by a key of both algorithms",
+            hybrid_1(),
+            by_hybrid.clone(),
+        ),
+        (
+            "a check run signed by an ML-DSA-65 key alone",
+            ml_dsa_1(),
+            sign(Verdict::Passed, &ml_dsa_1()),
+        ),
+    ];
+
+    let data = Signed::decode(&by_hybrid.signed).unwrap();
+    let ed_key = *data.key().ed25519().unwrap();
+    let ed_sig = *data.signature().ed25519().unwrap();
+    let ml_sig = *data.signature().ml_dsa_65().unwrap();
+    let key = || item(&data.key().encode());
+    let signature = || item(&data.signature().encode());
+    let malformed = vec![
+        ("signed that is not a map", b(&ed_key)),
+        ("signed without signature", m(vec![("key", key())])),
+        ("signed without key", m(vec![("signature", signature())])),
+        (
+            "signed with an audience",
+            m(vec![
+                ("key", key()),
+                ("audience", key()),
+                ("signature", signature()),
+            ]),
+        ),
+        (
+            "a key of both algorithms with only an Ed25519 signature",
+            m(vec![
+                ("key", key()),
+                ("signature", m(vec![(ED25519, b(&ed_sig))])),
+            ]),
+        ),
+    ];
+    let malformed = malformed
+        .into_iter()
+        .map(|(name, data)| (name, cbor::encode(&data)))
+        .chain([("signed that is not in the encoding profile", vec![0xff])])
+        .map(|(name, signed)| {
+            let run = CheckRun {
+                signed,
+                ..by_hybrid.clone()
+            };
+            (name, "invalid", run)
+        });
+
+    let flipped = |ed: bool| {
+        let (mut ed_sig, mut ml_sig) = (ed_sig, ml_sig);
+        if ed {
+            ed_sig[0] ^= 1;
+        } else {
+            ml_sig[0] ^= 1;
+        }
+        let signature = Signatures::new(Some(ed_sig), Some(ml_sig)).unwrap();
+        CheckRun {
+            signed: Signed::new(*data.key(), None, signature).unwrap().encode(),
+            ..by_hybrid.clone()
+        }
+    };
+    let as_envelope = {
+        let secret = ed25519_1();
+        let key = signed::public_key(&secret);
+        let mut message = signed::PREFIX.to_vec();
+        let bytes = signed::check_run_signed_bytes(&by_ed25519, &key);
+        message.extend_from_slice(&bytes[signed::CHECK_RUN_PREFIX.len()..]);
+        let signature = signed::sign_bytes(&secret, &message).unwrap();
+        CheckRun {
+            signed: Signed::new(key, None, signature).unwrap().encode(),
+            ..by_ed25519.clone()
+        }
+    };
+    let bad = vec![
+        (
+            "the verdict changed after signing",
+            CheckRun {
+                verdict: Verdict::Failed,
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the goal changed after signing",
+            CheckRun {
+                goal: checker().content_hash(),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the checker changed after signing",
+            CheckRun {
+                checker: complete().content_hash(),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the construction changed after signing",
+            CheckRun {
+                construction: checker().content_hash(),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the signatures of another key",
+            CheckRun {
+                signed: Signed::new(signed::public_key(&hybrid_2()), None, *data.signature())
+                    .unwrap()
+                    .encode(),
+                ..by_hybrid.clone()
+            },
+        ),
+        (
+            "a valid ML-DSA-65 signature and an Ed25519 signature with a bit flipped",
+            flipped(true),
+        ),
+        (
+            "a valid Ed25519 signature and an ML-DSA-65 signature with a bit flipped",
+            flipped(false),
+        ),
+        (
+            "signed under the prefix of an envelope, cronch/signed/v1",
+            as_envelope,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, run)| (name, "signature", run));
+
+    let mut out = Vec::new();
+    for (name, secret, run) in valid {
+        let bytes = run.encode();
+        let decoded = CheckRun::decode(&bytes).unwrap();
+        let key = signed::public_key(&secret);
+        assert_eq!(signed::verify_check_run(&decoded), Ok(key), "{name}");
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": true,
+            "secret_key": secret_json(&secret),
+            "key": key.to_string(),
+            "signed_bytes": hex(&signed::check_run_signed_bytes(&decoded, &key)),
+            "hash": decoded.content_hash().to_string(),
+        }));
+    }
+    for (name, error, run) in malformed.chain(bad) {
+        let bytes = run.encode();
+        let decoded = CheckRun::decode(&bytes).expect(name);
+        let kind = match signed::verify_check_run(&decoded) {
+            Err(signed::Discard::BadSignature) => "signature",
+            Err(signed::Discard::Invalid(_)) => "invalid",
+            Err(signed::Discard::WrongAudience) | Ok(_) => panic!("accepted: {name}"),
+        };
+        assert_eq!(kind, error, "{name}");
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": false,
+            "error": error,
+        }));
+    }
+    json!({
+        "description": "The signatures of check runs (spec/signed-v1.md, Section 10). Every vector is a valid check run under the core. A key's text form, in `key`, is the hex of its encoding. For a valid vector, the content of `signed` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, as for the vectors of signed-v1.json; and `hash` is the check run's content hash. For an invalid vector, the signatures do not verify, and a node MUST NOT count the check run; `error` is `invalid` if the content of `signed` violates the encoding profile, does not match the rule `check-run-signed` of spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify.",
         "vectors": out,
     })
 }

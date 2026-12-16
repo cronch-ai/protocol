@@ -22,7 +22,7 @@ mod verus;
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::hash::MULTIHASH_LEN;
 use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
-use cronch_protocol::{Language, Object, Outcome, Payload, Reason, Response};
+use cronch_protocol::{CheckRun, Language, Object, Outcome, Payload, Reason, Response, Verdict};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -332,6 +332,54 @@ pub fn complete() -> Construction {
     }
 }
 
+/// A construction that is a checker's program.
+pub fn checker() -> Construction {
+    Construction {
+        term: form("text", vec![("text", t("accept t for g when t proves g"))]),
+    }
+}
+
+/// The check run that says the checker gave `verdict` on `construction` against `goal`, signed
+/// with the first Ed25519 key of the `signed/v1` vectors.
+fn check_run(construction: &Construction, goal: &Goal, verdict: Verdict) -> CheckRun {
+    cronch_protocol::signed::sign_check_run(
+        construction.content_hash(),
+        goal.content_hash(),
+        checker().content_hash(),
+        verdict,
+        &signed_v1::ed25519_1(),
+    )
+    .unwrap()
+}
+
+/// The check run of most vectors: the checker passed the complete construction against the goal.
+pub fn example_check_run() -> CheckRun {
+    check_run(&complete(), &example_goal(), Verdict::Passed)
+}
+
+fn pure_program_goal() -> Goal {
+    program_goal(arr(vec![]), "every run is a prefix of [halted (2 * n)]")
+}
+
+fn effectful_program_goal() -> Goal {
+    program_goal(
+        arr(vec![m(vec![
+            (
+                "signature",
+                signatures::signature("http").content_hash().to_link(),
+            ),
+            ("operations", arr(vec![t("get")])),
+        ])]),
+        "every run is a prefix of [requested get url, answered r, halted r]",
+    )
+}
+
+fn program(text: &str) -> Construction {
+    Construction {
+        term: form("text", vec![("text", t(text))]),
+    }
+}
+
 fn effect_signature() -> Definition {
     Definition {
         language: example(),
@@ -408,22 +456,42 @@ fn objects() -> Vec<(&'static str, Object)> {
         ("definition", Object::Definition(effect_signature())),
         (
             "goal of a pure program: an effects goal with no uses",
-            Object::Goal(program_goal(
-                arr(vec![]),
-                "every run is a prefix of [halted (2 * n)]",
-            )),
+            Object::Goal(pure_program_goal()),
         ),
         (
             "goal of an effectful program: an effects goal that uses http.get",
-            Object::Goal(program_goal(
-                arr(vec![m(vec![
-                    (
-                        "signature",
-                        signatures::signature("http").content_hash().to_link(),
-                    ),
-                    ("operations", arr(vec![t("get")])),
-                ])]),
-                "every run is a prefix of [requested get url, answered r, halted r]",
+            Object::Goal(effectful_program_goal()),
+        ),
+        (
+            "construction K, the program of a checker",
+            Object::Construction(checker()),
+        ),
+        (
+            "check run of a proof: K passed the complete construction against the goal",
+            Object::CheckRun(example_check_run()),
+        ),
+        (
+            "check run: K failed the complete construction against goal H",
+            Object::CheckRun(check_run(&complete(), &figure().2, Verdict::Failed)),
+        ),
+        (
+            "check run of a partial construction: K passed C against G, relative to its hole H",
+            Object::CheckRun(check_run(&figure().3, &figure().1, Verdict::Passed)),
+        ),
+        (
+            "check run of a pure program: K passed it against its goal",
+            Object::CheckRun(check_run(
+                &program("fun n => halt (2 * n)"),
+                &pure_program_goal(),
+                Verdict::Passed,
+            )),
+        ),
+        (
+            "check run of an effectful program: K passed it against its goal",
+            Object::CheckRun(check_run(
+                &program("fun url => get url >>= halt"),
+                &effectful_program_goal(),
+                Verdict::Passed,
             )),
         ),
         (
@@ -450,6 +518,18 @@ fn goal_fields() -> Vec<(&'static str, Value)> {
         ("type", t("goal")),
         ("language", example().to_link()),
         ("spec", form("text", vec![("text", t("True"))])),
+    ]
+}
+
+fn check_run_fields() -> Vec<(&'static str, Value)> {
+    let run = example_check_run();
+    vec![
+        ("type", t("check_run")),
+        ("construction", run.construction.to_link()),
+        ("goal", run.goal.to_link()),
+        ("checker", run.checker.to_link()),
+        ("verdict", t("passed")),
+        ("signed", b(&run.signed)),
     ]
 }
 
@@ -547,6 +627,38 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
         (
             "construction with holes, which its links replace",
             construction(vec![("holes", arr(vec![]))]),
+        ),
+        (
+            "check run whose verdict is neither passed nor failed",
+            m(with(check_run_fields(), "verdict", t("valid"))),
+        ),
+        (
+            "check run whose checker is a hash, not a link",
+            m(with(check_run_fields(), "checker", mh(&lo))),
+        ),
+        (
+            "check run whose checker is a name",
+            m(with(check_run_fields(), "checker", t("kernel"))),
+        ),
+        (
+            "check run without its signed",
+            m(without(check_run_fields(), "signed")),
+        ),
+        (
+            "check run whose signed is a map, not a byte string",
+            m(with(
+                check_run_fields(),
+                "signed",
+                item(&example_check_run().signed),
+            )),
+        ),
+        (
+            "check run without its goal",
+            m(without(check_run_fields(), "goal")),
+        ),
+        (
+            "check run with an undefined key",
+            m(with(check_run_fields(), "signer", t("did:web:example.org"))),
         ),
         (
             "definition without its language",
@@ -1073,6 +1185,11 @@ fn main() {
     write(&dir, "exchange-v1.json", exchange_v1::vectors());
     write(&dir, "execution-v1.json", execution_v1::vectors());
     write(&dir, "signed-v1.json", signed_v1::vectors());
+    write(
+        &dir,
+        "signed-v1-check-runs.json",
+        signed_v1::check_run_vectors(),
+    );
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());
     write(&dir, "jobs-v1.json", jobs_v1::vectors());
     write(&dir, "http.json", http::vectors());

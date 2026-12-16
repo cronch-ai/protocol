@@ -1,13 +1,20 @@
 ; Cronch Federation Protocol: the signed/v1 extension.
 ;
-; The data carried under the namespace "signed/v1" in an envelope's `ext`. It is encoded in the
-; profile of core.md, Section 2, as the content of that byte string. Requirements that CDDL
-; cannot express (that `signature` has the same map keys as `key`, the encoding of the public keys
-; and of the signatures, and the bytes signed) are specified in signed-v1.md.
+; The data carried under the namespace "signed/v1" in an envelope's `ext`, and in the `signed` of
+; a check run. Each is encoded in the profile of core.md, Section 2, as the content of that byte
+; string. Requirements that CDDL cannot express (that `signature` has the same map keys as `key`,
+; the encoding of the public keys and of the signatures, and the bytes signed) are specified in
+; signed-v1.md.
 
 signed = {
   "key": key,
   ? "audience": key,
+  "signature": signatures,
+}
+
+; The `signed` of a check run (core.md, Section 4.5).
+check-run-signed = {
+  "key": key,
   "signature": signatures,
 }
 

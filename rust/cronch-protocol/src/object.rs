@@ -1,7 +1,8 @@
-//! Objects: languages, goals, constructions and definitions, identified by their content hashes.
+//! Objects: languages, goals, constructions, definitions and check runs, identified by their
+//! content hashes.
 //!
-//! Verified for `Language`, `Goal`, `Construction`, `Definition` and `Object`, with each object
-//! compared by its view (`SGoal` and so on):
+//! Verified for `Language`, `Goal`, `Construction`, `Definition`, `CheckRun` and `Object`, with
+//! each object compared by its view (`SGoal` and so on):
 //!
 //! - `decode` never panics. If it returns an object, the bytes are that object's encoding and the
 //!   object is well formed.
@@ -116,7 +117,34 @@ pub struct Definition {
     pub body: Value,
 }
 
-/// Any of the four objects: what `fetch` returns, or a message can carry unasked.
+/// What a checker said of a construction against a goal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+pub enum Verdict {
+    Passed,
+    Failed,
+}
+
+/// One checker's verdict on one construction against one goal, signed by whoever ran the checker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
+#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+pub struct CheckRun {
+    pub construction: Hash,
+    pub goal: Hash,
+    /// The content hash of the checker's program.
+    pub checker: Hash,
+    pub verdict: Verdict,
+    /// The signer's key and signatures: `signed/v1` data, which `signed::verify_check_run` reads.
+    #[cfg_attr(feature = "serde", serde(with = "crate::serialization::bytes"))]
+    #[cfg_attr(feature = "tsify", tsify(type = "Uint8Array"))]
+    pub signed: Vec<u8>,
+}
+
+/// Any object: what `fetch` returns, or a message can carry unasked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(tag = "type", rename_all = "snake_case"))]
@@ -127,6 +155,20 @@ pub enum Object {
     Goal(Goal),
     Construction(Construction),
     Definition(Definition),
+    CheckRun(CheckRun),
+}
+
+impl Verdict {
+    /// The verdict as a check run writes it.
+    pub fn as_str(&self) -> (s: &'static str)
+        ensures
+            s@ == verdict_text(*self),
+    {
+        match self {
+            Verdict::Passed => "passed",
+            Verdict::Failed => "failed",
+        }
+    }
 }
 
 pub(crate) fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
@@ -160,12 +202,22 @@ pub struct SDefinition {
     pub body: SValue,
 }
 
+/// A check run as a value.
+pub struct SCheckRun {
+    pub construction: Hash,
+    pub goal: Hash,
+    pub checker: Hash,
+    pub verdict: Verdict,
+    pub signed: Seq<u8>,
+}
+
 /// An object as a value.
 pub enum SObject {
     Language(SLanguage),
     Goal(SGoal),
     Construction(SConstruction),
     Definition(SDefinition),
+    CheckRun(SCheckRun),
 }
 
 impl View for Language {
@@ -200,6 +252,20 @@ impl View for Definition {
     }
 }
 
+impl View for CheckRun {
+    type V = SCheckRun;
+
+    open spec fn view(&self) -> SCheckRun {
+        SCheckRun {
+            construction: self.construction,
+            goal: self.goal,
+            checker: self.checker,
+            verdict: self.verdict,
+            signed: self.signed@,
+        }
+    }
+}
+
 impl View for Object {
     type V = SObject;
 
@@ -209,6 +275,7 @@ impl View for Object {
             Object::Goal(g) => SObject::Goal(g@),
             Object::Construction(c) => SObject::Construction(c@),
             Object::Definition(d) => SObject::Definition(d@),
+            Object::CheckRun(r) => SObject::CheckRun(r@),
         }
     }
 }
@@ -243,12 +310,57 @@ pub open spec fn construction_entries(c: SConstruction) -> Seq<(Seq<u8>, SValue)
     seq![(utf8("term"), c.term), (utf8("type"), text_sv("construction"@))]
 }
 
+pub open spec fn verdict_text(v: Verdict) -> Seq<char> {
+    match v {
+        Verdict::Passed => "passed"@,
+        Verdict::Failed => "failed"@,
+    }
+}
+
+/// `six` without `"type"`.
+pub open spec fn five(goal: SValue, signed: SValue, checker: SValue, verdict: SValue, construction: SValue) -> Seq<
+    (Seq<u8>, SValue),
+> {
+    seq![
+        (utf8("goal"), goal),
+        (utf8("signed"), signed),
+        (utf8("checker"), checker),
+        (utf8("verdict"), verdict),
+        (utf8("construction"), construction),
+    ]
+}
+
+/// The entries of a check run, given the values of its fields other than `"type"`.
+pub open spec fn six(goal: SValue, signed: SValue, checker: SValue, verdict: SValue, construction: SValue) -> Seq<
+    (Seq<u8>, SValue),
+> {
+    seq![
+        (utf8("goal"), goal),
+        (utf8("type"), text_sv("check_run"@)),
+        (utf8("signed"), signed),
+        (utf8("checker"), checker),
+        (utf8("verdict"), verdict),
+        (utf8("construction"), construction),
+    ]
+}
+
+pub open spec fn check_run_entries(r: SCheckRun) -> Seq<(Seq<u8>, SValue)> {
+    six(
+        link_sv(r.goal),
+        SValue::Bytes(r.signed),
+        link_sv(r.checker),
+        text_sv(verdict_text(r.verdict)),
+        link_sv(r.construction),
+    )
+}
+
 pub open spec fn entries_of(o: SObject) -> Seq<(Seq<u8>, SValue)> {
     match o {
         SObject::Language(l) => language_entries(l),
         SObject::Goal(g) => goal_entries(g),
         SObject::Construction(c) => construction_entries(c),
         SObject::Definition(d) => definition_entries(d),
+        SObject::CheckRun(r) => check_run_entries(r),
     }
 }
 
@@ -270,6 +382,7 @@ pub open spec fn kind_of(o: SObject) -> Seq<char> {
         SObject::Goal(_) => "goal"@,
         SObject::Construction(_) => "construction"@,
         SObject::Definition(_) => "definition"@,
+        SObject::CheckRun(_) => "check_run"@,
     }
 }
 
@@ -316,12 +429,17 @@ pub open spec fn wf_definition(d: SDefinition) -> bool {
     wf_form(d.body)
 }
 
+pub open spec fn wf_check_run(r: SCheckRun) -> bool {
+    r.signed.len() < limit()
+}
+
 pub open spec fn wf_object(o: SObject) -> bool {
     match o {
         SObject::Language(l) => wf_language(l),
         SObject::Goal(g) => wf_goal(g),
         SObject::Construction(c) => wf_construction(c),
         SObject::Definition(d) => wf_definition(d),
+        SObject::CheckRun(r) => wf_check_run(r),
     }
 }
 
@@ -340,6 +458,12 @@ pub(crate) proof fn lemma_keys()
         utf8("goal") == seq![103u8, 111, 97, 108],
         utf8("definition") == seq![100u8, 101, 102, 105, 110, 105, 116, 105, 111, 110],
         utf8("construction") == seq![99u8, 111, 110, 115, 116, 114, 117, 99, 116, 105, 111, 110],
+        utf8("signed") == seq![115u8, 105, 103, 110, 101, 100],
+        utf8("checker") == seq![99u8, 104, 101, 99, 107, 101, 114],
+        utf8("verdict") == seq![118u8, 101, 114, 100, 105, 99, 116],
+        utf8("check_run") == seq![99u8, 104, 101, 99, 107, 95, 114, 117, 110],
+        utf8("passed") == seq![112u8, 97, 115, 115, 101, 100],
+        utf8("failed") == seq![102u8, 97, 105, 108, 101, 100],
 {
     broadcast use vstd::string::group_string_axioms;
 
@@ -353,6 +477,24 @@ pub(crate) proof fn lemma_keys()
     reveal_strlit("goal");
     reveal_strlit("definition");
     reveal_strlit("construction");
+    reveal_strlit("signed");
+    reveal_strlit("checker");
+    reveal_strlit("verdict");
+    reveal_strlit("check_run");
+    reveal_strlit("passed");
+    reveal_strlit("failed");
+    assert(is_ascii("signed"));
+    assert(is_ascii("checker"));
+    assert(is_ascii("verdict"));
+    assert(is_ascii("check_run"));
+    assert(is_ascii("passed"));
+    assert(is_ascii("failed"));
+    assert(utf8("signed") =~= seq![115u8, 105, 103, 110, 101, 100]);
+    assert(utf8("checker") =~= seq![99u8, 104, 101, 99, 107, 101, 114]);
+    assert(utf8("verdict") =~= seq![118u8, 101, 114, 100, 105, 99, 116]);
+    assert(utf8("check_run") =~= seq![99u8, 104, 101, 99, 107, 95, 114, 117, 110]);
+    assert(utf8("passed") =~= seq![112u8, 97, 115, 115, 101, 100]);
+    assert(utf8("failed") =~= seq![102u8, 97, 105, 108, 101, 100]);
     assert(is_ascii("name"));
     assert(is_ascii("type"));
     assert(is_ascii("rules"));
@@ -419,6 +561,17 @@ proof fn lemma_kinds()
         "goal"@ != "construction"@,
         "goal"@ != "definition"@,
         "construction"@ != "definition"@,
+        encode_utf8("check_run"@) == utf8("check_run"),
+        "check_run"@ != "language"@,
+        "check_run"@ != "goal"@,
+        "check_run"@ != "construction"@,
+        "check_run"@ != "definition"@,
+        wf_text(utf8("check_run")),
+        encode_utf8("passed"@) == utf8("passed"),
+        encode_utf8("failed"@) == utf8("failed"),
+        "passed"@ != "failed"@,
+        wf_text(utf8("passed")),
+        wf_text(utf8("failed")),
         wf_text(utf8("language")),
         wf_text(utf8("goal")),
         wf_text(utf8("definition")),
@@ -435,6 +588,75 @@ proof fn lemma_kinds()
     assert(utf8("goal").len() != utf8("construction").len());
     assert(utf8("goal").len() != utf8("definition").len());
     assert(utf8("construction").len() != utf8("definition").len());
+    lemma_encode_utf8_valid("check_run"@);
+    lemma_encode_utf8_valid("passed"@);
+    lemma_encode_utf8_valid("failed"@);
+    assert(utf8("check_run").len() != utf8("language").len());
+    assert(utf8("check_run").len() != utf8("goal").len());
+    assert(utf8("check_run").len() != utf8("construction").len());
+    assert(utf8("check_run").len() != utf8("definition").len());
+    assert(utf8("passed")[0] != utf8("failed")[0]);
+}
+
+proof fn lemma_check_run_keys()
+    ensures
+        crate::cbor::spec::key_lt(utf8("goal"), utf8("type")),
+        crate::cbor::spec::key_lt(utf8("type"), utf8("signed")),
+        crate::cbor::spec::key_lt(utf8("signed"), utf8("checker")),
+        crate::cbor::spec::key_lt(utf8("checker"), utf8("verdict")),
+        crate::cbor::spec::key_lt(utf8("verdict"), utf8("construction")),
+        wf_text(utf8("goal")),
+        wf_text(utf8("type")),
+        wf_text(utf8("signed")),
+        wf_text(utf8("checker")),
+        wf_text(utf8("verdict")),
+        wf_text(utf8("construction")),
+        utf8("goal") != utf8("type"),
+{
+    lemma_keys();
+    lemma_short_key_lt(utf8("goal"), utf8("type"));
+    lemma_short_key_lt(utf8("type"), utf8("signed"));
+    lemma_short_key_lt(utf8("signed"), utf8("checker"));
+    lemma_short_key_lt(utf8("checker"), utf8("verdict"));
+    lemma_short_key_lt(utf8("verdict"), utf8("construction"));
+    lemma_encode_utf8_valid("goal"@);
+    lemma_encode_utf8_valid("type"@);
+    lemma_encode_utf8_valid("signed"@);
+    lemma_encode_utf8_valid("checker"@);
+    lemma_encode_utf8_valid("verdict"@);
+    lemma_encode_utf8_valid("construction"@);
+    assert(utf8("goal")[0] == 103u8 && utf8("type")[0] == 116u8);
+    assert(seq_lt(utf8("goal"), utf8("type")));
+    assert(utf8("checker")[0] == 99u8 && utf8("verdict")[0] == 118u8);
+    assert(seq_lt(utf8("checker"), utf8("verdict")));
+}
+
+proof fn lemma_wf_entries_6(es: Seq<(Seq<u8>, SValue)>, d: nat)
+    requires
+        es.len() == 6,
+    ensures
+        wf_entries(es, d) == {
+            &&& wf_text(es[0].0) && wf(es[0].1, d)
+            &&& wf_text(es[1].0) && wf(es[1].1, d)
+            &&& wf_text(es[2].0) && wf(es[2].1, d)
+            &&& wf_text(es[3].0) && wf(es[3].1, d)
+            &&& wf_text(es[4].0) && wf(es[4].1, d)
+            &&& wf_text(es[5].0) && wf(es[5].1, d)
+            &&& key_lt(es[0].0, es[1].0) && key_lt(es[1].0, es[2].0) && key_lt(es[2].0, es[3].0)
+            &&& key_lt(es[3].0, es[4].0) && key_lt(es[4].0, es[5].0)
+        },
+{
+    let e1 = es.drop_first();
+    let e2 = e1.drop_first();
+    let e3 = e2.drop_first();
+    assert(e1[0] == es[1] && e1[1] == es[2] && e1[2] == es[3] && e1[3] == es[4] && e1[4] == es[5]);
+    assert(e2[0] == es[2] && e2[1] == es[3] && e2[2] == es[4] && e2[3] == es[5]);
+    assert(e3[0] == es[3] && e3[1] == es[4] && e3[2] == es[5]);
+    lemma_wf_entries_3(e3, d);
+    assert(wf_entries(e2, d) == (wf_text(es[2].0) && wf(es[2].1, d) && key_lt(es[2].0, es[3].0)
+        && wf_entries(e3, d)));
+    assert(wf_entries(e1, d) == (wf_text(es[1].0) && wf(es[1].1, d) && key_lt(es[1].0, es[2].0)
+        && wf_entries(e2, d)));
 }
 
 proof fn lemma_wf_entries_3(es: Seq<(Seq<u8>, SValue)>, d: nat)
@@ -504,6 +726,7 @@ pub open spec fn shaped(o: SObject) -> bool {
         SObject::Goal(g) => is_form(g.spec),
         SObject::Construction(c) => is_form(c.term),
         SObject::Definition(d) => is_form(d.body),
+        SObject::CheckRun(_) => true,
     }
 }
 
@@ -537,6 +760,14 @@ proof fn lemma_object_wf(o: SObject)
             lemma_construction_keys();
             lemma_wf_entries_2(es, d);
         },
+        SObject::CheckRun(r) => {
+            lemma_check_run_keys();
+            lemma_link_sv_wf(r.goal);
+            lemma_link_sv_wf(r.checker);
+            lemma_link_sv_wf(r.construction);
+            lemma_encode_utf8_valid(verdict_text(r.verdict));
+            lemma_wf_entries_6(es, d);
+        },
     }
 }
 
@@ -558,6 +789,7 @@ proof fn lemma_type_entry(o: SObject)
         SObject::Goal(_) => lemma_three_keys(utf8("spec"), utf8("language")),
         SObject::Definition(_) => lemma_three_keys(utf8("body"), utf8("language")),
         SObject::Construction(_) => lemma_construction_keys(),
+        SObject::CheckRun(_) => lemma_check_run_keys(),
     }
 }
 
@@ -628,6 +860,130 @@ fn three_fields(f: Fields, ka: &'static str, kc: &'static str, Ghost(kind): Ghos
         }
     }
     Ok((a, c))
+}
+
+/// The fields of a check run other than `"type"`, in the order of `six`.
+fn check_run_fields(f: Fields) -> (r: Result<(Value, Value, Value, Value, Value), Error>)
+    requires
+        f.inv(),
+        f.taken@ == 1,
+        f.orig@.contains((utf8("type"), text_sv("check_run"@))),
+    ensures
+        r matches Ok((g, s, k, v, c)) ==> (sorted_by(f.orig@, entry_lt()) ==> f.orig@ == six(
+            view_value(g),
+            view_value(s),
+            view_value(k),
+            view_value(v),
+            view_value(c),
+        )),
+        forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            f@ == (#[trigger] six(g, s, k, v, c)).remove(1) ==> (r matches Ok((a, b, x, y, z))
+                && view_value(a) == g && view_value(b) == s && view_value(x) == k && view_value(y)
+                == v && view_value(z) == c),
+{
+    proof {
+        lemma_check_run_keys();
+    }
+    let mut f = f;
+    let ghost orig = f.orig@;
+    let ghost r0 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] six(g, s, k, v, c)).remove(1) implies first(r0, utf8("goal"), 0)
+            && r0 =~= five(g, s, k, v, c) by {
+            assert(six(g, s, k, v, c).remove(1) =~= five(g, s, k, v, c));
+        }
+    }
+    let a = f.required("goal")?;
+    let ghost r1 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] six(g, s, k, v, c)).remove(1) implies first(r1, utf8("signed"), 0)
+            && r1 =~= five(g, s, k, v, c).skip(1) by {
+            assert(first(r0, utf8("goal"), 0));
+            assert(r0 =~= five(g, s, k, v, c));
+            assert(r0.remove(0) =~= five(g, s, k, v, c).skip(1));
+        }
+    }
+    let b = f.required("signed")?;
+    let ghost r2 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] six(g, s, k, v, c)).remove(1) implies first(r2, utf8("checker"), 0)
+            && r2 =~= five(g, s, k, v, c).skip(2) by {
+            assert(first(r1, utf8("signed"), 0));
+            assert(r1 =~= five(g, s, k, v, c).skip(1));
+            assert(r1.remove(0) =~= five(g, s, k, v, c).skip(2));
+        }
+    }
+    let x = f.required("checker")?;
+    let ghost r3 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] six(g, s, k, v, c)).remove(1) implies first(r3, utf8("verdict"), 0)
+            && r3 =~= five(g, s, k, v, c).skip(3) by {
+            assert(first(r2, utf8("checker"), 0));
+            assert(r2 =~= five(g, s, k, v, c).skip(2));
+            assert(r2.remove(0) =~= five(g, s, k, v, c).skip(3));
+        }
+    }
+    let y = f.required("verdict")?;
+    let ghost r4 = f@;
+    proof {
+        assert forall|g: SValue, s: SValue, k: SValue, v: SValue, c: SValue|
+            r0 == (#[trigger] six(g, s, k, v, c)).remove(1) implies first(
+            r4,
+            utf8("construction"),
+            0,
+        ) && r4 =~= five(g, s, k, v, c).skip(4) && r4.remove(0).len() == 0 by {
+            assert(first(r3, utf8("verdict"), 0));
+            assert(r3 =~= five(g, s, k, v, c).skip(3));
+            assert(r3.remove(0) =~= five(g, s, k, v, c).skip(4));
+        }
+    }
+    let z = f.required("construction")?;
+    f.finish()?;
+    proof {
+        let e = six(view_value(a), view_value(b), view_value(x), view_value(y), view_value(z));
+        assert(orig.len() == 6);
+        assert(orig.contains(e[0]));
+        assert(orig.contains(e[1]));
+        assert(orig.contains(e[2]));
+        assert(orig.contains(e[3]));
+        assert(orig.contains(e[4]));
+        assert(orig.contains(e[5]));
+        if sorted_by(orig, entry_lt()) {
+            lemma_entry_lt_strict();
+            assert(entry_lt()(e[0], e[1]));
+            assert(entry_lt()(e[1], e[2]));
+            assert(entry_lt()(e[2], e[3]));
+            assert(entry_lt()(e[3], e[4]));
+            assert(entry_lt()(e[4], e[5]));
+            assert forall|i: int| 0 <= i < e.len() - 1 implies #[trigger] entry_lt()(e[i], e[i + 1]) by {}
+            lemma_sorted_by_chain(e, entry_lt());
+            lemma_entries_determined(orig, e);
+        }
+    }
+    Ok((a, b, x, y, z))
+}
+
+fn to_verdict(value: Value) -> (r: Result<Verdict, Error>)
+    ensures
+        r matches Ok(v) ==> view_value(value) == text_sv(verdict_text(v)),
+        forall|v: Verdict|
+            view_value(value) == #[trigger] text_sv(verdict_text(v)) ==> r == Ok::<Verdict, Error>(v),
+{
+    proof {
+        lemma_kinds();
+    }
+    let s = wire::to_text(value)?;
+    if wire::str_eq(s.as_str(), "passed") {
+        return Ok(Verdict::Passed);
+    }
+    if wire::str_eq(s.as_str(), "failed") {
+        return Ok(Verdict::Failed);
+    }
+    Err(Error::Invalid("a verdict is `passed` or `failed`"))
 }
 
 /// Whether `value` is a form: a map with a non-empty text `"type"`.
@@ -796,6 +1152,14 @@ impl Object {
                 entries.push(entry("type", wire::text("definition")));
                 entries.push(entry("language", wire::link(&d.language)));
             },
+            Object::CheckRun(r) => {
+                entries.push(entry("goal", wire::link(&r.goal)));
+                entries.push(entry("type", wire::text("check_run")));
+                entries.push(entry("signed", wire::bytes(r.signed.as_slice())));
+                entries.push(entry("checker", wire::link(&r.checker)));
+                entries.push(entry("verdict", wire::text(r.verdict.as_str())));
+                entries.push(entry("construction", wire::link(&r.construction)));
+            },
         }
         proof {
             lemma_view_entries_index(entries@);
@@ -939,6 +1303,27 @@ impl Object {
                 }
             }
             return Ok(Object::Construction(Construction { term }));
+        }
+        if wire::str_eq(kind, "check_run") {
+            proof {
+                assert forall|o: SObject|
+                    wf_object(o) && kind@ == kind_of(o) && rest == (#[trigger] entries_of(o)).remove(
+                        1,
+                    ) implies o is CheckRun && rest == six(
+                    link_sv(o->CheckRun_0.goal),
+                    SValue::Bytes(o->CheckRun_0.signed),
+                    link_sv(o->CheckRun_0.checker),
+                    text_sv(verdict_text(o->CheckRun_0.verdict)),
+                    link_sv(o->CheckRun_0.construction),
+                ).remove(1) by {}
+            }
+            let (g, s, k, v, c) = check_run_fields(fields)?;
+            let goal = wire::to_link(&g)?;
+            let signed = wire::to_bytes(s)?;
+            let checker = wire::to_link(&k)?;
+            let verdict = to_verdict(v)?;
+            let construction = wire::to_link(&c)?;
+            return Ok(Object::CheckRun(CheckRun { construction, goal, checker, verdict, signed }));
         }
         Err(Error::Invalid("not an object"))
     }
@@ -1216,6 +1601,37 @@ pub(crate) proof fn lemma_multihash_injective(a: Seq<u8>, b: Seq<u8>)
     }
 }
 
+proof fn lemma_check_run_injective(r: SCheckRun, q: SCheckRun)
+    requires
+        check_run_entries(r) == check_run_entries(q),
+    ensures
+        r == q,
+{
+    lemma_kinds();
+    let x = check_run_entries(r);
+    let y = check_run_entries(q);
+    assert(x[0].1 == y[0].1 && x[2].1 == y[2].1 && x[3].1 == y[3].1 && x[4].1 == y[4].1 && x[5].1
+        == y[5].1);
+    lemma_link_sv_injective(r.goal, q.goal);
+    lemma_link_sv_injective(r.checker, q.checker);
+    lemma_link_sv_injective(r.construction, q.construction);
+    lemma_text_sv_injective(verdict_text(r.verdict), verdict_text(q.verdict));
+    assert(r.signed == q.signed);
+}
+
+/// Objects with the same value are of the same kind.
+proof fn lemma_same_kind(a: SObject, b: SObject)
+    requires
+        object_sv(a) == object_sv(b),
+    ensures
+        kind_of(a) == kind_of(b),
+{
+    lemma_type_entry(a);
+    lemma_type_entry(b);
+    assert(entries_of(a)[1] == entries_of(b)[1]);
+    lemma_text_sv_injective(kind_of(a), kind_of(b));
+}
+
 /// Objects with the same value are the same object.
 pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
     requires
@@ -1223,29 +1639,32 @@ pub(crate) proof fn lemma_object_sv_injective(a: SObject, b: SObject)
     ensures
         a == b,
 {
+    lemma_same_kind(a, b);
     lemma_kinds();
     let x = entries_of(a);
     let y = entries_of(b);
     assert(x == y);
-    assert(x[1] == y[1]);
-    lemma_text_sv_injective(kind_of(a), kind_of(b));
     match a {
         SObject::Language(l) => {
             let m = b->Language_0;
+            assert(x[0] == y[0] && x[2] == y[2]);
             lemma_text_sv_injective(l.name, m.name);
             assert(l.rules == m.rules);
         },
         SObject::Goal(g) => {
             let h = b->Goal_0;
-            assert(x[2] == y[2]);
+            assert(x[0] == y[0] && x[2] == y[2]);
             lemma_link_sv_injective(g.language, h.language);
         },
         SObject::Definition(d) => {
             let e = b->Definition_0;
-            assert(x[2] == y[2]);
+            assert(x[0] == y[0] && x[2] == y[2]);
             lemma_link_sv_injective(d.language, e.language);
         },
-        SObject::Construction(_) => {},
+        SObject::Construction(_) => {
+            assert(x[0] == y[0]);
+        },
+        SObject::CheckRun(r) => lemma_check_run_injective(r, b->CheckRun_0),
     }
 }
 
@@ -1336,6 +1755,23 @@ impl Language {
     }
 }
 
+impl CheckRun {
+    pub fn encode(&self) -> Vec<u8> {
+        Object::CheckRun(self.clone()).encode()
+    }
+
+    pub fn decode(bytes: &[u8]) -> Result<CheckRun, Error> {
+        match Object::decode(bytes)? {
+            Object::CheckRun(r) => Ok(r),
+            _ => Err(Error::Invalid("not a check run")),
+        }
+    }
+
+    pub fn content_hash(&self) -> Hash {
+        Object::CheckRun(self.clone()).content_hash()
+    }
+}
+
 impl Object {
     /// The content hashes that the object links to, in the order they appear, each once.
     pub fn links(&self) -> Vec<Hash> {
@@ -1351,6 +1787,11 @@ impl Object {
             Object::Definition(d) => {
                 push(&d.body);
                 push(&Hash::to_link(&d.language));
+            }
+            Object::CheckRun(r) => {
+                push(&Hash::to_link(&r.goal));
+                push(&Hash::to_link(&r.checker));
+                push(&Hash::to_link(&r.construction));
             }
         }
         out
