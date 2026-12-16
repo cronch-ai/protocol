@@ -1,6 +1,6 @@
 [package]
 name = "cronch-compose"
-version = "0.15.6"
+version = "0.15.7"
 description = "Composes each (construction, goal) pair into what its goal's language checks, from objects named by CID"
 edition.workspace = true
 license.workspace = true
