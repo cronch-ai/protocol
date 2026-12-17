@@ -1,0 +1,135 @@
+#!/usr/bin/env python3
+"""The migration step between two releases, from what their vectors changed.
+
+    python3 scripts/step.py v0.15.7 HEAD
+
+prints the step as JSON: its kind and, per vector list, the entries added, removed and changed.
+A user that stores protocol data runs the steps from the release its data is at to the release it
+pins, in order. The kind says what such a step must do:
+
+- empty: nothing stored changes. Entries added, or changes to lists nobody stores.
+- recompose: only what the composer makes changed (the `export` or `module` of a composition), so
+  every checker built with the composer is a new checker; no stored object changes.
+- reencode: a stored object's bytes changed, or an entry was removed, so stored names change.
+"""
+import json
+import subprocess
+import sys
+
+# The vector lists whose outputs a user stores: objects and their encoding, signatures and signed
+# objects, and each language's objects and compositions. Not stored: messages and extensions
+# (exchange, reuse, budget, deadline, jobs, execution, http, inclusion), which are sent, not kept.
+STORED = {
+    "cbor.json", "objects.json", "signatures.json", "signed-v1.json",
+    "signed-v1-check-runs.json", "signed-v1-tools.json",
+    "lean4.json", "lean4-identity.json", "verus.json", "rocq.json", "dafny.json",
+}
+# Fields that are the composer's output, not a stored object.
+COMPOSED = {"export", "module"}
+# Prose about a vector, never stored.
+PROSE = {"description", "comment"}
+# Stored lists whose objects come from no kept source (a Lean export, a Verus crate, a Rocq or
+# Dafny file), so a reencode of them can't be done by translating again: the step needs
+# hand-written `old bytes -> new bytes` vectors, in `migrations/<from>-<to>/`.
+UNSOURCED = {"cbor.json", "objects.json", "signatures.json", "signed-v1.json",
+             "signed-v1-check-runs.json", "signed-v1-tools.json"}
+# How an entry is named across releases, per list; otherwise the first of KEYS it has.
+NAMED_BY = {("lean4.json", "translations"): "export"}
+KEYS = ("name", "description", "comment", "hex", "input")
+
+
+def git(*args):
+    return subprocess.run(["git", *args], capture_output=True, text=True)
+
+
+def vectors(ref):
+    files = git("ls-tree", "-r", "--name-only", ref, "vectors").stdout.split()
+    return {f.removeprefix("vectors/"): json.loads(git("show", f"{ref}:{f}").stdout)
+            for f in files if f.endswith(".json")}
+
+
+def key(file, name, entry):
+    field = NAMED_BY.get((file, name))
+    if field is None and isinstance(entry, dict):
+        field = next((k for k in KEYS if k in entry), None)
+    value = entry.get(field) if field else entry
+    return json.dumps(value, sort_keys=True)
+
+
+def parts(doc):
+    """A vector file's lists, and its other top-level fields as one entry named ""."""
+    if isinstance(doc, list):
+        return {"": doc}, {}
+    lists = {k: v for k, v in doc.items() if isinstance(v, list)}
+    return lists, {k: v for k, v in doc.items() if not isinstance(v, list)}
+
+
+def diff(a, b):
+    """Per list: entries added, removed, and the fields each changed entry changed."""
+    out = {}
+    for file in sorted(set(a) | set(b)):
+        if file not in a:
+            out[file] = {"added": "file"}
+            continue
+        if file not in b:
+            out[file] = {"removed": "file"}
+            continue
+        (la, fa), (lb, fb) = parts(a[file]), parts(b[file])
+        fields = sorted(k for k in fa.keys() & fb.keys() - PROSE if fa[k] != fb[k])
+        if fields:
+            out[f"{file}"] = {"changed": {"fields": fields}}
+        for name in sorted(set(la) | set(lb)):
+            A = {key(file, name, e): e for e in la.get(name, [])}
+            B = {key(file, name, e): e for e in lb.get(name, [])}
+            changed = {}
+            for k in A.keys() & B.keys():
+                if A[k] != B[k]:
+                    if isinstance(A[k], dict) and isinstance(B[k], dict):
+                        f = tuple(sorted(x for x in set(A[k]) | set(B[k])
+                                         if x not in PROSE and A[k].get(x) != B[k].get(x)))
+                    else:
+                        f = ("",)
+                    if f:
+                        changed[f] = changed.get(f, 0) + 1
+            entry = {"added": len(B.keys() - A.keys()), "removed": len(A.keys() - B.keys()),
+                     "changed": {",".join(f): n for f, n in sorted(changed.items())}}
+            entry = {k: v for k, v in entry.items() if v}
+            if entry:
+                out[f"{file}[{name}]"] = entry
+    return out
+
+
+def kind(changes):
+    result = "empty"
+    for where, c in changes.items():
+        file = where.split("[")[0]
+        if file not in STORED:
+            continue
+        if c.get("removed") or "fields" in c.get("changed", {}):
+            return "reencode"
+        for fields, _ in c.get("changed", {}).items():
+            if set(fields.split(",")) - COMPOSED:
+                return "reencode"
+            result = "recompose"
+    return result
+
+
+def hand_written(changes):
+    """The unsourced lists a reencode changes: each needs hand-written vectors in the step."""
+    return sorted(w for w, c in changes.items() if w.split("[")[0] in UNSOURCED
+                  and (c.get("removed") or c.get("changed")))
+
+
+def step(a, b):
+    changes = diff(vectors(a), vectors(b))
+    out = {"kind": kind(changes)}
+    if out["kind"] == "reencode":
+        out["hand_written"] = hand_written(changes)
+    out["changes"] = changes
+    return out
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        sys.exit("usage: step.py <from ref> <to ref>")
+    print(json.dumps(step(*sys.argv[1:]), indent=2))

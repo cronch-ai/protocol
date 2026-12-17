@@ -1,0 +1,17 @@
+{
+  "kind": "empty",
+  "changes": {
+    "exchange-v1-log.json": {
+      "added": "file"
+    },
+    "exchange-v1.json[vectors]": {
+      "added": 26
+    },
+    "objects.json[vectors]": {
+      "added": 13
+    },
+    "signed-v1-check-runs.json": {
+      "added": "file"
+    }
+  }
+}

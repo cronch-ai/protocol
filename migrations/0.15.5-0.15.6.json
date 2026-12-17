@@ -1,0 +1,25 @@
+{
+  "kind": "empty",
+  "changes": {
+    "exchange-v1-log.json[vectors]": {
+      "added": 2,
+      "changed": {
+        "hex": 32
+      }
+    },
+    "exchange-v1.json[vectors]": {
+      "added": 23,
+      "changed": {
+        "hex": 5,
+        "hex,request": 1,
+        "hex,request_hash": 2
+      }
+    },
+    "reuse-v1.json[vectors]": {
+      "added": 11,
+      "changed": {
+        "hex": 1
+      }
+    }
+  }
+}
