@@ -32,6 +32,10 @@ use std::process::exit;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 1 && args[0] == "--version" {
+        println!("cronch-lean4-translate {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args.len() < 2 {
         eprintln!("usage: cronch-lean4-translate <export.ndjson> <out dir> [<summary.json> ...]");
         exit(2);

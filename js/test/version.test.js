@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
+import { version } from "./cronch.js";
 
 const read = (relative) => fs.readFileSync(new URL(relative, import.meta.url), "utf8");
+const workspace = read("../../rust/Cargo.toml").match(/^version = "([^"]+)"/m)[1];
 
-test("the package's version is the crate's, which names the release", () => {
-  const crate = read("../../rust/cronch-protocol/Cargo.toml").match(/^version = "([^"]+)"/m)[1];
-  assert.equal(JSON.parse(read("../package.json")).version, crate);
+test("the package's version is the workspace's, which names the release", () => {
+  assert.equal(JSON.parse(read("../package.json")).version, workspace);
+});
+
+test("version() names the same release", () => {
+  assert.equal(version(), workspace);
 });
