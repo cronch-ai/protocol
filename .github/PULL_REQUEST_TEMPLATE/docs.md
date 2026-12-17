@@ -2,7 +2,8 @@
 
 ## What it decides
 
-<!-- One sentence: the question this doc settles, and the spec it will change. -->
+<!-- One sentence: the question this doc settles, whether it expands (new behaviour) or contracts
+(the same behaviour onto one shared abstraction), and the spec it will change. -->
 
 ## One example
 
