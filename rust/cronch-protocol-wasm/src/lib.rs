@@ -10,6 +10,7 @@ use wasm_bindgen::JsCast;
 
 mod dafny;
 mod exchange;
+mod execution;
 mod extensions;
 mod lean4;
 mod rocq;
