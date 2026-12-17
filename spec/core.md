@@ -60,10 +60,16 @@ Requester, Responder
 : The node that sends a call, and the node that answers it.
 
 Object
-: A language, a goal, a construction, a definition or a check run (Section 4).
+: A language family, a language, a goal, a construction, a definition, a check run or a tool
+  (Section 4).
+
+Language family
+: An object naming a kind of language and the forms its goals, constructions and definitions
+  take (Section 4.1).
 
 Language
-: An object defining how goals are stated and what satisfies them (Section 4.1).
+: An object fixing a language family and its prelude: what goals in it may name without a link
+  (Section 4.1).
 
 Goal
 : An object stating what is to be constructed (Section 4.2).
@@ -82,7 +88,11 @@ Check run
   signed by the node that ran the checker (Section 4.5).
 
 Signer
-: The node that signed a check run, identified by its key (Section 4.5).
+: The node that signed a check run or a tool, identified by its key (Sections 4.5 and 4.6).
+
+Tool
+: An object stating that a program is a checker, a translator or an elaborator for a language,
+  signed by the node that built it (Section 4.6).
 
 Content hash
 : The digest that identifies an object (Section 3.1).
@@ -105,11 +115,15 @@ Requirement
   (Section 5.2).
 
 Checker
-: An implementation of a language's acceptance relation (Section 7).
+: A program that decides whether a construction satisfies a goal in a language (Section 7).
 
 Form
-: One of the encodings that a language defines for its specifications, terms or definitions
-  (Section 7.1).
+: One of the encodings that a language family defines for its specifications, terms, definitions
+  or preludes (Section 7.1).
+
+Combinator
+: A goal of the `combinators` language, stated in terms of other goals: their negation, their
+  conjunction or their disjunction (Section 7.2).
 
 ### 1.4. Design Goals
 
@@ -257,7 +271,8 @@ coexist during a transition.
 
 ## 4. Objects
 
-Languages, goals, constructions, definitions and check runs are **objects**. An object is fully
+Language families, languages, goals, constructions, definitions, check runs and tools are
+**objects**. An object is fully
 determined by its content hash. Any node MAY therefore store an object and supply it in response to
 `fetch`, regardless of which node originally sent it.
 
@@ -274,34 +289,61 @@ flowchart LR
   C["construction C"] -->|term| H["goal H: a hole"]
   C -->|term| D
   H -->|language| L
+  L -->|family| F["language family F"]
 ```
 
 C does not link to G. A construction may satisfy more than one goal, and a node that checks it
 says against which (Section 6.3).
 
-### 4.1. Language
+### 4.1. Language Family and Language
 
 ```cddl
+language-family = {
+  "type": "language_family",
+  "name": tstr .ne "",
+  "forms": tstr,
+}
+
 language = {
   "type": "language",
-  "name": tstr .ne "",
-  "rules": bstr,
+  "family": link,
+  "prelude": form,
 }
 ```
 
-A language defines how goals, constructions and definitions are written in it, and what
-satisfies a goal (Section 7).
+A **language family** is a kind of language: its name and its forms. It is published once, and
+every language of the family links to it.
 
 `name`
-: A name for display, for example `"lean4"`. It carries no meaning: two languages may share a
-  name, and a node MUST NOT identify a language by its name.
+: A name for display, for example `"lean4"`. It carries no meaning: two families may share a
+  name, and a node MUST NOT identify a family by its name.
 
-`rules`
-: The document that defines the language, as bytes.
+`forms`
+: The forms of the family's specifications, terms, definitions and preludes, as CDDL [RFC8610]
+  (Section 7.1).
 
-A language names no checker and no version of any tool. A new release of a tool that checks a
-language is a new checker for the same language. A change to what the language accepts is a new
+A **language** is a family and a prelude. Goals and definitions link to a language, never to a
+family.
+
+`family`
+: A link to the language family.
+
+`prelude`
+: What goals and definitions in the language may name without a link, in one of the family's
+  forms: for example, the definitions that a kernel knows by name, or the libraries that a
+  verifier ships. A prelude may be empty.
+
+Two families or two languages are the same only if their content hashes are: agreeing on a
+language is linking the same hash.
+
+A language names no checker and no version of any tool, and holds no text that says what it
+accepts. A release of a tool that checks a language is a checker for that language (Section 7). A
+change to what a language's goals may name without a link is a new prelude, and so a new
 language, with its own content hash; goals stated in the old language keep their meaning.
+
+Note: For example, the releases 4.35.0 and 4.37.0 of Lean are two languages of the family
+`lean4`, whose preludes differ in the definitions of `Nat.gcd` and eight other built-ins; 4.35.0
+and 4.36.0-rc2 make the same language.
 
 ### 4.2. Goal
 
@@ -343,10 +385,10 @@ The goals that a construction's term links to are its **holes**: the obligations
 A construction that links to no goal is **complete**.
 
 Partial work, delegation and decomposition are all expressed through holes: each hole of a
-partial construction may be the subject of further `solve` calls. Once every hole has a
-construction, the language's composition procedure (Section 7) combines them into a single term,
-which can then be checked. Before then, a language may let a partial construction be checked
-relative to its holes (Section 7), so that it shows its goal follows from the goals of its holes.
+partial construction may be the subject of further `solve` calls. A checker checks each
+construction on its own, with each goal it cites taken as an assumption (Section 7): a partial
+construction shows that its goal follows from the goals of its holes, and once every hole has a
+construction that satisfies it, the goal is satisfied.
 
 A hole is identified by its goal alone. Where a term requires the same goal at more than one
 point, it has a single hole, and any construction for that goal fills every such point.
@@ -366,7 +408,7 @@ definition = {
 A definition is an object that a goal may refer to without requesting its construction, such as a
 type, a function or an effect signature. Definitions are immutable; a revised definition is a new
 definition. `language` is as defined for a goal, and `body` is the definition in one of the forms
-defined by its language (Section 7.1).
+defined by its language's family (Section 7.1).
 
 A definition is well-formed only if its language's checker accepts it. A node SHOULD check a
 definition before it stores it, or computes from it anything that a goal or a construction relies
@@ -401,7 +443,8 @@ node that ran the checker signs it, and is its **signer**.
 
 `verdict`
 : `passed` if the checker accepted the construction against the goal, and `failed` if it rejected
-  it. For a partial construction, the verdict is that of relative acceptance (Section 7).
+  it. For a partial construction, the verdict is that of acceptance relative to its holes
+  (Section 7).
 
 `signed`
 : The signer's key, and its signatures of the check run, as [SIGNED], Section 10, specifies.
@@ -428,6 +471,53 @@ to keys is outside the scope of this document.
 Note: The content hash of a check run covers its signatures, so the same verdict signed by two
 signers is two check runs.
 
+### 4.6. Tool
+
+```cddl
+tool = {
+  "type": "tool",
+  "role": "checker" / "translator" / "elaborator",
+  "language": link,
+  "program": link,
+  "built_from": link,
+  "signed": bstr,
+}
+```
+
+A tool states that a program has a role for a language. The node that built the program signs it,
+and is its signer.
+
+`role`
+: `checker` if the program decides whether a construction satisfies a goal in the language
+  (Section 7); `translator` if it turns another tool's output into objects in the language; and
+  `elaborator` if it turns source text into what a translator reads.
+
+`language`
+: A link to the language.
+
+`program`
+: A link to the object that is the program. As for a check run, a changed program is another
+  tool.
+
+`built_from`
+: A link to the sources the program was built from, so that any node can build it again and
+  compare the content hashes.
+
+`signed`
+: The signer's key, and its signatures of the tool, as [SIGNED], Section 11, specifies.
+
+Links run from a tool to its language, never back: a language is fixed when it is published, and
+tools for it keep arriving. A program with a role for several languages has a tool for each.
+
+A tool is not trust. A node chooses the checkers it trusts for each language (Section 7); a tool
+lets it find them, and a false tool yields check runs that fail or objects in another language,
+which any node sees. A node MUST NOT take a tool as its signer's unless its signatures verify
+([SIGNED], Section 11.3).
+
+Note: For example, the node that builds Lean's kernel at 4.37.0 from its kept sources signs the
+tool `{"role": "checker", "language": L, "program": P, "built_from": S}`, where L is the language
+that 4.37.0's built-ins make.
+
 ## 5. Messages
 
 ### 5.1. Envelope
@@ -443,7 +533,7 @@ envelope = {
 }
 
 payload = object / call / response
-object = language / goal / construction / definition / check-run
+object = language-family / language / goal / construction / definition / check-run / tool
 extensions = { * namespace => bstr }
 requirement = namespace / extension-name
 ```
@@ -634,29 +724,31 @@ a `response`, and it may carry extensions.
 
 ## 7. Language Definitions
 
-The `rules` of a language (Section 4.1) MUST specify:
+A language family is defined by its forms (Section 7.1) and by the documentation that comes with
+them, such as the documents in `spec/languages/`. That documentation is not part of any object.
+A language adds its prelude (Section 4.1).
 
-1. **Encoding:** the forms of its specifications, terms and definitions (Section 7.1), and which
-   of their links each form permits.
-2. **Acceptance:** the conditions under which a complete term satisfies a goal. A checker
-   implements this relation; each node chooses which checkers it trusts.
-3. **Composition:** the substitution, at each link in a construction's term to a hole, of a
-   construction for that hole.
+Whether a construction satisfies a goal is what a **checker** decides: a program that, given a
+construction and a goal in a language, and the objects they link to, gives the verdict `passed` or
+`failed`. A checker checks a construction on its own: each goal its term links to, other than the
+goal it is checked against, is taken as an assumption. A construction that satisfies its goal so
+satisfies it **relative to its holes**, and does not satisfy it until every hole has a
+construction that satisfies it; a node MUST NOT treat it as if it did. How a checker combines a
+construction with the objects it links to, for example into the input of a kernel, is part of
+the checker.
 
-A language MAY also specify **relative acceptance**: the conditions under which a partial
-construction satisfies its goal **relative to its holes**, with each hole that no construction
-fills taken as an assumption of its goal. A construction that satisfies its goal relative to its
-holes does not satisfy its goal, and a node MUST NOT treat it as if it did.
+Each node chooses the checkers it trusts for each language, by their content hashes (Section 4.5).
+No checker is part of a language: two checkers of one language that disagree are two checkers,
+and a node's trust decides between them.
 
-A language MAY also specify a normalization procedure or an identity function, by which
-equivalent goals share an identity hash, for use by `reuse/v1`.
+A family's documentation MAY also specify a normalization procedure or an identity function, by
+which equivalent goals share an identity hash, for use by `reuse/v1`.
 
 The means by which nodes produce terms in a language, such as tactics, elaboration or search, are
 outside the scope of this document.
 
-Note: The languages published with this document are defined in `spec/languages/`, for example
-`lean4.md`. Each document says which bytes are the `rules` of each language it defines, and the
-vectors give each language's content hash.
+Note: The families published with this document are defined in `spec/languages/`, for example
+`lean4.md`, and the vectors give the content hash of each family and of each language.
 
 A construction in one language does not satisfy a goal in another. A translation between
 languages may itself be expressed as a construction, which is either certified (its correctness is
@@ -670,20 +762,67 @@ relies on another node's translation trusts that node.
 form = { "type": tstr .ne "", * tstr => any }
 ```
 
-A language defines one or more **forms** for its specifications, terms and definitions. A `spec`,
-`term` or `body` is in exactly one form: a map in the profile of Section 2 containing the key
-`"type"`, whose value names the form. A node can therefore read the name of a form, and every
-link in it, without knowing the language.
+A language family defines one or more **forms** for its specifications, terms, definitions and
+preludes, as the CDDL in its `forms`. A `spec`, `term`, `body` or `prelude` is in exactly one form:
+a map in the profile of Section 2 containing the key `"type"`, whose value names the form. A node
+can therefore read the name of a form, and every link in it, without knowing the language.
 
-The name of a form SHOULD have the form `<language>/<name>`, where `<language>` is the name of
-the language that defines it. Forms of one language share it: a construction in one form may
-satisfy a goal stated in another, as the language's acceptance relation determines.
+The name of a form SHOULD have the form `<family>/<name>`, where `<family>` is the name of the
+family that defines it. Forms of one family share it: a construction in one form may satisfy a
+goal stated in another, as the family's checkers decide.
 
-A form refers to another object only by a link. Text that names an object, such as the name of a
-lemma in source text, is resolved by a table of links within the form, which the language
-defines.
+A form refers to another object only by a link, or by a name that the language's prelude gives.
+Text that names an object, such as the name of a lemma in source text, is resolved by a table of
+links within the form, which the family defines.
 
-Note: A new form, or a new version of one, is a new value of `"type"`.
+Note: A new form, or a new version of one, is a new value of `"type"`, and so a new family.
+
+### 7.2. Combinators
+
+The family `combinators` states goals in terms of other goals. Its forms are in
+`spec/languages/combinators.cddl`, its one language has the empty prelude
+`{"type": "combinators/prelude"}`, and the vectors give the content hash of each.
+
+```cddl
+combinators-not = {
+  "type": "combinators/not",
+  "goal": link,
+}
+
+combinators-all-of = {
+  "type": "combinators/all_of",
+  "goals": [2* link],
+}
+
+combinators-any-of = {
+  "type": "combinators/any_of",
+  "goals": [2* link],
+}
+```
+
+`combinators/not`
+: The goal that `goal` does not hold. A construction that satisfies it **refutes** `goal`.
+
+`combinators/all_of`
+: The goal that one construction satisfies every goal of `goals`.
+
+`combinators/any_of`
+: The goal that a construction satisfies one of `goals`.
+
+The links of `goals` MUST be in ascending order of their encodings, and distinct, so that the
+same goals make one combinator. A node MUST treat a combinator that breaks this rule as
+ill-formed.
+
+A construction for a combinator is checked by the checkers that a node trusts for the language of
+the goals it combines: for `not`, a checker of the goal's language decides a term that refutes it,
+in that language's own terms. A language whose checkers check no refutation has no refutations.
+
+Note: For example, with G "every odd number is prime" in a language L, a construction for
+`not(G)` is a term of L showing `9 = 3 * 3` and that 9 is odd and not prime, checked by L's
+checkers.
+
+Note: "A implies B" needs no combinator: a construction for B whose term links to the goal A is
+a construction for B relative to its hole A (Section 7).
 
 ## 8. Message Processing
 

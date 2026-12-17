@@ -518,3 +518,21 @@ fn a_sorry_is_a_hole_whose_goal_is_the_step_stated_alone() {
         assert!(!needs(value(n).0).contains(&sorry), "{n}");
     }
 }
+
+/// The forms the crate carries for each family are the bytes of its CDDL in spec/languages.
+#[test]
+fn each_familys_forms_are_its_spec_cddl() {
+    use cronch_protocol::language::*;
+    let spec = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../spec/languages");
+    for (name, forms) in [
+        ("lean4", LEAN4_FORMS),
+        ("verus", VERUS_FORMS),
+        ("rocq", ROCQ_FORMS),
+        ("dafny", DAFNY_FORMS),
+        ("effects", EFFECTS_FORMS),
+        ("combinators", COMBINATORS_FORMS),
+    ] {
+        let text = std::fs::read_to_string(spec.join(format!("{name}.cddl"))).unwrap();
+        assert_eq!(text, forms, "{name}");
+    }
+}

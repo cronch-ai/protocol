@@ -13,7 +13,8 @@ the message was sent, unaltered, by a holder of the private keys corresponding t
 message carries. A key of both algorithms remains unforgeable while either algorithm is, so that a
 message signed with it remains attributable after a quantum computer breaks Ed25519. A signer may
 also name the key of the receiver it intends, so that the message cannot be replayed to any
-other. The same keys sign check runs, which stay signed in whatever message carries them.
+other. The same keys sign check runs and tools, which stay signed in whatever message carries
+them.
 
 ## Status of This Document
 
@@ -138,7 +139,7 @@ A signer SHOULD use a key of both algorithms.
 
 Note: A key of Ed25519 alone is forgeable by a party with a quantum computer large enough to break
 Ed25519 [NIST-IR-8547], and a key of ML-DSA-65 alone by a party that breaks ML-DSA-65, which is
-younger. A key of both is unforgeable while either algorithm is (Section 11).
+younger. A key of both is unforgeable while either algorithm is (Section 12).
 
 Note: Each public key is carried in full, rather than as a digest, so that a receiver can verify a
 message without first obtaining the key.
@@ -376,7 +377,41 @@ Signatures that verify only in part do not verify. If they verify, a node may at
 run to the holder of the private keys corresponding to `key`, and may count it ([CORE],
 Section 4.5).
 
-## 11. Security Considerations
+## 11. Tools
+
+The `signed` of a tool ([CORE], Section 4.6) is as the `signed` of a check run (Section 10): it
+MUST match the rule `check-run-signed` of `signed-v1.cddl`, and `signature` MUST have the same map
+keys as `key`.
+
+### 11.1. Signed Bytes
+
+Let D be the map with the one entry `key`. Let R be the tool to be signed, except that its
+`signed` is the encoding of D in the profile of [CORE], Section 2.
+
+The **signed bytes** of the tool are the concatenation of:
+
+1. the 15-byte domain-separation prefix consisting of the ASCII [RFC20] characters
+   `cronch/tool/v1` followed by one byte of value zero (in hexadecimal,
+   `63 72 6f 6e 63 68 2f 74 6f 6f 6c 2f 76 31 00`); and
+2. the encoding of R in the profile of [CORE], Section 2.
+
+Each signature covers the whole key, and the tool's `role`, `language`, `program` and
+`built_from`. The prefix differs from a check run's, so a signature of one is never a signature
+of the other.
+
+### 11.2. Signing
+
+A signer signs the signed bytes of the tool (Section 11.1) as it signs those of a check run
+(Section 10.2).
+
+### 11.3. Verification
+
+The signatures of a tool **verify** if, and only if its `signed` conforms to this section and
+every signature verifies under its public key, as Section 10.3 says for a check run, with the
+signed bytes of Section 11.1. If they verify, a node may attribute the tool to the holder of the
+private keys corresponding to `key`.
+
+## 12. Security Considerations
 
 **Authentication of keys, not of nodes.** Valid signatures show that the message was produced
 by a holder of the private keys. They do not show who that holder is. Nodes establish which keys
@@ -426,9 +461,9 @@ cannot be withdrawn: a node stops counting the check runs of a key by no longer 
 Its prefix (Section 10.1) differs from that of an envelope (Section 3), so that a signature of one
 is never valid for the other.
 
-## 12. References
+## 13. References
 
-### 12.1. Normative References
+### 13.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
@@ -475,7 +510,7 @@ is never valid for the other.
   Digital Signature Algorithm (ML-DSA) for Use in X.509 Public Key Infrastructure", RFC 10073,
   November 2026, <https://www.rfc-editor.org/info/rfc10073>.
 
-### 12.2. Informative References
+### 13.2. Informative References
 
 [NIST-IR-8547]
 : National Institute of Standards and Technology, "Transition to Post-Quantum Cryptography

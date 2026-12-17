@@ -5,7 +5,7 @@
 
 ## Abstract
 
-This document defines `rocq`, the language definition ([CORE], Section 7) under which goals are
+This document defines `rocq`, the language family ([CORE], Section 4.1) under which goals are
 types of the Rocq Prover [ROCQ] (formerly Coq) and constructions are their terms: a goal that is a
 proposition is constructed by a proof, and a goal that is a type of data by a program. A library
 is a set of definitions, one for each of its source files. Composition writes one file for each
@@ -21,9 +21,8 @@ incompatible revisions before version 1 of the core is finalized.
 
 ### 1.1. Scope
 
-This document specifies the three things that [CORE], Section 7, requires of a language
-definition: the encoding of specifications, terms and definitions (Section 3), composition
-(Section 4) and acceptance (Section 5). It defines no identity function: under `reuse/v1`, the
+This document specifies the family's forms and its languages (Sections 2 and 3), and what its
+checkers decide ([CORE], Section 7): composition (Section 4) and acceptance (Section 5). It defines no identity function: under `reuse/v1`, the
 identity hash of a goal in this language is its content hash ([REUSE], Section 2.2).
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
@@ -63,16 +62,26 @@ Well-formed
 
 ## 2. Language
 
-This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
-`"rocq"`, and whose `rules` are the UTF-8 encoding of the text
-`rocq, as specified by spec/languages/rocq.md`. `vectors/rocq.json` gives its encoding and content
-hash.
+This document defines the language family `rocq`: a language family object ([CORE], Section 4.1)
+whose `name` is `"rocq"` and whose `forms` are the bytes of `spec/languages/rocq.cddl`. A language
+of `rocq` is a language object whose `family` links to it and whose `prelude` names the libraries
+a release of Rocq ships, `Corelib` and `Ltac2`, and its plugins, such as `ltac`, `ltac2`,
+`micromega` and `ssreflect`, by the git tree ids of the release's `theories` and `plugins`
+directories:
 
-A release of Rocq, as it names itself, for example `9.3.0`, is a checker of this language: it
-fixes Rocq's kernel, its checker `rocqchk`, the libraries it ships, `Corelib` and `Ltac2`, and
-the plugins it ships, such as `ltac`, `ltac2`, `micromega` and `ssreflect`. A release is named
-wherever acceptance (Section 5) runs it, never in an object. Each reader chooses which releases it
-trusts, and a disagreement between two shows as two check runs with different results.
+```cddl
+rocq-prelude = { "type": "rocq/prelude", "theories": tstr, "plugins": tstr }
+```
+
+A release that changes them makes a new language; one that changes only Rocq's kernel or its
+checker `rocqchk` is a new checker of the same language. `vectors/rocq.json` gives the content
+hashes of the family and of the language of release `9.3.0`, whose trees are
+`ee16b4a05d720d9f8a8a358507d545d94c777284` and `012a36b0080080ff17f24c2b2690a0e307b2f56d`.
+
+A release of Rocq, as it names itself, for example `9.3.0`, is a checker of its language ([CORE],
+Section 7). A release is named wherever acceptance (Section 5) runs it, never in an object. Each
+reader chooses which releases it trusts, and a disagreement between two shows as two check runs
+with different results.
 
 Note: The standard library, `Stdlib`, is not part of a release since Rocq 9.0. It is a library like
 any other here (Section 3.5).

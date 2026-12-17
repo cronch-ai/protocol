@@ -27,9 +27,15 @@ def rules(text):
     return found
 
 
+# Rules a document quotes from another document's CDDL: core.md quotes the combinators' forms.
+ALSO = {"core": ["languages/combinators"]}
+
+
 def check(spec_dir, name):
     """The problems with, and the number of, the rules that spec/<name>.md quotes."""
     defined = rules((spec_dir / f"{name}.cddl").read_text())
+    for other in ALSO.get(name, []):
+        defined.update(rules((spec_dir / f"{other}.cddl").read_text()))
     prose = (spec_dir / f"{name}.md").read_text()
     blocks = re.findall(r"^```cddl\n(.*?)^```", prose, re.MULTILINE | re.DOTALL)
     problems, quoted = [], 0
@@ -47,7 +53,7 @@ def main():
     spec_dir = pathlib.Path(__file__).resolve().parent.parent / "spec"
     names = sorted(
         str(p.relative_to(spec_dir).with_suffix(""))
-        for pattern in ("*.cddl", "transports/*.cddl")
+        for pattern in ("*.cddl", "transports/*.cddl", "languages/*.cddl")
         for p in spec_dir.glob(pattern)
         if p.with_suffix(".md").exists()
     )

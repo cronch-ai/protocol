@@ -1,20 +1,21 @@
 # Cronch Federation Protocol: Lean 4 (`lean4`)
 
-**Version:** 2\
+**Version:** 3\
 **Status:** Draft
 
 ## Abstract
 
-This document defines `lean4`, the language definition ([CORE], Section 7) under which goals are
+This document defines `lean4`, the language family ([CORE], Section 4.1) under which goals are
 types of Lean 4 and constructions are their terms: a goal that is a proposition is constructed by a
 proof, and a goal that is a type of data by a program. A goal, a construction or a definition is
 in one of two forms ([CORE], Section 7.1): **source**, Lean text and the release of Lean that
 elaborates it, or **kernel**, a declaration or expression of Lean's kernel in which every constant
 is named by a link to the object that declares it. Kernel form needs no elaborator, so
 any declaration of any Lean library can be an object, and a construction is checked by Lean's
-kernel on an export of exactly what it uses. A version of this language fixes the kernel's rules,
-and holds across every release of Lean whose kernel implements them, so that objects and identity
-hashes are shared across releases.
+kernel on an export of exactly what it uses. A language of this family is fixed by its built-ins,
+the constants Lean's kernel knows by name: every release of Lean whose built-ins translate to the
+same objects makes the same language, so that objects and identity hashes are shared across
+releases, and each release's kernel is a checker of its language.
 
 ## Status of This Document
 
@@ -25,11 +26,13 @@ incompatible revisions before version 1 of the core is finalized.
 
 ### 1.1. Scope
 
-This document specifies the three things that [CORE], Section 7, requires of a language
-definition: the encoding of specifications, terms and definitions (Sections 3 and 4), composition
-(Section 6) and acceptance (Section 7). It also defines an identity function for `reuse/v1`
-(Section 8), and the translation by which a node turns a declaration that Lean elaborated into
-kernel form (Section 9).
+This document specifies the family's forms (Sections 3 and 4) and the languages it makes
+(Sections 2 and 5), and what its checkers decide: composition, by which a checker forms the input
+of Lean's kernel (Section 6), and acceptance (Section 7). Composition and acceptance are part of
+the checkers ([CORE], Section 7), and are specified here so that checkers built from any release
+agree on what they compose. It also defines an identity function for `reuse/v1` (Section 8), and
+the translation by which a node turns a declaration that Lean elaborated into kernel form, and
+a release's built-ins into its language (Section 9).
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.2).
@@ -88,7 +91,7 @@ Cited goal
 
 Built-in
 : A constant that Lean's kernel recognizes by its name, or that this document names, listed in
-  the version's built-in table (Section 5).
+  Appendix A, whose reference a language's built-in table gives (Section 5).
 
 Export
 : The input of Lean's kernel that composition forms, in the format of `lean4export`
@@ -98,50 +101,49 @@ Well-formed
 : Of an object: meeting every requirement of Sections 3 and 4. Only well-formed objects are
   composed or checked.
 
-## 2. Versions
+## 2. Languages
 
-This document defines two languages: versions 1 and 2 of `lean4`. Each is a language object
-([CORE], Section 4.1) whose `name` is `"lean4"`, and whose `rules` are the UTF-8 encoding of the
-text `lean4, version 1, as specified by spec/languages/lean4.md` for version 1, and the same with
-`2` for version 2. `vectors/lean4.json` gives the encoding and content hash of each. Every goal
-and definition in this language links to one of them as its `language`.
+The family `lean4` is the language family object ([CORE], Section 4.1) whose `name` is `"lean4"`
+and whose `forms` are the bytes of `spec/languages/lean4.cddl`. A language of `lean4` is a language
+object whose `family` links to it and whose `prelude` is a built-in table (Section 5):
 
-A version fixes:
+1. the **base language**, whose table is empty. The built-ins, and every declaration they use,
+   are declared in it; and
+2. the **language of a release** of Lean, whose table gives each built-in the reference that
+   translating the release's own declaration of it gives (Section 9).
 
-1. the kernel form (Section 4);
-2. the built-in table (Section 5);
-3. the axioms that an accepted construction may rest on (Section 7.2); and
-4. the **releases** of Lean whose kernels implement it, which check its exports (Section 7.2).
+Every goal and definition of this family links to one of them as its `language`. A built-in's
+declaration links to the base language, never to a language whose table names it, so no object
+links to itself through its language.
 
-| Version | Releases     | Commit                                     | Built-in table |
-| ------- | ------------ | ------------------------------------------ | -------------- |
-| 1       | `4.35.0`     | `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` | Appendix A     |
-| 2       | `4.37.0-rc1` | `0b77e12952ad39077d80d8bd6b66d601f225c321` | Appendix B     |
+Two releases make the same language exactly when their built-ins translate to the same objects.
+The release is not asked: the language is computed from the release's declarations alone.
 
-The two versions have the same kernel form and axioms. They differ in their tables and in their
-kernels: release `4.37.0-rc1` translates 8 of the 57 built-ins to other objects (`Nat.gcd`, say,
-since a declaration it depends on changed), and its kernel accepts the export of
-`vectors/lean4/EtaPartial.lean`, which the kernel of `4.35.0` refuses.
+| Release      | Commit                                     | Language                   |
+| ------------ | ------------------------------------------ | -------------------------- |
+| `4.35.0`     | `eb6cafb7290e8bd5f2937522d8d804f58f02bafc` | A                          |
+| `4.36.0-rc2` | `b35cb10cf2ced51a2fd1880cfdbf75c71ab7a35a` | A                          |
+| `4.37.0-rc1` | `0b77e12952ad39077d80d8bd6b66d601f225c321` | B: 9 of the 57 built-ins differ |
+| `4.37.0`     |                                            | B                          |
 
-A later revision of this document adds a release `R` to a version `V` if and only if both hold:
+The 9 built-ins that differ between A and B are `Nat.gcd`, `Nat.land`, `Nat.lor`, `Nat.xor`,
+`String`, `String.ofList`, `String.ofByteArray`, `String.rec` and `autoParam`: their
+declarations, or ones they use, changed between the releases. `vectors/lean4.json` gives the
+content hashes of the family, of the base language and of A and B.
 
-1. **Same table:** translating `R`'s declarations of the built-ins (Section 9) gives each entry of
-   `V`'s table its reference; and
-2. **Same verdicts:** `R`'s kernel accepts and refuses the same exports as the releases that `V`
-   lists. A change to the type checker between the two releases' kernels comes with an acceptance
-   vector that shows it.
-
-Otherwise `R` needs a new version. If `R`'s kernel accepts an export that `V`'s releases refuse,
-the new version accepts more than `V`, which only a person decides. If it refuses an export that
-`V`'s releases accept, `V`'s kernel may be unsound, and the objects that `V` accepted are checked
-again before `R` is used. `tools/lean4/check_release.py` performs both checks for a candidate
-release. A change to items 1 or 3 also needs a new version.
+A release's kernel, built from its sources, is a checker of its release's language ([CORE],
+Section 7), published as a `tool` object ([CORE], Section 4.6). Two releases of one language whose
+kernels disagree are two checkers that disagree: the kernel of `4.37.0-rc1` accepts the export of
+`vectors/lean4/EtaPartial.lean`, and that of `4.35.0` refuses it, in the same language if both
+made one. A node's trust decides between them. `tools/lean4/check_release.py` reports where a
+candidate release's built-ins and verdicts differ from a release that a node already trusts.
 
 Note: The elaborator and the prelude of Lean change with nearly every release, and its kernel
 rarely. A source object names its own release (Section 3), and a kernel object depends on no
-release at all. A declaration whose kernel form is the same in two releases of one version is one
+release at all. A declaration whose kernel form is the same in two releases of one language is one
 object, so importing a library after such a release shares every declaration that did not change.
-An object's `language` is part of its content, so no object is shared between two versions.
+An object's `language` is part of its content, so no object is shared between two languages,
+except the built-ins' own declarations and what they use, which are in the base language.
 
 ## 3. Source Form
 
@@ -159,7 +161,8 @@ lean4-source = {
 ```
 
 `release`
-: The release that elaborates the text. It MUST be a release that the version lists.
+: The release that elaborates the text. Only a release whose language is the object's (Section 2)
+  checks it.
 
 `text`
 : Lean text (Section 3.2).
@@ -290,9 +293,9 @@ to, so that its object links to them: `r` in a `nat` node is the reference of `N
 `c` in a `str` node those of `String.ofList` and `Char.ofNat` (Section 5). Neither is a `goal` or
 `value` reference.
 
-Note: The literal `"hi"` of version 1 is the node
+Note: The literal `"hi"` is the node
 `["str", "hi", ["def", <String.ofList>], ["def", <Char.ofNat>]]`, where each `<…>` is the link
-of Appendix A; the object that holds it links to both definitions, so a node that follows its
+that the language's table gives; the object that holds it links to both definitions, so a node that follows its
 links fetches everything that composing it needs.
 
 A table is **canonical**: it lists exactly the levels and expressions that its **roots** reach,
@@ -443,21 +446,35 @@ Lean's kernel recognizes some constants by name: it computes with natural number
 `Char.ofNat` applications, reduces `Bool.true` decisions and `eagerReduce`, builds in `Quot`, and
 strips `outParam`, `semiOutParam`, `optParam` and `autoParam` from the types of constructors.
 Composition must therefore give those constants their Lean names, and gives every other constant
-of a built-in's inductive block its Lean name too. The **built-in table** of a version lists, for each such constant, its
-Lean name and its reference (Section 4.2) in kernel form. It also lists the three axioms that an
+of a built-in's inductive block its Lean name too. These constants, the three axioms that an
 accepted construction may rest on (Section 7.2), and the constants that identity unfolds
-(Section 8.2).
+(Section 8.2), are the **built-ins**, listed with their roles in Appendix A.
 
-Each entry of the table has a role: `kernel` for a constant that Lean's kernel recognizes,
-`axiom` for an axiom, `identity` for a constant that identity unfolds, and `block` for another
-constant of a built-in's inductive block. Two entries may have the same reference: their
-declarations are the same once names are left out, as those of `outParam` and `semiOutParam` are.
-Composition names such a reference by the first entry that has it, which is as sound as either,
-since Lean's kernel treats them alike.
+The prelude of a language of `lean4` is its **built-in table**:
 
-The built-in table of version 1 is in Appendix A, and that of version 2 in Appendix B. Their
-references are those of the declarations of release `4.35.0` and of release `4.37.0-rc1`,
-respectively, translated by Section 9 under that version.
+```cddl
+lean4-builtins = {
+  "type": "lean4/builtins",
+  "table": [* builtin],
+}
+
+builtin = [name: tstr, role: "kernel" / "axiom" / "identity" / "block", reference]
+```
+
+The table is empty, for the base language, or has one entry for each built-in, in the order of
+Appendix A, with its Lean name, its role and its reference (Section 4.2), a `def` or `member`
+reference to an object in the base language. A table of any other length or order is not a
+prelude of `lean4`.
+
+The roles are `kernel` for a constant that Lean's kernel recognizes, `axiom` for an axiom,
+`identity` for a constant that identity unfolds, and `block` for another constant of a built-in's
+inductive block. Two entries may have the same reference: their declarations are the same once
+names are left out, as those of `outParam` and `semiOutParam` are. Composition names such a
+reference by the first entry that has it, which is as sound as either, since Lean's kernel treats
+them alike.
+
+Note: The table's references are links, so a language links to the built-ins' objects, and they
+link to the base language. A node that fetches a language fetches every built-in it names.
 
 ## 6. Composition
 
@@ -517,7 +534,8 @@ names below, can't be composed.
 
 Each constant is given a **name**:
 
-- a built-in, its Lean name from the first entry of the built-in table that has its reference;
+- a built-in, its Lean name from the first entry of the built-in table that has its reference,
+  in the table of the language of the release that checks the export (Section 7.2);
 - `C` checked against `G`, and a construction `c` cited by `["value", c, g]`: the name `<c>.<g>`
   of two components, the names (Section 3.5) of the construction and of its goal, so that one
   construction of two goals is two constants;
@@ -582,9 +600,10 @@ members in order, and each `Quot` constant is a declaration of its own. A declar
 its own name, such as a cited goal that the filling assigns a construction citing it, is a
 cycle.
 
-Composition fails if an object involved is not well-formed, or is missing, or has another
-`language`; if a reference names an object of the wrong kind; or if the declarations refer to one
-another in a cycle.
+Composition fails if an object involved is not well-formed, or is missing, or has a `language`
+other than the checking release's language and the base language; if `G` or `D` is in neither;
+if a reference names an object of the wrong kind; or if the declarations refer to one another in
+a cycle.
 
 ### 6.3. Export Lines
 
@@ -602,8 +621,8 @@ The `meta` line is
 {"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":G,"version":R}}}
 ```
 
-where `R` is the release that checks the export (Section 7.2) and `G` the commit that Section 2
-lists for it.
+where `R` is the release that checks the export (Section 7.2) and `G` the commit it was built
+from.
 
 Names, levels and expressions are numbered from their first use, separately, from 1 for names
 and levels, whose 0 is the anonymous name and the level zero, and from 0 for expressions. Each is
@@ -708,11 +727,15 @@ definition, and cannot add a command such as `axiom` or `set_option` to the modu
 A well-formed kernel-form construction `C`, with a filling, meets the conditions for a kernel-form
 goal `G` if and only if, for the export `X` that kernel composition forms:
 
-1. Lean's kernel, at a release that the version lists, accepts every declaration of `X`, added in
+1. Lean's kernel, at a release whose language is `G`'s, accepts every declaration of `X`, added in
    the order of `X`, and generates for each inductive block exactly the constructors and
    recursors that `X` declares for it; and
 2. no `lean4/axiom` definition is involved in the composition other than the three axioms of the
    built-in table. The axioms of open cited goals are not `lean4/axiom` definitions.
+
+A goal in the base language is checked by the kernel of any release, composed with the table of
+that release's language: the base language names no built-in, and Lean's kernel needs their
+names.
 
 Note: The definition of `C` has `G`'s type, so condition 1 checks that `C`'s term has that type.
 A cited goal's statement enters the export as an axiom, and condition 2 does not count it, since
@@ -729,10 +752,9 @@ Note: The axioms are structural: a node finds them in the objects involved, with
 or a requester MAY allow fewer, for example refusing `Classical.choice` for constructive
 mathematics, as a policy of its own.
 
-Lean's kernel is the reference: a construction satisfies its goal if and only if the kernel of a
-release that the version lists accepts its export. A node MAY check with another kernel, such as
-nanoda or lean4lean ([CORE], Section 4.2), which is correct only as far as it agrees with Lean's
-kernel. A node SHOULD record which kernel accepted each construction ([CORE], Section 11).
+Each release's kernel is a checker; a node chooses the ones it trusts ([CORE], Section 7). A node
+MAY also check with another kernel, such as nanoda or lean4lean, another checker of the same
+language. A node SHOULD record which kernel accepted each construction ([CORE], Section 4.5).
 
 ### 7.3. Across Forms
 
@@ -746,15 +768,16 @@ A well-formed kernel-form definition `D` is accepted ([CORE], Section 4) if and 
 export `X` that kernel composition forms for `D`, in which every goal that the objects involved
 cite is open, an assumption:
 
-1. Lean's kernel, at a release that the version lists, accepts every declaration of `X`, added in
-   the order of `X`, and generates for each inductive block exactly the constructors and
-   recursors that `X` declares for it; and
+1. Lean's kernel, at a release whose language is `D`'s, or any release if `D` is in the base
+   language, accepts every declaration of `X`, added in the order of `X`, and generates for each
+   inductive block exactly the constructors and recursors that `X` declares for it; and
 2. no `lean4/axiom` definition is involved in the composition, `D` included, other than the three
    axioms of the built-in table.
 
 Note: Condition 2 means that a definition of a new axiom is never accepted, just as a
 construction that involves one is never accepted (Section 7.2). The definitions of the built-in
-table are accepted with the version, as their exports show.
+table are accepted by the kernels of the releases whose language has that table, as their
+exports show.
 
 Note: A definition cites no goal itself, but a construction that it cites by value may, as the
 proof that `String.ofList` reduces through cites its lemmas. Those goals are assumptions of the
@@ -885,9 +908,21 @@ the `sorry` for `n + n = 2 * n` under the binder `n` becomes the goal of
 whose value is `sorry` alone cites its own goal, so a filling that assigns that goal its own
 construction is a cycle (Section 6.2).
 
-Note: The built-in table's own references come from translating the prelude with these rules.
-A declaration that did not change between two releases translates to the same objects, which is
-what lets a node share them across releases (Section 2).
+The language of a translation is computed from the built-ins, in one of two ways:
+
+1. If a library already translated gives each built-in a reference, as the summary of the library
+   that declares them does, those references make the table, and every declaration is translated
+   in the language with that table.
+2. Otherwise the environment declares every built-in. The built-ins, and every declaration they
+   use, are translated first, in the base language with the empty table. Their references make the
+   table, in the order of Appendix A, and so the language; every other declaration is then
+   translated in that language, with those references.
+
+Note: The built-in table's own references come from translating the release's own declarations
+with these rules: nobody writes them down. A declaration that did not change between two releases
+translates to the same objects, which is what lets a node share them across releases (Section 2).
+For example, the built-ins of `4.35.0` translate in 0.1 s to 558 objects and the language A; those
+of `4.37.0` to 547 objects and the language B, 513 of them the same.
 
 ## 10. Security Considerations
 
@@ -951,134 +986,68 @@ construction beyond its bounds.
 : Bray, T., Ed., "The JavaScript Object Notation (JSON) Data Interchange Format", STD 90,
   RFC 8259, December 2017, <https://www.rfc-editor.org/info/rfc8259>.
 
-## Appendix A. The Built-in Table of Version 1
+## Appendix A. The Built-ins
 
-The references of the following constants, translated from release `4.35.0` by Section 9, in
-order. Each link is written in its text form (spec/core.md). The
-vectors of `vectors/lean4.json` hold the same table, with the objects that the references name.
+The built-ins, in the order of every non-empty built-in table (Section 5), with their roles. A
+language's table gives each its reference; the vectors of `vectors/lean4.json` give the tables of
+the languages A and B of Section 2, with the objects that the references name.
 
-| Lean name | Role | Reference |
-| --------- | ---- | --------- |
-| `Nat` | kernel | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 0]` |
-| `Nat.zero` | kernel | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 1]` |
-| `Nat.succ` | kernel | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 2]` |
-| `Nat.add` | kernel | `["def", bafyreiefiwops5n2wjiqbjyo7av4emqmrxxtubvmu7mc66tc2lqrpjoyea]` |
-| `Nat.sub` | kernel | `["def", bafyreid67kxrcbq3x5try7aovhtiq5muaekg62qifhfrabfpcxwot5d7hq]` |
-| `Nat.mul` | kernel | `["def", bafyreibjdrqkml6bgse7zqaagqgjonpawuui2sesrnvbld2jrpl2vfg7s4]` |
-| `Nat.pow` | kernel | `["def", bafyreieewrdzwjsdz4srapdjz6ulpbljy5zdbnn566slrd4i7lduqc5k6y]` |
-| `Nat.gcd` | kernel | `["def", bafyreif7hfz4tdowft3zewijxt3zoyggzh7irba4zkbl6n76zbkyks6abm]` |
-| `Nat.div` | kernel | `["def", bafyreighmpsvq435xu53oumf76eq7y32xizcduhtip7s7mszal2rlultiq]` |
-| `Nat.mod` | kernel | `["def", bafyreico5mu6wvuob7olhzi5cb7xa2r5mfdlqf5fdxwfzxtqiutfgf6xly]` |
-| `Nat.beq` | kernel | `["def", bafyreigk7x27c7erhdipc2moalnvvts5knpdlnixvkuuprfqbkmgc7uxqq]` |
-| `Nat.ble` | kernel | `["def", bafyreigko3tyh6o2tt7th362ns46svp6xjebpdscs6dcdefrrr64q6qpbu]` |
-| `Nat.land` | kernel | `["def", bafyreihgdxwfhxtnfdwv5nqhpddy5endyyp7fg3fkrvzgt2qtgm4h2s5wu]` |
-| `Nat.lor` | kernel | `["def", bafyreigwmvubxx2geec55zuprktpiglm3mh67zf5tx736oahyrmga4hqvq]` |
-| `Nat.xor` | kernel | `["def", bafyreib5zqgrfnpmreg7duasep7bcqr7muq4dl7anqwzj6dsb225xsfifa]` |
-| `Nat.shiftLeft` | kernel | `["def", bafyreihf4u5g4kxpzjcz3guprrphrve5w7jjg4zmszfoa6jhpb7mfzgije]` |
-| `Nat.shiftRight` | kernel | `["def", bafyreibtkwu44tliuq5eqbyc6ruekl4f33wet5f6ibpflemfoqir7algpm]` |
-| `String` | kernel | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 0]` |
-| `String.ofList` | kernel | `["def", bafyreihqvul3omjyd43cjxsnhkggvznurgrpx5a6yprl2qwxqq56ezuo7e]` |
-| `Char` | kernel | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 0]` |
-| `Char.ofNat` | kernel | `["def", bafyreigexprnp75o7kgubnsxcfztu6p5bmglsskowxjmsqfsfpnx7vdczi]` |
-| `List` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 0]` |
-| `List.nil` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 1]` |
-| `List.cons` | kernel | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 2]` |
-| `Bool` | kernel | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 0]` |
-| `Bool.true` | kernel | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 2]` |
-| `eagerReduce` | kernel | `["def", bafyreicnl2me66d7qz6uugazymso3a3xxjmci755oh2alowkl4gnfeavfa]` |
-| `Eq` | kernel | `["member", bafyreibpyf7hmdfg4ktm5rn25koz2rbrkfx5p7w7ozm5lwtzjpdpmedlna, 0]` |
-| `Quot` | kernel | `["member", bafyreig5nvbcuxbtdl3o7qzif4y34lvgxae4lwqawyshnktdm3pacxkroi, 0]` |
-| `Quot.mk` | kernel | `["member", bafyreig5nvbcuxbtdl3o7qzif4y34lvgxae4lwqawyshnktdm3pacxkroi, 1]` |
-| `Quot.lift` | kernel | `["member", bafyreig5nvbcuxbtdl3o7qzif4y34lvgxae4lwqawyshnktdm3pacxkroi, 2]` |
-| `Quot.ind` | kernel | `["member", bafyreig5nvbcuxbtdl3o7qzif4y34lvgxae4lwqawyshnktdm3pacxkroi, 3]` |
-| `outParam` | kernel | `["def", bafyreiazksywz6r3gspmi4vglepjo44fekobv2zc4n6r4d4mz5hrt5bnzq]` |
-| `semiOutParam` | kernel | `["def", bafyreiazksywz6r3gspmi4vglepjo44fekobv2zc4n6r4d4mz5hrt5bnzq]` |
-| `optParam` | kernel | `["def", bafyreidep3ssmmkevxhv4epytzw5dpkfv4y4szkse5g5vfzqnnrect4f44]` |
-| `autoParam` | kernel | `["def", bafyreiaj7uttuvukxikhj2zmkofsz57jms34m7lil3qp2qtsld7z2wxv5y]` |
-| `propext` | axiom | `["def", bafyreihihk7jlbn72s3cyk7whiydobyxjtyru7gr5wgjz4mpklhdhlcrbu]` |
-| `Quot.sound` | axiom | `["def", bafyreih63waymfgyw2fxrn2xnnwkztb7ibfga42vrljdhzvl2kcdzxm57y]` |
-| `Classical.choice` | axiom | `["def", bafyreiasgfkbynqqtez2wtdnsnvbyhxmdbkxhpikqzg4hvv5ikn3sny3mm]` |
-| `Not` | identity | `["def", bafyreiepaekhv3w3yczlnuvmcnat5eqq5jn74j25lh7ngryqtqaa4ym5v4]` |
-| `Ne` | identity | `["def", bafyreihmr5rau7ipb35te7fi47smm27eueq76bztnskarnjnpyv7gwixo4]` |
-| `GT.gt` | identity | `["def", bafyreidqq34f3rwfw3uzmnwkfehmsdqm7vlot7wqvkwpq2nvn7xqpi5bhu]` |
-| `LT.lt` | identity | `["def", bafyreickh3gvry4rsm4ey6yzayhbwlgrpovzpv456emealwvdfdhqzrsei]` |
-| `GE.ge` | identity | `["def", bafyreidqq34f3rwfw3uzmnwkfehmsdqm7vlot7wqvkwpq2nvn7xqpi5bhu]` |
-| `LE.le` | identity | `["def", bafyreickh3gvry4rsm4ey6yzayhbwlgrpovzpv456emealwvdfdhqzrsei]` |
-| `False` | identity | `["member", bafyreidoyx5wpvw3bg3xt6m4etri3kli33ltwq2kilxk2dhnt2c3i3zv7y, 0]` |
-| `Bool.false` | block | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 1]` |
-| `Bool.rec` | block | `["member", bafyreifzw4l63ahsga4qkpcqe67ncltx2lfbs2324kpllcg5zb2x2yxfxy, 3]` |
-| `Char.mk` | block | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 1]` |
-| `Char.rec` | block | `["member", bafyreibq3pvmdzpwtuwybfhbyqbydkph3aiukigsvw5s3ngmkufogp7bge, 2]` |
-| `Eq.rec` | block | `["member", bafyreibpyf7hmdfg4ktm5rn25koz2rbrkfx5p7w7ozm5lwtzjpdpmedlna, 2]` |
-| `Eq.refl` | block | `["member", bafyreibpyf7hmdfg4ktm5rn25koz2rbrkfx5p7w7ozm5lwtzjpdpmedlna, 1]` |
-| `False.rec` | block | `["member", bafyreidoyx5wpvw3bg3xt6m4etri3kli33ltwq2kilxk2dhnt2c3i3zv7y, 1]` |
-| `List.rec` | block | `["member", bafyreibdroamqmkuh5bde52zuoddmhssslchat6ayrp5uznolwct3q2kma, 3]` |
-| `Nat.rec` | block | `["member", bafyreie6q2574qtgeq57337iwpuvag75nvut4fk6pc5ksaotilkdxmme5u, 3]` |
-| `String.ofByteArray` | block | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 1]` |
-| `String.rec` | block | `["member", bafyreiblv6a7pasb42b7a5abzbzq2tblymx3u2usuibuualqqjflpcwqii, 2]` |
-
-## Appendix B. The Built-in Table of Version 2
-
-The references of the following constants, translated from release `4.37.0-rc1` by Section 9, in
-order, as Appendix A writes them. The vectors of `vectors/lean4.json` hold the same table, with the
-objects that the references name.
-
-| Lean name | Role | Reference |
-| --------- | ---- | --------- |
-| `Nat` | kernel | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 0]` |
-| `Nat.zero` | kernel | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 1]` |
-| `Nat.succ` | kernel | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 2]` |
-| `Nat.add` | kernel | `["def", bafyreiewbatpmkked5nw2wwi3kkaqvw5y4zg5rrxk7whwewyprtya5j4pa]` |
-| `Nat.sub` | kernel | `["def", bafyreidysmjdcnzf7ndzzz5uy3zvhgowqosb4jwm4d4rpyvz24kjcqnjta]` |
-| `Nat.mul` | kernel | `["def", bafyreifhnn5dylyar6j76ao2xkx6xnvab35hd4fcrdkflfy3loqroteqaa]` |
-| `Nat.pow` | kernel | `["def", bafyreibozqdybnfd43a74slu2duuwc44hcwm44asexd3kpmbzwkuj57eqe]` |
-| `Nat.gcd` | kernel | `["def", bafyreif3wby66ygiyrdysxhhfx4vdm6krujn5wusm5rcdpk6ndlj5lz5oe]` |
-| `Nat.div` | kernel | `["def", bafyreiaezdyq2kcovnvhin3j7k2uy3dmpnohmbkscvh3j3edxjbpfbuibu]` |
-| `Nat.mod` | kernel | `["def", bafyreigkxvxugk52o3uncw3uxs2zlxzxnmdis6iregurqjade2ozg7hgki]` |
-| `Nat.beq` | kernel | `["def", bafyreib3t7ivof3dz6g7qrpnqqkkg4nbxf4g3jtow224an57mw4wz37dqm]` |
-| `Nat.ble` | kernel | `["def", bafyreigq67tfrrvbg4klcb6dppqq4e5bnji2f53jwklz65p4bez4g2if44]` |
-| `Nat.land` | kernel | `["def", bafyreifcfl3ncllcwhzg2m7jhnom25hyr6wccft2vcfuy43x6achutd6sa]` |
-| `Nat.lor` | kernel | `["def", bafyreid4dg5qv7fvdtbpowjro4kccmm5zodefd6qrblrenygwfr4v2seiq]` |
-| `Nat.xor` | kernel | `["def", bafyreibzcda77sdaagdrvzdismo2buzqnm6snwv2oeol2ggzzzie6ghkuu]` |
-| `Nat.shiftLeft` | kernel | `["def", bafyreihfohow6mz73pbooozkyzvlgcgf6ijtk4ppz6f7te2qou7afoiwdy]` |
-| `Nat.shiftRight` | kernel | `["def", bafyreifnulz2nddgpfmi6mdvyjpm5aknzr5xor7fpxhcfqjerxgradbhnm]` |
-| `String` | kernel | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 0]` |
-| `String.ofList` | kernel | `["def", bafyreiczrqdhrksodb7aq5qszmkelxx2uwng3sjkqduom2dwls66xobqkm]` |
-| `Char` | kernel | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 0]` |
-| `Char.ofNat` | kernel | `["def", bafyreigne23jwczed23llfynrxri5vqooyp6kgtf2hua77w4a6zq7apdfi]` |
-| `List` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 0]` |
-| `List.nil` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 1]` |
-| `List.cons` | kernel | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 2]` |
-| `Bool` | kernel | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 0]` |
-| `Bool.true` | kernel | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 2]` |
-| `eagerReduce` | kernel | `["def", bafyreigi2ztiegivar3at3r77xlajvv5uklb46q5vvznnop4czknpyz4zm]` |
-| `Eq` | kernel | `["member", bafyreicfzjwapjctmvbx2pcmqwwurnfsv55thmivnyfvuukxvwt7nhbpdy, 0]` |
-| `Quot` | kernel | `["member", bafyreih2wospngtq2qohxdt5nyawyxvdxexfho6rkf4jf4jr7taptmvqmq, 0]` |
-| `Quot.mk` | kernel | `["member", bafyreih2wospngtq2qohxdt5nyawyxvdxexfho6rkf4jf4jr7taptmvqmq, 1]` |
-| `Quot.lift` | kernel | `["member", bafyreih2wospngtq2qohxdt5nyawyxvdxexfho6rkf4jf4jr7taptmvqmq, 2]` |
-| `Quot.ind` | kernel | `["member", bafyreih2wospngtq2qohxdt5nyawyxvdxexfho6rkf4jf4jr7taptmvqmq, 3]` |
-| `outParam` | kernel | `["def", bafyreihsrfyd2rardwntyleowiddqdsr2vjinzxublrhikr5gjzx45hedu]` |
-| `semiOutParam` | kernel | `["def", bafyreihsrfyd2rardwntyleowiddqdsr2vjinzxublrhikr5gjzx45hedu]` |
-| `optParam` | kernel | `["def", bafyreidp6w2dkgzf46xbugwpwardmhzreotpnlhp73jc4m6gsf7usovihi]` |
-| `autoParam` | kernel | `["def", bafyreia5abzoccij7o5eaixqvwtzp5i2nzzixs66rdrpw675z22zbt3g34]` |
-| `propext` | axiom | `["def", bafyreiaoh7eqq3r5loh2r4r2cohs2fwvdi6bl7ljstaybb4c3lrbfet3jq]` |
-| `Quot.sound` | axiom | `["def", bafyreid4xoggkzzx7hm7ntb6wg5cl7hvznn3nsdu7lk34x7m2oo2nnijim]` |
-| `Classical.choice` | axiom | `["def", bafyreia7wfxorj3txncghso555ie6qkirgmqdhi4jhhru7nfjd7efiu2se]` |
-| `Not` | identity | `["def", bafyreibvohgtfxblqsjp2dompkxo3fg2crr4y66dtcye55ezparwcmeleu]` |
-| `Ne` | identity | `["def", bafyreib2hxoz56h5cgedn4mbtt644uubvadb3kbljp4h4r5pyrzyzdf6fy]` |
-| `GT.gt` | identity | `["def", bafyreianodn7mf2nfybv4ful7iubon4tfskk7gt753tjt3f253kx5xxy5u]` |
-| `LT.lt` | identity | `["def", bafyreigmcw7wrq27lz4qdkubkdgp2fg5jiki7lsguklziyx5emq662z2xa]` |
-| `GE.ge` | identity | `["def", bafyreianodn7mf2nfybv4ful7iubon4tfskk7gt753tjt3f253kx5xxy5u]` |
-| `LE.le` | identity | `["def", bafyreigmcw7wrq27lz4qdkubkdgp2fg5jiki7lsguklziyx5emq662z2xa]` |
-| `False` | identity | `["member", bafyreid3xfrl2teyk25d7d24cwnff46jnvryqegianbngofilfkhnikvsm, 0]` |
-| `Bool.false` | block | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 1]` |
-| `Bool.rec` | block | `["member", bafyreihqihi277oi5a7dgry772ix246lpto3h6ztxddgznot7bmwn5fevy, 3]` |
-| `Char.mk` | block | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 1]` |
-| `Char.rec` | block | `["member", bafyreicoiv2chkpb7kymktu3k6equbucibgjxskl2kimzv2kd55lumg46u, 2]` |
-| `Eq.rec` | block | `["member", bafyreicfzjwapjctmvbx2pcmqwwurnfsv55thmivnyfvuukxvwt7nhbpdy, 2]` |
-| `Eq.refl` | block | `["member", bafyreicfzjwapjctmvbx2pcmqwwurnfsv55thmivnyfvuukxvwt7nhbpdy, 1]` |
-| `False.rec` | block | `["member", bafyreid3xfrl2teyk25d7d24cwnff46jnvryqegianbngofilfkhnikvsm, 1]` |
-| `List.rec` | block | `["member", bafyreidhry5q5hlx3pwjjikuekbcixntrdgx7va7w3ucn7njgl3ppulgzi, 3]` |
-| `Nat.rec` | block | `["member", bafyreicuzsvfwb42cybur4buijnujprdtk7nglqzrlnxjoxn5txlhwsuei, 3]` |
-| `String.ofByteArray` | block | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 1]` |
-| `String.rec` | block | `["member", bafyreig54q3bfdyruqng3nhshg5gle4tqfkxa5n3asxo43f4tq5lzyewx4, 2]` |
+| Lean name | Role |
+| --------- | ---- |
+| `Nat` | kernel |
+| `Nat.zero` | kernel |
+| `Nat.succ` | kernel |
+| `Nat.add` | kernel |
+| `Nat.sub` | kernel |
+| `Nat.mul` | kernel |
+| `Nat.pow` | kernel |
+| `Nat.gcd` | kernel |
+| `Nat.div` | kernel |
+| `Nat.mod` | kernel |
+| `Nat.beq` | kernel |
+| `Nat.ble` | kernel |
+| `Nat.land` | kernel |
+| `Nat.lor` | kernel |
+| `Nat.xor` | kernel |
+| `Nat.shiftLeft` | kernel |
+| `Nat.shiftRight` | kernel |
+| `String` | kernel |
+| `String.ofList` | kernel |
+| `Char` | kernel |
+| `Char.ofNat` | kernel |
+| `List` | kernel |
+| `List.nil` | kernel |
+| `List.cons` | kernel |
+| `Bool` | kernel |
+| `Bool.true` | kernel |
+| `eagerReduce` | kernel |
+| `Eq` | kernel |
+| `Quot` | kernel |
+| `Quot.mk` | kernel |
+| `Quot.lift` | kernel |
+| `Quot.ind` | kernel |
+| `outParam` | kernel |
+| `semiOutParam` | kernel |
+| `optParam` | kernel |
+| `autoParam` | kernel |
+| `propext` | axiom |
+| `Quot.sound` | axiom |
+| `Classical.choice` | axiom |
+| `Not` | identity |
+| `Ne` | identity |
+| `GT.gt` | identity |
+| `LT.lt` | identity |
+| `GE.ge` | identity |
+| `LE.le` | identity |
+| `False` | identity |
+| `Bool.false` | block |
+| `Bool.rec` | block |
+| `Char.mk` | block |
+| `Char.rec` | block |
+| `Eq.rec` | block |
+| `Eq.refl` | block |
+| `False.rec` | block |
+| `List.rec` | block |
+| `Nat.rec` | block |
+| `String.ofByteArray` | block |
+| `String.rec` | block |
