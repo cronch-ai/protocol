@@ -100,7 +100,9 @@ pub fn execution_perform_envelope(
         capability.to_vec(),
         idempotency_key.to_vec(),
     )
-    .ok_or_else(|| type_error("an operation is nonempty and an idempotency key is 16 to 64 bytes"))?;
+    .ok_or_else(|| {
+        type_error("an operation is nonempty and an idempotency key is 16 to 64 bytes")
+    })?;
     let envelope = perform
         .envelope(nonce.to_vec(), &secret_key(&secret)?, public_key(executor)?)
         .ok_or_else(|| type_error("ML-DSA-65 could not sign within its loop bound"))?;
@@ -117,7 +119,8 @@ pub fn execution_perform_envelope(
 pub fn execution_perform_of(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
 ) -> Result<JsValue> {
-    let envelope = Envelope::decode(&from_js::<Envelope>(&envelope)?.encode()).map_err(rejection)?;
+    let envelope =
+        Envelope::decode(&from_js::<Envelope>(&envelope)?.encode()).map_err(rejection)?;
     execution::check(&envelope).map_err(rejection)?;
     let Payload::Call(call) = &envelope.payload else {
         return Ok(JsValue::UNDEFINED);
@@ -126,10 +129,18 @@ pub fn execution_perform_of(
         return Ok(JsValue::UNDEFINED);
     };
     let data = js_sys::Object::new();
-    set(&data, "effectSignature", &perform.effect_signature().to_string().into());
+    set(
+        &data,
+        "effectSignature",
+        &perform.effect_signature().to_string().into(),
+    );
     set(&data, "operation", &perform.operation().into());
     set(&data, "args", &Uint8Array::from(perform.args()).into());
-    set(&data, "capability", &Uint8Array::from(perform.capability()).into());
+    set(
+        &data,
+        "capability",
+        &Uint8Array::from(perform.capability()).into(),
+    );
     set(
         &data,
         "idempotencyKey",
@@ -189,9 +200,17 @@ pub fn execution_receipt_of(
     let receipt = receipt(&outcome)?;
     let data = js_sys::Object::new();
     set(&data, "request", &receipt.request().to_string().into());
-    set(&data, "response", &Uint8Array::from(receipt.response()).into());
+    set(
+        &data,
+        "response",
+        &Uint8Array::from(receipt.response()).into(),
+    );
     set(&data, "executor", &receipt.executor().to_string().into());
-    set(&data, "performedAtMs", &JsValue::from(receipt.performed_at_ms()));
+    set(
+        &data,
+        "performedAtMs",
+        &JsValue::from(receipt.performed_at_ms()),
+    );
     if let Some(attestation) = receipt.attestation() {
         set(&data, "attestation", &Uint8Array::from(attestation).into());
     }
@@ -224,7 +243,8 @@ pub fn execution_accept(
     #[wasm_bindgen(unchecked_param_type = "Hash[]")] earlier_request_hashes: Vec<String>,
 ) -> Result<JsValue> {
     let request = Envelope::decode(&from_js::<Envelope>(&request)?.encode()).map_err(rejection)?;
-    let response = Envelope::decode(&from_js::<Envelope>(&response)?.encode()).map_err(rejection)?;
+    let response =
+        Envelope::decode(&from_js::<Envelope>(&response)?.encode()).map_err(rejection)?;
     let Payload::Response(response) = response.payload else {
         return Err(type_error("the response envelope carries a response"));
     };
