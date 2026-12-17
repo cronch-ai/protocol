@@ -462,6 +462,10 @@ fn objects() -> Vec<(&'static str, Object)> {
             Object::Tool(signed_v1::example_tool()),
         ),
         (
+            "a tool whose role is defined later: a compiler",
+            Object::Tool(signed_v1::example_tool_as("compiler")),
+        ),
+        (
             "not: the goal that goal H does not hold",
             Object::Goal(language::not(&h.content_hash())),
         ),
@@ -562,6 +566,18 @@ fn check_run_fields() -> Vec<(&'static str, Value)> {
         ("checker", run.checker.to_link()),
         ("verdict", t("passed")),
         ("signed", b(&run.signed)),
+    ]
+}
+
+fn tool_fields() -> Vec<(&'static str, Value)> {
+    let tool = signed_v1::example_tool();
+    vec![
+        ("type", t("tool")),
+        ("role", t(&tool.role)),
+        ("language", tool.language.to_link()),
+        ("program", tool.program.to_link()),
+        ("built_from", tool.built_from.to_link()),
+        ("signed", b(&tool.signed)),
     ]
 }
 
@@ -699,6 +715,15 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             "check run whose checker is a hash, not a link",
             m(with(check_run_fields(), "checker", mh(&lo))),
         ),
+        (
+            "tool with an empty role",
+            m(with(tool_fields(), "role", t(""))),
+        ),
+        (
+            "tool whose role is bytes, not text",
+            m(with(tool_fields(), "role", b(b"checker"))),
+        ),
+        ("tool without its role", m(without(tool_fields(), "role"))),
         (
             "check run whose checker is a name",
             m(with(check_run_fields(), "checker", t("kernel"))),

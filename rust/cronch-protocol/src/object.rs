@@ -157,14 +157,13 @@ pub struct CheckRun {
 }
 
 /// What a tool does for the language it links.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
-#[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
-pub enum Role {
-    Checker,
-    Translator,
-    Elaborator,
+/// The roles that [CORE] Section 4.6 defines. A tool's role is any non-empty text, so a role
+/// added later is a new string: a node ignores a tool whose role it doesn't know.
+#[allow(clippy::redundant_static_lifetimes)] // Verus needs the lifetime written out.
+pub mod role {
+    pub const CHECKER: &'static str = "checker";
+    pub const TRANSLATOR: &'static str = "translator";
+    pub const ELABORATOR: &'static str = "elaborator";
 }
 
 /// A program that works with a language, and the sources it was built from, signed by the node
@@ -174,7 +173,8 @@ pub enum Role {
 #[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
 pub struct Tool {
-    pub role: Role,
+    /// What the program does for the language: one of [`role`], or a role defined later.
+    pub role: String,
     pub language: Hash,
     /// The content hash of the tool's program.
     pub program: Hash,
@@ -215,18 +215,23 @@ impl Verdict {
     }
 }
 
-impl Role {
-    /// The role as a tool object writes it.
-    pub fn as_str(&self) -> (s: &'static str)
-        ensures
-            s@ == role_text(*self),
-    {
-        match self {
-            Role::Checker => "checker",
-            Role::Translator => "translator",
-            Role::Elaborator => "elaborator",
-        }
+/// The entries of a tool, in the order `tool_entries` gives them.
+fn tool_entry_values(t: &Tool) -> (r: Vec<(Vec<u8>, Value)>)
+    ensures
+        view_entries(r@) == tool_entries(t@),
+{
+    let mut entries: Vec<(Vec<u8>, Value)> = Vec::new();
+    entries.push(entry("role", wire::text(t.role.as_str())));
+    entries.push(entry("type", wire::text("tool")));
+    entries.push(entry("signed", wire::bytes(t.signed.as_slice())));
+    entries.push(entry("program", wire::link(&t.program)));
+    entries.push(entry("language", wire::link(&t.language)));
+    entries.push(entry("built_from", wire::link(&t.built_from)));
+    proof {
+        lemma_view_entries_index(entries@);
+        assert(view_entries(entries@) =~= tool_entries(t@));
     }
+    entries
 }
 
 pub(crate) fn entry(key: &str, value: Value) -> (r: (Vec<u8>, Value))
@@ -277,7 +282,7 @@ pub struct SCheckRun {
 
 /// A tool as a value.
 pub struct STool {
-    pub role: Role,
+    pub role: Seq<char>,
     pub language: Hash,
     pub program: Hash,
     pub built_from: Hash,
@@ -316,7 +321,7 @@ impl View for Tool {
 
     open spec fn view(&self) -> STool {
         STool {
-            role: self.role,
+            role: self.role@,
             language: self.language,
             program: self.program,
             built_from: self.built_from,
@@ -462,14 +467,6 @@ pub open spec fn check_run_entries(r: SCheckRun) -> Seq<(Seq<u8>, SValue)> {
     )
 }
 
-pub open spec fn role_text(r: Role) -> Seq<char> {
-    match r {
-        Role::Checker => "checker"@,
-        Role::Translator => "translator"@,
-        Role::Elaborator => "elaborator"@,
-    }
-}
-
 /// `tool_six` without `"type"`.
 pub open spec fn tool_five(role: SValue, signed: SValue, program: SValue, language: SValue, built_from: SValue) -> Seq<
     (Seq<u8>, SValue),
@@ -499,7 +496,7 @@ pub open spec fn tool_six(role: SValue, signed: SValue, program: SValue, languag
 
 pub open spec fn tool_entries(t: STool) -> Seq<(Seq<u8>, SValue)> {
     tool_six(
-        text_sv(role_text(t.role)),
+        text_sv(t.role),
         SValue::Bytes(t.signed),
         link_sv(t.program),
         link_sv(t.language),
@@ -579,7 +576,9 @@ pub open spec fn wf_language(l: SLanguage) -> bool {
 }
 
 pub open spec fn wf_tool(t: STool) -> bool {
-    t.signed.len() < limit()
+    &&& t.role.len() > 0
+    &&& encode_utf8(t.role).len() < limit()
+    &&& t.signed.len() < limit()
 }
 
 pub open spec fn wf_goal(g: SGoal) -> bool {
@@ -1089,7 +1088,7 @@ pub open spec fn shaped(o: SObject) -> bool {
         SObject::Construction(c) => is_form(c.term),
         SObject::Definition(d) => is_form(d.body),
         SObject::CheckRun(_) => true,
-        SObject::Tool(_) => true,
+        SObject::Tool(t) => t.role.len() > 0,
     }
 }
 
@@ -1172,7 +1171,7 @@ proof fn lemma_tool_wf(t: STool)
         ),
 {
     lemma_kind_text_tool();
-    lemma_encode_utf8_valid(role_text(t.role));
+    lemma_encode_utf8_valid(t.role);
     lemma_tool_keys();
     lemma_link_sv_wf(t.language);
     lemma_link_sv_wf(t.program);
@@ -1589,26 +1588,17 @@ fn language_fields(f: Fields) -> (r: Result<(Value, Value), Error>)
     Ok((a, c))
 }
 
-fn to_role(value: Value) -> (r: Result<Role, Error>)
+fn to_role(value: Value) -> (r: Result<String, Error>)
     ensures
-        r matches Ok(v) ==> view_value(value) == text_sv(role_text(v)),
-        forall|v: Role|
-            view_value(value) == #[trigger] text_sv(role_text(v)) ==> r == Ok::<Role, Error>(v),
+        r matches Ok(s) ==> view_value(value) == text_sv(s@) && s@.len() > 0,
+        forall|c: Seq<char>|
+            view_value(value) == #[trigger] text_sv(c) && c.len() > 0 ==> (r matches Ok(s) && s@ == c),
 {
-    proof {
-        lemma_kinds_2();
-    }
     let s = wire::to_text(value)?;
-    if wire::str_eq(s.as_str(), "checker") {
-        return Ok(Role::Checker);
+    if s.as_str().is_empty() {
+        return Err(Error::Invalid("an empty `role`"));
     }
-    if wire::str_eq(s.as_str(), "translator") {
-        return Ok(Role::Translator);
-    }
-    if wire::str_eq(s.as_str(), "elaborator") {
-        return Ok(Role::Elaborator);
-    }
-    Err(Error::Invalid("a role is `checker`, `translator` or `elaborator`"))
+    Ok(s)
 }
 
 fn to_verdict(value: Value) -> (r: Result<Verdict, Error>)
@@ -1811,12 +1801,7 @@ impl Object {
                 entries.push(entry("construction", wire::link(&r.construction)));
             },
             Object::Tool(t) => {
-                entries.push(entry("role", wire::text(t.role.as_str())));
-                entries.push(entry("type", wire::text("tool")));
-                entries.push(entry("signed", wire::bytes(t.signed.as_slice())));
-                entries.push(entry("program", wire::link(&t.program)));
-                entries.push(entry("language", wire::link(&t.language)));
-                entries.push(entry("built_from", wire::link(&t.built_from)));
+                entries = tool_entry_values(t);
             },
         }
         proof {
@@ -1945,7 +1930,7 @@ impl Object {
                     wf_object(o) && kind@ == kind_of(o) && rest == (#[trigger] entries_of(o)).remove(
                         type_index(o),
                     ) implies o is Tool && rest == tool_six(
-                    text_sv(role_text(o->Tool_0.role)),
+                    text_sv(o->Tool_0.role),
                     SValue::Bytes(o->Tool_0.signed),
                     link_sv(o->Tool_0.program),
                     link_sv(o->Tool_0.language),
@@ -2388,7 +2373,7 @@ proof fn lemma_tool_injective(r: STool, q: STool)
     lemma_link_sv_injective(r.program, q.program);
     lemma_link_sv_injective(r.language, q.language);
     lemma_link_sv_injective(r.built_from, q.built_from);
-    lemma_text_sv_injective(role_text(r.role), role_text(q.role));
+    lemma_text_sv_injective(r.role, q.role);
     assert(r.signed == q.signed);
 }
 

@@ -91,7 +91,7 @@ Signer
 : The node that signed a check run or a tool, identified by its key (Sections 4.5 and 4.6).
 
 Tool
-: An object stating that a program is a checker, a translator or an elaborator for a language,
+: An object stating that a program has a role, such as checker, for a language,
   signed by the node that built it (Section 4.6).
 
 Content hash
@@ -476,7 +476,7 @@ signers is two check runs.
 ```cddl
 tool = {
   "type": "tool",
-  "role": "checker" / "translator" / "elaborator",
+  "role": tstr .ne "",
   "language": link,
   "program": link,
   "built_from": link,
@@ -488,9 +488,18 @@ A tool states that a program has a role for a language. The node that built the 
 and is its signer.
 
 `role`
-: `checker` if the program decides whether a construction satisfies a goal in the language
+: What the program does for the language. This document defines three roles, the steps from
+  source text to a verdict:
+
+  ```
+  source --elaborator--> tool output --translator--> objects in the language --checker--> check run
+  ```
+
+  `checker` if the program decides whether a construction satisfies a goal in the language
   (Section 7); `translator` if it turns another tool's output into objects in the language; and
-  `elaborator` if it turns source text into what a translator reads.
+  `elaborator` if it turns source text into what a translator reads. A later document may define
+  another role, such as a compiler's. A node MUST ignore a tool whose role it does not know, and
+  MUST NOT take it for a tool of any role it knows.
 
 `language`
 : A link to the language.
