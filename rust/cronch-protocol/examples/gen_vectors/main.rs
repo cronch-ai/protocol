@@ -22,8 +22,11 @@ mod verus;
 
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::hash::MULTIHASH_LEN;
+use cronch_protocol::language;
 use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
-use cronch_protocol::{CheckRun, Language, Object, Outcome, Payload, Reason, Response, Verdict};
+use cronch_protocol::{
+    CheckRun, Language, LanguageFamily, Object, Outcome, Payload, Reason, Response, Verdict,
+};
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -268,20 +271,22 @@ fn cbor_vectors() -> Json {
 // --- Core objects: a language L, a definition D, a goal G whose spec links to D, a goal H, and
 // constructions for G, one of them partial with H as its hole.
 
-/// A language that only the vectors use. Its rules are a stand-in.
-pub fn example_language() -> Language {
-    Language {
-        name: "example".into(),
-        rules: b"example, a language of the vectors only".to_vec(),
-    }
+/// The forms of the family that only the vectors use.
+const EXAMPLE_FORMS: &str = "form = { type: tstr, * tstr => any }\n";
+
+/// The family that only the vectors use.
+pub fn example_family() -> LanguageFamily {
+    language::family("example", EXAMPLE_FORMS)
 }
 
-/// The `effects` language of version 1.
+/// The one language of the example family: its prelude is empty.
+pub fn example_language() -> Language {
+    language::language(&example_family(), language::form("example/prelude", vec![]))
+}
+
+/// The one language of `effects`.
 pub fn effects_language() -> Language {
-    Language {
-        name: "effects".into(),
-        rules: b"effects, version 1, as specified by spec/languages/effects.md".to_vec(),
-    }
+    language::effects_language()
 }
 
 fn example() -> Hash {
@@ -437,10 +442,36 @@ fn program_goal(uses: Value, ensures: &str) -> Goal {
 fn objects() -> Vec<(&'static str, Object)> {
     let (d, g, h, c) = figure();
     vec![
+        ("language family", Object::LanguageFamily(example_family())),
         ("language", Object::Language(example_language())),
         (
-            "the effects language, version 1",
-            Object::Language(effects_language()),
+            "the effects family",
+            Object::LanguageFamily(language::effects()),
+        ),
+        ("the effects language", Object::Language(effects_language())),
+        (
+            "the combinators family",
+            Object::LanguageFamily(language::combinators()),
+        ),
+        (
+            "the combinators language",
+            Object::Language(language::combinators_language()),
+        ),
+        (
+            "a tool: a checker for the example language, signed",
+            Object::Tool(signed_v1::example_tool()),
+        ),
+        (
+            "not: the goal that goal H does not hold",
+            Object::Goal(language::not(&h.content_hash())),
+        ),
+        (
+            "all_of: the goal that one construction satisfies both G and H",
+            Object::Goal(language::all_of(&[g.content_hash(), h.content_hash()]).unwrap()),
+        ),
+        (
+            "any_of: the goal that a construction satisfies G or H",
+            Object::Goal(language::any_of(&[g.content_hash(), h.content_hash()]).unwrap()),
         ),
         ("goal", Object::Goal(example_goal())),
         ("definition D", Object::Definition(d)),
@@ -1192,6 +1223,7 @@ fn main() {
         "signed-v1-check-runs.json",
         signed_v1::check_run_vectors(),
     );
+    write(&dir, "signed-v1-tools.json", signed_v1::tool_vectors());
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());
     write(&dir, "jobs-v1.json", jobs_v1::vectors());
     write(&dir, "http.json", http::vectors());

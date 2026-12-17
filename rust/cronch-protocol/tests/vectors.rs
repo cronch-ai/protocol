@@ -928,12 +928,19 @@ fn execution() {
 #[cfg(feature = "lean4")]
 fn lean4_translation(
     file: &str,
-    language: &cronch_protocol::Hash,
-) -> cronch_protocol::lean4::translate::Translation {
-    use cronch_protocol::lean4::{self, translate};
+    with: &std::collections::BTreeMap<
+        cronch_protocol::lean4::Name,
+        cronch_protocol::lean4::kernel::Ref,
+    >,
+) -> (
+    cronch_protocol::Hash,
+    cronch_protocol::lean4::translate::Translation,
+) {
+    use cronch_protocol::lean4::translate;
     let text = std::fs::read_to_string(root().join("vectors").join(file)).unwrap();
     let x = translate::Export::parse(&text).unwrap();
-    translate::translate(&x, language, lean4::version(language).unwrap().builtins).unwrap()
+    let (l, t) = translate::translate_language(&x, with).unwrap();
+    (Object::Language(l).content_hash(), t)
 }
 
 #[cfg(feature = "lean4")]
@@ -982,6 +989,8 @@ fn lean4() {
         objects: Vec<String>,
         translations: Vec<String>,
         release: String,
+        commit: String,
+        language: String,
         export: Option<String>,
         axioms: Option<Vec<String>>,
         open: Option<Vec<String>>,
@@ -1007,6 +1016,8 @@ fn lean4() {
         module: Option<String>,
         open: Option<Vec<String>>,
         release: Option<String>,
+        commit: Option<String>,
+        language: Option<String>,
         export: Option<String>,
         axioms: Option<Vec<String>>,
     }
@@ -1014,6 +1025,7 @@ fn lean4() {
     #[derive(Deserialize)]
     struct LeanTranslation {
         export: String,
+        with: Option<String>,
         language: String,
         objects: Vec<String>,
         refs: BTreeMap<String, serde_json::Value>,
@@ -1053,9 +1065,16 @@ fn lean4() {
         );
     }
 
-    let mut pool = BTreeMap::new();
-    for t in &file.translations {
-        let made = lean4_translation(&t.export, &t.language.parse().unwrap());
+    let mut pool: BTreeMap<String, lean4::translate::Translation> = BTreeMap::new();
+    // The built-ins first: the others are translated with their summaries.
+    let (first, rest): (Vec<_>, Vec<_>) = file.translations.iter().partition(|t| t.with.is_none());
+    for t in first.into_iter().chain(rest) {
+        let with = t
+            .with
+            .as_ref()
+            .map_or_else(BTreeMap::new, |w| pool[w].refs.clone());
+        let (language, made) = lean4_translation(&t.export, &with);
+        assert_eq!(language.to_string(), t.language, "language: {}", t.export);
         let hashes: Vec<String> = made.objects.keys().map(|h| h.to_string()).collect();
         assert_eq!(hashes, t.objects, "objects: {}", t.export);
         let refs: BTreeMap<String, serde_json::Value> = made
@@ -1068,25 +1087,18 @@ fn lean4() {
         assert_eq!(untranslated, t.untranslated, "untranslated: {}", t.export);
         pool.insert(t.export.clone(), made);
     }
-    // Each version's built-in table is the translation of its release's prelude.
-    for (version, export) in [
-        (&lean4::VERSIONS[0], "lean4/builtins.ndjson"),
-        (&lean4::VERSIONS[1], "lean4/builtins-2.ndjson"),
-    ] {
-        let builtins = &pool[export];
-        for b in version.builtins {
+    // Each release's language has the table of its built-ins' references.
+    for t in file.translations.iter().filter(|t| t.with.is_none()) {
+        let made = &pool[&t.export];
+        let table = lean4::table_in(&made.objects, &t.language.parse().unwrap()).unwrap();
+        assert_eq!(table.len(), lean4::builtins::NAMES.len());
+        for b in &table {
             let name: lean4::Name = b
                 .name
                 .split('.')
                 .map(|p| lean4::NamePart::Str(p.into()))
                 .collect();
-            assert_eq!(
-                builtins.refs.get(&name),
-                Some(&b.reference),
-                "the built-in {} of version {}",
-                b.name,
-                version.number
-            );
+            assert_eq!(made.refs.get(&name), Some(&b.reference), "{}", b.name);
         }
     }
 
@@ -1134,7 +1146,13 @@ fn lean4() {
             );
             continue;
         };
-        let export = lean4::export_with_open_goals(&c, &goal, &objects, &filling, &release).ok();
+        let release = lean4::Release {
+            name: release,
+            commit: v.commit.clone().unwrap(),
+        };
+        let language: Hash = v.language.as_ref().unwrap().parse().unwrap();
+        let export =
+            lean4::export_with_open_goals(&c, &goal, &objects, &filling, &release, &language).ok();
         assert_eq!(
             export.as_ref().map(|e| e.formed.clone()),
             v.export,
@@ -1149,18 +1167,19 @@ fn lean4() {
         );
         let complete = export.clone().and_then(|e| e.complete().ok());
         assert_eq!(
-            lean4::export(&c, &goal, &objects, &filling, &release).ok(),
+            lean4::export(&c, &goal, &objects, &filling, &release, &language).ok(),
             complete,
             "{}",
             v.name
         );
         if let Some(e) = export {
-            let axioms = lean4::axioms_with_open_goals(&c, &goal, &objects, &filling).unwrap();
+            let axioms =
+                lean4::axioms_with_open_goals(&c, &goal, &objects, &filling, &language).unwrap();
             let found: Vec<String> = axioms.formed.iter().map(|h| h.to_string()).collect();
             assert_eq!(Some(found), v.axioms, "axioms: {}", v.name);
             assert_eq!(axioms.open, e.open, "{}", v.name);
             assert_eq!(
-                lean4::axioms(&c, &goal, &objects, &filling).is_ok(),
+                lean4::axioms(&c, &goal, &objects, &filling, &language).is_ok(),
                 e.open.is_empty(),
                 "{}",
                 v.name
@@ -1176,7 +1195,12 @@ fn lean4() {
         for o in v.objects.iter().map(|hex| object(hex)) {
             objects.insert(o.content_hash(), o);
         }
-        let export = lean4::export_definition(&d, &objects, &v.release).ok();
+        let release = lean4::Release {
+            name: v.release.clone(),
+            commit: v.commit.clone(),
+        };
+        let language: Hash = v.language.parse().unwrap();
+        let export = lean4::export_definition(&d, &objects, &release, &language).ok();
         assert_eq!(
             export.as_ref().map(|e| e.formed.clone()),
             v.export,
@@ -1184,7 +1208,7 @@ fn lean4() {
             v.name
         );
         if let Some(e) = export {
-            let axioms = lean4::definition_axioms(&d, &objects).unwrap();
+            let axioms = lean4::definition_axioms(&d, &objects, &language).unwrap();
             let found: Vec<String> = axioms.formed.iter().map(|h| h.to_string()).collect();
             assert_eq!(Some(found), v.axioms, "axioms: {}", v.name);
             let open: Vec<String> = e.open.iter().map(|h| h.to_string()).collect();
@@ -1631,22 +1655,27 @@ fn lean4_identity() {
     let text = std::fs::read_to_string(root().join("vectors/lean4-identity.json")).unwrap();
     let file = serde_json::from_str::<IdentityFile>(&text).unwrap();
     assert!(!file.vectors.is_empty());
+    // The goals are in the language of 4.35.0's built-ins.
+    let (lh, builtins) = lean4_translation("lean4/builtins.ndjson", &BTreeMap::new());
+    let Some(Object::Language(language)) = builtins.objects.get(&lh) else {
+        panic!("no language")
+    };
     for v in file.vectors {
         let Object::Goal(g) = Object::decode(&unhex(&v.goal)).unwrap() else {
             panic!("not a goal: {}", v.name)
         };
-        let key = lean4::identity_key(&g).expect(&v.name);
+        assert_eq!(g.language, lh, "{}", v.name);
+        let key = lean4::identity_key(&g, language).expect(&v.name);
         assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
         assert_eq!(
-            lean4::identity(&g).unwrap().to_string(),
+            lean4::identity(&g, language).unwrap().to_string(),
             v.identity,
             "identity: {}",
             v.name
         );
     }
     let name = |s: &str| -> Name { s.split('.').map(|p| NamePart::Str(p.into())).collect() };
-    let language = lean4::VERSIONS[0].language_hash();
-    let builtins = lean4::VERSIONS[0].builtins;
+    let table = lean4::table_of(language).unwrap();
     for v in file.sources {
         let x = translate::Export::parse(
             &std::fs::read_to_string(root().join("vectors").join(&v.export)).unwrap(),
@@ -1660,9 +1689,12 @@ fn lean4_identity() {
                 (name(n), Ref::Value(c.parse().unwrap(), g.parse().unwrap()))
             })
             .collect();
-        let t = translate::translate_with(&x, &language, builtins, &fixed).unwrap();
-        let ty = translate::declared_type(&x, &t, builtins, &name("sha256_identity")).unwrap();
-        let key = lean4::identity_key_of(&language, &ty).expect(&v.name);
+        let mut with = builtins.refs.clone();
+        with.extend(fixed);
+        let (l, t) = translate::translate_language(&x, &with).unwrap();
+        assert_eq!(&l, language, "{}", v.name);
+        let ty = translate::declared_type(&x, &t, &table, &name("sha256_identity")).unwrap();
+        let key = lean4::identity_key_of(language, &ty).expect(&v.name);
         assert_eq!(hex(&key), v.identity_key, "identity key: {}", v.name);
         assert_eq!(
             cronch_protocol::Hash::of(&key).to_string(),
@@ -2094,11 +2126,8 @@ fn signatures() {
         let Object::Definition(d) = Object::decode(&bytes).unwrap() else {
             panic!("{}: not a definition", v.name);
         };
-        // The `effects` language of version 1.
-        let effects = cronch_protocol::Language {
-            name: "effects".into(),
-            rules: b"effects, version 1, as specified by spec/languages/effects.md".to_vec(),
-        };
+        // The one language of `effects`.
+        let effects = cronch_protocol::language::effects_language();
         assert_eq!(d.language, effects.content_hash(), "{}", v.name);
         let hash = Object::Definition(d.clone()).content_hash();
         assert_eq!(hash.to_string(), v.content_hash, "{}", v.name);

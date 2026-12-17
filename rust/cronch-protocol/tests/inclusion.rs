@@ -1,6 +1,6 @@
 use cronch_protocol::cbor::Value;
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
-use cronch_protocol::{Construction, Envelope, Goal, Hash, Language, Mismatch, Object};
+use cronch_protocol::{Construction, Envelope, Goal, Hash, Mismatch, Object};
 use cronch_protocol::{Outcome, Payload, Response};
 
 fn text(s: &str) -> Value {
@@ -20,11 +20,9 @@ fn form(t: &str, links: &[Hash]) -> Value {
 }
 
 fn language() -> Hash {
-    Language {
-        name: "test".into(),
-        rules: b"a language of these tests only".to_vec(),
-    }
-    .content_hash()
+    let family = cronch_protocol::language::family("test", "form = any\n");
+    cronch_protocol::language::language(&family, cronch_protocol::language::form("test", vec![]))
+        .content_hash()
 }
 
 fn goal(spec: &str) -> Goal {

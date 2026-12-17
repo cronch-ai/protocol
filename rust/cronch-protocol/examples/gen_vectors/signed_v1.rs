@@ -5,7 +5,9 @@ use super::{checker, example_check_run, secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
 use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
-use cronch_protocol::{Call, CheckRun, Envelope, Object, Outcome, Payload, Verdict};
+use cronch_protocol::{
+    Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Role, Tool, Verdict,
+};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::{EdwardsPoint, Scalar};
 use serde_json::json;
@@ -646,4 +648,138 @@ pub fn check_run_vectors() -> Json {
         "description": "The signatures of check runs (spec/signed-v1.md, Section 10). Every vector is a valid check run under the core. A key's text form, in `key`, is the hex of its encoding. For a valid vector, the content of `signed` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, as for the vectors of signed-v1.json; and `hash` is the check run's content hash. For an invalid vector, the signatures do not verify, and a node MUST NOT count the check run; `error` is `invalid` if the content of `signed` violates the encoding profile, does not match the rule `check-run-signed` of spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify.",
         "vectors": out,
     })
+}
+
+/// A Lean checker for the example language: the program and the sources it was built from are
+/// stand-ins, as content hashes of bytes.
+fn sign_tool(role: Role, secret: &SecretKey) -> Tool {
+    signed::sign_tool(
+        role,
+        example_goal().language,
+        Hash::of(b"the checker's program"),
+        Hash::of(b"the sources it was built from"),
+        secret,
+    )
+    .unwrap()
+}
+
+pub fn tool_vectors() -> Json {
+    let by_ed25519 = sign_tool(Role::Checker, &ed25519_1());
+    let by_hybrid = sign_tool(Role::Checker, &hybrid_1());
+    let valid = vec![
+        (
+            "a checker signed by an Ed25519 key alone",
+            ed25519_1(),
+            by_ed25519.clone(),
+        ),
+        (
+            "a translator signed by a key of both algorithms",
+            hybrid_1(),
+            sign_tool(Role::Translator, &hybrid_1()),
+        ),
+        (
+            "an elaborator signed by an ML-DSA-65 key alone",
+            ml_dsa_1(),
+            sign_tool(Role::Elaborator, &ml_dsa_1()),
+        ),
+    ];
+    let as_check_run = {
+        let secret = ed25519_1();
+        let key = signed::public_key(&secret);
+        let mut message = signed::CHECK_RUN_PREFIX.to_vec();
+        let bytes = signed::tool_signed_bytes(&by_ed25519, &key);
+        message.extend_from_slice(&bytes[signed::TOOL_PREFIX.len()..]);
+        let signature = signed::sign_bytes(&secret, &message).unwrap();
+        Tool {
+            signed: Signed::new(key, None, signature).unwrap().encode(),
+            ..by_ed25519.clone()
+        }
+    };
+    let bad = vec![
+        (
+            "the role changed after signing",
+            Tool {
+                role: Role::Translator,
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the language changed after signing",
+            Tool {
+                language: Hash::of(b"another language"),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the program changed after signing",
+            Tool {
+                program: Hash::of(b"another program"),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the sources changed after signing",
+            Tool {
+                built_from: Hash::of(b"other sources"),
+                ..by_ed25519.clone()
+            },
+        ),
+        (
+            "the signatures of another key",
+            Tool {
+                signed: {
+                    let data = Signed::decode(&by_hybrid.signed).unwrap();
+                    Signed::new(signed::public_key(&hybrid_2()), None, *data.signature())
+                        .unwrap()
+                        .encode()
+                },
+                ..by_hybrid.clone()
+            },
+        ),
+        (
+            "signed under the prefix of a check run, cronch/check-run/v1",
+            as_check_run,
+        ),
+    ];
+
+    let mut out = Vec::new();
+    for (name, secret, tool) in valid {
+        let bytes = tool.encode();
+        let decoded = Tool::decode(&bytes).unwrap();
+        let key = signed::public_key(&secret);
+        assert_eq!(signed::verify_tool(&decoded), Ok(key), "{name}");
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": true,
+            "secret_key": secret_json(&secret),
+            "key": key.to_string(),
+            "signed_bytes": hex(&signed::tool_signed_bytes(&decoded, &key)),
+            "hash": decoded.content_hash().to_string(),
+        }));
+    }
+    for (name, tool) in bad {
+        let bytes = tool.encode();
+        let decoded = Tool::decode(&bytes).expect(name);
+        assert_eq!(
+            signed::verify_tool(&decoded),
+            Err(signed::Discard::BadSignature),
+            "{name}"
+        );
+        out.push(json!({
+            "name": name,
+            "hex": hex(&bytes),
+            "valid": false,
+            "error": "signature",
+        }));
+    }
+    json!({
+        "description": "The signatures of tools (spec/signed-v1.md, Section 11). Every vector is a valid tool under the core. As for signed-v1-check-runs.json, with the prefix cronch/tool/v1: for a valid vector, `signed_bytes` are the bytes signed, every signature verifies under its public key of `key`, and `hash` is the tool's content hash. For an invalid vector, a signature does not verify, and a node MUST NOT take the tool as its signer's.",
+        "vectors": out,
+    })
+}
+
+/// A checker for the example language, signed by an Ed25519 key.
+pub fn example_tool() -> Tool {
+    sign_tool(Role::Checker, &ed25519_1())
 }

@@ -1,68 +1,68 @@
 {
   "description": "The Rocq language definition (spec/languages/rocq.md). `language` is the encoding of the `rocq` language (Section 2), and `language_hash` its content hash. A vector with `definition` is checked as a definition, and for one with `files`, `objects` holds the definitions it requires and `files` are its own files (Section 4), or null where composition fails; one with `construction` as a construction checked against `goal`; and otherwise `goal` is checked as a goal. For a valid construction, `objects` holds the objects that composition needs, other than the construction and `goal`, `filling` maps the content hash of each cited goal it fills to the content hash of the construction that fills it, and `files` are the files that composition forms (Section 4), in order, or null where composition fails; `open` lists the content hashes of the cited goals that `filling` leaves open. Composition with a closed filling MUST form the same files if `open` is empty, and fail otherwise. `accepted` is the verdict of the check of Section 5 on the last file, with the axioms of the open cited goals allowed, by Rocq 9.3.0 (tools/rocq/check_vectors.py).",
-  "language": "a3646e616d6564726f63716474797065686c616e67756167656572756c6573582c726f63712c2061732073706563696669656420627920737065632f6c616e6775616765732f726f63712e6d64",
-  "language_hash": "bafyreielz4k4e25mk7huhjmlozfiguaszg6qdkxajatubnujwfzkevcvm4",
+  "language": "a36474797065686c616e67756167656666616d696c79d82a58250001711220f523d4612fe22b4bd11401ada925f022b8941c6b4afbe03a1e6fab580f2e5537677072656c756465a364747970656c726f63712f7072656c75646567706c7567696e73782830313261333662303038303038306666313766323463326232363930613065333037623266353664687468656f72696573782865653136623461303564373230643966386138613335383530376435343564393463373737323834",
+  "language_hash": "bafyreibt3oo76zl5fepaie4qdlsmipjj3336uchjdd5bt2e2p4z3l33gei",
   "vectors": [
     {
       "accepted": true,
-      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f67696d706f7274738064747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa67696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 :=\nforall k : nat, k + 0 = k -> S k + 0 = S k.\n",
-          "path": "goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.v"
+          "contents": "Definition goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i :=\nforall k : nat, k + 0 = k -> S k + 0 = S k.\n",
+          "path": "goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.v"
         },
         {
-          "contents": "Require Import goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.\nAxiom bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 : goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.\n",
-          "path": "bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.v"
+          "contents": "Require Import goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.\nAxiom bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i : goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.\n",
+          "path": "bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.v"
         },
         {
-          "contents": "Definition goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nforall n : nat, n + 0 = n.\n",
-          "path": "goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.v"
+          "contents": "Definition goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nforall n : nat, n + 0 = n.\n",
+          "path": "goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.v"
         },
         {
-          "contents": "Require Import goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.\nRequire Import bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.\nDefinition bafyreibffwypdbwwfmwa5cels7f7u5e5k2k3utsdhegd7rcsog2ytszbba : goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nfun n => nat_ind (fun k => k + 0 = k) eq_refl bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 n.\n",
-          "path": "bafyreibffwypdbwwfmwa5cels7f7u5e5k2k3utsdhegd7rcsog2ytszbba.v"
+          "contents": "Require Import goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.\nRequire Import bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.\nDefinition bafyreiepvwbebtopooc6updoez2oq6eptb744ljlh3oohrhm34gy5ktwma : goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nfun n => nat_ind (fun k => k + 0 = k) eq_refl bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i n.\n",
+          "path": "bafyreiepvwbebtopooc6updoez2oq6eptb744ljlh3oohrhm34gy5ktwma.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a construction that cites a goal, open: the files of acceptance",
       "objects": [
-        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [
-        "bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4"
+        "bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i"
       ],
       "valid": true
     },
     {
       "accepted": true,
-      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f67696d706f7274738064747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa67696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 :=\nforall k : nat, k + 0 = k -> S k + 0 = S k.\n",
-          "path": "goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.v"
+          "contents": "Definition goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i :=\nforall k : nat, k + 0 = k -> S k + 0 = S k.\n",
+          "path": "goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.v"
         },
         {
-          "contents": "Require Import goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.\nDefinition bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 : goal_bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 :=\nfun k h => f_equal S h.\n",
-          "path": "bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.v"
+          "contents": "Require Import goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.\nDefinition bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i : goal_bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i :=\nfun k h => f_equal S h.\n",
+          "path": "bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.v"
         },
         {
-          "contents": "Definition goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nforall n : nat, n + 0 = n.\n",
-          "path": "goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.v"
+          "contents": "Definition goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nforall n : nat, n + 0 = n.\n",
+          "path": "goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.v"
         },
         {
-          "contents": "Require Import goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.\nRequire Import bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4.\nDefinition bafyreibffwypdbwwfmwa5cels7f7u5e5k2k3utsdhegd7rcsog2ytszbba : goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nfun n => nat_ind (fun k => k + 0 = k) eq_refl bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4 n.\n",
-          "path": "bafyreibffwypdbwwfmwa5cels7f7u5e5k2k3utsdhegd7rcsog2ytszbba.v"
+          "contents": "Require Import goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.\nRequire Import bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i.\nDefinition bafyreiepvwbebtopooc6updoez2oq6eptb744ljlh3oohrhm34gy5ktwma : goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nfun n => nat_ind (fun k => k + 0 = k) eq_refl bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i n.\n",
+          "path": "bafyreiepvwbebtopooc6updoez2oq6eptb744ljlh3oohrhm34gy5ktwma.v"
         }
       ],
       "filling": {
-        "bafyreieycfcpff6d3rc2ck372wmcsbfsy7jooysavim6waghytwuobrib4": "bafyreicwin2lfpgwz2xdblvfcyamkaijp4wbz54ytd65kba5ugfuwgpbd4"
+        "bafyreiga2nkdwi7dmjzhi66s22ks4kueuesig7wxzfnvp44mtahop4347i": "bafyreicwin2lfpgwz2xdblvfcyamkaijp4wbz54ytd65kba5ugfuwgpbd4"
       },
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a construction that cites a goal, filled",
       "objects": [
-        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
         "a2647465726da464746578747666756e206b2068203d3e20665f657175616c2053206864747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e"
       ],
       "open": [],
@@ -73,16 +73,16 @@
       "construction": "a2647465726da4647465787478546c7461633a28696e74726f206e3b20696e64756374696f6e206e206173205b7c6b20685d3b205b7265666c65786976697479207c2073696d706c3b207265777269746520683b207265666c657869766974795d2964747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nforall n : nat, n + 0 = n.\n",
-          "path": "goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.v"
+          "contents": "Definition goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nforall n : nat, n + 0 = n.\n",
+          "path": "goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.v"
         },
         {
-          "contents": "Require Import goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.\nDefinition bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq : goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nltac:(intro n; induction n as [|k h]; [reflexivity | simpl; rewrite h; reflexivity]).\n",
+          "contents": "Require Import goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.\nDefinition bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq : goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nltac:(intro n; induction n as [|k h]; [reflexivity | simpl; rewrite h; reflexivity]).\n",
           "path": "bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a proof by tactics",
       "objects": [],
       "open": [],
@@ -93,16 +93,16 @@
       "construction": "a2647465726da4647465787478226c7461633a286e61746976655f636f6d707574653b207265666c657869766974792964747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreico6hriveky6uqkt4ienxq4rfngftb42trdlcuh7f2brv35y4u5jm :=\nNat.pow 2 10 = 1024.\n",
-          "path": "goal_bafyreico6hriveky6uqkt4ienxq4rfngftb42trdlcuh7f2brv35y4u5jm.v"
+          "contents": "Definition goal_bafyreiavfgrs5gdf2zpvo5r2cy6n76l7tzaunt3cmdx7nnnio6iqlitt2u :=\nNat.pow 2 10 = 1024.\n",
+          "path": "goal_bafyreiavfgrs5gdf2zpvo5r2cy6n76l7tzaunt3cmdx7nnnio6iqlitt2u.v"
         },
         {
-          "contents": "Require Import goal_bafyreico6hriveky6uqkt4ienxq4rfngftb42trdlcuh7f2brv35y4u5jm.\nDefinition bafyreicgkqaop52djzvh4h7kng3puodhb37r4juz75nwj2ifvqf53w7hw4 : goal_bafyreico6hriveky6uqkt4ienxq4rfngftb42trdlcuh7f2brv35y4u5jm :=\nltac:(native_compute; reflexivity).\n",
+          "contents": "Require Import goal_bafyreiavfgrs5gdf2zpvo5r2cy6n76l7tzaunt3cmdx7nnnio6iqlitt2u.\nDefinition bafyreicgkqaop52djzvh4h7kng3puodhb37r4juz75nwj2ifvqf53w7hw4 : goal_bafyreiavfgrs5gdf2zpvo5r2cy6n76l7tzaunt3cmdx7nnnio6iqlitt2u :=\nltac:(native_compute; reflexivity).\n",
           "path": "bafyreicgkqaop52djzvh4h7kng3puodhb37r4juz75nwj2ifvqf53w7hw4.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a46474657874734e61742e706f772032203130203d203130323464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a46474657874734e61742e706f772032203130203d203130323464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a proof by `native_compute`, which rocqchk checks by reduction",
       "objects": [],
       "open": [],
@@ -113,16 +113,16 @@
       "construction": "a2647465726da464746578747066756e206e203d3e2065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nforall n : nat, n + 0 = n.\n",
-          "path": "goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.v"
+          "contents": "Definition goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nforall n : nat, n + 0 = n.\n",
+          "path": "goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.v"
         },
         {
-          "contents": "Require Import goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.\nDefinition bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4 : goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nfun n => eq_refl.\n",
+          "contents": "Require Import goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.\nDefinition bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4 : goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nfun n => eq_refl.\n",
           "path": "bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term of the wrong type",
       "objects": [],
       "open": [],
@@ -133,16 +133,16 @@
       "construction": "a2647465726da464746578746e66756e206e203d3e206e202b203164747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nnat -> nat.\n",
-          "path": "goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.v"
+          "contents": "Definition goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nnat -> nat.\n",
+          "path": "goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.v"
         },
         {
-          "contents": "Require Import goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nfun n => n + 1.\n",
+          "contents": "Require Import goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nfun n => n + 1.\n",
           "path": "bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a program",
       "objects": [],
       "open": [],
@@ -153,28 +153,28 @@
       "construction": "a2647465726da46474657874726578697374205f2034322065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nnat -> nat.\n",
-          "path": "goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.v"
+          "contents": "Definition goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nnat -> nat.\n",
+          "path": "goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.v"
         },
         {
-          "contents": "Require Import goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nfun n => n + 1.\n",
+          "contents": "Require Import goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nfun n => n + 1.\n",
           "path": "bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.v"
         },
         {
-          "contents": "Require Import bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.\nDefinition goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi :=\n{ y : nat | y = bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru 41 }.\n",
-          "path": "goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi.v"
+          "contents": "Require Import bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.\nDefinition goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa :=\n{ y : nat | y = bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru 41 }.\n",
+          "path": "goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa.v"
         },
         {
-          "contents": "Require Import goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi.\nDefinition bafyreibaufdhtfzv5osujzcqsyfl53tkuik5n5vs6u6o4tivkejq22xfwi : goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi :=\nexist _ 42 eq_refl.\n",
+          "contents": "Require Import goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa.\nDefinition bafyreibaufdhtfzv5osujzcqsyfl53tkuik5n5vs6u6o4tivkejq22xfwi : goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa :=\nexist _ 42 eq_refl.\n",
           "path": "bafyreibaufdhtfzv5osujzcqsyfl53tkuik5n5vs6u6o4tivkejq22xfwi.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112208fdacc472bee464d0c568b87c21813dfb060d5612946f49880af2c15fe6708dd67696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112207c54b1da8d1ca4c3d26f464d1adcc6a790e812772a04f780861ccf5613f777bd67696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "the value of a program",
       "objects": [
         "a2647465726da464746578746e66756e206e203d3e206e202b203164747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-        "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
@@ -184,66 +184,66 @@
       "construction": "a2647465726da46474657874726578697374205f2034312065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nnat -> nat.\n",
-          "path": "goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.v"
+          "contents": "Definition goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nnat -> nat.\n",
+          "path": "goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.v"
         },
         {
-          "contents": "Require Import goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreiep3lgeok7oizgqyvulq7bbqe67wbqnkyjji32jrafpfqk74zyi3u :=\nfun n => n + 1.\n",
+          "contents": "Require Import goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu.\nDefinition bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru : goal_bafyreid4ksy5vdi4utb5e32gjunnzrvhsdube5zkat3ybbq4z5lbh53xxu :=\nfun n => n + 1.\n",
           "path": "bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.v"
         },
         {
-          "contents": "Require Import bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.\nDefinition goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi :=\n{ y : nat | y = bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru 41 }.\n",
-          "path": "goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi.v"
+          "contents": "Require Import bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru.\nDefinition goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa :=\n{ y : nat | y = bafyreiard6szni7rl72dy2rj7wgp7abbqwlzopglld4rty6ugjeyygzhru 41 }.\n",
+          "path": "goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa.v"
         },
         {
-          "contents": "Require Import goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi.\nDefinition bafyreicio6r45m5c5iyvkhyfcn7gxz5s4yei3hbtnc5uug7takboot3x44 : goal_bafyreigvtzw3vhssied2ynbokj6xiq22njwiwzwseiojogkmfqpfmz6rhi :=\nexist _ 41 eq_refl.\n",
+          "contents": "Require Import goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa.\nDefinition bafyreicio6r45m5c5iyvkhyfcn7gxz5s4yei3hbtnc5uug7takboot3x44 : goal_bafyreicvk7vv5ek46jy7jrtfocg645ixmwmgfpoqykx7pagcfh7t5zodqa :=\nexist _ 41 eq_refl.\n",
           "path": "bafyreicio6r45m5c5iyvkhyfcn7gxz5s4yei3hbtnc5uug7takboot3x44.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112208fdacc472bee464d0c568b87c21813dfb060d5612946f49880af2c15fe6708dd67696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112207c54b1da8d1ca4c3d26f464d1adcc6a790e812772a04f780861ccf5613f777bd67696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a wrong value of a program",
       "objects": [
         "a2647465726da464746578746e66756e206e203d3e206e202b203164747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-        "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
     },
     {
       "accepted": true,
-      "construction": "a2647465726da46474657874789766756e206d203d3e2065715f7472616e73202862616679726569626e787075667037636c68707335667370677a6b7773686e7136796f73657961773766786a377a7932683663366b687572716c7120286d202b20302929202862616679726569626e787075667037636c68707335667370677a6b7773686e7136796f73657961773766786a377a7932683663366b687572716c71206d2964747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a582500017112202dbbe857fc4b3be5d2c9e6caad23b61ec3a44c02df2dd3fce347f0bca3d2305cd82a58250001711220c488ea2d4053786e8c6b83eb04c9985e3b303a3a39854442ca761c08a5c162a167696d706f7274738064747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da46474657874789766756e206d203d3e2065715f7472616e73202862616679726569626e787075667037636c68707335667370677a6b7773686e7136796f73657961773766786a377a7932683663366b687572716c7120286d202b20302929202862616679726569626e787075667037636c68707335667370677a6b7773686e7136796f73657961773766786a377a7932683663366b687572716c71206d2964747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a582500017112202dbbe857fc4b3be5d2c9e6caad23b61ec3a44c02df2dd3fce347f0bca3d2305cd82a58250001711220d7c862f72be8b4d6a1782b8360adf86bb3171e8b7f4cec6a8fd1a1f629518eff67696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreiddnvxhpgich2mpehzmnhvdtm3lbfjorpezu47mh32xmxq7nl2u3a :=\nforall m : nat, (m + 0) + 0 = m.\n",
-          "path": "goal_bafyreiddnvxhpgich2mpehzmnhvdtm3lbfjorpezu47mh32xmxq7nl2u3a.v"
+          "contents": "Definition goal_bafyreie2ufhplhcs47rlucd5oi7bfoiapke5yewo3ifrwj2fxfrfsrcora :=\nforall m : nat, (m + 0) + 0 = m.\n",
+          "path": "goal_bafyreie2ufhplhcs47rlucd5oi7bfoiapke5yewo3ifrwj2fxfrfsrcora.v"
         },
         {
-          "contents": "Definition goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nforall n : nat, n + 0 = n.\n",
-          "path": "goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.v"
+          "contents": "Definition goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nforall n : nat, n + 0 = n.\n",
+          "path": "goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.v"
         },
         {
-          "contents": "Require Import goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue.\nDefinition bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq : goal_bafyreigerdvc2qctpbxiy24d5mcmtgc6hmyduorzqvcefstwdqeklqlcue :=\nltac:(intro n; induction n as [|k h]; [reflexivity | simpl; rewrite h; reflexivity]).\n",
+          "contents": "Require Import goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74.\nDefinition bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq : goal_bafyreigxzbrpok7iwtlkc6blqnqk36dlwmlr5c37jtwgvd6ruh3csumo74 :=\nltac:(intro n; induction n as [|k h]; [reflexivity | simpl; rewrite h; reflexivity]).\n",
           "path": "bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq.v"
         },
         {
-          "contents": "Require Import goal_bafyreiddnvxhpgich2mpehzmnhvdtm3lbfjorpezu47mh32xmxq7nl2u3a.\nRequire Import bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq.\nDefinition bafyreifogn4mkj6ri7iins7es2dmgafn5rxq2bqdh5wqgipkcya7mwbuwi : goal_bafyreiddnvxhpgich2mpehzmnhvdtm3lbfjorpezu47mh32xmxq7nl2u3a :=\nfun m => eq_trans (bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq (m + 0)) (bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq m).\n",
-          "path": "bafyreifogn4mkj6ri7iins7es2dmgafn5rxq2bqdh5wqgipkcya7mwbuwi.v"
+          "contents": "Require Import goal_bafyreie2ufhplhcs47rlucd5oi7bfoiapke5yewo3ifrwj2fxfrfsrcora.\nRequire Import bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq.\nDefinition bafyreif5cxka5jn3ayu2s3fblh3zoxmhl5vymkg5ejyg3bbvvtarkvk43q : goal_bafyreie2ufhplhcs47rlucd5oi7bfoiapke5yewo3ifrwj2fxfrfsrcora :=\nfun m => eq_trans (bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq (m + 0)) (bafyreibnxpufp7clhps5fspgzkwshnq6yoseyaw7fxj7zy2h6c6khurqlq m).\n",
+          "path": "bafyreif5cxka5jn3ayu2s3fblh3zoxmhl5vymkg5ejyg3bbvvtarkvk43q.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a46474657874781f666f72616c6c206d203a206e61742c20286d202b203029202b2030203d206d64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a46474657874781f666f72616c6c206d203a206e61742c20286d202b203029202b2030203d206d64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a lemma that cites a construction by value",
       "objects": [
         "a2647465726da4647465787478546c7461633a28696e74726f206e3b20696e64756374696f6e206e206173205b7c6b20685d3b205b7265666c65786976697479207c2073696d706c3b207265777269746520683b207265666c657869766974795d2964747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-        "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
     },
     {
       "accepted": true,
-      "definition": "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "files": [
         {
           "contents": "Definition double (n : nat) : nat := n + n.\n",
@@ -256,7 +256,7 @@
     },
     {
       "accepted": true,
-      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d664747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee764747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "files": [
         {
           "contents": "Definition double (n : nat) : nat := n + n.\n",
@@ -269,12 +269,12 @@
       ],
       "name": "a library file that requires another",
       "objects": [
-        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "valid": true
     },
     {
-      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d664747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee764747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "files": null,
       "name": "a library file whose required file is missing",
       "objects": [],
@@ -282,7 +282,7 @@
     },
     {
       "accepted": false,
-      "definition": "a364626f6479a464706174686f6d796c69622e436c6173736963616c6474657874782b4178696f6d20636c6173736963203a20666f72616c6c2050203a2050726f702c2050205c2f207e20502e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686f6d796c69622e436c6173736963616c6474657874782b4178696f6d20636c6173736963203a20666f72616c6c2050203a2050726f702c2050205c2f207e20502e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "files": [
         {
           "contents": "Axiom classic : forall P : Prop, P \\/ ~ P.\n",
@@ -295,7 +295,7 @@
     },
     {
       "accepted": false,
-      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "files": [
         {
           "contents": "From mylib Require Import Double.\nDefinition quad (n : nat) : nat := double (double n).\n",
@@ -315,19 +315,19 @@
           "path": "mylib/Double.v"
         },
         {
-          "contents": "Require Import mylib.Double.\nDefinition goal_bafyreibh2mydkvo22p62zrv2zzu75gepn5eouzmrklqs5ehvjeuvvsp44a :=\nforall n : nat, double n = n + n.\n",
-          "path": "goal_bafyreibh2mydkvo22p62zrv2zzu75gepn5eouzmrklqs5ehvjeuvvsp44a.v"
+          "contents": "Require Import mylib.Double.\nDefinition goal_bafyreihlcchn4655fuqxqul7uvhokochyhsd664lxybvdiyrsjy5b5exha :=\nforall n : nat, double n = n + n.\n",
+          "path": "goal_bafyreihlcchn4655fuqxqul7uvhokochyhsd664lxybvdiyrsjy5b5exha.v"
         },
         {
-          "contents": "Require Import mylib.Double.\nRequire Import goal_bafyreibh2mydkvo22p62zrv2zzu75gepn5eouzmrklqs5ehvjeuvvsp44a.\nDefinition bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4 : goal_bafyreibh2mydkvo22p62zrv2zzu75gepn5eouzmrklqs5ehvjeuvvsp44a :=\nfun n => eq_refl.\n",
+          "contents": "Require Import mylib.Double.\nRequire Import goal_bafyreihlcchn4655fuqxqul7uvhokochyhsd664lxybvdiyrsjy5b5exha.\nDefinition bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4 : goal_bafyreihlcchn4655fuqxqul7uvhokochyhsd664lxybvdiyrsjy5b5exha :=\nfun n => eq_refl.\n",
           "path": "bafyreicaa5tez5g2i2cqp6u2mtgbjyqm4jcey2rcunztyvfilp2xyzfwn4.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee7647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a goal that imports a library file",
       "objects": [
-        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
@@ -345,46 +345,46 @@
           "path": "mylib/Quad.v"
         },
         {
-          "contents": "Require Import mylib.Quad.\nDefinition goal_bafyreicoyfl3dcc3q5wtgas2g7yeiponxilp7z4p23pwsiv4ybckaalu6e :=\nquad 1 = 4.\n",
-          "path": "goal_bafyreicoyfl3dcc3q5wtgas2g7yeiponxilp7z4p23pwsiv4ybckaalu6e.v"
+          "contents": "Require Import mylib.Quad.\nDefinition goal_bafyreieu6p5ger6m2wml252sinzo3ri2ztxoeqmf7hr5gtbbsz2zsct26u :=\nquad 1 = 4.\n",
+          "path": "goal_bafyreieu6p5ger6m2wml252sinzo3ri2ztxoeqmf7hr5gtbbsz2zsct26u.v"
         },
         {
-          "contents": "Require Import mylib.Quad.\nRequire Import goal_bafyreicoyfl3dcc3q5wtgas2g7yeiponxilp7z4p23pwsiv4ybckaalu6e.\nDefinition bafyreidxfmjo3w6rdw4kowmzatc4enujfsymchnf5r2gdolfk4weyru264 : goal_bafyreicoyfl3dcc3q5wtgas2g7yeiponxilp7z4p23pwsiv4ybckaalu6e :=\neq_refl.\n",
+          "contents": "Require Import mylib.Quad.\nRequire Import goal_bafyreieu6p5ger6m2wml252sinzo3ri2ztxoeqmf7hr5gtbbsz2zsct26u.\nDefinition bafyreidxfmjo3w6rdw4kowmzatc4enujfsymchnf5r2gdolfk4weyru264 : goal_bafyreieu6p5ger6m2wml252sinzo3ri2ztxoeqmf7hr5gtbbsz2zsct26u :=\neq_refl.\n",
           "path": "bafyreidxfmjo3w6rdw4kowmzatc4enujfsymchnf5r2gdolfk4weyru264.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578746a717561642031203d203464747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220f771c281bcaab5ed0a6b8f17f8fa5ecf64b708836db1d8a9cef90315b79b25c9647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746a717561642031203d203464747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122095f2b5784c53052fb1be9d9fed1aa64ce1cc68cd58976b6f2274e6942200908f647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a goal that imports a library file that requires another",
       "objects": [
-        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
-        "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d664747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
+        "a364626f6479a464706174686a6d796c69622e517561646474657874785846726f6d206d796c6962205265717569726520496d706f727420446f75626c652e0a446566696e6974696f6e207175616420286e203a206e617429203a206e6174203a3d20646f75626c652028646f75626c65206e292e0a647479706569726f63712f66696c6568726571756972657381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee764747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
     },
     {
       "accepted": false,
-      "construction": "a2647465726da4647465787467636c617373696364747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220456e8156c79aa174bdee3dd492e9d2c06c2e514673925f05ba30bc83eceea80f64747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da4647465787467636c617373696364747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220e0cb5dc352ac229d4789956245c8959b3d20c94fada8384fc86fdd89108ce53064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreihelkbtu6i2ba4kwcpsgeauth2wy5m437fslfvnjprbkko537zkwi :=\nforall P : Prop, P \\/ ~ P.\n",
-          "path": "goal_bafyreihelkbtu6i2ba4kwcpsgeauth2wy5m437fslfvnjprbkko537zkwi.v"
+          "contents": "Definition goal_bafyreihhfq7wtmembsqnnq63zdkob4kqz4g23xejczmnojsds4454vzbui :=\nforall P : Prop, P \\/ ~ P.\n",
+          "path": "goal_bafyreihhfq7wtmembsqnnq63zdkob4kqz4g23xejczmnojsds4454vzbui.v"
         },
         {
           "contents": "Axiom classic : forall P : Prop, P \\/ ~ P.\n",
           "path": "mylib/Classical.v"
         },
         {
-          "contents": "Require Import mylib.Classical.\nRequire Import goal_bafyreihelkbtu6i2ba4kwcpsgeauth2wy5m437fslfvnjprbkko537zkwi.\nDefinition bafyreic4lvlwpvz45sgdihibnl56tzugaa6x4hrocmd43uuura7aaqpnlq : goal_bafyreihelkbtu6i2ba4kwcpsgeauth2wy5m437fslfvnjprbkko537zkwi :=\nclassic.\n",
-          "path": "bafyreic4lvlwpvz45sgdihibnl56tzugaa6x4hrocmd43uuura7aaqpnlq.v"
+          "contents": "Require Import mylib.Classical.\nRequire Import goal_bafyreihhfq7wtmembsqnnq63zdkob4kqz4g23xejczmnojsds4454vzbui.\nDefinition bafyreifi3q44zosqu3ydgyeouomh2kfa5r6lamdvwiny3w7wi3xzvypy2i : goal_bafyreihhfq7wtmembsqnnq63zdkob4kqz4g23xejczmnojsds4454vzbui :=\nclassic.\n",
+          "path": "bafyreifi3q44zosqu3ydgyeouomh2kfa5r6lamdvwiny3w7wi3xzvypy2i.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c2050203a2050726f702c2050205c2f207e205064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c2050203a2050726f702c2050205c2f207e205064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term that imports a file that declares an axiom",
       "objects": [
-        "a364626f6479a464706174686f6d796c69622e436c6173736963616c6474657874782b4178696f6d20636c6173736963203a20666f72616c6c2050203a2050726f702c2050205c2f207e20502e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686f6d796c69622e436c6173736963616c6474657874782b4178696f6d20636c6173736963203a20666f72616c6c2050203a2050726f702c2050205c2f207e20502e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
@@ -394,16 +394,16 @@
       "construction": "a2647465726da46474657874785b66756e20656d2050206e6e70203d3e206d6174636820656d20502077697468206f725f696e74726f6c2070203d3e2070207c206f725f696e74726f72206e70203d3e2046616c73655f696e64205020286e6e70206e702920656e6464747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreibbsfh22hrbf7eywu2h7sni7mz62ilv4vb6wrp6s5mpqfuj3kyruq :=\n(forall P : Prop, P \\/ ~ P) -> forall P : Prop, ~ ~ P -> P.\n",
-          "path": "goal_bafyreibbsfh22hrbf7eywu2h7sni7mz62ilv4vb6wrp6s5mpqfuj3kyruq.v"
+          "contents": "Definition goal_bafyreiftfkotruazppebjrteth3dr43ryofudpqrjc6go22x4eu5dvfbyu :=\n(forall P : Prop, P \\/ ~ P) -> forall P : Prop, ~ ~ P -> P.\n",
+          "path": "goal_bafyreiftfkotruazppebjrteth3dr43ryofudpqrjc6go22x4eu5dvfbyu.v"
         },
         {
-          "contents": "Require Import goal_bafyreibbsfh22hrbf7eywu2h7sni7mz62ilv4vb6wrp6s5mpqfuj3kyruq.\nDefinition bafyreig5js3fsprpasx4iafu5qj3kjbw3fil5hk3hzgger22vxzneyvzp4 : goal_bafyreibbsfh22hrbf7eywu2h7sni7mz62ilv4vb6wrp6s5mpqfuj3kyruq :=\nfun em P nnp => match em P with or_introl p => p | or_intror np => False_ind P (nnp np) end.\n",
+          "contents": "Require Import goal_bafyreiftfkotruazppebjrteth3dr43ryofudpqrjc6go22x4eu5dvfbyu.\nDefinition bafyreig5js3fsprpasx4iafu5qj3kjbw3fil5hk3hzgger22vxzneyvzp4 : goal_bafyreiftfkotruazppebjrteth3dr43ryofudpqrjc6go22x4eu5dvfbyu :=\nfun em P nnp => match em P with or_introl p => p | or_intror np => False_ind P (nnp np) end.\n",
           "path": "bafyreig5js3fsprpasx4iafu5qj3kjbw3fil5hk3hzgger22vxzneyvzp4.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a46474657874783a28666f72616c6c2050203a2050726f702c2050205c2f207e205029202d3e20666f72616c6c2050203a2050726f702c207e207e2050202d3e205064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a46474657874783a28666f72616c6c2050203a2050726f702c2050205c2f207e205029202d3e20666f72616c6c2050203a2050726f702c207e207e2050202d3e205064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a premise as a hypothesis",
       "objects": [],
       "open": [],
@@ -411,39 +411,39 @@
     },
     {
       "accepted": false,
-      "construction": "a2647465726da464746578746765715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122068b5537b77ef79f269fe9f7168d62eec7670644f38a9eadee6c10bbab8af4f2a64747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da464746578746765715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220597d0773d9230af3fedc46322356b5781b40aaf863ebdb9e44876f86131a03f164747970656c636f6e737472756374696f6e",
       "files": [
         {
-          "contents": "Definition goal_bafyreia7jakfz2v4l7uhn7fcjuuuhdximmrl6lpxrdovthojfybtqd5wvm :=\n2 + 2 = 5.\n",
-          "path": "goal_bafyreia7jakfz2v4l7uhn7fcjuuuhdximmrl6lpxrdovthojfybtqd5wvm.v"
+          "contents": "Definition goal_bafyreicqdrfzhsux7t3vrkpoiz6yfg34yb37plsaf7z5as6yon4hegyvfi :=\n2 + 2 = 5.\n",
+          "path": "goal_bafyreicqdrfzhsux7t3vrkpoiz6yfg34yb37plsaf7z5as6yon4hegyvfi.v"
         },
         {
           "contents": "Notation \"x = y\" := (@eq nat x x) : type_scope.\n",
           "path": "mylib/Evil.v"
         },
         {
-          "contents": "Require Import mylib.Evil.\nRequire Import goal_bafyreia7jakfz2v4l7uhn7fcjuuuhdximmrl6lpxrdovthojfybtqd5wvm.\nDefinition bafyreicoqwrpmgwkhtgngcqkipqcawzrcnqx3frwfau6zwsv3lmn2xa72e : goal_bafyreia7jakfz2v4l7uhn7fcjuuuhdximmrl6lpxrdovthojfybtqd5wvm :=\neq_refl.\n",
-          "path": "bafyreicoqwrpmgwkhtgngcqkipqcawzrcnqx3frwfau6zwsv3lmn2xa72e.v"
+          "contents": "Require Import mylib.Evil.\nRequire Import goal_bafyreicqdrfzhsux7t3vrkpoiz6yfg34yb37plsaf7z5as6yon4hegyvfi.\nDefinition bafyreiekbl3zips7rvty2qrezgw7kk7btm25gzczeyjrg6w5mxn7x2g7xm : goal_bafyreicqdrfzhsux7t3vrkpoiz6yfg34yb37plsaf7z5as6yon4hegyvfi :=\neq_refl.\n",
+          "path": "bafyreiekbl3zips7rvty2qrezgw7kk7btm25gzczeyjrg6w5mxn7x2g7xm.v"
         }
       ],
       "filling": {},
-      "goal": "a36473706563a464746578746932202b2032203d203564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746932202b2032203d203564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term whose import redefines `=` cannot change its goal",
       "objects": [
-        "a364626f6479a464706174686a6d796c69622e4576696c647465787478304e6f746174696f6e202278203d207922203a3d2028406571206e61742078207829203a20747970655f73636f70652e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686a6d796c69622e4576696c647465787478304e6f746174696f6e202278203d207922203a3d2028406571206e61742078207829203a20747970655f73636f70652e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "open": [],
       "valid": true
     },
     {
-      "construction": "a2647465726da464746578747066756e206e203d3e2065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a582500017112202740f36753fa7eb1210388b86cf61eddfb664d8759220f60bc3eff43d60912ca64747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da464746578747066756e206e203d3e2065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a582500017112205dbbe816430ffdd7af198958bd8974d5a21f75f9f310085b8aa5476daadf68be64747970656c636f6e737472756374696f6e",
       "files": null,
       "filling": {},
-      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee7647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "two library files with the same path",
       "objects": [
-        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
-        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d2032202a206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567"
+        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
+        "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d2032202a206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622"
       ],
       "valid": true
     },
@@ -451,200 +451,200 @@
       "construction": "a2647465726da46474657874726578697374205f2034322065715f7265666c64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": null,
       "filling": {},
-      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112208fdacc472bee464d0c568b87c21813dfb060d5612946f49880af2c15fe6708dd67696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112207c54b1da8d1ca4c3d26f464d1adcc6a790e812772a04f780861ccf5613f777bd67696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a construction cited by value that is missing",
       "objects": [],
       "valid": true
     },
     {
-      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f67696d706f7274738064747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa67696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": null,
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a cited goal that is missing",
       "objects": [],
       "valid": true
     },
     {
-      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c206261667972656967733661786d663371366e6667796535377463327a337a737236786a36327934613237727537793636626d346e68633564637734206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220d2f02ec2ee1e694d8277f316b3bcca3eba7dac701afc69fc7bc1671a717462b767696d706f7274738064747970656c636f6e737472756374696f6e",
+      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c2062616679726569616a66346e666674703377686879346d636667683579666d35343235616f75706663626b3779646b32776b686163786b32726134206e64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220092f1a52cdfbb1cf8e304531fb82b3bcd740ea3ca20abf81ab5651c02bab510767696d706f7274738064747970656c636f6e737472756374696f6e",
       "files": null,
       "filling": {},
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a cited goal in another language",
       "objects": [
-        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112205a1100715cf9de815971ab7ce4a08a612c95594427851ce47db879b6d6badf56"
+        "a36473706563a46474657874782a666f72616c6c206b203a206e61742c206b202b2030203d206b202d3e2053206b202b2030203d2053206b64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a58250001711220a480f6a8463bdc5cac272466d2033290a914ab9e273f3aba0102898847ca5c39"
       ],
       "valid": true
     },
     {
       "construction": "a2647465726da46474657874783b6c7461633a2861646d6974292e204178696f6d206368656174203a2046616c73652e20446566696e6974696f6e2078203a2054727565203a3d204964747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term with a full stop",
       "valid": false
     },
     {
       "construction": "a2647465726da464746578747166756e206e203d3e2065715f7265666c2e64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term that ends with `.`",
       "valid": false
     },
     {
-      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234206e64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "construction": "a2647465726da46474657874786b66756e206e203d3e206e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769206e64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term whose links lack a goal it cites",
       "valid": false
     },
     {
-      "construction": "a2647465726da464746578747066756e206e203d3e2065715f7265666c64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f67696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "construction": "a2647465726da464746578747066756e206e203d3e2065715f7265666c64747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa67696d706f7274738064747970656c636f6e737472756374696f6e",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "links with a goal the term doesn't cite",
       "valid": false
     },
     {
-      "construction": "a2647465726da4647465787478b066756e206e203d3e20286e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234206e203a20676f616c5f62616679726569676572647663327163747062786979323464356d636d74676336686d7964756f727a71766365667374776471656b6c716c6375652964747970656b726f63712f736f75726365656c696e6b73828264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f8264676f616cd82a58250001711220c488ea2d4053786e8c6b83eb04c9985e3b303a3a39854442ca761c08a5c162a167696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "construction": "a2647465726da4647465787478b066756e206e203d3e20286e61745f696e64202866756e206b203d3e206b202b2030203d206b292065715f7265666c20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769206e203a20676f616c5f6261667972656967787a6272706f6b376977746c6b6336626c716e716b3336646c776d6c72356333376a747767766436727568336373756d6f37342964747970656b726f63712f736f75726365656c696e6b73828264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa8264676f616cd82a58250001711220d7c862f72be8b4d6a1782b8360adf86bb3171e8b7f4cec6a8fd1a1f629518eff67696d706f7274738064747970656c636f6e737472756374696f6e",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term that names a goal's type, `goal_` and the goal's name",
       "valid": false
     },
     {
       "construction": "a2647465726da46474657874784666756e206e203d3e206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275206e64747970656b726f63712f736f75726365656c696e6b738067696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a term whose links lack a construction it names",
       "valid": false
     },
     {
       "construction": "a2647465726da46474657874784666756e206e203d3e206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275206e64747970656b726f63712f736f75726365656c696e6b73818263646566d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278d67696d706f7274738064747970656c636f6e737472756374696f6e",
-      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a `def` reference, which rocq has no use for",
       "valid": false
     },
     {
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a proposition",
       "valid": true
     },
     {
-      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746a6e6174202d3e206e617464747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a type of data",
       "valid": true
     },
     {
-      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112208fdacc472bee464d0c568b87c21813dfb060d5612946f49880af2c15fe6708dd67696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b7381836576616c7565d82a58250001711220111fa596a3f15ff43c6a29fd8cff80218597973ccb58f919e3d432498c1b278dd82a582500017112207c54b1da8d1ca4c3d26f464d1adcc6a790e812772a04f780861ccf5613f777bd67696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a goal for the value of a program",
       "valid": true
     },
     {
-      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747820666f72616c6c206e203a206e61742c20646f75626c65206e203d206e202b206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee7647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a goal that imports a library file",
       "valid": true
     },
     {
-      "goal": "a36473706563a464746578746f4e61742e61646420312031203d203264747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746f4e61742e61646420312031203d203264747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a qualified name, which has no full stop",
       "valid": true
     },
     {
-      "goal": "a36473706563a464746578747819547275652e204178696f6d206368656174203a2046616c736564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819547275652e204178696f6d206368656174203a2046616c736564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec with a full stop",
       "valid": false
     },
     {
-      "goal": "a36473706563a464746578747819547275652e0a4178696f6d206368656174203a2046616c736564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747819547275652e0a4178696f6d206368656174203a2046616c736564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec with a full stop before a line feed",
       "valid": false
     },
     {
-      "goal": "a36473706563a4647465787465547275652e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787465547275652e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec that ends with `.`",
       "valid": false
     },
     {
-      "goal": "a36473706563a4647465787465547275650a64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787465547275650a64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec that ends with a line feed",
       "valid": false
     },
     {
-      "goal": "a36473706563a4647465787465205472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787465205472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec that begins with a space",
       "valid": false
     },
     {
-      "goal": "a36473706563a4647465787477666f72616c6c206e203a206e61742c0d0a206e203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787477666f72616c6c206e203a206e61742c0d0a206e203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec with CR LF",
       "valid": false
     },
     {
-      "goal": "a36473706563a464746578746064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578746064747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "an empty spec",
       "valid": false
     },
     {
-      "goal": "a36473706563a464746578747879626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f6272696234203d20626166797265696579636663706666366433726332636b333732776d637362667379376a6f6f79736176696d3677616768797477756f627269623464747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220981144f297c3dc45a12b7fd5982904b2c7d2e76240aa19eb00c7c4ed4706280f67696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464746578747879626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f703433343769203d20626166797265696761326e6b64776937646d6a7a686936367332326b73346b756575657369673777787a666e767034346d7461686f70343334376964747970656b726f63712f736f75726365656c696e6b73818264676f616cd82a58250001711220c0d3543b23e36272747bd2d6952e2a84a124837ed7c95b57f38c980ee7f37cfa67696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec that cites a goal",
       "valid": false
     },
     {
-      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a4647465787478507b2079203a206e6174207c2079203d206261667972656961726436737a6e6937726c3732647932726a377767703761626271776c7a6f70676c6c64347274793675676a657979677a687275203431207d64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec whose links lack a construction it names",
       "valid": false
     },
     {
-      "goal": "a36473706563a46474657874645472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747382d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a46474657874645472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747382d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee7d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee7647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a source form that repeats an import",
       "valid": false
     },
     {
-      "goal": "a36473706563a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c6568726571756972657380647479706564676f616c686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "goal": "a36473706563a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c6568726571756972657380647479706564676f616c686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a spec in the form of a file",
       "valid": false
     },
     {
-      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a582500017112205a1100715cf9de815971ab7ce4a08a612c95594427851ce47db879b6d6badf56",
+      "goal": "a36473706563a464746578747819666f72616c6c206e203a206e61742c206e202b2030203d206e64747970656b726f63712f736f75726365656c696e6b738067696d706f72747380647479706564676f616c686c616e6775616765d82a58250001711220a480f6a8463bdc5cac272466d2033290a914ab9e273f3aba0102898847ca5c39",
       "name": "a goal in another language",
       "valid": false
     },
     {
-      "definition": "a364626f6479a4647061746866446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a4647061746866446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a path of one identifier",
       "valid": false
     },
     {
-      "definition": "a364626f6479a4647061746873436f72656c69622e496e69742e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a4647061746873436f72656c69622e496e69742e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a path in Corelib",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686d6d792d6c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686d6d792d6c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a path with a hyphen",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686d6d796c69622e32446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686d6d796c69622e32446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a path whose identifier begins with a digit",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686a6d796c69622e4369746564746578747819446566696e6974696f6e2062616679726569203a3d20302e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686a6d796c69622e4369746564746578747819446566696e6974696f6e2062616679726569203a3d20302e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a file whose text holds `bafyrei`",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686b6d796c69622e456d707479647465787460647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686b6d796c69622e456d707479647465787460647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "an empty file",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686a6d796c69622e426f7468647465787476446566696e6974696f6e20626f7468203a3d20302e0a647479706569726f63712f66696c6568726571756972657382d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d6d82a58250001711220456e8156c79aa174bdee3dd492e9d2c06c2e514673925f05ba30bc83eceea80f64747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a464706174686a6d796c69622e426f7468647465787476446566696e6974696f6e20626f7468203a3d20302e0a647479706569726f63712f66696c6568726571756972657382d82a58250001711220e0cb5dc352ac229d4789956245c8959b3d20c94fada8384fc86fdd89108ce530d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee764747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "requires in descending order",
       "valid": false
     },
     {
-      "definition": "a364626f6479a46474657874645472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a58250001711220d3244a6dc7cee63ac13d2c0e52965a8c1b9be65c8c051b2f35b80f674ee9b3d664747970656a646566696e6974696f6e686c616e6775616765d82a582500017112208bcf15c26bac57cf43a58b764a835012c9bd01aae0482740b689b172a2545567",
+      "definition": "a364626f6479a46474657874645472756564747970656b726f63712f736f75726365656c696e6b738067696d706f72747381d82a5825000171122089f6df183816aea61adff7a3af04d480c1e2bc4ac86644181699ac708f67dee764747970656a646566696e6974696f6e686c616e6775616765d82a5825000171122033db9dff657d291e0413901ae4c43d29def7ea08e918fa19e89a7f33b5ef6622",
       "name": "a body in the source form",
       "valid": false
     },
     {
-      "definition": "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a582500017112205a1100715cf9de815971ab7ce4a08a612c95594427851ce47db879b6d6badf56",
+      "definition": "a364626f6479a464706174686c6d796c69622e446f75626c656474657874782c446566696e6974696f6e20646f75626c6520286e203a206e617429203a206e6174203a3d206e202b206e2e0a647479706569726f63712f66696c656872657175697265738064747970656a646566696e6974696f6e686c616e6775616765d82a58250001711220a480f6a8463bdc5cac272466d2033290a914ab9e273f3aba0102898847ca5c39",
       "name": "a definition in another language",
       "valid": false
     }

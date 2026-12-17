@@ -25,7 +25,7 @@ export type Lean4Ref =
   | ["value", Hash, Hash];
 
 /**
- * The axioms that composition of a definition involves beyond the version's own, and the cited
+ * The axioms that composition of a definition involves beyond the built-ins of `language`, and the cited
  * goals it leaves open, which are its assumptions.
  */
 export interface Lean4Axioms {
@@ -200,8 +200,9 @@ pub fn module(
 }
 
 /// The export that kernel composition forms for `construction` checked against `goal`, for
-/// `release` (built from `commit`) to check, from `objects` (every object they reach, the goal's
-/// language included) and `filling`. Throws a `CronchError` if composition fails or a cited goal
+/// `release` (built from `commit`, whose language has content hash `language`) to check, from
+/// `objects` (every object they reach, and that language) and `filling`. The goal is in that
+/// language or in the base language. Throws a `CronchError` if composition fails or a cited goal
 /// is open.
 #[wasm_bindgen(js_name = lean4Export)]
 pub fn export(
@@ -211,6 +212,7 @@ pub fn export(
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
     release: &str,
     commit: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<String> {
     lean4::export(
         &self::construction(&construction)?,
@@ -218,11 +220,12 @@ pub fn export(
         &self::objects(&objects)?,
         &self::filling(&filling)?,
         &self::release(release, commit),
+        &hash(language)?,
     )
     .map_err(rejection)
 }
 
-/// The axioms that composing `construction` involves beyond the version's own: a construction
+/// The axioms that composing `construction` involves beyond the built-ins of `language`: a construction
 /// is accepted only if there are none.
 #[wasm_bindgen(js_name = lean4Axioms, unchecked_return_type = "Hash[]")]
 pub fn axioms(
@@ -230,12 +233,14 @@ pub fn axioms(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<JsValue> {
     let found = lean4::axioms(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
+        &hash(language)?,
     )
     .map_err(rejection)?;
     Ok(found
@@ -277,6 +282,7 @@ pub fn export_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
     release: &str,
     commit: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<JsValue> {
     lean4::export_with_open_goals(
         &self::construction(&construction)?,
@@ -284,6 +290,7 @@ pub fn export_with_open_goals(
         &self::objects(&objects)?,
         &self::filling(&filling)?,
         &self::release(release, commit),
+        &hash(language)?,
     )
     .map(composed)
     .map_err(rejection)
@@ -297,12 +304,14 @@ pub fn axioms_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<JsValue> {
     let found = lean4::axioms_with_open_goals(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
+        &hash(language)?,
     )
     .map_err(rejection)?
     .formed;
@@ -323,26 +332,33 @@ pub fn export_definition(
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     release: &str,
     commit: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<JsValue> {
     lean4::export_definition(
         &hash(definition)?,
         &self::objects(&objects)?,
         &self::release(release, commit),
+        &hash(language)?,
     )
-        .map(composed)
-        .map_err(rejection)
+    .map(composed)
+    .map_err(rejection)
 }
 
 /// The axioms that composing the definition with content hash `definition` involves beyond the
-/// version's own, the definition itself included, and the cited goals it leaves open, as
+/// built-ins of `language`, the definition itself included, and the cited goals it leaves open, as
 /// `lean4ExportDefinition` gives them: a definition is accepted only if there are no axioms.
 #[wasm_bindgen(js_name = lean4DefinitionAxioms, unchecked_return_type = "Lean4Axioms")]
 pub fn definition_axioms(
     #[wasm_bindgen(unchecked_param_type = "Hash")] definition: &str,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
 ) -> Result<JsValue> {
-    let found = lean4::definition_axioms(&hash(definition)?, &self::objects(&objects)?)
-        .map_err(rejection)?;
+    let found = lean4::definition_axioms(
+        &hash(definition)?,
+        &self::objects(&objects)?,
+        &hash(language)?,
+    )
+    .map_err(rejection)?;
     let hashes = |hs: &std::collections::BTreeSet<Hash>| -> JsValue {
         hs.iter()
             .map(|h| JsValue::from(h.to_string()))
@@ -447,7 +463,7 @@ pub fn identity_of_type(
     let (l, t) = translate::translate_language(&x, &fixed).map_err(rejection)?;
     let table = lean4::table_of(&l).map_err(rejection)?;
     let ty = translate::declared_type(&x, &t, &table, &name(decl_name)).map_err(rejection)?;
-    let key = lean4::identity_key_of(&l, &ty)
-        .ok_or_else(|| type_error("a type with no identity key"))?;
+    let key =
+        lean4::identity_key_of(&l, &ty).ok_or_else(|| type_error("a type with no identity key"))?;
     Ok(identity_js(key))
 }

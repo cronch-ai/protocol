@@ -148,7 +148,7 @@ impl Export {
 
 /// What translating an export makes: its objects, and the reference of each constant that was
 /// translated. Theorems are referred to as lemmas.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Translation {
     pub objects: BTreeMap<Hash, Object>,
     pub refs: BTreeMap<Name, Ref>,
@@ -211,7 +211,8 @@ pub fn declared(x: &Export) -> Result<BTreeSet<Name>, Error> {
 /// built-ins come from `fixed` if it has a reference for each, as the summary of the library that
 /// declares them gives; otherwise the export declares every one of them, and they and the
 /// declarations they use are translated in the base language first. Each built-in's reference
-/// makes the table, and the table the language.
+/// makes the table, and the table the language. The family, the base language and the language
+/// are among the objects made only when the export declares the built-ins.
 pub fn translate_language(
     x: &Export,
     fixed: &BTreeMap<Name, Ref>,
@@ -233,10 +234,8 @@ pub fn translate_language(
     if let Some(table) = table_from(fixed) {
         let l = super::language(&table);
         let h = Object::Language(l.clone()).content_hash();
-        let mut t = translate_with(x, &h, &table, fixed)?;
-        t.objects.insert(h, Object::Language(l.clone()));
-        with_family(&mut t);
-        return Ok((l, t));
+        // The language and its family are the summary's, as the built-ins are.
+        return Ok((l, translate_with(x, &h, &table, fixed)?));
     }
     let own = declared(x)?;
     if !names.iter().all(|n| own.contains(n)) {
