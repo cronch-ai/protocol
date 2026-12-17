@@ -275,6 +275,7 @@ pub fn execution_accept(
 pub fn execution_check(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
 ) -> Result<()> {
-    let envelope = Envelope::decode(&from_js::<Envelope>(&envelope)?.encode()).map_err(rejection)?;
+    let envelope =
+        Envelope::decode(&from_js::<Envelope>(&envelope)?.encode()).map_err(rejection)?;
     execution::check(&envelope).map_err(rejection)
 }
