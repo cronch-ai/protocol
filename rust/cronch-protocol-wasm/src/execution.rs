@@ -157,7 +157,7 @@ pub fn execution_sign_receipt(
     response: &[u8],
     performed_at_ms: u64,
     #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
-    attestation: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array | undefined")] attestation: JsValue,
     #[wasm_bindgen(unchecked_param_type = "Outcome[]")] subcontracts: Vec<JsValue>,
 ) -> Result<JsValue> {
     let attestation = if attestation.is_undefined() {
