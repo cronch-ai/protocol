@@ -16,6 +16,8 @@ empty. -->
 
 ## Same bytes
 
+<!-- For a speed-up, the timing on `main` and on this branch, and the command. -->
+
 - [ ] `git diff vectors/` is empty, and `tests/vectors.rs` and `vectors/check.py` pass
 - [ ] `cargo verus verify -p cronch-protocol` passes, with no features and with `--features all`
 - [ ] No spec change
