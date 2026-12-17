@@ -15,7 +15,8 @@ function thrown(f) {
   assert.fail("nothing thrown");
 }
 
-const language = { type: "language", name: "example", rules: utf8("an example language") };
+const family = { type: "language_family", name: "example", forms: "form = any\n" };
+const language = { type: "language", family: cronch.contentHash(family), prelude: { type: "example/prelude" } };
 const goal = {
   type: "goal",
   language: cronch.contentHash(language),

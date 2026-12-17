@@ -6,7 +6,8 @@ const utf8 = (s) => new TextEncoder().encode(s);
 const bytes = (n, from = 0) => new Uint8Array(n).map((_, i) => from + i);
 const nonce = bytes(16);
 
-const language = { type: "language", name: "example", rules: utf8("an example language") };
+const family = { type: "language_family", name: "example", forms: "form = any\n" };
+const language = { type: "language", family: cronch.contentHash(family), prelude: { type: "example/prelude" } };
 const goal = {
   type: "goal",
   language: cronch.contentHash(language),

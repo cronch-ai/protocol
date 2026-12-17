@@ -536,3 +536,33 @@ fn each_familys_forms_are_its_spec_cddl() {
         assert_eq!(text, forms, "{name}");
     }
 }
+
+/// `all_of` and `any_of` list their goals ascending and once, so the same goals make one
+/// combinator whatever order they are given in; a goal that breaks the order isn't one.
+#[test]
+fn combinators_are_one_goal_for_the_same_goals() {
+    use cronch_protocol::language::{all_of, any_of, combinator, not, Combinator};
+    let (g, h) = (goal("G").content_hash(), goal("H").content_hash());
+    let both = all_of(&[g, h]).unwrap();
+    assert_eq!(all_of(&[h, g, h]), Some(both.clone()));
+    assert_ne!(any_of(&[g, h]), Some(both.clone()));
+    assert_eq!(all_of(&[g, g]), None);
+    let Some(Combinator::AllOf(parts)) = combinator(&both) else {
+        panic!("not all_of")
+    };
+    assert_eq!(parts.len(), 2);
+    assert_eq!(combinator(&not(&g)), Some(Combinator::Not(g)));
+    // The same goals, out of order: not a combinator.
+    let mut swapped = both.clone();
+    if let Value::Map(es) = &mut swapped.spec {
+        for (k, v) in es.iter_mut() {
+            if k == b"goals" {
+                if let Value::Array(xs) = v {
+                    xs.reverse();
+                }
+            }
+        }
+    }
+    assert_eq!(combinator(&swapped), None);
+    assert_eq!(combinator(&goal("G")), None);
+}

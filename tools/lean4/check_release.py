@@ -1,21 +1,22 @@
-"""Checks whether a candidate release R of Lean can join a version of lean4 as a kernel
-(spec/languages/lean4.md), by comparing it with a release the version already lists.
+"""Reports where a candidate release R of Lean disagrees with a listed release (spec/languages/lean4.md,
+Section 2). Each release is a checker; R's language is computed from its export of the built-ins.
 
-    NODE_PATH=$(scripts/install-nanoda.sh) python3 tools/lean4/check_release.py --version 1 \
+    NODE_PATH=$(scripts/install-nanoda.sh) python3 tools/lean4/check_release.py \
         --listed $(scripts/install-lean.sh 4.35.0) --candidate $(scripts/install-lean.sh 4.37.0-rc1) \
         [--export extra.ndjson ...] [--reviewed]
 
 The built-in comparison needs cargo.
 
 Three checks, then one outcome:
-1. Built-ins: R's export of the built-ins translates to the version's built-in table.
-2. Verdicts: every export (the lean4 vectors, plus each --export) gets the same verdict from the
-   listed kernel and R's kernel. nanoda, an independent kernel, runs on each too.
+1. Languages: each release's export of the built-ins gives its language. A built-in that translates
+   differently gives R a language of its own; that is reported, not refused.
+2. Verdicts: every export (the lean4 vectors, plus each --export) under the listed kernel and R's
+   kernel. nanoda, an independent kernel, runs on each too.
 3. Kernel source: R's src/kernel against the listed release's. A change can't be judged by a
    script, so each change to the type checker needs a vector (an --export, then in vectors/lean4.json),
    and --reviewed says that's done.
 
-Exit status: 0 join, 1 review the kernel diff or a nanoda disagreement, 2 new version, 3 soundness stop, 4 a tool failed.
+Exit status: 0 agree, 1 review the kernel diff or a nanoda disagreement, 2 the two kernels disagree, 4 a tool failed.
 """
 
 import argparse, json, pathlib, re, subprocess, sys, tempfile
@@ -24,13 +25,13 @@ from dataclasses import dataclass
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
 
-JOIN, REVIEW, NEW_VERSION, STOP, FAILED = 0, 1, 2, 3, 4
+AGREE, REVIEW, DISAGREE, FAILED = 0, 1, 2, 4
 OUTCOMES = {
-    JOIN: "join: R may be added to the version's releases",
+    AGREE: "agree: R's kernel gives the listed kernel's verdicts",
     REVIEW: "review: src/kernel changed (add a vector for each type-checker change, then pass --reviewed),"
     " or nanoda and the listed kernel disagree (a judge or the vector is wrong)",
-    NEW_VERSION: "new version: R needs a new version of lean4, with sign-off",
-    STOP: "soundness stop: R's kernel refuses what the listed kernel accepts; re-check what it accepted",
+    DISAGREE: "disagree: the two kernels are two checkers that disagree on the exports above; a reader's"
+    " trust decides between them",
     FAILED: "failed: a kernel gave no verdict, so nothing can be concluded",
 }
 
@@ -52,19 +53,17 @@ def compare(listed: str, candidate: str) -> str:
     return "accepts more" if candidate == "accepted" else "accepts less"
 
 
-def decide(builtins_differ: list, rows: list, kernel_changed: bool, reviewed: bool) -> int:
-    """The outcome, worst first: a kernel that accepts less is unsound for this version whatever
-    else holds; one that accepts more, or translates a built-in differently, is another version."""
+def decide(rows: list, kernel_changed: bool, reviewed: bool) -> int:
+    """The outcome, worst first. Languages don't enter it: a release whose built-ins differ has a
+    language of its own, computed, with nothing to decide."""
     kinds = {compare(r.listed, r.candidate) for r in rows} | {"error" for r in rows if r.nanoda == "error"}
     if "error" in kinds:
         return FAILED
-    if "accepts less" in kinds:
-        return STOP
-    if "accepts more" in kinds or builtins_differ:
-        return NEW_VERSION
+    if kinds & {"accepts more", "accepts less"}:
+        return DISAGREE
     if (kernel_changed and not reviewed) or any(r.nanoda != r.listed for r in rows):
         return REVIEW
-    return JOIN
+    return AGREE
 
 
 def run(cmd, **kw):
@@ -98,28 +97,33 @@ def kernel_diff(listed: str, candidate: str, tmp: pathlib.Path) -> str:
     return git("diff", "--stat", listed, candidate, "--", "src/kernel")
 
 
-def builtins_differ(toolchain: pathlib.Path, version: str, tmp: pathlib.Path) -> list:
-    """The built-ins whose translation from R's prelude differs from the version's table. The names
-    are the ones vectors/lean4/Tests.lean exports, from an empty module so only the prelude is in it."""
-    names = re.search(r"leanexport Tests -- (.*?) > builtins\.ndjson", (root / "vectors/lean4/Tests.lean").read_text()).group(1)
-    mod = tmp / "builtins"
+def builtins_export(toolchain: pathlib.Path, names: list, mod: pathlib.Path) -> pathlib.Path:
+    """The release's export of the built-ins, from an empty module so only the prelude is in it."""
     mod.mkdir()
     (mod / "Empty.lean").write_text("")
     bin = toolchain / "bin"
     run([bin / "lean", "-o", "Empty.olean", "Empty.lean"], cwd=mod, check=True)
     env = {"PATH": f"{bin}:/usr/bin:/bin", "LEAN_PATH": f".:{toolchain / 'lib/lean'}"}
-    export = run([bin / "leanexport", "Empty", "--", *names.split()], cwd=mod, env=env, check=True).stdout
-    (mod / "builtins.ndjson").write_text(export)
-    out = run(["cargo", "run", "-q", "--example", "lean4_builtins", "--features", "lean4", "--",
-               mod / "builtins.ndjson", version], cwd=root / "rust/cronch-protocol")
+    (mod / "builtins.ndjson").write_text(run([bin / "leanexport", "Empty", "--", *names], cwd=mod, env=env, check=True).stdout)
+    return mod / "builtins.ndjson"
+
+
+def languages(listed: pathlib.Path, candidate: pathlib.Path, tmp: pathlib.Path) -> tuple:
+    """Each release's language, and the built-ins whose translation differs. The names are the
+    ones vectors/lean4/Tests.lean exports."""
+    names = re.search(r"leanexport Tests -- (.*?) > builtins\.ndjson", (root / "vectors/lean4/Tests.lean").read_text()).group(1).split()
+    a, b = builtins_export(listed, names, tmp / "listed"), builtins_export(candidate, names, tmp / "candidate")
+    out = run(["cargo", "run", "-q", "--example", "lean4_builtins", "--features", "lean4", "--", a, b],
+              cwd=root / "rust/cronch-protocol")
     if out.returncode not in (0, 1):
         raise RuntimeError(out.stderr)
-    return [line.split(" ", 1)[1] for line in out.stdout.splitlines() if not line.startswith("same ")]
+    lines = out.stdout.splitlines()
+    langs = [l.split(" ", 1)[1] for l in lines if l.startswith("language ")]
+    return langs, [l.split(" ", 1)[1] for l in lines if l.startswith("differs ")]
 
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--version", default="1", help="the number N of the version, lean4, version N")
     p.add_argument("--listed", type=pathlib.Path, required=True)
     p.add_argument("--candidate", type=pathlib.Path, required=True)
     p.add_argument("--export", type=pathlib.Path, action="append", default=[])
@@ -139,15 +143,16 @@ def main():
         paths = [p for _, p in exports]
         rows = [Row(n, l, c, d) for (n, _), l, c, d in
                 zip(exports, lean_verdicts(a.listed, paths), lean_verdicts(a.candidate, paths), nanoda_verdicts(paths))]
-        differ = builtins_differ(a.candidate, a.version, tmp)
+        (listed_language, candidate_language), differ = languages(a.listed, a.candidate, tmp)
         diff = kernel_diff(commit(a.listed), commit(a.candidate), tmp)
 
-    print("1. Built-ins that differ from the table of version", a.version + ":", ", ".join(differ) or "none")
+    print("1. Languages: listed", listed_language + ", candidate", candidate_language,
+          "(the same)" if listed_language == candidate_language else "(built-ins that differ: " + ", ".join(differ) + ")")
     print("2. Verdicts (listed / candidate / nanoda):")
     for r in rows:
         print(f"   {compare(r.listed, r.candidate):13} {r.listed:9} {r.candidate:9} {r.nanoda:9} {r.name}")
     print("3. src/kernel:", "unchanged" if not diff else "\n" + diff)
-    outcome = decide(differ, rows, bool(diff), a.reviewed)
+    outcome = decide(rows, bool(diff), a.reviewed)
     print(OUTCOMES[outcome])
     sys.exit(outcome)
 
