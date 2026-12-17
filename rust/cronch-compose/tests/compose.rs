@@ -21,19 +21,18 @@ fn temp(name: &str) -> PathBuf {
 type Pair = (String, Hash, Hash);
 
 /// The vector's objects, written to `dir` by CID, and its theorems' pairs.
-fn objects(dir: &Path) -> (BTreeMap<Hash, Object>, Vec<Pair>) {
+fn objects(dir: &Path) -> (BTreeMap<Hash, Object>, Vec<Pair>, Hash) {
     let text = std::fs::read_to_string(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/lean4/holes.ndjson"),
     )
     .unwrap();
-    let version = lean4::version(&lean4::VERSIONS[0].language_hash()).unwrap();
-    let made = translate::translate_with(
-        &Export::parse(&text).unwrap(),
-        &version.language_hash(),
-        version.builtins,
-        &BTreeMap::new(),
-    )
-    .unwrap();
+    let vectors = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/lean4");
+    let read = |f: &str| Export::parse(&std::fs::read_to_string(vectors.join(f)).unwrap()).unwrap();
+    let (_, builtins) =
+        translate::translate_language(&read("builtins.ndjson"), &BTreeMap::new()).unwrap();
+    let (language, mut made) =
+        translate::translate_language(&Export::parse(&text).unwrap(), &builtins.refs).unwrap();
+    made.objects.extend(builtins.objects);
     for (h, o) in &made.objects {
         std::fs::write(dir.join(h.to_string()), o.encode()).unwrap();
     }
@@ -45,12 +44,18 @@ fn objects(dir: &Path) -> (BTreeMap<Hash, Object>, Vec<Pair>) {
             _ => None,
         })
         .collect();
-    let mut all = made.objects.clone();
-    all.insert(
-        version.language_hash(),
-        Object::Language(version.language()),
-    );
-    (all, pairs)
+    (
+        made.objects,
+        pairs,
+        Object::Language(language).content_hash(),
+    )
+}
+
+fn release() -> lean4::Release {
+    lean4::Release {
+        name: "4.35.0".into(),
+        commit: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc".into(),
+    }
 }
 
 fn dotted(n: &lean4::Name) -> String {
@@ -64,12 +69,14 @@ fn dotted(n: &lean4::Name) -> String {
     parts.join(".")
 }
 
-fn run(release: &str, dir: &Path, pairs: &str, out: &Path) -> Vec<Value> {
+fn run(release: &str, language: &Hash, dir: &Path, pairs: &str, out: &Path) -> Vec<Value> {
     let file = out.with_extension("pairs");
     std::fs::write(&file, pairs).unwrap();
     let ran = Command::new(env!("CARGO_BIN_EXE_cronch-compose"))
         .args([
             release.as_ref(),
+            "eb6cafb7290e8bd5f2937522d8d804f58f02bafc".as_ref(),
+            language.to_string().as_ref(),
             dir.as_os_str(),
             file.as_os_str(),
             out.as_os_str(),
@@ -100,9 +107,9 @@ fn names(v: &Value) -> Vec<String> {
 fn each_pair_is_composed_as_the_crate_composes_it() {
     let dir = temp("objects");
     let out = temp("out");
-    let (all, pairs) = objects(&dir);
+    let (all, pairs, language) = objects(&dir);
     let text: String = pairs.iter().map(|(_, c, g)| format!("{c} {g}\n")).collect();
-    let lines = run("4.35.0", &dir, &text, &out);
+    let lines = run("4.35.0", &language, &dir, &text, &out);
     assert_eq!(lines.len(), pairs.len());
     let none = BTreeMap::new();
     let mut with_open = Vec::new();
@@ -110,8 +117,9 @@ fn each_pair_is_composed_as_the_crate_composes_it() {
         let (Object::Construction(con), Object::Goal(goal)) = (&all[c], &all[g]) else {
             panic!("{name}")
         };
-        let formed = lean4::export_with_open_goals(con, goal, &all, &none, "4.35.0").unwrap();
-        let axioms = lean4::axioms_with_open_goals(con, goal, &all, &none).unwrap();
+        let formed =
+            lean4::export_with_open_goals(con, goal, &all, &none, &release(), &language).unwrap();
+        let axioms = lean4::axioms_with_open_goals(con, goal, &all, &none, &language).unwrap();
         assert_eq!(line["pair"], i);
         let written = std::fs::read_to_string(out.join(line["formed"].as_str().unwrap())).unwrap();
         assert_eq!(written, formed.formed, "{name}");
@@ -131,11 +139,11 @@ fn each_pair_is_composed_as_the_crate_composes_it() {
 fn a_pair_that_cannot_be_composed_is_refused_on_its_own_line() {
     let dir = temp("refused-objects");
     let out = temp("refused-out");
-    let (_, pairs) = objects(&dir);
+    let (_, pairs, language) = objects(&dir);
     let (_, c, g) = &pairs[0];
     let missing = Hash::of(b"not an object");
     let text = format!("{c} {g}\n{c} {missing}\n{g} {g}\nnot a pair\n");
-    let lines = run("4.35.0", &dir, &text, &out);
+    let lines = run("4.35.0", &language, &dir, &text, &out);
     assert_eq!(lines.len(), 4);
     assert_eq!(lines[0]["formed"], "0");
     assert_eq!(
@@ -147,15 +155,4 @@ fn a_pair_that_cannot_be_composed_is_refused_on_its_own_line() {
         .as_str()
         .unwrap()
         .starts_with("a line that isn't"));
-}
-
-#[test]
-fn a_release_that_does_not_implement_the_goals_language_is_refused() {
-    let dir = temp("release-objects");
-    let out = temp("release-out");
-    let (_, pairs) = objects(&dir);
-    let (_, c, g) = &pairs[0];
-    let lines = run("4.37.0-rc1", &dir, &format!("{c} {g}\n"), &out);
-    let why = lines[0]["refused"].as_str().unwrap();
-    assert!(why.starts_with("4.37.0-rc1 doesn't implement"), "{why}");
 }

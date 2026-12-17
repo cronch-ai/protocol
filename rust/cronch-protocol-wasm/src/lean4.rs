@@ -34,6 +34,7 @@ export interface Lean4Axioms {
 }
 
 export interface Lean4Translation {
+  language: Hash;
   objects: CronchObject[];
   refs: Record<string, Lean4Ref>;
   untranslated: string[];
@@ -158,15 +159,24 @@ pub fn check_definition(
     }
 }
 
-/// The content hash of version `number` of `lean4`. Throws a `TypeError` for a version this
-/// implementation doesn't know.
-#[wasm_bindgen(js_name = lean4LanguageHash, unchecked_return_type = "Hash")]
-pub fn language_hash(number: u32) -> Result<String> {
-    lean4::VERSIONS
-        .iter()
-        .find(|v| v.number == u64::from(number))
-        .map(|v| v.language_hash().to_string())
-        .ok_or_else(|| type_error("not a version of lean4"))
+/// The base language of `lean4`, whose built-in table is empty: the language the built-ins are
+/// declared in.
+#[wasm_bindgen(js_name = lean4BaseLanguage, unchecked_return_type = "CronchObject")]
+pub fn base_language() -> JsValue {
+    to_js(&Object::Language(lean4::base()))
+}
+
+/// The `lean4` family.
+#[wasm_bindgen(js_name = lean4Family, unchecked_return_type = "CronchObject")]
+pub fn family() -> JsValue {
+    to_js(&Object::LanguageFamily(lean4::family()))
+}
+
+fn release(name: &str, commit: &str) -> lean4::Release {
+    lean4::Release {
+        name: name.into(),
+        commit: commit.into(),
+    }
 }
 
 /// The module that source composition forms for `construction` checked against `goal`, from
@@ -190,8 +200,9 @@ pub fn module(
 }
 
 /// The export that kernel composition forms for `construction` checked against `goal`, for
-/// `release` to check, from `objects` (every object they reach) and `filling`. Throws a
-/// `CronchError` if composition fails or a cited goal is open.
+/// `release` (built from `commit`) to check, from `objects` (every object they reach, the goal's
+/// language included) and `filling`. Throws a `CronchError` if composition fails or a cited goal
+/// is open.
 #[wasm_bindgen(js_name = lean4Export)]
 pub fn export(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
@@ -199,13 +210,14 @@ pub fn export(
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
     release: &str,
+    commit: &str,
 ) -> Result<String> {
     lean4::export(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
-        release,
+        &self::release(release, commit),
     )
     .map_err(rejection)
 }
@@ -264,13 +276,14 @@ pub fn export_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     #[wasm_bindgen(unchecked_param_type = "Record<Hash, Hash>")] filling: JsValue,
     release: &str,
+    commit: &str,
 ) -> Result<JsValue> {
     lean4::export_with_open_goals(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
-        release,
+        &self::release(release, commit),
     )
     .map(composed)
     .map_err(rejection)
@@ -309,8 +322,13 @@ pub fn export_definition(
     #[wasm_bindgen(unchecked_param_type = "Hash")] definition: &str,
     #[wasm_bindgen(unchecked_param_type = "CronchObject[]")] objects: Vec<JsValue>,
     release: &str,
+    commit: &str,
 ) -> Result<JsValue> {
-    lean4::export_definition(&hash(definition)?, &self::objects(&objects)?, release)
+    lean4::export_definition(
+        &hash(definition)?,
+        &self::objects(&objects)?,
+        &self::release(release, commit),
+    )
         .map(composed)
         .map_err(rejection)
 }
@@ -344,33 +362,42 @@ fn identity_js(key: Vec<u8>) -> JsValue {
     out.into()
 }
 
-/// The identity hash and identity key of a kernel-form goal. Throws a `TypeError` if `goal` is
-/// not a well-formed kernel-form goal.
+/// The identity hash and identity key of a kernel-form goal in `language`, the language object
+/// it links. Throws a `TypeError` if `goal` is not a well-formed kernel-form goal in it.
 #[wasm_bindgen(js_name = lean4Identity, unchecked_return_type = "Lean4Identity")]
 pub fn identity(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] language: JsValue,
 ) -> Result<JsValue> {
-    let key = lean4::identity_key(&self::goal(&goal)?)
+    let language = match valid_object(&language)? {
+        Object::Language(l) => l,
+        _ => return Err(type_error("not a language")),
+    };
+    let key = lean4::identity_key(&self::goal(&goal)?, &language)
         .ok_or_else(|| type_error("not a well-formed kernel-form goal"))?;
     Ok(identity_js(key))
 }
 
 /// Translates `exportNdjson`, an export of lean4export
-/// (<https://github.com/leanprover/lean4export>), into kernel-form objects in the version of
-/// `lean4` whose content hash is `language`. The constants of `fixed`, by name, are already
-/// objects with these references, and are not translated again.
+/// (<https://github.com/leanprover/lean4export>), into kernel-form objects, in the language that
+/// the built-ins' references make: those of `fixed`, or, if it lacks them, those of the export,
+/// which then declares every built-in. The constants of `fixed`, by name, are already objects
+/// with these references, and are not translated again. `language` is the content hash of the
+/// language.
 #[wasm_bindgen(js_name = lean4Translate, unchecked_return_type = "Lean4Translation")]
 pub fn translate_export(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
     export_ndjson: &str,
     #[wasm_bindgen(unchecked_param_type = "Record<string, Lean4Ref>")] fixed: JsValue,
 ) -> Result<JsValue> {
-    let language = hash(language)?;
-    let v = lean4::version(&language).ok_or_else(|| type_error("not a version of lean4"))?;
     let x = Export::parse(export_ndjson).map_err(rejection)?;
     let fixed = fixed_refs(&fixed)?;
-    let t = translate::translate_with(&x, &language, v.builtins, &fixed).map_err(rejection)?;
+    let (l, t) = translate::translate_language(&x, &fixed).map_err(rejection)?;
     let out = js_sys::Object::new();
+    set(
+        &out,
+        "language",
+        &Object::Language(l).content_hash().to_string().into(),
+    );
     let objects: Array = t.objects.values().map(to_js).collect();
     set(&out, "objects", &objects.into());
     let refs = js_sys::Object::new();
@@ -405,24 +432,22 @@ fn fixed_refs(value: &JsValue) -> Result<BTreeMap<Name, Ref>> {
         .collect()
 }
 
-/// The identity hash and identity key of a source-form goal in the version of `lean4` whose
-/// content hash is `language`, whose elaborated type is the type of `declName` in
-/// `exportNdjson`. `fixed` gives the references of the constructions it cites by value
-/// (`["value", c, g]`), as `lean4Translate` takes it.
+/// The identity hash and identity key of a source-form goal whose elaborated type is the type of
+/// `declName` in `exportNdjson`, in the language its translation makes (`lean4Translate`).
+/// `fixed` gives the references of the constructions it cites by value (`["value", c, g]`), as
+/// `lean4Translate` takes it.
 #[wasm_bindgen(js_name = lean4IdentityOfType, unchecked_return_type = "Lean4Identity")]
 pub fn identity_of_type(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
     export_ndjson: &str,
     decl_name: &str,
     #[wasm_bindgen(unchecked_param_type = "Record<string, Lean4Ref>")] fixed: JsValue,
 ) -> Result<JsValue> {
-    let language = hash(language)?;
-    let v = lean4::version(&language).ok_or_else(|| type_error("not a version of lean4"))?;
     let x = Export::parse(export_ndjson).map_err(rejection)?;
     let fixed = fixed_refs(&fixed)?;
-    let t = translate::translate_with(&x, &language, v.builtins, &fixed).map_err(rejection)?;
-    let ty = translate::declared_type(&x, &t, v.builtins, &name(decl_name)).map_err(rejection)?;
-    let key = lean4::identity_key_of(&language, &ty)
+    let (l, t) = translate::translate_language(&x, &fixed).map_err(rejection)?;
+    let table = lean4::table_of(&l).map_err(rejection)?;
+    let ty = translate::declared_type(&x, &t, &table, &name(decl_name)).map_err(rejection)?;
+    let key = lean4::identity_key_of(&l, &ty)
         .ok_or_else(|| type_error("a type with no identity key"))?;
     Ok(identity_js(key))
 }

@@ -40,6 +40,58 @@ export interface Composed {
 }
 "#;
 
+/// The language of the combinators `not`, `all_of` and `any_of` (core.md, Section 7.2).
+#[wasm_bindgen(js_name = combinatorsLanguage, unchecked_return_type = "CronchObject")]
+pub fn combinators_language() -> JsValue {
+    to_js(&Object::Language(
+        cronch_protocol::language::combinators_language(),
+    ))
+}
+
+/// The one language of `effects`.
+#[wasm_bindgen(js_name = effectsLanguage, unchecked_return_type = "CronchObject")]
+pub fn effects_language() -> JsValue {
+    to_js(&Object::Language(cronch_protocol::language::effects_language()))
+}
+
+/// The goal that the goal with content hash `goal` does not hold.
+#[wasm_bindgen(js_name = notGoal, unchecked_return_type = "CronchObject")]
+pub fn not_goal(#[wasm_bindgen(unchecked_param_type = "Hash")] goal: &str) -> Result<JsValue> {
+    Ok(to_js(&Object::Goal(cronch_protocol::language::not(
+        &hash_arg(goal)?,
+    ))))
+}
+
+fn hash_arg(text: &str) -> Result<Hash> {
+    text.parse().map_err(|e| type_error(&format!("{e}")))
+}
+
+fn hashes(goals: Vec<String>) -> Result<Vec<Hash>> {
+    goals.iter().map(|g| hash_arg(g)).collect()
+}
+
+/// The goal that one construction satisfies every one of `goals`. Throws a `TypeError` for fewer
+/// than two distinct goals.
+#[wasm_bindgen(js_name = allOfGoal, unchecked_return_type = "CronchObject")]
+pub fn all_of_goal(
+    #[wasm_bindgen(unchecked_param_type = "Hash[]")] goals: Vec<String>,
+) -> Result<JsValue> {
+    cronch_protocol::language::all_of(&hashes(goals)?)
+        .map(|g| to_js(&Object::Goal(g)))
+        .ok_or_else(|| TypeError::new("fewer than two distinct goals").into())
+}
+
+/// The goal that a construction satisfies any one of `goals`. Throws a `TypeError` for fewer
+/// than two distinct goals.
+#[wasm_bindgen(js_name = anyOfGoal, unchecked_return_type = "CronchObject")]
+pub fn any_of_goal(
+    #[wasm_bindgen(unchecked_param_type = "Hash[]")] goals: Vec<String>,
+) -> Result<JsValue> {
+    cronch_protocol::language::any_of(&hashes(goals)?)
+        .map(|g| to_js(&Object::Goal(g)))
+        .ok_or_else(|| TypeError::new("fewer than two distinct goals").into())
+}
+
 #[wasm_bindgen(js_name = decodeObject, unchecked_return_type = "CronchObject")]
 pub fn decode_object(bytes: &[u8]) -> Result<JsValue> {
     Ok(to_js(&Object::decode(bytes).map_err(rejection)?))

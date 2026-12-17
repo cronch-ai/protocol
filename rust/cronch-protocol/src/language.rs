@@ -126,7 +126,11 @@ pub fn combinator(goal: &Goal) -> Option<Combinator> {
     let Value::Map(es) = &goal.spec else {
         return None;
     };
-    let get = |k: &[u8]| es.iter().find(|(key, _)| key.as_slice() == k).map(|(_, v)| v);
+    let get = |k: &[u8]| {
+        es.iter()
+            .find(|(key, _)| key.as_slice() == k)
+            .map(|(_, v)| v)
+    };
     if es.len() != 2 {
         return None;
     }
@@ -144,10 +148,12 @@ pub fn combinator(goal: &Goal) -> Option<Combinator> {
                 return None;
             };
             let hs: Vec<Hash> = xs.iter().map(link).collect::<Option<_>>()?;
-            if Some(xs) != parts(&hs).as_ref().map(|p| match p {
-                Value::Array(a) => a,
-                _ => unreachable!(),
-            }) {
+            if Some(xs)
+                != parts(&hs).as_ref().map(|p| match p {
+                    Value::Array(a) => a,
+                    _ => unreachable!(),
+                })
+            {
                 return None;
             }
             Some(if kind.as_slice() == b"combinators/all_of" {
