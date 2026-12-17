@@ -41,7 +41,7 @@ export interface Composed {
 }
 "#;
 
-/// The protocol release this package is, as `0.16.0`: the version in `rust/Cargo.toml`. A user
+/// The protocol release this package is, as `0.16.1`: the version in `rust/Cargo.toml`. A user
 /// that pins one release checks it at load.
 #[wasm_bindgen]
 pub fn version() -> String {
