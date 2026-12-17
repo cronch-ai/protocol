@@ -70,11 +70,7 @@ test("a perform is constructed, signed for its executor, and decoded as opaque b
     idempotencyKey: bytes(16, 50),
   };
   const envelope = cronch.executionPerformEnvelope(
-    perform.effectSignature,
-    perform.operation,
-    perform.args,
-    perform.capability,
-    perform.idempotencyKey,
+    perform,
     bytes(16),
     requester,
     executorKey,
@@ -85,11 +81,7 @@ test("a perform is constructed, signed for its executor, and decoded as opaque b
   rejected(() => cronch.executionPerformOf({ ...envelope, required: [] }));
   assert.throws(
     () => cronch.executionPerformEnvelope(
-      effectSignature,
-      "example/send",
-      perform.args,
-      perform.capability,
-      bytes(15),
+      { ...perform, idempotencyKey: bytes(15) },
       bytes(16),
       requester,
       executorKey,
@@ -103,11 +95,13 @@ test("receipts are signed, parsed, and accepted against their request hash", () 
   const executor = { Ed25519: bytes(32, 2) };
   const executorKey = cronch.publicKey(executor);
   const request = cronch.executionPerformEnvelope(
-    cronch.hashOf(utf8("effect")),
-    "example/send",
-    utf8("args"),
-    utf8("capability"),
-    bytes(16, 40),
+    {
+      effectSignature: cronch.hashOf(utf8("effect")),
+      operation: "example/send",
+      args: utf8("args"),
+      capability: utf8("capability"),
+      idempotencyKey: bytes(16, 40),
+    },
     bytes(16),
     requester,
     executorKey,
