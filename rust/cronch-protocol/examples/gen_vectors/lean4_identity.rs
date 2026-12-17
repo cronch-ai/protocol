@@ -1,6 +1,7 @@
-use super::lean4::{lean, ref_json, sconstruction, sgoal, translation};
+use super::lean4::{
+    builtin_refs, lean, lean_language, ref_json, sconstruction, sgoal, translation,
+};
 use super::{hex, Json};
-use cronch_protocol::lean4::builtins::VERSION_1;
 use cronch_protocol::lean4::kernel::Ref;
 use cronch_protocol::lean4::translate::{self, Export};
 use cronch_protocol::lean4::{self, Name, NamePart};
@@ -49,17 +50,21 @@ pub fn vectors(dir: &Path) -> Json {
     for group in groups {
         let ids: BTreeSet<String> = group
             .iter()
-            .map(|n| lean4::identity(&goal_of(n)).unwrap().to_string())
+            .map(|n| {
+                lean4::identity(&goal_of(n), &lean_language())
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
         assert_eq!(ids.len(), 1, "{group:?}");
         for n in group {
             let g = goal_of(n);
-            let key = lean4::identity_key(&g).unwrap();
+            let key = lean4::identity_key(&g, &lean_language()).unwrap();
             vectors.push(json!({
                 "name": format!("the statement of {n} in Tests.lean"),
                 "goal": hex(&Object::Goal(g.clone()).encode()),
                 "identity_key": hex(&key),
-                "identity": lean4::identity(&g).unwrap().to_string(),
+                "identity": lean4::identity(&g, &lean_language()).unwrap().to_string(),
             }));
         }
     }
@@ -91,12 +96,21 @@ pub fn vectors(dir: &Path) -> Json {
         }
         let x = Export::parse(&export).unwrap();
         let fixed_names: BTreeMap<Name, Ref> = fixed.iter().map(|(n, r)| (name(n), *r)).collect();
-        let t = translate::translate_with(&x, &lean(), &VERSION_1, &fixed_names).unwrap();
-        let ty = translate::declared_type(&x, &t, &VERSION_1, &name("sha256_identity")).unwrap();
-        let key = lean4::identity_key_of(&lean(), &ty).unwrap();
+        let mut with = builtin_refs().clone();
+        with.extend(fixed_names);
+        let (l, t) = translate::translate_language(&x, &with).unwrap();
+        assert_eq!(Object::Language(l.clone()).content_hash(), lean());
+        let table = lean4::table_of(&l).unwrap();
+        let ty = translate::declared_type(&x, &t, &table, &name("sha256_identity")).unwrap();
+        let key = lean4::identity_key_of(&l, &ty).unwrap();
         let identity = cronch_protocol::Hash::of(&key).to_string();
         if let Some(n) = same_as {
-            assert_eq!(identity, lean4::identity(&goal_of(n)).unwrap().to_string());
+            assert_eq!(
+                identity,
+                lean4::identity(&goal_of(n), &lean_language())
+                    .unwrap()
+                    .to_string()
+            );
         }
         sources.push(json!({
             "name": format!("the source goal `{spec}`"),
@@ -109,7 +123,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
+        "description": "The identity function of the Lean 4 language definition (spec/languages/lean4.md, Section 8). In `vectors`, each `goal` is the hex of a kernel-form goal, whose identity key MUST be `identity_key` (hex) and identity hash `identity`; goals translated from statements that differ only as Section 8 allows share their identity. In `sources`, each vector is a source-form goal whose `spec` (release 4.35.0) elaborates, in the module that Section 8.1 forms, to the type of the declaration `sha256_identity` in the export in the file `export` (relative to this directory), where the constants in `fixed` are cited constructions with those references: translating the export with them and with the summary of `builtins.ndjson`, the type's identity key MUST be `identity_key` and its identity hash `identity`.",
         "vectors": vectors,
         "sources": sources,
     })

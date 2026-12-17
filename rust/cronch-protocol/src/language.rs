@@ -89,7 +89,7 @@ pub fn not(goal: &Hash) -> Goal {
 /// The parts of a combinator, ascending and without repetition: `None` for fewer than two.
 fn parts(goals: &[Hash]) -> Option<Value> {
     let mut links: Vec<Value> = goals.iter().map(wire::link).collect();
-    links.sort_by(|a, b| crate::cbor::encode(a).cmp(&crate::cbor::encode(b)));
+    links.sort_by_key(crate::cbor::encode);
     links.dedup();
     (links.len() >= 2).then_some(Value::Array(links))
 }

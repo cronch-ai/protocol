@@ -6,7 +6,7 @@ use crate::cbor;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::message::{Envelope, Failure, Reason};
-use crate::object::{decode_value, CheckRun};
+use crate::object::{decode_value, CheckRun, Tool};
 use crate::wire::{self, Fields};
 use alloc::string::ToString;
 use alloc::vec;
@@ -24,6 +24,8 @@ pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
 
 /// The domain-separation prefix of a check run's signed bytes.
 pub const CHECK_RUN_PREFIX: &[u8; 20] = b"cronch/check-run/v1\0";
+/// What the bytes a tool's signatures cover begin with.
+pub const TOOL_PREFIX: &[u8; 15] = b"cronch/tool/v1\0";
 
 /// The algorithms' names in the IANA "JSON Web Signature and Encryption Algorithms" registry:
 /// <https://www.rfc-editor.org/rfc/rfc9864#section-2.2> and
@@ -299,6 +301,16 @@ pub fn check_run_signed_bytes(run: &CheckRun, key: &Key) -> Vec<u8> {
     out
 }
 
+/// The bytes that the signatures of `tool` by `key` cover. Any `signed` data that `tool` carries
+/// is replaced.
+pub fn tool_signed_bytes(tool: &Tool, key: &Key) -> Vec<u8> {
+    let mut unsigned = tool.clone();
+    unsigned.signed = cbor::encode(&wire::map(unsigned_entries(key, None)));
+    let mut out = TOOL_PREFIX.to_vec();
+    out.extend_from_slice(&unsigned.encode());
+    out
+}
+
 /// The failure a responder sends for a call not signed by a key it accepts.
 pub fn required() -> Failure {
     Failure {
@@ -314,19 +326,20 @@ pub fn is_required(envelope: &Envelope) -> bool {
 
 #[cfg(feature = "crypto")]
 pub use crypto::{
-    public_key, sign, sign_bytes, sign_check_run, verify, verify_bytes, verify_check_run,
+    public_key, sign, sign_bytes, sign_check_run, sign_tool, verify, verify_bytes,
+    verify_check_run, verify_tool,
 };
 
 #[cfg(feature = "crypto")]
 mod crypto {
     use super::{
-        check_run_signed_bytes, signed_bytes, unsigned_entries, Discard, Key, PerAlgorithm,
-        SecretKey, Signatures, Signed, NAMESPACE,
+        check_run_signed_bytes, signed_bytes, tool_signed_bytes, unsigned_entries, Discard, Key,
+        PerAlgorithm, SecretKey, Signatures, Signed, NAMESPACE,
     };
     use crate::error::Error;
     use crate::hash::Hash;
     use crate::message::Envelope;
-    use crate::object::{CheckRun, Verdict};
+    use crate::object::{CheckRun, Role, Tool, Verdict};
     use crate::{cbor, wire};
     use alloc::string::ToString;
     use alloc::vec::Vec;
@@ -477,6 +490,46 @@ mod crypto {
             )));
         }
         let message = check_run_signed_bytes(run, &signed.key);
+        if !verify_bytes(&signed.key, &message, &signed.signature) {
+            return Err(Discard::BadSignature);
+        }
+        Ok(signed.key)
+    }
+
+    /// The tool that says `program`, built from `built_from`, is a `role` for `language`, signed
+    /// with `secret_key`, or `None` if `sign_bytes` fails.
+    pub fn sign_tool(
+        role: Role,
+        language: Hash,
+        program: Hash,
+        built_from: Hash,
+        secret_key: &SecretKey,
+    ) -> Option<Tool> {
+        let key = public_key(secret_key);
+        let mut tool = Tool {
+            role,
+            language,
+            program,
+            built_from,
+            signed: Vec::new(),
+        };
+        let signature = sign_bytes(secret_key, &tool_signed_bytes(&tool, &key))?;
+        tool.signed = Signed {
+            key,
+            audience: None,
+            signature,
+        }
+        .encode();
+        Some(tool)
+    }
+
+    /// The key that signed `tool`.
+    pub fn verify_tool(tool: &Tool) -> Result<Key, Discard> {
+        let signed = Signed::decode(&tool.signed).map_err(Discard::Invalid)?;
+        if signed.audience.is_some() {
+            return Err(Discard::Invalid(Error::Invalid("a tool names no audience")));
+        }
+        let message = tool_signed_bytes(tool, &signed.key);
         if !verify_bytes(&signed.key, &message, &signed.signature) {
             return Err(Discard::BadSignature);
         }

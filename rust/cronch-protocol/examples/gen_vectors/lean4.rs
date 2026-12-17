@@ -1,36 +1,112 @@
 use super::{cite, hex, is_cited, Json};
 use cronch_protocol::cbor::Value;
-use cronch_protocol::lean4::builtins::{VERSION_1, VERSION_2};
 use cronch_protocol::lean4::kernel::{Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
 use cronch_protocol::lean4::translate::{self, Export, Translation};
 use cronch_protocol::lean4::{self, name, Name, NamePart, Reference, Source};
 
-use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Object};
+use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Language, Object};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
+use std::sync::OnceLock;
 
 pub const RELEASE: &str = "4.35.0";
 
-/// The language of version 1.
+/// The releases whose built-ins the vectors' exports were translated with, and the commits they
+/// were built from.
+const RELEASE_1: (&str, &str) = ("4.35.0", "eb6cafb7290e8bd5f2937522d8d804f58f02bafc");
+const RELEASE_2: (&str, &str) = ("4.37.0-rc1", "0b77e12952ad39077d80d8bd6b66d601f225c321");
+
+/// The exports of each release's built-ins: each one's language is computed from them.
+const BUILTINS_1: &str = "lean4/builtins.ndjson";
+const BUILTINS_2: &str = "lean4/builtins-2.ndjson";
+
+/// The exports from 4.37.0-rc1; every other is from 4.35.0.
+const RELEASE_2_EXPORTS: [&str; 2] = [BUILTINS_2, "lean4/eta-partial.ndjson"];
+
+/// The translation of a release's built-ins, and its language.
+fn built(file: &'static str) -> &'static (Hash, Translation) {
+    static ONE: OnceLock<(Hash, Translation)> = OnceLock::new();
+    static TWO: OnceLock<(Hash, Translation)> = OnceLock::new();
+    let cell = if file == BUILTINS_1 { &ONE } else { &TWO };
+    cell.get_or_init(|| {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
+        let text = std::fs::read_to_string(dir.join(file)).unwrap();
+        let (l, t) =
+            translate::translate_language(&Export::parse(&text).unwrap(), &BTreeMap::new())
+                .unwrap();
+        (Object::Language(l).content_hash(), t)
+    })
+}
+
+/// The language of 4.35.0's built-ins.
 pub fn lean() -> Hash {
-    lean4::VERSIONS[0].language_hash()
+    built(BUILTINS_1).0
 }
 
-/// The language of version 2.
-pub fn lean_2() -> Hash {
-    lean4::VERSIONS[1].language_hash()
-}
-
-/// The `lean4` version each export in the pool is translated under: version 1, unless listed.
-const VERSION_2_EXPORTS: [&str; 2] = ["lean4/builtins-2.ndjson", "lean4/eta-partial.ndjson"];
-
-fn language_of(file: &str) -> Hash {
-    if VERSION_2_EXPORTS.contains(&file) {
-        lean_2()
-    } else {
-        lean()
+/// The language of 4.35.0's built-ins, the object.
+pub fn lean_language() -> Language {
+    let (h, t) = built(BUILTINS_1);
+    match &t.objects[h] {
+        Object::Language(l) => l.clone(),
+        _ => unreachable!(),
     }
+}
+
+/// The references of 4.35.0's built-ins and the declarations they use.
+pub fn builtin_refs() -> &'static BTreeMap<Name, Ref> {
+    &built(BUILTINS_1).1.refs
+}
+
+/// The language of 4.37.0-rc1's built-ins.
+pub fn lean_2() -> Hash {
+    built(BUILTINS_2).0
+}
+
+/// The export of the built-ins whose summary `file` is translated with, if it isn't one.
+fn with_of(file: &str) -> Option<&'static str> {
+    match file {
+        BUILTINS_1 | BUILTINS_2 => None,
+        f if RELEASE_2_EXPORTS.contains(&f) => Some(BUILTINS_2),
+        _ => Some(BUILTINS_1),
+    }
+}
+
+fn builtins_of(file: &str) -> &'static str {
+    with_of(file).unwrap_or(if file == BUILTINS_2 {
+        BUILTINS_2
+    } else {
+        BUILTINS_1
+    })
+}
+
+/// `translations`, each after the built-ins it is translated with.
+fn with_builtins<'a>(translations: &[&'a str]) -> Vec<&'a str> {
+    let mut out: Vec<&str> = Vec::new();
+    for t in translations {
+        for f in with_of(t).into_iter().chain([*t]) {
+            if !out.contains(&f) {
+                out.push(f);
+            }
+        }
+    }
+    out
+}
+
+/// The release that checks an object of `language`, and the checker's language.
+fn checker(language: &Hash) -> (lean4::Release, Hash) {
+    let ((name, commit), l) = if *language == lean_2() {
+        (RELEASE_2, lean_2())
+    } else {
+        (RELEASE_1, lean())
+    };
+    (
+        lean4::Release {
+            name: name.into(),
+            commit: commit.into(),
+        },
+        l,
+    )
 }
 
 /// The hex of `object`'s encoding, which every vector's object decodes from: an object of the
@@ -137,6 +213,8 @@ fn composition_vector(
     pool: &BTreeMap<&str, Translation>,
     accepted: Option<bool>,
 ) -> Json {
+    let mut c = c;
+    c.translations = with_builtins(&c.translations);
     let mut objects: BTreeMap<Hash, Object> = BTreeMap::new();
     for t in &c.translations {
         objects.extend(pool[t].objects.clone());
@@ -156,10 +234,16 @@ fn composition_vector(
     });
     let open = |o: &BTreeSet<Hash>| json!(o.iter().map(|h| h.to_string()).collect::<Vec<_>>());
     if kernel {
-        // The release that checks the export: its version's first.
-        let release = lean4::version(&c.goal.language).map_or(RELEASE, |v| v.releases[0].name);
-        let export =
-            lean4::export_with_open_goals(&c.construction, &c.goal, &objects, &filling, release);
+        // The release that checks the export: the one whose built-ins its language has.
+        let (release, language) = checker(&c.goal.language);
+        let export = lean4::export_with_open_goals(
+            &c.construction,
+            &c.goal,
+            &objects,
+            &filling,
+            &release,
+            &language,
+        );
         assert_eq!(
             export.is_ok(),
             accepted.is_some(),
@@ -167,14 +251,21 @@ fn composition_vector(
             export.as_ref().err()
         );
         let export = export.ok();
-        v["release"] = json!(release);
+        v["release"] = json!(release.name);
+        v["commit"] = json!(release.commit);
+        v["language"] = json!(language.to_string());
         v["export"] = json!(export.as_ref().map(|e| &e.formed));
         if let Some(e) = export {
             v["open"] = open(&e.open);
-            let axioms =
-                lean4::axioms_with_open_goals(&c.construction, &c.goal, &objects, &filling)
-                    .unwrap()
-                    .formed;
+            let axioms = lean4::axioms_with_open_goals(
+                &c.construction,
+                &c.goal,
+                &objects,
+                &filling,
+                &language,
+            )
+            .unwrap()
+            .formed;
             v["axioms"] = json!(axioms.iter().map(|h| h.to_string()).collect::<Vec<_>>());
             v["accepted"] = json!(accepted);
         }
@@ -255,7 +346,7 @@ fn expr(t: &T, uparams: u64) -> Kernel {
 }
 
 fn builtin(name: &str) -> Ref {
-    VERSION_1.iter().find(|b| b.name == name).unwrap().reference
+    named(&built(BUILTINS_1).1, name)
 }
 
 fn c(name: &str) -> T {
@@ -348,10 +439,13 @@ pub fn ref_json(r: &Ref) -> Json {
 }
 
 pub fn translation(dir: &Path, file: &str) -> Translation {
+    let Some(with) = with_of(file) else {
+        return built(builtins_of(file)).1.clone();
+    };
     let text = std::fs::read_to_string(dir.join(file)).unwrap();
-    let language = language_of(file);
-    let builtins = lean4::version(&language).unwrap().builtins;
-    translate::translate(&Export::parse(&text).unwrap(), &language, builtins).unwrap()
+    let (_, t) =
+        translate::translate_language(&Export::parse(&text).unwrap(), &built(with).1.refs).unwrap();
+    t
 }
 
 fn named(t: &Translation, n: &str) -> Ref {
@@ -403,6 +497,7 @@ fn definition_vector_of(
     translations: Vec<&str>,
     pool: &BTreeMap<&str, Translation>,
 ) -> Json {
+    let translations = with_builtins(&translations);
     let mut all: BTreeMap<Hash, Object> = BTreeMap::new();
     for t in &translations {
         all.extend(pool[t].objects.clone());
@@ -410,17 +505,23 @@ fn definition_vector_of(
     for o in &objects {
         all.insert(o.content_hash(), o.clone());
     }
-    let export = lean4::export_definition(&d, &all, RELEASE).ok();
+    let Some(Object::Definition(def)) = all.get(&d) else {
+        panic!("{name}")
+    };
+    let (release, language) = checker(&def.language);
+    let export = lean4::export_definition(&d, &all, &release, &language).ok();
     let mut v = json!({
         "name": name,
         "definition": d.to_string(),
         "objects": objects.iter().map(encoded).collect::<Vec<_>>(),
         "translations": translations,
-        "release": RELEASE,
+        "release": release.name,
+        "commit": release.commit,
+        "language": language.to_string(),
         "export": export.as_ref().map(|e| &e.formed),
     });
     if let Some(e) = export {
-        let axioms = lean4::definition_axioms(&d, &all).unwrap();
+        let axioms = lean4::definition_axioms(&d, &all, &language).unwrap();
         assert_eq!(axioms.open, e.open, "{name}");
         v["open"] = json!(e.open.iter().map(|h| h.to_string()).collect::<Vec<_>>());
         v["axioms"] = json!(axioms
@@ -448,7 +549,7 @@ pub fn vectors(dir: &Path) -> Json {
         "lean4/annotations.ndjson",
         translation(dir, "lean4/annotations.ndjson"),
     );
-    for file in VERSION_2_EXPORTS {
+    for file in RELEASE_2_EXPORTS {
         pool.insert(file, translation(dir, file));
     }
     let builtins = &pool["lean4/builtins.ndjson"];
@@ -637,7 +738,8 @@ pub fn vectors(dir: &Path) -> Json {
         goal: goal.clone(),
         construction: construction.clone(),
         objects,
-        translations: vec![],
+        // The language, and the built-ins it names.
+        translations: vec![BUILTINS_1],
         filling,
     };
     let v = composition_vector(
@@ -1348,7 +1450,7 @@ pub fn vectors(dir: &Path) -> Json {
         (
             "a goal over a definition that is missing",
             Composition {
-                translations: vec![],
+                translations: vec![BUILTINS_1],
                 ..ktr(&double_goal, &doubled, vec![], vec![])
             },
         ),
@@ -1457,10 +1559,10 @@ pub fn vectors(dir: &Path) -> Json {
         ));
     }
 
-    // Annotations.lean: `Flat` has the reference of `optParam`, so composition writes the
-    // recursors of `Flat.rel` and `Tree` as Lean's kernel derives them under that name.
+    // Annotations.lean: `Flat` is declared as `optParam` is, but in the language of the
+    // built-ins' table rather than the base language, so it has a reference of its own.
     let annotations = &pool["lean4/annotations.ndjson"];
-    assert_eq!(named(annotations, "Flat"), builtin("optParam"));
+    assert_ne!(named(annotations, "Flat"), builtin("optParam"));
     for n in ["flat_rel", "flat_tree", "opt_fields", "nested"] {
         let (c, g) = construction_of(annotations, n);
         compositions.push(composition_vector(
@@ -1500,23 +1602,26 @@ pub fn vectors(dir: &Path) -> Json {
         .map(|(file, t)| {
             json!({
                 "export": file,
-                "language": language_of(file).to_string(),
+                "with": with_of(file),
+                "language": built(builtins_of(file)).0.to_string(),
                 "objects": t.objects.keys().map(|h| h.to_string()).collect::<Vec<_>>(),
                 "refs": t.refs.iter().map(|(n, r)| (dotted(n), ref_json(r))).collect::<serde_json::Map<_, _>>(),
                 "untranslated": t.untranslated.iter().map(dotted).collect::<Vec<_>>(),
             })
         })
         .collect();
-    for b in VERSION_1.iter() {
-        assert_eq!(named(builtins, b.name), b.reference, "{}", b.name);
-    }
-    for b in VERSION_2.iter() {
-        let made = named(&pool["lean4/builtins-2.ndjson"], b.name);
-        assert_eq!(made, b.reference, "{}", b.name);
+    // Each release's language is the table of its built-ins' references.
+    for file in [BUILTINS_1, BUILTINS_2] {
+        let (l, t) = built(file);
+        let table = lean4::table_in(&t.objects, l).unwrap();
+        assert_eq!(table.len(), lean4::builtins::NAMES.len());
+        for b in &table {
+            assert_eq!(named(t, &b.name), b.reference, "{}", b.name);
+        }
     }
 
     json!({
-        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory) MUST make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language definition (spec/languages/lean4.md). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,

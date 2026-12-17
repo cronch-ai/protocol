@@ -51,7 +51,9 @@ pub fn combinators_language() -> JsValue {
 /// The one language of `effects`.
 #[wasm_bindgen(js_name = effectsLanguage, unchecked_return_type = "CronchObject")]
 pub fn effects_language() -> JsValue {
-    to_js(&Object::Language(cronch_protocol::language::effects_language()))
+    to_js(&Object::Language(
+        cronch_protocol::language::effects_language(),
+    ))
 }
 
 /// The goal that the goal with content hash `goal` does not hold.

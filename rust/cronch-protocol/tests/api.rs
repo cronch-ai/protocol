@@ -22,10 +22,20 @@ fn form(t: &str, links: &[Hash]) -> Value {
 }
 
 fn test_language() -> Language {
-    Language {
-        name: "test".into(),
-        rules: b"a language of these tests only".to_vec(),
-    }
+    let family = cronch_protocol::language::family("test", "form = any\n");
+    cronch_protocol::language::language(&family, cronch_protocol::language::form("test", vec![]))
+}
+
+/// The translation of a vector export, with the language that translating it gives.
+#[cfg(feature = "lean4")]
+fn lean4_translated(file: &str) -> (Language, cronch_protocol::lean4::translate::Translation) {
+    use cronch_protocol::lean4::translate::{translate_language, Export};
+    let read = |f: &str| {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/lean4");
+        Export::parse(&std::fs::read_to_string(path.join(f)).unwrap()).unwrap()
+    };
+    let (_, builtins) = translate_language(&read("builtins.ndjson"), &Default::default()).unwrap();
+    translate_language(&read(file), &builtins.refs).unwrap()
 }
 
 fn goal(spec: &str) -> Goal {
@@ -424,8 +434,8 @@ fn descriptors() {
 #[test]
 fn lean4_kernel_forms() {
     use cronch_protocol::lean4::kernel::{Expr, Item, Kernel, Level, Table};
-    use cronch_protocol::lean4::{self, identity_key_of, VERSIONS};
-    let (v1, v2) = (VERSIONS[0].language_hash(), VERSIONS[1].language_hash());
+    use cronch_protocol::lean4::{self, identity_key_of};
+    let (v1, v2) = (lean4_translated("builtins.ndjson").0, lean4::base());
     // `∀ (α : Sort u), α → α`, the identity on `Sort u`, as its canonical table.
     let id = Kernel {
         table: Table {
@@ -479,21 +489,10 @@ fn lean4_kernel_forms() {
 #[cfg(feature = "lean4")]
 fn a_sorry_is_a_hole_whose_goal_is_the_step_stated_alone() {
     use cronch_protocol::lean4::kernel::{Kernel, Ref};
-    use cronch_protocol::lean4::translate::{translate, Export};
-    use cronch_protocol::lean4::{NamePart, VERSIONS};
+    use cronch_protocol::lean4::NamePart;
     use cronch_protocol::Object;
 
-    let text = std::fs::read_to_string(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors/lean4/holes.ndjson"),
-    )
-    .unwrap();
-    let v = &VERSIONS[0];
-    let t = translate(
-        &Export::parse(&text).unwrap(),
-        &v.language_hash(),
-        v.builtins,
-    )
-    .unwrap();
+    let (_, t) = lean4_translated("holes.ndjson");
     let value = |n: &str| match t.refs[&vec![NamePart::Str(n.into())]] {
         Ref::Value(c, g) => (c, g),
         r => panic!("{n}: {r:?}"),

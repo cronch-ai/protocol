@@ -26,12 +26,19 @@ requirement = namespace / extension-name
 
 ; --- Objects (core.md, Section 4).
 
-object = language / goal / construction / definition / check-run
+object = language-family / language / goal / construction / definition / check-run / tool
+
+; `forms` is the CDDL of the family's forms (core.md, Section 4.1).
+language-family = {
+  "type": "language_family",
+  "name": tstr .ne "",
+  "forms": tstr,
+}
 
 language = {
   "type": "language",
-  "name": tstr .ne "",
-  "rules": bstr,
+  "family": link,
+  "prelude": form,
 }
 
 goal = {
@@ -61,7 +68,17 @@ check-run = {
   "signed": bstr,
 }
 
-; A spec, term or body: a map whose "type" names the form (core.md, Section 7.1). The language
+; The content of `signed` is specified in signed-v1.md, Section 11.
+tool = {
+  "type": "tool",
+  "role": "checker" / "translator" / "elaborator",
+  "language": link,
+  "program": link,
+  "built_from": link,
+  "signed": bstr,
+}
+
+; A spec, term, body or prelude: a map whose "type" names the form (core.md, Section 7.1). The language
 ; defines its other keys.
 form = { "type": tstr .ne "", * tstr => any }
 
