@@ -52,8 +52,9 @@ does only one:
   new, a design doc names it first.
 
 A change that must alter bytes, a hash or an outcome is not a contraction: it's an expansion with
-its migration step. A change that both adds and tightens is two PRs, contraction first, so the
-feature lands on the shared abstraction.
+its migration step. A speed-up is a contraction too: titled `refactor:`, the same outputs, plus the
+timing on `main` and on the branch. A change that both adds and tightens is two PRs, contraction
+first, so the feature lands on the shared abstraction.
 
 Each kind of PR has its own template in `.github/PULL_REQUEST_TEMPLATE/`, and asks for different
 evidence:
