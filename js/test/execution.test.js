@@ -82,7 +82,7 @@ test("a perform is constructed, signed for its executor, and decoded as opaque b
   assert.deepEqual(cronch.executionPerformOf(envelope), perform);
   assert.equal(cronch.verifyEnvelope(envelope, [executorKey]), cronch.publicKey(requester));
   assert.deepEqual(envelope.required, ["signed/v1"]);
-  assert.equal(cronch.executionPerformOf({ ...envelope, required: [] }) === undefined, false);
+  rejected(() => cronch.executionPerformOf({ ...envelope, required: [] }));
   assert.throws(
     () => cronch.executionPerformEnvelope(
       effectSignature,
