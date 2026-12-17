@@ -7,7 +7,7 @@
 # Merging that commit to main publishes the release (release.yml).
 #
 # Refuses a reencode step that changes objects with no kept source unless the step's hand-written
-# vectors are in migrations/<last>-<version>/.
+# vectors are in migrations/<last>-<version>/; js/test/migrate.test.js runs them through migrate().
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -24,7 +24,7 @@ needs=$(python3 -c 'import json,sys; print(" ".join(json.load(open(sys.argv[1]))
 if [[ -n $needs ]] && ! compgen -G "$step/*.json" >/dev/null; then
   rm "$step.json"
   echo "${last#v} > $version is a reencode of objects with no kept source: $needs" >&2
-  echo "Write their old -> new vectors in $step/ first." >&2
+  echo "Write their old -> new vectors in $step/, and the conversion in migrate() (cronch-protocol-wasm), first." >&2
   exit 1
 fi
 
