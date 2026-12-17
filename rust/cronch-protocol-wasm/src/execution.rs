@@ -2,7 +2,7 @@
 
 use super::{from_js, rejection, set, to_js, type_error, Result};
 use cronch_protocol::execution::{self, Discard, Perform, Receipt};
-use cronch_protocol::signed::{self, Key, SecretKey, ED25519, ML_DSA_65};
+use cronch_protocol::signed::{Key, SecretKey, ED25519, ML_DSA_65};
 use cronch_protocol::{Envelope, Error, Hash, Outcome, Payload};
 use js_sys::{Array, Reflect, Uint8Array};
 use wasm_bindgen::prelude::*;
