@@ -59,6 +59,21 @@ fn secret_key(secret: &JsValue) -> Result<SecretKey> {
         .ok_or_else(|| type_error("a secret key has a seed of Ed25519, ML-DSA-65 or both"))
 }
 
+fn string_field(value: &JsValue, name: &str) -> Result<String> {
+    Reflect::get(value, &name.into())
+        .unwrap_or_default()
+        .as_string()
+        .ok_or_else(|| type_error(&format!("\\`{name}\\` is a string")))
+}
+
+fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
+    Reflect::get(value, &name.into())
+        .unwrap_or_default()
+        .dyn_into::<Uint8Array>()
+        .map(|bytes| bytes.to_vec())
+        .map_err(|_| type_error(&format!("\\`{name}\\` is a Uint8Array")))
+}
+
 fn signatures_js(signatures: &cronch_protocol::signed::Signatures) -> JsValue {
     let data = js_sys::Object::new();
     if let Some(signature) = signatures.ed25519() {
@@ -84,21 +99,17 @@ fn receipt(outcome: &JsValue) -> Result<Receipt> {
 /// its own key to authenticate the requester and check the audience.
 #[wasm_bindgen(js_name = executionPerformEnvelope, unchecked_return_type = "Envelope")]
 pub fn execution_perform_envelope(
-    #[wasm_bindgen(unchecked_param_type = "Hash")] effect_signature: &str,
-    operation: String,
-    args: &[u8],
-    capability: &[u8],
-    idempotency_key: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "ExecutionPerformData")] data: JsValue,
     nonce: &[u8],
     #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
     executor: &str,
 ) -> Result<JsValue> {
     let perform = Perform::new(
-        hash(effect_signature)?,
-        operation,
-        args.to_vec(),
-        capability.to_vec(),
-        idempotency_key.to_vec(),
+        hash(&string_field(&data, "effectSignature")?)?,
+        string_field(&data, "operation")?,
+        bytes_field(&data, "args")?,
+        bytes_field(&data, "capability")?,
+        bytes_field(&data, "idempotencyKey")?,
     )
     .ok_or_else(|| {
         type_error("an operation is nonempty and an idempotency key is 16 to 64 bytes")
