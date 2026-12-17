@@ -47,6 +47,40 @@ pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
+/// The bytes of an object stored at release `from`, as this release writes them. It runs, in
+/// order, every reencode step after `from` that changes objects with no kept source (each
+/// `migrations/<a>-<b>.json` with `hand_written`); every other step leaves such bytes as they are.
+/// Throws when one of those steps has no conversion in this release, so a user never keeps old
+/// bytes under a new release by mistake.
+#[wasm_bindgen]
+pub fn migrate(from: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+    let from = release(from).ok_or_else(|| type_error(&format!("not a release: {from:?}")))?;
+    let mut bytes = bytes.to_vec();
+    for (to, convert) in CONVERSIONS {
+        if from < release(to).expect("a release") {
+            let convert = convert.ok_or_else(|| {
+                js_sys::Error::new(&format!("no conversion of objects to {to} in this release"))
+            })?;
+            bytes = convert(&bytes)?;
+        }
+    }
+    Ok(bytes)
+}
+
+/// The reencode steps that change objects with no kept source, by the release they lead to, and
+/// each one's conversion. Grows with `migrations/`; `js/test/migrate.test.js` checks the two agree.
+type Conversion = fn(&[u8]) -> Result<Vec<u8>>;
+const CONVERSIONS: &[(&str, Option<Conversion>)] = &[
+    // Languages as data: written by the cutover, with its vectors in migrations/0.15.7-0.16.0/.
+    ("0.16.0", None),
+];
+
+fn release(text: &str) -> Option<(u64, u64, u64)> {
+    let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
+    let r = (parts.next()??, parts.next()??, parts.next()??);
+    parts.next().is_none().then_some(r)
+}
+
 /// The language of the combinators `not`, `all_of` and `any_of` (core.md, Section 7.2).
 #[wasm_bindgen(js_name = combinatorsLanguage, unchecked_return_type = "CronchObject")]
 pub fn combinators_language() -> JsValue {
