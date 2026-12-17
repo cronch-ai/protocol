@@ -236,10 +236,17 @@ def check_form(v):
     check_text(v.get("type"), "a form's type")
 
 
-def check_language(m):
-    fields(m, "language", ("name", "rules"))
+def check_language_family(m):
+    fields(m, "language_family", ("name", "forms"))
     check_text(m["name"], "name")
-    check_bytes(m["rules"])
+    if not isinstance(m["forms"], str):
+        raise Invalid("forms that are not text")
+
+
+def check_language(m):
+    fields(m, "language", ("family", "prelude"))
+    check_link(m["family"], "family")
+    check_form(m["prelude"])
 
 
 def check_goal(m):
@@ -268,8 +275,17 @@ def check_check_run(m):
     check_bytes(m["signed"])
 
 
+def check_tool(m):
+    fields(m, "tool", ("role", "language", "program", "built_from", "signed"))
+    if m["role"] not in ("checker", "translator", "elaborator"):
+        raise Invalid("a role is checker, translator or elaborator")
+    for key in ("language", "program", "built_from"):
+        check_link(m[key], key)
+    check_bytes(m["signed"])
+
+
 OBJECTS = {
-    "language": check_language,
+    "language_family": check_language_family, "language": check_language, "tool": check_tool,
     "goal": check_goal, "construction": check_construction, "definition": check_definition,
     "check_run": check_check_run}
 
@@ -1128,6 +1144,9 @@ def mldsa_verify(public, message, signature, context=b""):
 
 SIGNED_PREFIX = b"cronch/signed/v1\x00"
 CHECK_RUN_PREFIX = b"cronch/check-run/v1\x00"
+TOOL_PREFIX = b"cronch/tool/v1\x00"
+# What the signatures of each signed object begin with (signed-v1, Sections 10 and 11).
+OBJECT_PREFIX = {"check_run": CHECK_RUN_PREFIX, "tool": TOOL_PREFIX}
 
 # Each algorithm's sizes of public key and signature, under its JOSE name.
 SIGNED_ALGORITHMS = {"Ed25519": (32, 64), "ML-DSA-65": (1952, 3309)}
@@ -1234,9 +1253,9 @@ def check_run_signed(run):
 
 
 def check_run_signed_bytes(run):
-    """The prefix, then the check run with signature removed from its `signed`."""
+    """The prefix of its kind, then the check run or tool with signature removed from its `signed`."""
     unsigned = {"key": check_run_signed(run)["key"]}
-    return CHECK_RUN_PREFIX + encode({**run, "signed": encode(unsigned)})
+    return OBJECT_PREFIX[run["type"]] + encode({**run, "signed": encode(unsigned)})
 
 
 def check_run_signer(run):
@@ -1247,13 +1266,13 @@ def check_run_signer(run):
     return m["key"]
 
 
-def check_run_outcome(b):
-    """None if the signatures of the check run `b` verify, else why not."""
+def check_run_outcome(b, kind="check_run"):
+    """None if the signatures of the check run (or tool) `b` verify, else why not."""
     try:
         run = decode(b)
-        check_check_run(run)
+        OBJECTS[kind](run)
     except Invalid:
-        return "not a valid check run"
+        return f"not a valid {kind}"
     try:
         check_run_signer(run)
     except BadSignature:
@@ -1263,18 +1282,17 @@ def check_run_outcome(b):
     return None
 
 
-def run_check_runs(directory):
+def run_check_runs(directory, file="signed-v1-check-runs.json", kind="check_run"):
     failures, total = [], 0
 
     def expect(condition, name, what):
         if not condition:
             failures.append(f"{name}: {what}")
 
-    file = "signed-v1-check-runs.json"
     for v in json.loads((directory / file).read_text())["vectors"]:
         total += 1
         name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
-        result = check_run_outcome(b)
+        result = check_run_outcome(b, kind)
         if not v["valid"]:
             expect(result == v["error"], name, f"outcome {result}, not {v['error']}")
             continue
@@ -1292,6 +1310,10 @@ def run_check_runs(directory):
         expect(sign_with(secret, message) == m["signature"], name, "signature differs")
         expect(text_form(multihash(b)) == v["hash"], name, "content hash differs")
     return total, failures
+
+
+def run_tools(directory):
+    return run_check_runs(directory, "signed-v1-tools.json", "tool")
 
 
 def extension_outcome(namespace, check, b):
@@ -2387,51 +2409,69 @@ def run_http(directory):
 LEAN_NAME = re.compile(rb"bafyrei")
 
 
-def lean_language_object(number):
-    """The language object of version `number` of lean4."""
-    rules = f"lean4, version {number}, as specified by spec/languages/lean4.md"
-    return {"type": "language", "name": "lean4", "rules": rules.encode()}
+SPEC = pathlib.Path(__file__).parent / "../spec"
 
 
-def lean_builtins(appendix):
-    """The built-in table in the spec's Appendix `appendix`: (name, role, reference)."""
-    spec = (pathlib.Path(__file__).parent / "../spec/languages/lean4.md").read_text()
-    table = spec[spec.index(f"## Appendix {appendix}."):]
-    table = table[:table.index("\n## ", 1)] if "\n## " in table[1:] else table
-    rows = []
-    for m in re.finditer(r"^\| `([^`]+)` \| (\w+) \| `\[(.*)\]` \|$", table, re.M):
-        parts = [p.strip().strip('"') for p in m.group(3).split(",")]
-        ref = [parts[0], Link(from_text(parts[1]))] + [int(p) for p in parts[2:]]
-        rows.append((m.group(1), m.group(2), ref))
-    return rows
+def family_object(name):
+    """The family `name` that spec/languages defines: its forms are the bytes of its CDDL."""
+    return {"type": "language_family", "name": name, "forms": (SPEC / f"languages/{name}.cddl").read_text()}
 
 
-# Each version, by its language's content hash: its number, its releases with their commits, and
-# its built-in table: version 1's in Appendix A, version 2's in Appendix B.
-LEAN_VERSIONS = {
-    content_hash(lean_language_object(1)): {
-        "number": 1,
-        "releases": {"4.35.0": "eb6cafb7290e8bd5f2937522d8d804f58f02bafc"},
-        "table": lean_builtins("A"),
-    },
-    content_hash(lean_language_object(2)): {
-        "number": 2,
-        "releases": {"4.37.0-rc1": "0b77e12952ad39077d80d8bd6b66d601f225c321"},
-        "table": lean_builtins("B"),
-    },
-}
-LEAN_RELEASES = {r: c for v in LEAN_VERSIONS.values() for r, c in v["releases"].items()}
+def language_object(family, prelude):
+    return {"type": "language", "family": Link(content_hash(family_object(family))), "prelude": prelude}
+
+
+def lean_builtin_names():
+    """The built-ins and their roles, in order (lean4, Appendix A)."""
+    spec = (SPEC / "languages/lean4.md").read_text()
+    table = spec[spec.index("## Appendix A."):]
+    return [(m.group(1), m.group(2)) for m in re.finditer(r"^\| `([^`]+)` \| (\w+) \|$", table, re.M)]
+
+
+LEAN_BUILTINS = lean_builtin_names()
+
+
+def lean_language_object(table):
+    """The language of lean4 whose built-in table is `table`: (name, role, reference) rows."""
+    rows = [[n, role, ref] for n, role, ref in table]
+    return language_object("lean4", {"type": "lean4/builtins", "table": rows})
+
+
+LEAN_BASE = lean_language_object([])
+LEAN_FAMILY = family_object("lean4")
+
+# The languages of lean4 met so far, by content hash: their built-in tables. The base language's
+# is empty; a release's is added when translation computes it (lean4, Translation).
+LEAN_LANGUAGES = {content_hash(LEAN_BASE): []}
+
+
+def lean_register(language):
+    """Adds a language object of lean4 to LEAN_LANGUAGES, and returns its content hash."""
+    prelude = language["prelude"]
+    if language["family"] != Link(content_hash(LEAN_FAMILY)) or set(prelude) != {"type", "table"} \
+            or prelude["type"] != "lean4/builtins":
+        raise Invalid("a language that isn't one of lean4's")
+    rows = prelude["table"]
+    if rows and [(r[0], r[1]) for r in rows] != [(n, role) for n, role in LEAN_BUILTINS]:
+        raise Invalid("a built-in table that doesn't list the built-ins")
+    h = content_hash(language)
+    LEAN_LANGUAGES[h] = [(r[0], r[1], r[2]) for r in rows]
+    return h
 
 
 def lean_version(language):
-    """The version that the link `language` names, or Invalid."""
-    if not isinstance(language, Link) or language.hash not in LEAN_VERSIONS:
-        raise Invalid("a language that isn't a version of lean4")
-    return LEAN_VERSIONS[language.hash]
+    """The language of lean4 that the link `language` names, or Invalid."""
+    if not isinstance(language, Link) or language.hash not in LEAN_LANGUAGES:
+        raise Invalid("a language that isn't a known language of lean4")
+    return {"table": LEAN_LANGUAGES[language.hash]}
 
 
 def lean_table(language):
     return lean_version(language)["table"]
+
+
+def lean_is_base(language):
+    return language == Link(content_hash(LEAN_BASE))
 
 
 def lean_text(text):
@@ -2479,8 +2519,6 @@ def lean_source(value, version):
         raise Invalid("a source form without exactly its keys")
     if not isinstance(value["release"], str) or not isinstance(value["text"], str):
         raise Invalid("a source form whose fields are not text")
-    if value["release"] not in version["releases"]:
-        raise Invalid("a release that the version doesn't list")
     text = lean_text(value["text"])
     refs = value["links"]
     if not isinstance(refs, list):
@@ -3304,9 +3342,10 @@ class _Overlay(dict):
         return k in self.extra or k in self.base
 
 
-def lean_translate(ex, language, fixed=None):
-    """Translates an export into the language that the link `language` names:
-    (objects by content hash, references by name, untranslated names)."""
+def lean_translate(ex, language, fixed=None, roots=None):
+    """Translates an export into the language that the link `language` names, or only the
+    declarations that the names `roots` need: (objects by content hash, references by name,
+    untranslated names)."""
     names, _, exprs, decls = ex
     builtins = {tuple(n.split(".")): ref for n, _, ref in lean_table(language)}
     refs = dict(fixed or {})
@@ -3394,6 +3433,14 @@ def lean_translate(ex, language, fixed=None):
                 stack.append((nxt, iter(sorted(needs[nxt]))))
             elif state[nxt] == 1:
                 raise Invalid("declarations that use one another in a cycle")
+    if roots is not None:
+        wanted, stack = set(), [owner[n] for n in roots if n in owner]
+        while stack:
+            g = stack.pop()
+            if g not in wanted:
+                wanted.add(g)
+                stack += needs[g]
+        order = [g for g in order if g in wanted]
 
     def rec_rank(rn, types):
         for i, t in enumerate(types):
@@ -3503,6 +3550,54 @@ def lean_translate(ex, language, fixed=None):
     return objects, refs, untranslated
 
 
+def lean_declared(ex):
+    """The names that the export declares."""
+    names, _, _, decls = ex
+    out = set()
+    for d in decls:
+        kind, v = next(iter(d.items()))
+        if kind == "inductive":
+            out |= {names[x["name"]] for x in v["types"] + v["ctors"] + v["recs"]}
+        else:
+            out.add(names[v["name"]])
+    return out
+
+
+def lean_translate_language(ex, fixed=None):
+    """The language of an export and its translation (lean4, Translation): (the language's
+    content hash, objects, references, untranslated names). The built-ins' references come from
+    `fixed` if it has each, or else from translating them, and what they use, in the base
+    language."""
+    fixed = dict(fixed or {})
+    keys = [tuple(n.split(".")) for n, _ in LEAN_BUILTINS]
+
+    def table_from(refs):
+        if not all(k in refs for k in keys):
+            return None
+        return [(n, role, refs[k]) for (n, role), k in zip(LEAN_BUILTINS, keys)]
+
+    table = table_from(fixed)
+    if table is not None:
+        language = lean_language_object(table)
+        h = lean_register(language)
+        objects, refs, untranslated = lean_translate(ex, Link(h), fixed)
+        return h, objects, refs, untranslated
+    if not all(k in lean_declared(ex) for k in keys):
+        raise Invalid("an export that declares not every built-in, without a summary that has them")
+    base = content_hash(LEAN_BASE)
+    first, first_refs, first_untranslated = lean_translate(ex, Link(base), fixed, roots=keys)
+    table = table_from(first_refs)
+    if table is None:
+        raise Invalid("a built-in that has no translation in the base language")
+    language = lean_language_object(table)
+    h = lean_register(language)
+    objects, refs, untranslated = lean_translate(ex, Link(h), first_refs)
+    objects.update(first)
+    objects[base], objects[h] = LEAN_BASE, language
+    objects[content_hash(LEAN_FAMILY)] = LEAN_FAMILY
+    return h, objects, refs, untranslated | first_untranslated
+
+
 def lean_declared_type(ex, refs, name, language):
     """The type of the declaration `name`, as a `lean4/expr` with theorems cited by goal."""
     names, _, _, decls = ex
@@ -3554,7 +3649,7 @@ def lean_json(v):
     return "{" + ",".join(lean_json(k) + ":" + lean_json(v[k]) for k in sorted(v)) + "}"
 
 
-def lean_involve(c, goal, objects, filling, definition=None):
+def lean_involve(c, goal, objects, filling, definition=None, checker=None):
     """How each constant is involved in kernel composition: key -> (mode, forms), where the key
     of a construction is (its hash, its goal's hash), and of any other object (its hash, None); mode is ("root", g), ("value", g), ("filled", c), ("open",) or ("def",), and forms are a
     definition's body, or a declaration's type and its value or None. The export is rooted at the
@@ -3571,8 +3666,12 @@ def lean_involve(c, goal, objects, filling, definition=None):
         objects[content_hash(c)], objects[g] = c, goal
         language = goal["language"]
         stack = [(content_hash(c), ("root", g))]
-    version = lean_version(language)
-    builtin = {n: ref for n, _, ref in version["table"]}
+    # Composed for a checker of the language `checker`; the base language's objects are
+    # composed with its table (lean4, Kernel Composition).
+    checker = checker or language
+    if language != checker and not lean_is_base(language):
+        raise Invalid("an object of another language than the checker's")
+    version = lean_version(checker)
 
     def at(h, kind):
         o = objects.get(h)
@@ -3583,7 +3682,7 @@ def lean_involve(c, goal, objects, filling, definition=None):
         return o
 
     def form(o, key):
-        if o["language"] != language:
+        if o["language"] != checker and not lean_is_base(o["language"]):
             raise Invalid("an object in another language")
         f = lean_read(o[key], version)
         if f[0] != "kernel":
@@ -3685,9 +3784,9 @@ def lean_composition_language(goal, objects, definition=None):
     return goal["language"] if definition is None else objects[definition]["language"]
 
 
-def lean_axioms(c, goal, objects, filling, definition=None):
-    involved = lean_involve(c, goal, objects, filling, definition)
-    table = lean_table(lean_composition_language(goal, objects, definition))
+def lean_axioms(c, goal, objects, filling, definition=None, checker=None):
+    involved = lean_involve(c, goal, objects, filling, definition, checker)
+    table = lean_table(checker or lean_composition_language(goal, objects, definition))
     allowed = {ref[1].hash for _, role, ref in table if role == "axiom"}
     return sorted(h for (h, _), (mode, forms) in involved.items()
                   if mode == ("def",) and forms[0]["type"] == "lean4/axiom" and h not in allowed)
@@ -3711,19 +3810,17 @@ def lean_text_of(name):
     return ".".join(str(p) for p in name)
 
 
-def lean_export(c, goal, objects, filling, release, definition=None):
+def lean_export(c, goal, objects, filling, release, commit, checker, definition=None):
     """The export that kernel composition forms and the cited goals it leaves open
     (as `lean_open`), or None if composition fails. It is rooted at the construction `c` checked
     against `goal`, or at the definition with hash `definition` (with no declaration placed last)
     if `c` is None."""
     try:
-        involved = lean_involve(c, goal, objects, filling, definition)
+        involved = lean_involve(c, goal, objects, filling, definition, checker)
     except (Invalid, KeyError):
         return None
     root = None if c is None else (content_hash(c), content_hash(goal))
-    language = lean_composition_language(goal, objects, definition)
-    if release not in lean_version(language)["releases"]:
-        return None
+    language = checker
     builtin_names = {}
     for n, _, ref in lean_table(language):
         builtin_names.setdefault(encode(ref), tuple(n.split(".")))
@@ -3939,7 +4036,7 @@ def lean_export(c, goal, objects, filling, release, definition=None):
             line = {"inductive": {"ctors": out_ctors, "recs": out_recs, "types": out_types}}
         decl_lines.append(line)
     meta = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"}, "format": {"version": "3.1.0"},
-                     "lean": {"githash": LEAN_RELEASES[release], "version": release}}}
+                     "lean": {"githash": commit, "version": release}}}
     return "".join(lean_json(l) + "\n" for l in [meta] + lines + decl_lines), lean_open(involved)
 
 
@@ -3952,6 +4049,31 @@ def run_lean4(directory):
     file = json.loads((directory / "lean4.json").read_text())
     vectors, compositions, translations = file["vectors"], file["compositions"], file["translations"]
     definitions = file["definitions"]
+    pool, refs_of = {}, {}
+    # The built-ins first: the others are translated with their references.
+    for t in sorted(translations, key=lambda t: t["with"] is not None):
+        name = f"lean4.json: the translation of {t['export']}"
+        ex = lean_parse_export((directory / t["export"]).read_text())
+        try:
+            language, objects, refs, untranslated = lean_translate_language(ex, refs_of.get(t["with"]))
+        except Invalid as e:
+            failures.append(f"{name}: {e}")
+            continue
+        pool[t["export"]], refs_of[t["export"]] = objects, refs
+        if text_form(language) != t["language"]:
+            failures.append(f"{name}: language")
+        if [text_form(h) for h in sorted(objects)] != t["objects"]:
+            failures.append(f"{name}: objects")
+        if {lean_text_of(n): lean_ref_text(r) for n, r in refs.items()} != t["refs"]:
+            failures.append(f"{name}: refs")
+        if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
+            failures.append(f"{name}: untranslated")
+    for key, o in (("family", LEAN_FAMILY), ("base", LEAN_BASE)):
+        if file[key] != encode(o).hex() or file[f"{key}_hash"] != text_form(content_hash(o)):
+            failures.append(f"lean4.json: the {key}")
+    for release, h in file["languages"].items():
+        if from_text(h) not in LEAN_LANGUAGES:
+            failures.append(f"lean4.json: the language of {release} is no translation's")
     for v in vectors:
         name = f"lean4.json: {v['name']}"
         try:
@@ -3972,23 +4094,6 @@ def run_lean4(directory):
                 failures.append(f"{name}: valid is {valid}")
         except Invalid as e:
             failures.append(f"{name}: {e}")
-    pool = {}
-    for t in translations:
-        name = f"lean4.json: the translation of {t['export']}"
-        ex = lean_parse_export((directory / t["export"]).read_text())
-        objects, refs, untranslated = lean_translate(ex, Link(from_text(t["language"])))
-        pool[t["export"]] = objects
-        if [text_form(h) for h in sorted(objects)] != t["objects"]:
-            failures.append(f"{name}: objects")
-        if {lean_text_of(n): lean_ref_text(r) for n, r in refs.items()} != t["refs"]:
-            failures.append(f"{name}: refs")
-        if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
-            failures.append(f"{name}: untranslated")
-    for number, export in [(1, "lean4/builtins.ndjson"), (2, "lean4/builtins-2.ndjson")]:
-        builtins = pool.get(export, {})
-        for n, _, ref in lean_table(Link(content_hash(lean_language_object(number)))):
-            if ref[1].hash not in builtins:
-                failures.append(f"lean4.json: the built-in {n} of version {number} is not the translation of its declaration")
     for v in compositions:
         name = f"lean4.json: {v['name']}"
         goal = decode(bytes.fromhex(v["goal"]))
@@ -4004,11 +4109,12 @@ def run_lean4(directory):
             if composed(lean_module(c, goal, objects, filling)) != (v["module"], v.get("open")):
                 failures.append(f"{name}: module")
             continue
-        export = lean_export(c, goal, objects, filling, v["release"])
+        checker = Link(from_text(v["language"]))
+        export = lean_export(c, goal, objects, filling, v["release"], v["commit"], checker)
         if composed(export) != (v["export"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
-            axioms = lean_axioms(c, goal, objects, filling)
+            axioms = lean_axioms(c, goal, objects, filling, checker=checker)
             if [text_form(h) for h in axioms] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     for v in definitions:
@@ -4020,11 +4126,12 @@ def run_lean4(directory):
             o = decode(bytes.fromhex(hex_object))
             objects[content_hash(o)] = o
         d = lean_hash(v["definition"])
-        export = lean_export(None, None, objects, {}, v["release"], d)
+        checker = Link(from_text(v["language"]))
+        export = lean_export(None, None, objects, {}, v["release"], v["commit"], checker, d)
         if composed(export) != (v["export"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
-            if [text_form(h) for h in lean_axioms(None, None, objects, {}, d)] != v["axioms"]:
+            if [text_form(h) for h in lean_axioms(None, None, objects, {}, d, checker)] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     return len(vectors) + len(compositions) + len(translations) + len(definitions), failures
 
@@ -4115,8 +4222,10 @@ def run_lean4_identity(directory):
         name = f"{file}: {v['name']}"
         ex = lean_parse_export((directory / v["export"]).read_text())
         fixed = {tuple(n.split(".")): [r[0]] + [Link(from_text(x)) for x in r[1:]] for n, r in v["fixed"].items()}
-        language = Link(content_hash(lean_language_object(1)))
-        _, refs, _ = lean_translate(ex, language, fixed)
+        builtins = lean_parse_export((directory / "lean4/builtins.ndjson").read_text())
+        _, _, with_refs, _ = lean_translate_language(builtins)
+        h, _, refs, _ = lean_translate_language(ex, {**with_refs, **fixed})
+        language = Link(h)
         k = lean_identity_key(language, lean_declared_type(ex, refs, ("sha256_identity",), language))
         if k.hex() != v["identity_key"]:
             failures.append(f"{name}: identity key differs")
@@ -4221,11 +4330,12 @@ def rocq_file(value):
     return path, text, requires
 
 
-ROCQ_LANGUAGE = {
-    "type": "language",
-    "name": "rocq",
-    "rules": b"rocq, as specified by spec/languages/rocq.md",
-}
+# The language of Rocq 9.3.0: the git trees of the libraries and plugins it ships (rocq, Section 2).
+ROCQ_LANGUAGE = language_object("rocq", {
+    "type": "rocq/prelude",
+    "theories": "ee16b4a05d720d9f8a8a358507d545d94c777284",
+    "plugins": "012a36b0080080ff17f24c2b2690a0e307b2f56d",
+})
 ROCQ_HASH = content_hash(ROCQ_LANGUAGE)
 
 
@@ -4369,6 +4479,9 @@ def run_rocq(directory):
     failures, vectors = [], data["vectors"]
     if bytes.fromhex(data["language"]) != encode(ROCQ_LANGUAGE) or data["language_hash"] != text_form(ROCQ_HASH):
         failures.append("rocq.json: the language")
+    rocq_family = family_object("rocq")
+    if bytes.fromhex(data["family"]) != encode(rocq_family) or data["family_hash"] != text_form(content_hash(rocq_family)):
+        failures.append("rocq.json: the family")
 
     def objects_of(v):
         objects = {}
@@ -4459,7 +4572,8 @@ class TextLanguage:
     a body begin with, `open_declaration` declares an open cited goal from its spec, and `start`
     and `end` enclose the module."""
 
-    def __init__(self, name, check, goal_keywords, definition_keywords, open_declaration, start="", end=""):
+    def __init__(self, name, prelude, check, goal_keywords, definition_keywords, open_declaration, start="",
+                 end=""):
         self.name = name
         self.check = check
         self.goal_keywords = goal_keywords
@@ -4467,11 +4581,8 @@ class TextLanguage:
         self.keywords = goal_keywords + definition_keywords
         self.open_declaration = open_declaration
         self.start, self.end = start, end
-        self.language = {
-            "type": "language",
-            "name": name,
-            "rules": f"{name}, as specified by spec/languages/{name}.md".encode(),
-        }
+        self.family = family_object(name)
+        self.language = language_object(name, dict(prelude, type=f"{name}/prelude"))
         self.hash = content_hash(self.language)
 
     def keyword(self, text):
@@ -4616,6 +4727,9 @@ class TextLanguage:
         failures, vectors = [], data["vectors"]
         if bytes.fromhex(data["language"]) != encode(self.language) or data["language_hash"] != text_form(self.hash):
             failures.append(f"{file}: the language")
+        if bytes.fromhex(data["family"]) != encode(self.family) \
+                or data["family_hash"] != text_form(content_hash(self.family)):
+            failures.append(f"{self.name}.json: the family")
 
         def objects_of(v):
             out = {}
@@ -4669,6 +4783,8 @@ class TextLanguage:
 
 VERUS = TextLanguage(
     "verus",
+    # The language of Verus 0.2026.11.02.8bf68ee: the git tree of the vstd it ships (verus, Section 2).
+    {"vstd": "63d4b2526a2957d848aa677fb6052cbd967bdea3"},
     lambda b: verus_text(b),
     ("fn", "proof fn"),
     ("spec fn",),
@@ -4680,6 +4796,7 @@ VERUS = TextLanguage(
 
 DAFNY = TextLanguage(
     "dafny",
+    {},
     lambda b: dafny_text(b),
     ("method", "lemma"),
     ("function", "predicate", "ghost function", "ghost predicate"),
@@ -4786,12 +4903,8 @@ def schema_valid(schema, value):
     return True
 
 
-# The `effects` language of version 1.
-EFFECTS_LANGUAGE = {
-    "type": "language",
-    "name": "effects",
-    "rules": b"effects, version 1, as specified by spec/languages/effects.md",
-}
+# The one language of `effects`.
+EFFECTS_LANGUAGE = language_object("effects", {"type": "effects/prelude"})
 
 
 def run_signatures(directory):
@@ -4805,7 +4918,7 @@ def run_signatures(directory):
             d = decode(b)
             check_object(d)
             if d["type"] != "definition" or d["language"] != Link(content_hash(EFFECTS_LANGUAGE)):
-                raise Invalid("not a definition in effects, version 1")
+                raise Invalid("not a definition in effects")
             if text_form(content_hash(d)) != v["content_hash"]:
                 failures.append(f"{name}: content hash")
             body = d["body"]
@@ -4848,6 +4961,7 @@ def main():
     for run_extension in (
         run_budget,
         run_check_runs,
+        run_tools,
         run_dafny,
         run_exchange,
         run_exchange_log,

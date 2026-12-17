@@ -605,35 +605,6 @@ pub fn vectors(dir: &Path) -> Json {
         )),
     ));
     out.push(goal_vector(
-        "a goal in a language that isn't a version of lean4",
-        &Goal {
-            language: dafny::language_hash(),
-            ..sgoal("True")
-        },
-    ));
-    out.push(goal_vector(
-        "a release the version doesn't list",
-        &source_goal(
-            Source {
-                release: "4.34.0".into(),
-                text: "True".into(),
-                links: vec![],
-            }
-            .to_value(),
-        ),
-    ));
-    out.push(goal_vector(
-        "a release of version 2, under version 1",
-        &source_goal(
-            Source {
-                release: "4.37.0-rc1".into(),
-                text: "True".into(),
-                links: vec![],
-            }
-            .to_value(),
-        ),
-    ));
-    out.push(goal_vector(
         "a spec in another language's form",
         &source_goal(
             dafny::Source::of_text("True", |_| None)
@@ -1579,12 +1550,12 @@ pub fn vectors(dir: &Path) -> Json {
         ));
     }
 
-    // Version 2: a theorem whose export only 4.37.0-rc1's kernel accepts (EtaPartial.lean). 4.35.0's
-    // kernel rejects the same export, which is why 4.37.0-rc1 is a version of its own.
+    // A theorem whose export only 4.37.0-rc1's kernel accepts (EtaPartial.lean); 4.35.0's kernel
+    // rejects the same export. The two kernels are two checkers that disagree.
     let (c, g) = construction_of(&pool["lean4/eta-partial.ndjson"], "eta_partial");
     assert_eq!(g.language, lean_2());
     compositions.push(composition_vector(
-        "eta for a partly applied structure constructor, under version 2",
+        "eta for a partly applied structure constructor, under 4.37.0-rc1",
         Composition {
             goal: g,
             construction: c,

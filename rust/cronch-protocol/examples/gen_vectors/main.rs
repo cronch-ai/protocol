@@ -582,13 +582,21 @@ fn with(
 
 fn invalid_objects() -> Vec<(&'static str, Value)> {
     let lo = named("a");
-    let language = |name: Value, rules: Value| {
+    let family = |name: Value, forms: Value| {
         m(vec![
-            ("type", t("language")),
+            ("type", t("language_family")),
             ("name", name),
-            ("rules", rules),
+            ("forms", forms),
         ])
     };
+    let language = |family: Value, prelude: Value| {
+        m(vec![
+            ("type", t("language")),
+            ("family", family),
+            ("prelude", prelude),
+        ])
+    };
+    let fam = named("family");
     let construction = |extra: Vec<(&'static str, Value)>| {
         let mut fields = vec![
             ("type", t("construction")),
@@ -598,11 +606,34 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
         m(fields)
     };
     vec![
-        ("language with an empty name", language(t(""), b(b"r"))),
-        ("language whose rules are text", language(t("x"), t("r"))),
+        ("language family with an empty name", family(t(""), t("f"))),
         (
-            "language without its rules",
-            m(vec![("type", t("language")), ("name", t("x"))]),
+            "language family whose forms are bytes",
+            family(t("x"), b(b"f")),
+        ),
+        (
+            "language family without its forms",
+            m(vec![("type", t("language_family")), ("name", t("x"))]),
+        ),
+        (
+            "language whose family is a hash, not a link",
+            language(mh(&fam), m(vec![("type", t("x/p"))])),
+        ),
+        (
+            "language whose prelude is text, not a form",
+            language(fam.to_link(), t("p")),
+        ),
+        (
+            "language without its prelude",
+            m(vec![("type", t("language")), ("family", fam.to_link())]),
+        ),
+        (
+            "language in the old shape, a name and rules",
+            m(vec![
+                ("type", t("language")),
+                ("name", t("x")),
+                ("rules", b(b"r")),
+            ]),
         ),
         (
             "goal whose language is a hash, not a link",

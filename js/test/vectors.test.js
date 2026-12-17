@@ -90,9 +90,14 @@ test("lean4.json", () => {
     cronch.lean4CheckConstruction(construction, goal);
   }
   const pool = {};
-  for (const t of file.translations) {
+  const refs = {};
+  // The built-ins first: the others are translated with their references.
+  const ordered = [...file.translations.filter((t) => t.with === null), ...file.translations.filter((t) => t.with !== null)];
+  for (const t of ordered) {
     const ndjson = fs.readFileSync(path.join(dir, t.export), "utf8");
-    const made = cronch.lean4Translate(t.language, ndjson, {});
+    const made = cronch.lean4Translate(ndjson, t.with === null ? {} : refs[t.with]);
+    assert.equal(made.language, t.language, t.export);
+    refs[t.export] = made.refs;
     const hashes = made.objects.map((o) => cronch.contentHash(o)).sort(byDigest);
     assert.deepEqual(hashes, t.objects, t.export);
     assert.deepEqual(made.refs, t.refs, t.export);
@@ -102,6 +107,7 @@ test("lean4.json", () => {
   for (const v of file.compositions) {
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
     const args = [decode(v.construction), decode(v.goal), objects, v.filling];
+    const checker = [v.release, v.commit, v.language];
     if (v.release === undefined) {
       if (v.module === null) {
         rejection(() => cronch.lean4ModuleWithOpenGoals(...args));
@@ -118,30 +124,30 @@ test("lean4.json", () => {
       continue;
     }
     if (v.export === null) {
-      rejection(() => cronch.lean4ExportWithOpenGoals(...args, v.release));
-      rejection(() => cronch.lean4Export(...args, v.release));
+      rejection(() => cronch.lean4ExportWithOpenGoals(...args, ...checker));
+      rejection(() => cronch.lean4Export(...args, ...checker));
       continue;
     }
-    const composed = cronch.lean4ExportWithOpenGoals(...args, v.release);
+    const composed = cronch.lean4ExportWithOpenGoals(...args, ...checker);
     assert.deepEqual(composed, { formed: v.export, open: v.open }, v.name);
-    assert.deepEqual(cronch.lean4AxiomsWithOpenGoals(...args), v.axioms, v.name);
+    assert.deepEqual(cronch.lean4AxiomsWithOpenGoals(...args, v.language), v.axioms, v.name);
     if (v.open.length === 0) {
-      assert.equal(cronch.lean4Export(...args, v.release), v.export, v.name);
-      assert.deepEqual(cronch.lean4Axioms(...args), v.axioms, v.name);
+      assert.equal(cronch.lean4Export(...args, ...checker), v.export, v.name);
+      assert.deepEqual(cronch.lean4Axioms(...args, v.language), v.axioms, v.name);
     } else {
-      rejection(() => cronch.lean4Export(...args, v.release));
-      rejection(() => cronch.lean4Axioms(...args));
+      rejection(() => cronch.lean4Export(...args, ...checker));
+      rejection(() => cronch.lean4Axioms(...args, v.language));
     }
   }
   for (const v of file.definitions) {
     const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
     if (v.export === null) {
-      rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release));
+      rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language));
       continue;
     }
-    const composed = cronch.lean4ExportDefinition(v.definition, objects, v.release);
+    const composed = cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language);
     assert.deepEqual(composed, { formed: v.export, open: v.open }, v.name);
-    const axioms = cronch.lean4DefinitionAxioms(v.definition, objects);
+    const axioms = cronch.lean4DefinitionAxioms(v.definition, objects, v.language);
     assert.deepEqual(axioms, { formed: v.axioms, open: v.open }, v.name);
   }
 });
@@ -310,17 +316,20 @@ test("dafny.json", () => {
 
 test("lean4-identity.json", () => {
   const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4-identity.json"), "utf8"));
+  // The goals are in the language of 4.35.0's built-ins.
+  const builtins = cronch.lean4Translate(fs.readFileSync(path.join(dir, "lean4/builtins.ndjson"), "utf8"), {});
+  const language = builtins.objects.find((o) => cronch.contentHash(o) === builtins.language);
   for (const v of file.vectors) {
-    const got = cronch.lean4Identity(cronch.decodeObject(unhex(v.goal)));
+    const got = cronch.lean4Identity(cronch.decodeObject(unhex(v.goal)), language);
     assert.equal(hex(got.identityKey), v.identity_key, v.name);
     assert.equal(got.identity, v.identity, v.name);
   }
   for (const v of file.sources) {
     const ndjson = fs.readFileSync(path.join(dir, v.export), "utf8");
-    const lean = cronch.lean4LanguageHash(1);
-    const got = cronch.lean4IdentityOfType(lean, ndjson, "sha256_identity", v.fixed);
+    const fixed = { ...builtins.refs, ...v.fixed };
+    const got = cronch.lean4IdentityOfType(ndjson, "sha256_identity", fixed);
     assert.equal(hex(got.identityKey), v.identity_key, v.name);
     assert.equal(got.identity, v.identity, v.name);
-    assert.throws(() => cronch.lean4IdentityOfType(lean, ndjson, "other", v.fixed), v.name);
+    assert.throws(() => cronch.lean4IdentityOfType(ndjson, "other", fixed), v.name);
   }
 });

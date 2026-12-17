@@ -398,8 +398,8 @@ pub fn identity(
 /// (<https://github.com/leanprover/lean4export>), into kernel-form objects, in the language that
 /// the built-ins' references make: those of `fixed`, or, if it lacks them, those of the export,
 /// which then declares every built-in. The constants of `fixed`, by name, are already objects
-/// with these references, and are not translated again. `language` is the content hash of the
-/// language.
+/// with these references, and are not translated again. The result's `language` is the content
+/// hash of the language.
 #[wasm_bindgen(js_name = lean4Translate, unchecked_return_type = "Lean4Translation")]
 pub fn translate_export(
     export_ndjson: &str,

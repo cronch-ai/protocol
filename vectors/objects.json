@@ -248,18 +248,38 @@
       "valid": true
     },
     {
-      "hex": "a3646e616d65606474797065686c616e67756167656572756c65734172",
-      "name": "language with an empty name",
+      "hex": "a3646e616d656064747970656f6c616e67756167655f66616d696c7965666f726d736166",
+      "name": "language family with an empty name",
       "valid": false
     },
     {
-      "hex": "a3646e616d6561786474797065686c616e67756167656572756c65736172",
-      "name": "language whose rules are text",
+      "hex": "a3646e616d65617864747970656f6c616e67756167655f66616d696c7965666f726d734166",
+      "name": "language family whose forms are bytes",
       "valid": false
     },
     {
-      "hex": "a2646e616d6561786474797065686c616e6775616765",
-      "name": "language without its rules",
+      "hex": "a2646e616d65617864747970656f6c616e67756167655f66616d696c79",
+      "name": "language family without its forms",
+      "valid": false
+    },
+    {
+      "hex": "a36474797065686c616e67756167656666616d696c7958221220d34a569ab7aaa54dacd715ae64953455d86b768846cd0085ef4e9e7471489b7b677072656c756465a1647479706563782f70",
+      "name": "language whose family is a hash, not a link",
+      "valid": false
+    },
+    {
+      "hex": "a36474797065686c616e67756167656666616d696c79d82a58250001711220d34a569ab7aaa54dacd715ae64953455d86b768846cd0085ef4e9e7471489b7b677072656c7564656170",
+      "name": "language whose prelude is text, not a form",
+      "valid": false
+    },
+    {
+      "hex": "a26474797065686c616e67756167656666616d696c79d82a58250001711220d34a569ab7aaa54dacd715ae64953455d86b768846cd0085ef4e9e7471489b7b",
+      "name": "language without its prelude",
+      "valid": false
+    },
+    {
+      "hex": "a3646e616d6561786474797065686c616e67756167656572756c65734172",
+      "name": "language in the old shape, a name and rules",
       "valid": false
     },
     {
