@@ -39,13 +39,30 @@ Before you open a PR, check:
 4. Is there a paragraph you could delete without losing anything the vectors and proofs don't
    already show? Delete it.
 
+## Expand or contract
+
+A fix restores what the spec already says. Every other change does one of two things, and a PR
+does only one:
+
+- **Expand**: the protocol says or does something it didn't (languages as data, carrying objects
+  across releases). A design doc settles it first, then the spec diff, its vectors, then the code.
+- **Contract**: the crate does the same with less, by moving code onto one shared abstraction.
+  Every vector keeps its bytes and its outcome (`git diff vectors/` is empty), every proof still
+  verifies, and every old public name (Rust or JS) maps to one new name. If the abstraction is
+  new, a design doc names it first.
+
+A change that must alter bytes, a hash or an outcome is not a contraction: it's an expansion with
+its migration step. A change that both adds and tightens is two PRs, contraction first, so the
+feature lands on the shared abstraction.
+
 Each kind of PR has its own template in `.github/PULL_REQUEST_TEMPLATE/`, and asks for different
 evidence:
 
 | Kind | Title | It shows | It doesn't |
 | --- | --- | --- | --- |
-| Design doc | `docs: ...` | the example worked by hand or in a small checked model, the decisions made, and each open question with a recommendation | change the spec, vectors or code |
-| Feature | `feat: ...` | the spec diff, the vector with its bytes and outcome, and the proof or test for each property claimed | redesign: a design change goes in a docs PR first |
+| Design doc | `docs: ...` | whether it expands or contracts, the example worked by hand or in a small checked model, the decisions made, and each open question with a recommendation | change the spec, vectors or code |
+| Feature | `feat: ...` | expands: the spec diff, the vector with its bytes and outcome, and the proof or test for each property claimed | redesign: a design change goes in a docs PR first |
+| Refactor | `refactor: ...` | contracts: the shared abstraction and every place moved onto it, a table of old name to new name, `git diff vectors/` empty, and `cargo verus verify` passing | change the spec, a vector's bytes or outcome, or a hash |
 | Fix | `fix: ...` | the smallest input that fails on `main` (a vector or a test), the root cause in one line, and the same check passing | change the spec beyond the fix, or refactor |
 
 ## Design
@@ -108,6 +125,9 @@ The spec is normative, and the code conforms to it, never the other way round.
 Use the spec's terms: node, goal, construction, definition, hole, envelope, call, response,
 content hash, header, extension, namespace. A change that adds or renames a term updates the
 spec.
+
+Of two names, take the one that says more plainly what the thing is or does. Translators,
+checkers and archives are built from kept sources: `built`, never `made`.
 
 ## Comments
 
@@ -235,7 +255,8 @@ Code drifts when a change leaves the things around it behind. Each PR checks its
 - **Nothing generated is tracked**: no `__pycache__`, `target/`, `js/pkg/`. The vectors are the
   exception: they are generated, tracked, and reviewed as a diff.
 - **READMEs are short.** What it is and what you get from it, one diagram, a couple of commands.
-  Never an index of links.
+- **No indices**, in docs, specs or READMEs: no table of contents, no list of links to other
+  files. Readers find things by search.
 
 `cargo fmt`, `cargo clippy`, `cargo verus verify`, `vectors/check.py` and
 `scripts/check-spec-cddl.py` check what they can, in CI. Reviews check the rest against this file.

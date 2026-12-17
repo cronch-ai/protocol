@@ -1,4 +1,5 @@
-<!-- Feature. Title: `feat: ...`. Rules: CONTRIBUTING.md, "Pull Requests". Delete these comments. -->
+<!-- Feature (expansion). Title: `feat: ...`. Rules: CONTRIBUTING.md, "Pull Requests" and
+"Expand or contract". Delete these comments. -->
 
 ## The rule
 
