@@ -63,7 +63,7 @@ fn string_field(value: &JsValue, name: &str) -> Result<String> {
     Reflect::get(value, &name.into())
         .unwrap_or_default()
         .as_string()
-        .ok_or_else(|| type_error(&format!("\\`{name}\\` is a string")))
+        .ok_or_else(|| type_error(&format!("the {name} field is a string")))
 }
 
 fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
@@ -71,7 +71,7 @@ fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
         .unwrap_or_default()
         .dyn_into::<Uint8Array>()
         .map(|bytes| bytes.to_vec())
-        .map_err(|_| type_error(&format!("\\`{name}\\` is a Uint8Array")))
+        .map_err(|_| type_error(&format!("the {name} field is a Uint8Array")))
 }
 
 fn signatures_js(signatures: &cronch_protocol::signed::Signatures) -> JsValue {
