@@ -4,10 +4,10 @@ use super::{b, carrying, complete, example_goal, hex, item, m, nonce, respond, s
 use super::{checker, example_check_run, secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
-use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
 use cronch_protocol::{
-    Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Role, Tool, Verdict,
+    role, Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Tool, Verdict,
 };
+use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
 use curve25519_dalek::{EdwardsPoint, Scalar};
 use serde_json::json;
@@ -652,7 +652,12 @@ pub fn check_run_vectors() -> Json {
 
 /// A Lean checker for the example language: the program and the sources it was built from are
 /// stand-ins, as content hashes of bytes.
-fn sign_tool(role: Role, secret: &SecretKey) -> Tool {
+/// The example tool with another role, signed by the same key.
+pub fn example_tool_as(role: &str) -> Tool {
+    sign_tool(role, &ed25519_1())
+}
+
+fn sign_tool(role: &str, secret: &SecretKey) -> Tool {
     signed::sign_tool(
         role,
         example_goal().language,
@@ -664,8 +669,8 @@ fn sign_tool(role: Role, secret: &SecretKey) -> Tool {
 }
 
 pub fn tool_vectors() -> Json {
-    let by_ed25519 = sign_tool(Role::Checker, &ed25519_1());
-    let by_hybrid = sign_tool(Role::Checker, &hybrid_1());
+    let by_ed25519 = sign_tool(role::CHECKER, &ed25519_1());
+    let by_hybrid = sign_tool(role::CHECKER, &hybrid_1());
     let valid = vec![
         (
             "a checker signed by an Ed25519 key alone",
@@ -675,12 +680,17 @@ pub fn tool_vectors() -> Json {
         (
             "a translator signed by a key of both algorithms",
             hybrid_1(),
-            sign_tool(Role::Translator, &hybrid_1()),
+            sign_tool(role::TRANSLATOR, &hybrid_1()),
         ),
         (
             "an elaborator signed by an ML-DSA-65 key alone",
             ml_dsa_1(),
-            sign_tool(Role::Elaborator, &ml_dsa_1()),
+            sign_tool(role::ELABORATOR, &ml_dsa_1()),
+        ),
+        (
+            "a role defined later, which a node that doesn't know it ignores",
+            ed25519_1(),
+            sign_tool("compiler", &ed25519_1()),
         ),
     ];
     let as_check_run = {
@@ -699,7 +709,7 @@ pub fn tool_vectors() -> Json {
         (
             "the role changed after signing",
             Tool {
-                role: Role::Translator,
+                role: role::TRANSLATOR.into(),
                 ..by_ed25519.clone()
             },
         ),
@@ -781,5 +791,5 @@ pub fn tool_vectors() -> Json {
 
 /// A checker for the example language, signed by an Ed25519 key.
 pub fn example_tool() -> Tool {
-    sign_tool(Role::Checker, &ed25519_1())
+    sign_tool(role::CHECKER, &ed25519_1())
 }

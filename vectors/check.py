@@ -277,8 +277,8 @@ def check_check_run(m):
 
 def check_tool(m):
     fields(m, "tool", ("role", "language", "program", "built_from", "signed"))
-    if m["role"] not in ("checker", "translator", "elaborator"):
-        raise Invalid("a role is checker, translator or elaborator")
+    if not isinstance(m["role"], str) or not m["role"]:
+        raise Invalid("a role is non-empty text")
     for key in ("language", "program", "built_from"):
         check_link(m[key], key)
     check_bytes(m["signed"])

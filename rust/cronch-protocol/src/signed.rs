@@ -339,7 +339,7 @@ mod crypto {
     use crate::error::Error;
     use crate::hash::Hash;
     use crate::message::Envelope;
-    use crate::object::{CheckRun, Role, Tool, Verdict};
+    use crate::object::{CheckRun, Tool, Verdict};
     use crate::{cbor, wire};
     use alloc::string::ToString;
     use alloc::vec::Vec;
@@ -499,7 +499,7 @@ mod crypto {
     /// The tool that says `program`, built from `built_from`, is a `role` for `language`, signed
     /// with `secret_key`, or `None` if `sign_bytes` fails.
     pub fn sign_tool(
-        role: Role,
+        role: &str,
         language: Hash,
         program: Hash,
         built_from: Hash,
@@ -507,7 +507,7 @@ mod crypto {
     ) -> Option<Tool> {
         let key = public_key(secret_key);
         let mut tool = Tool {
-            role,
+            role: role.into(),
             language,
             program,
             built_from,

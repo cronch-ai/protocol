@@ -71,7 +71,7 @@ check-run = {
 ; The content of `signed` is specified in signed-v1.md, Section 11.
 tool = {
   "type": "tool",
-  "role": "checker" / "translator" / "elaborator",
+  "role": tstr .ne "",  ; "checker", "translator", "elaborator", or a role defined later
   "language": link,
   "program": link,
   "built_from": link,
