@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { migrate, version } from "./cronch.js";
+import { contentHash, decodeObject, migrate, version } from "./cronch.js";
 
 const dir = new URL("../../migrations/", import.meta.url);
 const steps = fs
@@ -15,6 +15,15 @@ const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
 const hex = (bytes) => Buffer.from(bytes).toString("hex");
 const bytes = unhex("a10102");
 const key = (release) => release.split(".").map((n) => n.padStart(6, "0")).join(".");
+const mappings = (vector) => ({
+  objects: vector.objects ?? {},
+  languages: Object.fromEntries(
+    Object.entries(vector.languages ?? {}).map(([from, bytes]) => [
+      from,
+      decodeObject(unhex(bytes)),
+    ]),
+  ),
+});
 
 test("an object at this release migrates to itself", () => {
   assert.equal(hex(migrate(version(), bytes)), hex(bytes));
@@ -29,7 +38,19 @@ test("each step's hand-written vectors are what migrate makes, or migrate refuse
     }
     for (const f of fs.readdirSync(vectors)) {
       for (const v of JSON.parse(fs.readFileSync(new URL(f, vectors), "utf8")).vectors) {
-        assert.equal(hex(migrate(step.from, unhex(v.old))), v.new, `${step.to} ${f} ${v.name}`);
+        if (v.throws) {
+          assert.throws(
+            () => migrate(step.from, unhex(v.old), mappings(v)),
+            new RegExp(v.throws),
+            `${step.to} ${f} ${v.name}`,
+          );
+        } else {
+          const migrated = migrate(step.from, unhex(v.old), mappings(v));
+          assert.equal(hex(migrated), v.new, `${step.to} ${f} ${v.name}`);
+          if (v.hash) {
+            assert.equal(contentHash(decodeObject(migrated)), v.hash, `${step.to} ${f} ${v.name}`);
+          }
+        }
       }
     }
   }

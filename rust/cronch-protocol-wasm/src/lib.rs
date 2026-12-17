@@ -1,10 +1,13 @@
 //! JavaScript bindings to `cronch-protocol`. The encoders decode their own output, so they only
 //! return bytes the decoders accept.
 
-use cronch_protocol::{Envelope, Error, Failure, Hash, Object, Outcome};
+use cronch_protocol::cbor::Value;
+use cronch_protocol::{Envelope, Error, Failure, Hash, Language, Object, Outcome};
 use js_sys::{Array, JsString, Reflect, TypeError, Uint8Array};
 use serde::de::DeserializeOwned;
+use serde::Deserialize;
 use serde::Serialize;
+use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -39,6 +42,21 @@ export interface Composed {
   formed: string;
   open: Hash[];
 }
+
+/**
+ * The old object hashes and their replacements. Each language replacement must be the new
+ * language object itself; `migrate` checks its type and encoding.
+ */
+export interface MigrationTable {
+  objects?: Record<Hash, Hash>;
+  languages?: Record<Hash, CronchObject>;
+}
+
+export function migrate(
+  from: string,
+  bytes: Uint8Array | number[],
+  mappings?: MigrationTable,
+): Uint8Array;
 "#;
 
 /// The protocol release this package is, as `0.16.1`: the version in `rust/Cargo.toml`. A user
@@ -48,21 +66,24 @@ pub fn version() -> String {
     env!("CARGO_PKG_VERSION").to_string()
 }
 
-/// The bytes of an object stored at release `from`, as this release writes them. It runs, in
-/// order, every reencode step after `from` that changes objects with no kept source (each
-/// `migrations/<a>-<b>.json` with `hand_written`); every other step leaves such bytes as they are.
-/// Throws when one of those steps has no conversion in this release, so a user never keeps old
-/// bytes under a new release by mistake.
-#[wasm_bindgen]
-pub fn migrate(from: &str, bytes: &[u8]) -> Result<Vec<u8>> {
+/// Migrates one object from `from`, applying the caller's object and language mappings. Signed
+/// objects whose signed fields change cannot be migrated; retain them under their old hashes and
+/// issue new signatures after re-running or rebuilding the work.
+#[wasm_bindgen(skip_typescript)]
+pub fn migrate(
+    from: &str,
+    bytes: &[u8],
+    #[wasm_bindgen(unchecked_param_type = "MigrationTable | undefined")] mappings: Option<JsValue>,
+) -> Result<Vec<u8>> {
     let from = release(from).ok_or_else(|| type_error(&format!("not a release: {from:?}")))?;
+    let mappings = migration_table(mappings)?;
     let mut bytes = bytes.to_vec();
     for (to, convert) in CONVERSIONS {
         if from < release(to).expect("a release") {
             let convert = convert.ok_or_else(|| {
                 js_sys::Error::new(&format!("no conversion of objects to {to} in this release"))
             })?;
-            bytes = convert(&bytes)?;
+            bytes = convert(&bytes, &mappings)?;
         }
     }
     Ok(bytes)
@@ -70,11 +91,169 @@ pub fn migrate(from: &str, bytes: &[u8]) -> Result<Vec<u8>> {
 
 /// The reencode steps that change objects with no kept source, by the release they lead to, and
 /// each one's conversion. Grows with `migrations/`; `js/test/migrate.test.js` checks the two agree.
-type Conversion = fn(&[u8]) -> Result<Vec<u8>>;
+type Conversion = fn(&[u8], &Migrations) -> Result<Vec<u8>>;
 const CONVERSIONS: &[(&str, Option<Conversion>)] = &[
     // Languages as data: written by the cutover, with its vectors in migrations/0.15.7-0.16.0/.
-    ("0.16.0", None),
+    ("0.16.0", Some(migrate_0157)),
 ];
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MigrationTable {
+    #[serde(default)]
+    objects: BTreeMap<Hash, Hash>,
+    #[serde(default)]
+    languages: BTreeMap<Hash, Object>,
+}
+
+struct Migrations {
+    objects: BTreeMap<Hash, Hash>,
+    languages: BTreeMap<Hash, Language>,
+}
+
+fn migration_table(value: Option<JsValue>) -> Result<Migrations> {
+    let input = match value {
+        Some(value) => serde_wasm_bindgen::from_value::<MigrationTable>(value)
+            .map_err(|error| type_error(&error.to_string()))?,
+        None => MigrationTable {
+            objects: BTreeMap::new(),
+            languages: BTreeMap::new(),
+        },
+    };
+    let mut objects = input.objects;
+    let mut languages = BTreeMap::new();
+    for (from, object) in input.languages {
+        let Object::Language(language) = object else {
+            return Err(type_error("a language migration target is not a language"));
+        };
+        let encoded = Object::Language(language.clone()).encode();
+        Object::decode(&encoded).map_err(rejection)?;
+        let to = Object::Language(language.clone()).content_hash();
+        if objects.get(&from).is_some_and(|existing| *existing != to) {
+            return Err(type_error(
+                "a language and object migration disagree on the target hash",
+            ));
+        }
+        objects.insert(from, to);
+        languages.insert(from, language);
+    }
+    Ok(Migrations { objects, languages })
+}
+
+fn migrate_0157(bytes: &[u8], mappings: &Migrations) -> Result<Vec<u8>> {
+    let object = match Object::decode(bytes) {
+        Ok(object) => object,
+        Err(_) => {
+            let old = Hash::of(bytes);
+            return mappings
+                .languages
+                .get(&old)
+                .map(|language| Object::Language(language.clone()).encode())
+                .ok_or_else(|| {
+                    js_sys::Error::new(
+                        "not a current object or a legacy language with a supplied mapping",
+                    )
+                    .into()
+                });
+        }
+    };
+    match object {
+        Object::LanguageFamily(_) => Ok(bytes.to_vec()),
+        Object::Language(mut language) => {
+            remap_hash(&mut language.family, &mappings.objects);
+            remap_value(&mut language.prelude, &mappings.objects);
+            Ok(Object::Language(language).encode())
+        }
+        Object::Goal(mut goal) => {
+            goal.language = migrate_language_hash(goal.language, mappings)?;
+            remap_value(&mut goal.spec, &mappings.objects);
+            Ok(Object::Goal(goal).encode())
+        }
+        Object::Construction(mut construction) => {
+            remap_value(&mut construction.term, &mappings.objects);
+            Ok(Object::Construction(construction).encode())
+        }
+        Object::Definition(mut definition) => {
+            definition.language = migrate_language_hash(definition.language, mappings)?;
+            remap_value(&mut definition.body, &mappings.objects);
+            Ok(Object::Definition(definition).encode())
+        }
+        Object::CheckRun(mut run) => {
+            let changed = remap_hash(&mut run.construction, &mappings.objects)
+                | remap_hash(&mut run.goal, &mappings.objects)
+                | remap_hash(&mut run.checker, &mappings.objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed check run cannot be re-encoded; retain it as historical evidence and re-run the checker",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
+        }
+        Object::Tool(mut tool) => {
+            let changed = remap_hash(&mut tool.language, &mappings.objects)
+                | remap_hash(&mut tool.program, &mappings.objects)
+                | remap_hash(&mut tool.built_from, &mappings.objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed tool cannot be re-encoded; rebuild and re-sign it",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
+        }
+    }
+}
+
+fn migrate_language_hash(old: Hash, mappings: &Migrations) -> Result<Hash> {
+    if let Some(language) = mappings.languages.get(&old) {
+        return Ok(Object::Language(language.clone()).content_hash());
+    }
+    if mappings
+        .languages
+        .values()
+        .any(|language| Object::Language(language.clone()).content_hash() == old)
+    {
+        return Ok(old);
+    }
+    Err(js_sys::Error::new("no new language object was supplied for this old language").into())
+}
+
+fn remap_hash(hash: &mut Hash, mappings: &BTreeMap<Hash, Hash>) -> bool {
+    if let Some(new) = mappings.get(hash) {
+        let changed = *hash != *new;
+        *hash = *new;
+        changed
+    } else {
+        false
+    }
+}
+
+fn remap_value(value: &mut Value, mappings: &BTreeMap<Hash, Hash>) -> bool {
+    match value {
+        Value::Link(bytes) => {
+            let Some(old) = Hash::from_link(bytes) else {
+                return false;
+            };
+            let Some(new) = mappings.get(&old) else {
+                return false;
+            };
+            let Value::Link(link) = new.to_link() else {
+                return false;
+            };
+            let changed = old != *new;
+            *bytes = link;
+            changed
+        }
+        Value::Array(values) => values.iter_mut().fold(false, |changed, value| {
+            remap_value(value, mappings) | changed
+        }),
+        Value::Map(entries) => entries.iter_mut().fold(false, |changed, (_, value)| {
+            remap_value(value, mappings) | changed
+        }),
+        _ => false,
+    }
+}
 
 fn release(text: &str) -> Option<(u64, u64, u64)> {
     let mut parts = text.split('.').map(|p| p.parse::<u64>().ok());
