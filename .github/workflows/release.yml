@@ -50,11 +50,12 @@ jobs:
         run: |
           rustup target add x86_64-unknown-linux-musl
           cargo build --release --locked -p cronch-lean4-translate -p cronch-compose --target x86_64-unknown-linux-musl
-      - name: Archive the spec and vectors
+      - name: Archive the spec, vectors and Lean checker
         if: steps.version.outputs.exists == 'false'
+        # Check.lean is here so a user takes the kernel driver from the release it pins, not a copy.
         run: |
           name=cronch-protocol-spec-${{ steps.version.outputs.version }}
-          git archive --prefix="$name/" -o "$name.tar.gz" HEAD spec vectors LICENSE-SPEC
+          git archive --prefix="$name/" -o "$name.tar.gz" HEAD spec vectors tools/lean4/Check.lean LICENSE-SPEC
       - name: Build the JavaScript package
         if: steps.version.outputs.exists == 'false'
         working-directory: js

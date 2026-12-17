@@ -33,6 +33,10 @@ use std::str::FromStr;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() == 1 && args[0] == "--version" {
+        println!("cronch-compose {}", env!("CARGO_PKG_VERSION"));
+        return;
+    }
     if args.len() != 6 {
         eprintln!(
             "usage: cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir>"

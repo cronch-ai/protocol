@@ -40,6 +40,13 @@ export interface Composed {
 }
 "#;
 
+/// The protocol release this package is, as `0.16.0`: the version in `rust/Cargo.toml`. A user
+/// that pins one release checks it at load.
+#[wasm_bindgen]
+pub fn version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
 /// The language of the combinators `not`, `all_of` and `any_of` (core.md, Section 7.2).
 #[wasm_bindgen(js_name = combinatorsLanguage, unchecked_return_type = "CronchObject")]
 pub fn combinators_language() -> JsValue {
