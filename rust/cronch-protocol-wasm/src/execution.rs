@@ -243,8 +243,10 @@ pub fn execution_accept(
     #[wasm_bindgen(unchecked_param_type = "Hash[]")] earlier_request_hashes: Vec<String>,
 ) -> Result<JsValue> {
     let request = Envelope::decode(&from_js::<Envelope>(&request)?.encode()).map_err(rejection)?;
+    execution::check(&request).map_err(rejection)?;
     let response =
         Envelope::decode(&from_js::<Envelope>(&response)?.encode()).map_err(rejection)?;
+    execution::check(&response).map_err(rejection)?;
     let Payload::Response(response) = response.payload else {
         return Err(type_error("the response envelope carries a response"));
     };
