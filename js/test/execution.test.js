@@ -132,6 +132,22 @@ test("receipts are signed, parsed, and accepted against their request hash", () 
   const accepted = cronch.executionAccept(request, response, []);
   assert.equal(cronch.executionVerifyReceipt(accepted), true);
 
+  const unsignedRequest = { ...request, required: [] };
+  const unsignedRequestHash = cronch.requestHash(unsignedRequest);
+  const unsignedReceipt = cronch.executionSignReceipt(
+    unsignedRequestHash,
+    responseBytes,
+    1234n,
+    executor,
+    undefined,
+    [],
+  );
+  const unsignedResponse = {
+    ...response,
+    payload: { ...response.payload, request: unsignedRequestHash, result: unsignedReceipt },
+  };
+  rejected(() => cronch.executionAccept(unsignedRequest, unsignedResponse, []));
+
   const tampered = {
     ...response,
     payload: {
