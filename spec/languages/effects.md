@@ -5,7 +5,7 @@
 
 ## Abstract
 
-This document defines `effects`, the language definition ([CORE], Section 7) in which effectful
+This document defines `effects`, the language family ([CORE], Section 4.1) in which effectful
 programs are stated. Its definitions are **effect signatures**, which declare operations and the
 shapes of their arguments and responses in CDDL [RFC8610]. Its goals are **effects goals**, which
 name the operations that a program may request, and a property that every run of it satisfies,
@@ -23,9 +23,9 @@ and binds no host. Implementations based on it should expect incompatible revisi
 
 ### 1.1. Scope
 
-This document specifies the three things that [CORE], Section 7, requires of a language
-definition, for effectful programs: the encoding of signatures and goals (Sections 3 and 4),
-composition and acceptance (Section 6), together with the semantics of a program as a machine
+This document specifies, for effectful programs, the family's forms and its language: the
+encoding of signatures and goals (Sections 2 to 4), and what its checkers decide ([CORE],
+Section 7), composition and acceptance (Section 6), together with the semantics of a program as a machine
 (Section 5) on which acceptance rests. Composition and acceptance are delegated to a host, under a
 binding that the host's language definition specifies (Section 7).
 
@@ -74,11 +74,17 @@ Trace
 
 ## 2. Languages
 
-This document defines version 1 of `effects`: a language object ([CORE], Section 4.1) whose
-`name` is `"effects"`, and whose `rules` are the UTF-8 encoding of the text
-`effects, version 1, as specified by spec/languages/effects.md`. `vectors/objects.json` gives its
-encoding and content hash. Its definitions are effect signatures, and its goals are effects goals.
-Its constructions are terms of the host language, which the host checks.
+This document defines the language family `effects`: a language family object ([CORE],
+Section 4.1) whose `name` is `"effects"` and whose `forms` are the bytes of
+`spec/languages/effects.cddl`, and its one language, whose `prelude` is empty:
+
+```cddl
+effects-prelude = { "type": "effects/prelude" }
+```
+
+`vectors/objects.json` gives the content hashes of the family and of the language. Its definitions
+are effect signatures, and its goals are effects goals. Its constructions are terms of the host
+language, which the host checks.
 
 ## 3. Effect Signatures
 
@@ -161,7 +167,7 @@ use = {
 The `spec` of an effects goal is the form `effects/goal`.
 
 `host`
-: A link to the host language (Section 7). It MUST NOT link to a version of this language.
+: A link to the host language (Section 7). It MUST NOT link to a language of this family.
 
 `uses`
 : The operations that the program may request, grouped by the effect signature that declares

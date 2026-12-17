@@ -75,13 +75,15 @@ Equivalent goals
 
 ## 2. Identity Hashes
 
-A language definition MAY specify how the identity hash of each of its goals is computed
+A language family MAY specify how the identity hash of each of its goals is computed
 ([CORE], Section 7): by a normalization (Section 2.1), or by an identity function (Section 2.2),
 but not both. The identity hash of a goal in a language that specifies neither is its content hash.
 
-A language's normalization or identity function is part of its `rules`, and so of its content
-hash ([CORE], Section 4.1). A change to it that changes the identity hash of any goal is a new
-language.
+A language's normalization or identity function is specified by its family's documentation
+([CORE], Section 7), and is not part of any object. An identity hash includes the goal's
+`language` link, so goals in two languages never share one. A change to the function that
+changes the identity hash of any goal is a new form of the identity key (Section 2.2), with its
+own name.
 
 A language SHOULD give two goals the same identity hash only if the language accepts the same
 complete terms for both, and SHOULD give the same identity hash to as many such goals as is

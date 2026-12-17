@@ -5,7 +5,7 @@
 
 ## Abstract
 
-This document defines `verus`, the language definition ([CORE], Section 7) under which goals are
+This document defines `verus`, the language family ([CORE], Section 4.1) under which goals are
 the contracts of Rust functions, verified with Verus [VERUS]. A goal is a function's signature
 and contract, with no body: an executable function's (`fn`) is the specification of a program,
 and a proof function's (`proof fn`) the statement of a lemma. A construction is the function's
@@ -24,13 +24,12 @@ incompatible revisions before version 1 of the core is finalized.
 
 ### 1.1. Scope
 
-This document specifies the three things that [CORE], Section 7, requires of a language
-definition: the encoding of specifications, terms and definitions (Section 3), composition
-(Section 4) and acceptance (Section 5). It defines no identity function for `reuse/v1`, so a
+This document specifies the family's forms and its languages (Sections 2 and 3), and what its
+checkers decide ([CORE], Section 7): composition (Section 4) and acceptance (Section 5). It defines no identity function for `reuse/v1`, so a
 goal's identity hash is its content hash ([REUSE], Section 2.2).
 
 How a node produces terms, by search, a model or by hand, is outside the scope of this document,
-as is the choice of checker ([CORE], Section 4.1).
+as is the choice of checker ([CORE], Section 7).
 
 ### 1.2. Conventions
 
@@ -70,16 +69,27 @@ Well-formed
 
 ## 2. Language
 
-This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
-`"verus"`, and whose `rules` are the UTF-8 encoding of the text
-`verus, as specified by spec/languages/verus.md`. `vectors/verus.json` gives its encoding and
-content hash.
+This document defines the language family `verus`: a language family object ([CORE], Section 4.1)
+whose `name` is `"verus"` and whose `forms` are the bytes of `spec/languages/verus.cddl`. A language
+of `verus` is a language object whose `family` links to it and whose `prelude` names the standard
+library `vstd` that a release of Verus [VERUS] ships, by the git tree id of its `source/vstd`
+directory:
 
-A release of Verus [VERUS], as it names itself, for example `0.2026.11.02.8bf68ee`, is a checker
-of this language: it fixes the Rust toolchain it runs on, its standard library `vstd`, and the
-SMT solver Z3 it uses. A release is named wherever acceptance (Section 5) runs it, never in an
-object. Each reader chooses which releases it trusts, and a disagreement between two shows as two
-check runs with different results.
+```cddl
+verus-prelude = { "type": "verus/prelude", "vstd": tstr }
+```
+
+A goal in Verus names `vstd`'s functions and lemmas without a link, so `vstd` is the prelude: a
+release that changes `vstd` makes a new language, and one that changes only its Rust toolchain or
+Z3 is a new checker of the same language. `vectors/verus.json` gives the content hashes of the
+family and of the language of release `0.2026.11.02.8bf68ee`, whose `vstd` is the tree
+`63d4b2526a2957d848aa677fb6052cbd967bdea3`.
+
+A release of Verus, as it names itself, for example `0.2026.11.02.8bf68ee`, is a checker of its
+language ([CORE], Section 7): it fixes the Rust toolchain it runs on and the SMT solver Z3 it uses.
+A release is named wherever acceptance (Section 5) runs it, never in an object. Each reader
+chooses which releases it trusts, and a disagreement between two shows as two check runs with
+different results.
 
 ## 3. Encoding
 

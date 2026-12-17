@@ -5,7 +5,7 @@
 
 ## Abstract
 
-This document defines `dafny`, the language definition ([CORE], Section 7) under which goals are
+This document defines `dafny`, the language family ([CORE], Section 4.1) under which goals are
 the contracts of Dafny methods and lemmas, verified with Dafny [DAFNY]. A goal is a method's or a
 lemma's signature and contract, with no body: a method's is the specification of a program, and a
 lemma's the statement of a theorem. A construction is the body. The functions and predicates that
@@ -24,13 +24,12 @@ incompatible revisions before version 1 of the core is finalized.
 
 ### 1.1. Scope
 
-This document specifies the three things that [CORE], Section 7, requires of a language
-definition: the encoding of specifications, terms and definitions (Section 3), composition
-(Section 4) and acceptance (Section 5). It defines no identity function for `reuse/v1`, so a
+This document specifies the family's forms and its languages (Sections 2 and 3), and what its
+checkers decide ([CORE], Section 7): composition (Section 4) and acceptance (Section 5). It defines no identity function for `reuse/v1`, so a
 goal's identity hash is its content hash ([REUSE], Section 2.2).
 
 How a node produces terms, by search, a model or by hand, is outside the scope of this document,
-as is the choice of checker ([CORE], Section 4.1).
+as is the choice of checker ([CORE], Section 7).
 
 ### 1.2. Conventions
 
@@ -73,16 +72,21 @@ Well-formed
 
 ## 2. Language
 
-This document defines one language: a language object ([CORE], Section 4.1) whose `name` is
-`"dafny"`, and whose `rules` are the UTF-8 encoding of the text
-`dafny, as specified by spec/languages/dafny.md`. `vectors/dafny.json` gives its encoding and
-content hash.
+This document defines the language family `dafny`: a language family object ([CORE], Section 4.1)
+whose `name` is `"dafny"` and whose `forms` are the bytes of `spec/languages/dafny.cddl`, and its
+one language, whose `prelude` is empty, since a goal in Dafny uses no standard library here:
 
-A release of Dafny [DAFNY] is a checker of this language: it fixes its verifier, Boogie, and the
-version of the SMT solver Z3 that it uses by default. A release is named wherever acceptance
-(Section 5) runs it, never in an object. Two releases may disagree on a construction, since Dafny
-has no definition apart from its tools. Each reader chooses which releases it trusts, and a
-disagreement shows as two check runs with different results.
+```cddl
+dafny-prelude = { "type": "dafny/prelude" }
+```
+
+`vectors/dafny.json` gives the content hashes of the family and of the language.
+
+A release of Dafny [DAFNY] is a checker of this language ([CORE], Section 7): it fixes its
+verifier, Boogie, and the version of the SMT solver Z3 that it uses by default. A release is named
+wherever acceptance (Section 5) runs it, never in an object. Two releases may disagree on a
+construction, since Dafny has no definition apart from its tools. Each reader chooses which
+releases it trusts, and a disagreement shows as two check runs with different results.
 
 Note: Dafny 4.11.0 ships Z3 4.12.1 as its default solver ([DAFNY-Z3]).
 
