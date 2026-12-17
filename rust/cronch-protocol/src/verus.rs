@@ -65,7 +65,10 @@ pub fn language_of(vstd: &str) -> Language {
     use crate::language::{form, language, verus};
     language(
         &verus(),
-        form("verus/prelude", alloc::vec![("vstd", crate::wire::text(vstd))]),
+        form(
+            "verus/prelude",
+            alloc::vec![("vstd", crate::wire::text(vstd))],
+        ),
     )
 }
 

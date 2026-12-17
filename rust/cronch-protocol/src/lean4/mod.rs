@@ -184,17 +184,19 @@ pub fn identity(goal: &Goal, language: &Language) -> Option<Hash> {
 }
 
 /// The export that kernel composition forms for `construction` checked against `goal`, with a
-/// closed filling, to be checked by `release`: `objects` holds every object they reach, and
-/// `filling` the content hash of the construction assigned to each cited goal, by the goal's
-/// content hash. Fails if a cited goal is open.
+/// closed filling, to be checked by `release`, whose language is `language`: `objects` holds
+/// every object they reach and that language, and `filling` the content hash of the construction
+/// assigned to each cited goal, by the goal's content hash. The goal is in `language` or in the
+/// base language. Fails if a cited goal is open.
 pub fn export(
     construction: &Construction,
     goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &Release,
+    language: &Hash,
 ) -> Result<String, Error> {
-    export_with_open_goals(construction, goal, objects, filling, release)?.complete()
+    export_with_open_goals(construction, goal, objects, filling, release, language)?.complete()
 }
 
 /// The export that kernel composition forms for `construction` checked against `goal`, and the
@@ -207,8 +209,9 @@ pub fn export_with_open_goals(
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &Release,
+    language: &Hash,
 ) -> Result<Composed<String>, Error> {
-    let table = table_in(objects, &goal.language)?;
+    let table = checked_table(objects, &goal.language, language)?;
     compose::export(
         compose::Root::Construction(construction, goal),
         objects,
@@ -226,8 +229,9 @@ pub fn export_definition(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
     release: &Release,
+    language: &Hash,
 ) -> Result<Composed<String>, Error> {
-    let table = table_in(objects, definition_language(definition, objects)?)?;
+    let table = checked_table(objects, definition_language(definition, objects)?, language)?;
     compose::export(
         compose::Root::Definition(*definition),
         objects,
@@ -238,19 +242,36 @@ pub fn export_definition(
 }
 
 /// The axioms among the definitions that an export of `definition` involves, itself included,
-/// other than the version's, and the cited goals it leaves open: no axioms if the definition may
+/// other than the built-ins', and the cited goals it leaves open: no axioms if the definition may
 /// be accepted.
 pub fn definition_axioms(
     definition: &Hash,
     objects: &BTreeMap<Hash, Object>,
+    language: &Hash,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let table = table_in(objects, definition_language(definition, objects)?)?;
+    let table = checked_table(objects, definition_language(definition, objects)?, language)?;
     compose::axioms(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
         &table,
     )
+}
+
+/// The table of `language`, the language of the checker that checks an object of language `of`:
+/// `of` must be `language` or the base language, whose objects every language of `lean4` checks
+/// with its own table.
+fn checked_table(
+    objects: &BTreeMap<Hash, Object>,
+    of: &Hash,
+    language: &Hash,
+) -> Result<Vec<Builtin>, Error> {
+    if of != language && *of != Object::Language(base()).content_hash() {
+        return Err(Error::Invalid(
+            "an object of another language than the checker's",
+        ));
+    }
+    table_in(objects, language)
 }
 
 fn definition_language<'a>(
@@ -264,15 +285,16 @@ fn definition_language<'a>(
 }
 
 /// The axioms among the definitions that an export of `construction` checked against `goal`
-/// involves, other than the version's: empty if the construction may be accepted. `objects` is as
+/// involves, other than the built-ins': empty if the construction may be accepted. `objects` is as
 /// `export` takes it. Fails if a cited goal is open.
 pub fn axioms(
     construction: &Construction,
     goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    language: &Hash,
 ) -> Result<BTreeSet<Hash>, Error> {
-    axioms_with_open_goals(construction, goal, objects, filling)?.complete()
+    axioms_with_open_goals(construction, goal, objects, filling, language)?.complete()
 }
 
 /// As `axioms`, with the cited goals that the filling leaves open. Their axioms are not among
@@ -282,11 +304,12 @@ pub fn axioms_with_open_goals(
     goal: &Goal,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    language: &Hash,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
     compose::axioms(
         compose::Root::Construction(construction, goal),
         objects,
         filling,
-        &table_in(objects, &goal.language)?,
+        &checked_table(objects, &goal.language, language)?,
     )
 }

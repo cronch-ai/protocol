@@ -235,6 +235,7 @@ pub fn translate_language(
         let h = Object::Language(l.clone()).content_hash();
         let mut t = translate_with(x, &h, &table, fixed)?;
         t.objects.insert(h, Object::Language(l.clone()));
+        with_family(&mut t);
         return Ok((l, t));
     }
     let own = declared(x)?;
@@ -246,21 +247,26 @@ pub fn translate_language(
     let base = super::base();
     let base_hash = Object::Language(base.clone()).content_hash();
     let first = translate_only(x, &base_hash, &[], fixed, Some(&names))?;
-    let table = table_from(&first.refs)
-        .ok_or(bad("a built-in that has no translation in the base language"))?;
+    let table = table_from(&first.refs).ok_or(bad(
+        "a built-in that has no translation in the base language",
+    ))?;
     let l = super::language(&table);
     let h = Object::Language(l.clone()).content_hash();
     let mut both = fixed.clone();
     both.extend(first.refs.iter().map(|(n, r)| (n.clone(), *r)));
     let mut t = translate_with(x, &h, &table, &both)?;
     t.objects.extend(first.objects);
+    t.refs.extend(first.refs);
     t.untranslated.extend(first.untranslated);
     t.objects.insert(base_hash, Object::Language(base));
     t.objects.insert(h, Object::Language(l.clone()));
-    let f = super::family();
-    t.objects
-        .insert(Object::LanguageFamily(f.clone()).content_hash(), Object::LanguageFamily(f));
+    with_family(&mut t);
     Ok((l, t))
+}
+
+fn with_family(t: &mut Translation) {
+    let f = Object::LanguageFamily(super::family());
+    t.objects.insert(f.content_hash(), f);
 }
 
 /// `translate_with`, of only the declarations that `roots` need, if given.

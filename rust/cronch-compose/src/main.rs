@@ -1,14 +1,16 @@
 //! Composes each (construction, goal) pair into what its goal's language checks, so a checker can
 //! compose where it runs instead of being sent the composition.
 //!
-//! cronch-compose <release> <commit> <objects dir> <pairs file> <out dir>
+//! cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir>
 //!
 //! `release` and `commit` name the release of Lean that will check the composition, such as
-//! `4.35.0`, and the commit it was built from: a checker is built from one release, and passes
-//! its own. The export names them in its header.
+//! `4.35.0`, and the commit it was built from, and `language` is the CID of its language: a
+//! checker is built from one release, and passes its own. The export names the release in its
+//! header. A goal must be in that language, or in the base language, whose objects a release
+//! checks with its own built-in table.
 //! Each object is read from `<objects dir>/<its CID>`. Each line of the pairs file is
 //! `<construction> <goal>`. Every object the pair reaches through links must be in the dir, the
-//! goal's language and its family included. A goal the construction cites
+//! checker's language and its family included. A goal the construction cites
 //! is left open (in `lean4`, declared as an axiom named by the goal). For pair `i` the composition
 //! is written to `<out dir>/<i>`, and one line is printed:
 //!
@@ -31,9 +33,9 @@ use std::str::FromStr;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    if args.len() != 5 {
+    if args.len() != 6 {
         eprintln!(
-            "usage: cronch-compose <release> <commit> <objects dir> <pairs file> <out dir>"
+            "usage: cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir>"
         );
         exit(2);
     }
@@ -41,19 +43,20 @@ fn main() {
         name: args[0].clone(),
         commit: args[1].clone(),
     };
-    let dir = PathBuf::from(&args[2]);
-    let pairs = std::fs::read_to_string(&args[3]).unwrap_or_else(|_| fail(&args[3]));
-    let out = Path::new(&args[4]);
-    std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[4]));
+    let language = Hash::from_str(&args[2]).unwrap_or_else(|_| fail(&args[2]));
+    let dir = PathBuf::from(&args[3]);
+    let pairs = std::fs::read_to_string(&args[4]).unwrap_or_else(|_| fail(&args[4]));
+    let out = Path::new(&args[5]);
+    std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[5]));
     let mut read = Objects {
         dir,
         cache: BTreeMap::new(),
     };
     for (i, line) in pairs.lines().filter(|l| !l.trim().is_empty()).enumerate() {
-        let answer = match compose(&mut read, &release, line) {
+        let answer = match compose(&mut read, &release, &language, line) {
             Ok(composed) => {
                 std::fs::write(out.join(i.to_string()), &composed.formed)
-                    .unwrap_or_else(|_| fail(&args[4]));
+                    .unwrap_or_else(|_| fail(&args[5]));
                 json!({
                     "pair": i,
                     "formed": i.to_string(),
@@ -73,7 +76,12 @@ struct Composed {
     open: Vec<Hash>,
 }
 
-fn compose(read: &mut Objects, release: &lean4::Release, line: &str) -> Result<Composed, String> {
+fn compose(
+    read: &mut Objects,
+    release: &lean4::Release,
+    language: &Hash,
+    line: &str,
+) -> Result<Composed, String> {
     let mut words = line.split_whitespace();
     let (Some(c), Some(g), None) = (words.next(), words.next(), words.next()) else {
         return Err(format!("a line that isn't `<construction> <goal>`: {line}"));
@@ -86,17 +94,17 @@ fn compose(read: &mut Objects, release: &lean4::Release, line: &str) -> Result<C
     let Object::Construction(construction) = read.get(&c)? else {
         return Err(format!("{c} isn't a construction"));
     };
-    let objects = read.reach(&[c, g])?;
-    if lean4::table_in(&objects, &goal.language).is_err() {
+    let objects = read.reach(&[c, g, *language])?;
+    if lean4::table_in(&objects, language).is_err() {
         return Err(format!(
-            "{} is a language this tool doesn't compose",
-            goal.language
+            "{language} is a language this tool doesn't compose"
         ));
     }
     let none = BTreeMap::new();
-    let formed = lean4::export_with_open_goals(&construction, &goal, &objects, &none, release)
-        .map_err(|e| format!("{e:?}"))?;
-    let axioms = lean4::axioms_with_open_goals(&construction, &goal, &objects, &none)
+    let formed =
+        lean4::export_with_open_goals(&construction, &goal, &objects, &none, release, language)
+            .map_err(|e| format!("{e:?}"))?;
+    let axioms = lean4::axioms_with_open_goals(&construction, &goal, &objects, &none, language)
         .map_err(|e| format!("{e:?}"))?;
     Ok(Composed {
         formed: formed.formed,

@@ -119,7 +119,10 @@ pub fn prelude(table: &[Builtin]) -> Value {
             ])
         })
         .collect();
-    wire::map(vec![("table", Value::Array(rows)), ("type", wire::text(BUILTINS))])
+    wire::map(vec![
+        ("table", Value::Array(rows)),
+        ("type", wire::text(BUILTINS)),
+    ])
 }
 
 fn text(v: &Value) -> Result<&str, Error> {
@@ -138,7 +141,11 @@ pub fn table(prelude: &Value) -> Result<Vec<Builtin>, Error> {
     if es.len() != 2 {
         return Err(bad);
     }
-    let get = |k: &[u8]| es.iter().find(|(key, _)| key.as_slice() == k).map(|(_, v)| v);
+    let get = |k: &[u8]| {
+        es.iter()
+            .find(|(key, _)| key.as_slice() == k)
+            .map(|(_, v)| v)
+    };
     if get(b"type") != Some(&wire::text(BUILTINS)) {
         return Err(bad);
     }
