@@ -1,0 +1,247 @@
+{
+  "kind": "reencode",
+  "hand_written": [
+    "objects.json[vectors]",
+    "signatures.json[signatures]",
+    "signed-v1-check-runs.json[vectors]",
+    "signed-v1.json[vectors]"
+  ],
+  "changes": {
+    "budget-v1.json[vectors]": {
+      "changed": {
+        "hex": 25
+      }
+    },
+    "dafny.json": {
+      "changed": {
+        "fields": [
+          "language",
+          "language_hash"
+        ]
+      }
+    },
+    "dafny.json[vectors]": {
+      "changed": {
+        "construction,filling,goal,module,objects": 5,
+        "construction,filling,goal,module,objects,open": 1,
+        "construction,filling,goal,objects": 1,
+        "construction,goal": 6,
+        "construction,goal,module,objects": 2,
+        "construction,goal,module,objects,open": 3,
+        "construction,goal,objects": 2,
+        "definition": 8,
+        "definition,module": 3,
+        "definition,module,objects": 1,
+        "goal": 55,
+        "goal,module,objects": 3,
+        "goal,objects": 1
+      }
+    },
+    "deadline-v1.json[vectors]": {
+      "changed": {
+        "hex": 13
+      }
+    },
+    "exchange-v1-log.json[vectors]": {
+      "changed": {
+        "accepted,hex": 15,
+        "accepted,hex,language": 2,
+        "hex": 17
+      }
+    },
+    "exchange-v1.json[vectors]": {
+      "changed": {
+        "digest,hex,request_hash": 2,
+        "goal,hex": 1,
+        "goal,hex,runs": 11,
+        "hex": 54,
+        "hex,request": 19,
+        "hex,request_hash": 10
+      }
+    },
+    "execution-v1.json[vectors]": {
+      "changed": {
+        "earlier,hex,request": 1,
+        "hex": 14,
+        "hex,receipt_signed_bytes,request_hash": 1,
+        "hex,request": 9,
+        "hex,request_hash": 2
+      }
+    },
+    "http.json[vectors]": {
+      "changed": {
+        "hex": 23,
+        "hex,languages": 2
+      }
+    },
+    "inclusion-v1.json[vectors]": {
+      "changed": {
+        "hex": 4,
+        "hex,request_hash": 6,
+        "hex,request_hash,root": 4,
+        "hex,root": 1,
+        "hex,root,subject": 17,
+        "root,subject": 2
+      }
+    },
+    "jobs-v1.json[vectors]": {
+      "changed": {
+        "hex": 4,
+        "hex,request": 4,
+        "hex,request_hash": 3
+      }
+    },
+    "lean4-identity.json[sources]": {
+      "changed": {
+        "fixed,identity,identity_key": 1,
+        "identity,identity_key": 1
+      }
+    },
+    "lean4-identity.json[vectors]": {
+      "changed": {
+        "goal,identity,identity_key": 15
+      }
+    },
+    "lean4.json[compositions]": {
+      "added": 1,
+      "removed": 1,
+      "changed": {
+        "axioms,commit,construction,export,goal,language,objects": 1,
+        "commit,construction,export,filling,goal,language,objects": 2,
+        "commit,construction,export,goal,language": 2,
+        "commit,construction,export,goal,language,objects": 3,
+        "commit,construction,export,goal,language,objects,open": 1,
+        "commit,construction,export,goal,language,open": 1,
+        "commit,construction,export,goal,language,open,translations": 9,
+        "commit,construction,export,goal,language,translations": 11,
+        "commit,construction,filling,goal,language,objects": 1,
+        "commit,construction,goal,language": 1,
+        "commit,construction,goal,language,objects": 3,
+        "commit,construction,goal,language,translations": 1,
+        "construction,filling,goal,module,objects,translations": 1,
+        "construction,filling,goal,objects,translations": 2,
+        "construction,goal,module,objects,open,translations": 1,
+        "construction,goal,module,objects,translations": 1,
+        "construction,goal,objects,translations": 2,
+        "construction,goal,translations": 1,
+        "goal,objects,translations": 1,
+        "goal,translations": 2
+      }
+    },
+    "lean4.json[definitions]": {
+      "changed": {
+        "axioms,commit,definition,export,language,objects": 1,
+        "commit,definition,export,language": 2,
+        "commit,definition,export,language,objects": 2,
+        "commit,definition,export,language,open": 1,
+        "commit,definition,language": 2,
+        "commit,definition,language,objects": 1
+      }
+    },
+    "lean4.json[translations]": {
+      "changed": {
+        "language,objects,refs": 2,
+        "language,objects,refs,with": 4
+      }
+    },
+    "lean4.json[vectors]": {
+      "removed": 3,
+      "changed": {
+        "construction,goal": 9,
+        "definition": 13,
+        "goal": 33
+      }
+    },
+    "messages.json[vectors]": {
+      "changed": {
+        "hex,request_hash": 16
+      }
+    },
+    "objects.json[vectors]": {
+      "added": 20,
+      "removed": 4,
+      "changed": {
+        "hash,hex,links": 15,
+        "hex": 18
+      }
+    },
+    "reuse-v1.json[vectors]": {
+      "changed": {
+        "constructions,hex,request_hash": 1,
+        "goal,hex,request_hash": 1,
+        "hex": 2,
+        "hex,identity,request_hash": 2,
+        "hex,request": 7,
+        "hex,request_hash": 2,
+        "hex,request_hash,runs": 1
+      }
+    },
+    "rocq.json": {
+      "changed": {
+        "fields": [
+          "language",
+          "language_hash"
+        ]
+      }
+    },
+    "rocq.json[vectors]": {
+      "changed": {
+        "construction,files,filling,goal,objects": 1,
+        "construction,files,goal,objects": 3,
+        "construction,files,goal,objects,open": 1,
+        "construction,goal": 4,
+        "construction,goal,objects": 2,
+        "definition": 13,
+        "definition,objects": 1,
+        "files,goal": 5,
+        "files,goal,objects": 3,
+        "goal": 22
+      }
+    },
+    "signatures.json[signatures]": {
+      "changed": {
+        "content_hash,definition": 3
+      }
+    },
+    "signed-v1-check-runs.json[vectors]": {
+      "changed": {
+        "hash,hex,signed_bytes": 4,
+        "hex": 14
+      }
+    },
+    "signed-v1-tools.json": {
+      "added": "file"
+    },
+    "signed-v1.json[vectors]": {
+      "changed": {
+        "hex": 29,
+        "hex,request_hash,signed_bytes": 6
+      }
+    },
+    "verus.json": {
+      "changed": {
+        "fields": [
+          "language",
+          "language_hash"
+        ]
+      }
+    },
+    "verus.json[vectors]": {
+      "changed": {
+        "construction,filling,goal,module,objects": 4,
+        "construction,filling,goal,module,objects,open": 1,
+        "construction,filling,goal,objects": 1,
+        "construction,goal": 5,
+        "construction,goal,module,objects": 2,
+        "construction,goal,module,objects,open": 2,
+        "construction,goal,objects": 2,
+        "definition": 7,
+        "definition,module": 1,
+        "definition,module,objects": 1,
+        "goal": 34,
+        "goal,module,objects": 2,
+        "goal,objects": 1
+      }
+    }
+  }
+}

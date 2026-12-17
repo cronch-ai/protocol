@@ -1,0 +1,120 @@
+{
+  "kind": "reencode",
+  "hand_written": [],
+  "changes": {
+    "dafny.json[vectors]": {
+      "added": 1,
+      "removed": 1,
+      "changed": {
+        "construction": 5,
+        "construction,def_name": 3,
+        "construction,def_name,filling,goal,module,objects": 1,
+        "construction,def_name,filling,module,objects": 2,
+        "construction,def_name,filling,objects": 1,
+        "construction,def_name,goal,module": 1,
+        "construction,def_name,module": 7,
+        "def_name": 1,
+        "def_name,definition": 1,
+        "def_name,definition,module": 1,
+        "def_name,goal": 3,
+        "def_name,goal,module": 3,
+        "def_name,module": 8,
+        "definition": 2,
+        "goal": 3,
+        "goal,goal_name": 3,
+        "goal_name": 6
+      }
+    },
+    "lean4-identity.json[sources]": {
+      "added": 1,
+      "removed": 1
+    },
+    "lean4-identity.json[vectors]": {
+      "changed": {
+        "goal": 7
+      }
+    },
+    "lean4.json[compositions]": {
+      "changed": {
+        "axioms,construction,export,goal,objects": 1,
+        "construction": 4,
+        "construction,export,filling,goal,objects": 2,
+        "construction,export,goal": 8,
+        "construction,export,goal,objects": 1,
+        "construction,export,goal,objects,open": 1,
+        "construction,export,goal,open": 8,
+        "construction,filling,goal,objects": 1,
+        "construction,filling,objects": 1,
+        "construction,goal": 2,
+        "construction,goal,objects": 2,
+        "construction,module": 3,
+        "export": 5,
+        "goal": 2,
+        "goal,module": 1,
+        "module": 1
+      }
+    },
+    "lean4.json[definitions]": {
+      "changed": {
+        "axioms,definition,export,objects": 1,
+        "definition,export,open": 1,
+        "export": 4
+      }
+    },
+    "lean4.json[translations]": {
+      "changed": {
+        "objects,refs": 4
+      }
+    },
+    "lean4.json[vectors]": {
+      "added": 4,
+      "removed": 2,
+      "changed": {
+        "construction": 3,
+        "construction,def_name": 1,
+        "def_name": 3,
+        "definition": 2,
+        "goal": 3,
+        "goal,goal_name": 2,
+        "goal_name": 4
+      }
+    },
+    "rocq.json[vectors]": {
+      "added": 2,
+      "removed": 1,
+      "changed": {
+        "construction": 3,
+        "construction,def_name": 2,
+        "construction,def_name,files": 3,
+        "def_name": 1,
+        "def_name,files": 8,
+        "def_name,files,goal": 2,
+        "def_name,goal": 1,
+        "goal": 2,
+        "goal,goal_name,hole_name": 1,
+        "goal_name,hole_name": 4
+      }
+    },
+    "verus.json[vectors]": {
+      "changed": {
+        "construction": 4,
+        "construction,def_name": 3,
+        "construction,def_name,filling,goal,module,objects": 1,
+        "construction,def_name,filling,module,objects": 2,
+        "construction,def_name,filling,objects": 1,
+        "construction,def_name,goal,module": 1,
+        "construction,def_name,module": 5,
+        "def_name": 1,
+        "def_name,definition": 1,
+        "def_name,definition,module": 1,
+        "def_name,goal": 3,
+        "def_name,goal,module": 2,
+        "def_name,module": 3,
+        "definition": 2,
+        "goal": 2,
+        "goal,goal_name": 2,
+        "goal_name": 4
+      }
+    }
+  }
+}

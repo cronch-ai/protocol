@@ -61,6 +61,9 @@ jobs:
       - name: The Lean release rule's outcomes
         working-directory: tools/lean4
         run: python3 test_check_release.py
+      - name: Migration steps' kinds
+        working-directory: .
+        run: python3 scripts/test_step.py
       - name: The CDDL quoted in core.md matches core.cddl
         working-directory: .
         run: python3 scripts/check-spec-cddl.py
