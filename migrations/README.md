@@ -12,8 +12,14 @@ the release its data is at to the one it pins, in order.
 
 `changes` is what the release changed in its vectors. For a reencode, `hand_written` names the
 lists whose objects have no kept source to translate again. Their conversion is the WebAssembly
-package's `migrate(from, bytes)`, which takes an object stored at any earlier release to this one;
-their `old -> new` vectors go in `<from>-<to>/`, and `js/test/migrate.test.js` runs them through it.
+package's `migrate(from, bytes, mappings)`, where `mappings.objects` is the complete old CID to
+new CID table and `mappings.languages` maps old language CIDs to their new `language` objects.
+`migrate` rewrites unsigned objects and their links; it refuses an unknown old language and any
+signed object whose covered fields would change. Keep refused signed objects under their old
+hashes as historical evidence, then re-run and re-sign supported work. The caller supplies the
+mappings; `migrate` does not prove that the target language is semantically equivalent to the old
+one. The `old -> new` and refusal vectors go in `<from>-<to>/`, and `js/test/migrate.test.js` runs
+them through it.
 
 So a user runs a step with one handler per kind, and the release it pins does the work:
 
@@ -23,5 +29,5 @@ So a user runs a step with one handler per kind, and the release it pins does th
 | `recompose` | runs the release's `cronch-compose` on every checked pair                          |
 | `reencode`  | runs the release's translators on kept sources, and `migrate` on every other object |
 
-`0.15.7-0.16.0` is a reencode with no conversion yet: `migrate("0.15.7", ...)` throws until the
-languages-as-data cutover writes it and its vectors.
+`0.15.7-0.16.0` is a reencode. Its conversion needs the caller's language and object mappings;
+signed evidence whose references change stays at its old hash.

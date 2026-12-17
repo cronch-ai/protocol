@@ -176,14 +176,33 @@ new family) or a new name Lean's kernel recognizes (the tool's list of built-ins
 
 ## Cutover
 
-Every language's hash changes, so every goal, definition and construction's hash changes. Stored
-objects are re-encoded once, as for protocol PR 104: Lean core's objects from fills, and the
-registry's goals and constructions. Mathlib has files but no objects yet, so it costs nothing.
+Every language's hash changes, so every goal, definition and construction that links to it may
+change. A reencode supplies the old-to-new object hashes and the new language objects; the protocol
+rewrites links in unsigned objects. It refuses to guess a replacement for an old language or
+rewrite a signature. A signed check run whose goal or construction changes remains under its old
+hash as historical evidence; a checker must run again and issue a new signature for the new pair.
 Order: protocol (core `language`, `language-family` and `tool` shapes, `NOT` beside all-of and
 any-of, Section 7 without composition and negation, `lean4.md` without Section 2's release table and
 with its tables moved to `prelude` objects, verus/rocq/dafny/effects preludes, translate tool,
 vectors, JS), then one platform PR (languages by hash everywhere, `lean_versions()` and `spec_lang`
 strings gone, re-encode job).
+
+## Re-encoding
+
+The protocol's `migrate` takes a complete mapping of old object hashes to new hashes, plus the
+new language object for each old language hash. The caller builds and checks this mapping while
+re-encoding the object graph. The protocol validates the target language object and applies the
+mapping to object links; it cannot establish that the caller chose a semantically equivalent
+language.
+
+The old language object contains only a display name and prose rules. It does not contain the new
+family forms or prelude, and it may describe a custom language. No migration can infer those
+objects. The caller must supply them or migration fails.
+
+A check-run signature covers its construction, goal and checker hashes. When one changes, the
+signature cannot be transferred: the old check run is retained only as historical evidence and
+the checker must run again. A signed tool whose language, program or source hash changes likewise
+needs a new signature. The protocol refuses to rewrite either signed object.
 
 ## Decisions
 
