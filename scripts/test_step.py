@@ -1,4 +1,4 @@
-"""step.py's kinds: synthetic cases, and the committed steps of 0.15.0 to 0.16.1."""
+"""step.py's kinds: synthetic cases, and the committed steps of 0.15.0 to 0.16.2."""
 import json
 import pathlib
 import sys
@@ -44,7 +44,7 @@ assert hand_written(diff(old, cases[5][1])) == []
 want = {"0.15.0-0.15.1": "empty", "0.15.1-0.15.2": "reencode", "0.15.2-0.15.3": "recompose",
         "0.15.3-0.15.4": "empty", "0.15.4-0.15.5": "empty", "0.15.5-0.15.6": "empty",
         "0.15.6-0.15.7": "empty", "0.15.7-0.16.0": "reencode",
-        "0.16.0-0.16.1": "empty"}
+        "0.16.0-0.16.1": "empty", "0.16.1-0.16.2": "empty"}
 steps = pathlib.Path(__file__).parent.parent / "migrations"
 for name, k in want.items():
     step = json.loads((steps / f"{name}.json").read_text())
