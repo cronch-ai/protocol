@@ -4354,14 +4354,14 @@ def run_lean4(directory):
     file = json.loads((directory / "lean4.json").read_text())
     vectors, compositions, translations = file["vectors"], file["compositions"], file["translations"]
     definitions = file["definitions"]
-    pool = {}
+    pool, refs_of = {}, {}
     for t, translated in lean_translations(directory, translations):
         name = f"lean4.json: the translation of {t['export']}"
         if isinstance(translated, Invalid):
             failures.append(f"{name}: {translated}")
             continue
         language, objects, refs, untranslated = translated
-        pool[t["export"]] = objects
+        pool[t["export"]], refs_of[t["export"]] = objects, refs
         if text_form(language) != t["language"]:
             failures.append(f"{name}: language")
         if [text_form(h) for h in sorted(objects)] != t["objects"]:
@@ -4425,7 +4425,233 @@ def run_lean4(directory):
         elif export is not None:
             if [text_form(h) for h in lean_axioms(None, None, objects, {}, d, checker)] != v["axioms"]:
                 failures.append(f"{name}: axioms")
-    return len(vectors) + len(compositions) + len(translations) + len(definitions), failures
+    count, more = run_lean4_programs(file, refs_of)
+    return len(vectors) + len(compositions) + len(translations) + len(definitions) + count, failures + more
+
+
+# --- Programs (spec/languages/lean4.md, Programs)
+
+
+class LeanTerm:
+    """An expression, written as a tree, to be put in a canonical table: `node` is an expression
+    node whose children are LeanTerms, and whose levels are level nodes over plain indices."""
+
+    def __init__(self, node, copy=None):
+        self.node, self.copy = node, copy
+
+
+def lean_effects_table(term):
+    """The `lean4/expr` of `term`: its nodes, and those it copies from other tables, in a canonical
+    table."""
+    k = {"levels": [], "exprs": []}
+
+    def level(spec):
+        if spec == 0:
+            k["levels"].append(["zero"])
+        else:
+            level(spec - 1)
+            k["levels"].append(["succ", len(k["levels"]) - 1])
+        return len(k["levels"]) - 1
+
+    def add(t):
+        if t.copy is not None:
+            table, root = t.copy
+            lo, eo = len(k["levels"]), len(k["exprs"])
+            k["levels"].extend([n[0]] + [c + lo for c in n[1:]] if n[0] in ("succ", "max", "imax") else list(n)
+                               for n in table["levels"])
+            for n in table["exprs"]:
+                if n[0] == "sort":
+                    n = ["sort", n[1] + lo]
+                elif n[0] == "const":
+                    n = ["const", n[1], [l + lo for l in n[2]]]
+                elif n[0] == "proj":
+                    n = ["proj", n[1], n[2], n[3] + eo]
+                elif n[0] in ("app", "lam", "forall", "let"):
+                    n = [n[0]] + [c + eo for c in n[1:]]
+                k["exprs"].append(n)
+            return root + eo
+        n = t.node
+        if n[0] == "const":
+            node = ["const", n[1], [level(l) for l in n[2]]]
+        elif n[0] == "app":
+            node = ["app", add(n[1]), add(n[2])]
+        else:
+            node = list(n)
+        k["exprs"].append(node)
+        return len(k["exprs"]) - 1
+
+    root = add(term)
+    levels, exprs = lean_canonical(k, [root])
+    return {"type": "lean4/expr", "uparams": 0, "levels": levels, "exprs": exprs}
+
+
+class LeanLibrary:
+    """The library's constants in one language of the family, by Lean name: `refs` maps each name
+    to its reference."""
+
+    def __init__(self, language, refs):
+        self.language, self.refs = language, refs
+
+    def c(self, name, levels=()):
+        return LeanTerm(["const", self.refs[name], list(levels)])
+
+    def app(self, f, *args):
+        for a in args:
+            f = LeanTerm(["app", f, a])
+        return f
+
+    def nat(self, n):
+        return LeanTerm(["nat", str(n), self.refs["Nat"]])
+
+    def str(self, s):
+        return LeanTerm(["str", s, self.refs["String.ofList"], self.refs["Char.ofNat"]])
+
+    def list(self, ty, xs):
+        out = self.app(self.c("List.nil", [0]), ty)
+        for x in reversed(xs):
+            out = self.app(self.c("List.cons", [0]), ty, x, out)
+        return out
+
+    def data(self, d):
+        """⌜d⌝, the expression of the datum `d`."""
+        if isinstance(d, bool) or isinstance(d, Link):
+            raise Invalid("not data")
+        if isinstance(d, int):
+            return self.app(self.c("Data.uint"), self.nat(d))
+        if isinstance(d, bytes):
+            return self.app(self.c("Data.bytes"),
+                            self.list(self.c("UInt8"), [self.app(self.c("UInt8.ofNat"), self.nat(b)) for b in d]))
+        if isinstance(d, str):
+            return self.app(self.c("Data.text"), self.str(d))
+        if isinstance(d, list):
+            return self.app(self.c("Data.array"), self.list(self.c("Data"), [self.data(x) for x in d]))
+        pair = self.app(self.c("Prod", [0, 0]), self.c("String"), self.c("Data"))
+        keys = sorted(d, key=lambda k: encode(k))
+        return self.app(self.c("Data.map"), self.list(pair, [
+            self.app(self.c("Prod.mk", [0, 0]), self.c("String"), self.c("Data"), self.str(k), self.data(d[k]))
+            for k in keys]))
+
+    def action(self, a):
+        """⌜a⌝: a request is [signature, operation, args], a halt is ["halt", result]."""
+        if a[0] == "halt":
+            return self.app(self.c("Action.halt"), self.data(a[1]))
+        return self.app(self.c("Action.request"), self.str(a[0]), self.str(a[1]), self.data(a[2]))
+
+    def goal(self, uses, prop):
+        """The program goal of `uses` ([[signature, [operation, ...]], ...]) and the property `prop`,
+        a `lean4/expr`: `Goal U P`."""
+        if prop.get("type") != "lean4/expr" or prop["uparams"] != 0:
+            raise Invalid("a property that isn't a lean4/expr without universe parameters")
+        string = self.c("String")
+        list_string = self.app(self.c("List", [0]), string)
+        pair = self.app(self.c("Prod", [0, 0]), string, list_string)
+        u = self.list(pair, [self.app(self.c("Prod.mk", [0, 0]), string, list_string, self.str(sig),
+                                      self.list(string, [self.str(o) for o in ops])) for sig, ops in uses])
+        t = self.app(self.c("Goal"), u, LeanTerm(None, (prop, len(prop["exprs"]) - 1)))
+        return {"type": "goal", "language": Link(self.language), "spec": lean_effects_table(t)}
+
+    def uses(self, goal):
+        """The uses of `goal`, if it is a program goal: the goal formed from some uses and some
+        property. Raises Invalid for any other goal."""
+        not_program = Invalid("a goal that isn't a program goal")
+        spec = goal["spec"]
+        if goal["language"] != Link(self.language) or not isinstance(spec, dict) or spec.get("type") != "lean4/expr":
+            raise not_program
+        exprs = spec["exprs"]
+
+        def spine(e):
+            args = []
+            while exprs[e][0] == "app":
+                args.append(exprs[e][2])
+                e = exprs[e][1]
+            return e, args[::-1]
+
+        def is_const(e, name):
+            return exprs[e][0] == "const" and exprs[e][1] == self.refs[name]
+
+        def text(e):
+            if exprs[e][0] != "str":
+                raise not_program
+            return exprs[e][1]
+
+        def elements(e):
+            out = []
+            while True:
+                head, args = spine(e)
+                if len(args) == 3 and is_const(head, "List.cons"):
+                    out.append(args[1])
+                    e = args[2]
+                elif len(args) == 1 and is_const(head, "List.nil"):
+                    return out
+                else:
+                    raise not_program
+
+        head, args = spine(len(exprs) - 1)
+        if len(args) != 2 or not is_const(head, "Goal"):
+            raise not_program
+        uses = []
+        for pair in elements(args[0]):
+            h, a = spine(pair)
+            if len(a) != 4 or not is_const(h, "Prod.mk"):
+                raise not_program
+            uses.append([text(a[2]), [text(o) for o in elements(a[3])]])
+        prop = lean_effects_table(LeanTerm(None, (spec, args[1])))
+        prop["uparams"] = spec["uparams"]
+        try:
+            formed = self.goal(uses, prop)
+        except Invalid:
+            raise not_program
+        if encode(formed) != encode(goal):
+            raise not_program
+        return uses
+
+    def step_goal(self, machine, d, responses, a):
+        """The goal that `machine`, started with `d` and resumed with each of `responses`, takes
+        the action `a` next."""
+        m = LeanTerm(None, (machine, len(machine["exprs"]) - 1))
+        state = self.app(self.c("Machine.State"), m)
+        p = self.app(self.c("Machine.start"), m, self.data(d))
+        for r in responses:
+            fst = self.app(self.c("Prod.fst", [0, 0]), state, self.c("Action"), p)
+            p = self.app(self.c("Machine.resume"), m, fst, self.data(r))
+        snd = self.app(self.c("Prod.snd", [0, 0]), state, self.c("Action"), p)
+        eq = self.app(self.c("Eq", [1]), self.c("Action"), snd, self.action(a))
+        return {"type": "goal", "language": Link(self.language), "spec": lean_effects_table(eq)}
+
+
+def run_lean4_programs(file, refs_of):
+    """The vectors of `programs` in lean4.json: the library's references, the uses read from each
+    goal, and each step goal."""
+    failures = []
+    programs = file["programs"]
+    language = from_text(file["languages"]["4.35.0"])
+    table = {n: ref for n, _, ref in lean_table(Link(language))}
+    refs = {lean_text_of(n): r for n, r in refs_of["lean4/programs.ndjson"].items()}
+    library = LeanLibrary(language, {n: refs.get(n, table.get(n)) for n in programs["library"]})
+    if {n: lean_ref_text(r) for n, r in library.refs.items()} != programs["library"]:
+        failures.append("lean4.json: the library's references")
+    for v in programs["goals"]:
+        name = f"lean4.json: the uses of {v['name']}"
+        goal = decode(bytes.fromhex(v["goal"]))
+        if text_form(content_hash(goal)) != v["goal_hash"]:
+            failures.append(f"{name}: goal_hash")
+        try:
+            uses = library.uses(goal)
+        except Invalid:
+            uses = None
+        if uses != v["uses"]:
+            failures.append(name)
+    for v in programs["steps"]:
+        name = f"lean4.json: the step goal of {v['name']}"
+        machine = decode(bytes.fromhex(v["machine"]))["term"]
+        a = v["action"]
+        a = (["halt", decode(bytes.fromhex(a["halt"]))] if "halt" in a
+             else [a["request"][0], a["request"][1], decode(bytes.fromhex(a["request"][2]))])
+        goal = library.step_goal(machine, decode(bytes.fromhex(v["input"])),
+                                 [decode(bytes.fromhex(r)) for r in v["responses"]], a)
+        if encode(goal).hex() != v["goal"]:
+            failures.append(name)
+    return len(programs["goals"]) + len(programs["steps"]), failures
 
 
 # --- The identity function of lean4 (spec/languages/lean4.md, Identity)
