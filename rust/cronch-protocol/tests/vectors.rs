@@ -1216,6 +1216,8 @@ fn lean4() {
             assert_eq!(axioms.open, e.open, "{}", v.name);
         }
     }
+
+    lean4_effects(&serde_json::from_str::<serde_json::Value>(&text).unwrap());
 }
 
 #[cfg(feature = "rocq")]
@@ -1623,6 +1625,65 @@ fn http_descriptors() {
         assert_eq!(Some(&languages), v.languages.as_ref(), "{}", v.name);
         let keys: BTreeSet<String> = d.keys().iter().map(|k| k.to_string()).collect();
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
+    }
+}
+
+/// The host of effects: the host goal of each effects goal, and the goal of each step.
+#[cfg(feature = "lean4")]
+fn lean4_effects(file: &serde_json::Value) {
+    use cronch_protocol::lean4::effects::{self, Action, Binding};
+    use cronch_protocol::lean4::kernel::Ref;
+    use cronch_protocol::{cbor, Goal, Hash};
+    let effects = &file["effects"];
+    let hash = |v: &serde_json::Value| v.as_str().unwrap().parse::<Hash>().unwrap();
+    let reference = |n: &str| {
+        let r = effects["binding"].get(n)?;
+        Some(match r[0].as_str().unwrap() {
+            "def" => Ref::Def(hash(&r[1])),
+            "member" => Ref::Member(hash(&r[1]), r[2].as_u64().unwrap()),
+            _ => panic!("{n}"),
+        })
+    };
+    let binding = Binding::new(hash(&file["languages"]["4.35.0"]), reference).unwrap();
+    let data = |v: &serde_json::Value| cbor::decode(&unhex(v.as_str().unwrap())).unwrap();
+    let goal = |v: &serde_json::Value| match Object::decode(&unhex(v.as_str().unwrap())).unwrap() {
+        Object::Goal(g) => g,
+        _ => panic!("not a goal"),
+    };
+    for v in effects["goals"].as_array().unwrap() {
+        let host: Goal = effects::host_goal(&goal(&v["goal"]), &binding).unwrap();
+        assert_eq!(host, goal(&v["host_goal"]), "{}", v["name"]);
+        assert_eq!(
+            host.content_hash(),
+            hash(&v["host_goal_hash"]),
+            "{}",
+            v["name"]
+        );
+    }
+    for v in effects["steps"].as_array().unwrap() {
+        let Object::Construction(m) =
+            Object::decode(&unhex(v["machine"].as_str().unwrap())).unwrap()
+        else {
+            panic!("not a construction")
+        };
+        let m = cronch_protocol::lean4::kernel::Kernel::from_value(&m.term).unwrap();
+        let a = &v["action"];
+        let action = match a.get("halt") {
+            Some(r) => Action::Halt(data(r)),
+            None => Action::Request {
+                use_index: a["request"][0].as_u64().unwrap(),
+                operation: a["request"][1].as_str().unwrap().into(),
+                args: data(&a["request"][2]),
+            },
+        };
+        let responses: Vec<_> = v["responses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(data)
+            .collect();
+        let g = effects::step_goal(&m, &data(&v["input"]), &responses, &action, &binding).unwrap();
+        assert_eq!(g, goal(&v["goal"]), "{}", v["name"]);
     }
 }
 

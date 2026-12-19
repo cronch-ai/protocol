@@ -4,6 +4,7 @@
 
 pub mod builtins;
 mod compose;
+pub mod effects;
 mod identity;
 mod json;
 pub mod kernel;

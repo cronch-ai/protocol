@@ -435,7 +435,11 @@ node that ran the checker signs it, and is its **signer**.
 : A link to the construction that was checked.
 
 `goal`
-: A link to the goal that it was checked against.
+: A link to the goal that it was checked against. Where a language defines acceptance against
+  its goals as acceptance against a goal of another language that it derives from them, as
+  `effects` does with its host, a check run MUST name the derived goal, and its `checker` is a
+  checker of the derived goal's language. A node counts such a check run for the original goal
+  only after deriving the same goal from it.
 
 `checker`
 : A link to the object that is the program of the checker that ran. A checker is identified by

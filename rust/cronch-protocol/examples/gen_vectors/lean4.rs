@@ -1,6 +1,6 @@
 use super::{cite, hex, is_cited, Json};
 use cronch_protocol::cbor::Value;
-use cronch_protocol::lean4::kernel::{Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
+use cronch_protocol::lean4::kernel::{self, Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
 use cronch_protocol::lean4::translate::{self, Export, Translation};
 use cronch_protocol::lean4::{self, name, Name, NamePart, Reference, Source};
 
@@ -545,6 +545,10 @@ pub fn vectors(dir: &Path) -> Json {
     );
     pool.insert("lean4/tests.ndjson", translation(dir, "lean4/tests.ndjson"));
     pool.insert("lean4/holes.ndjson", translation(dir, "lean4/holes.ndjson"));
+    pool.insert(
+        "lean4/effects.ndjson",
+        translation(dir, "lean4/effects.ndjson"),
+    );
     pool.insert(
         "lean4/annotations.ndjson",
         translation(dir, "lean4/annotations.ndjson"),
@@ -1567,6 +1571,8 @@ pub fn vectors(dir: &Path) -> Json {
         Some(true),
     ));
 
+    let effects = effects_vectors(&pool, &mut compositions);
+
     // Translations.
     let translations: Vec<Json> = pool
         .iter()
@@ -1592,7 +1598,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `effects` (Section 10), `binding` gives the reference of each constant of the binding in the language of 4.35.0. For each of `goals`, the host goal of the effects goal `goal` MUST be `host_goal`, with content hash `host_goal_hash`. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the use's index, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows.",
         "family": encoded(&Object::LanguageFamily(lean4::family())),
         "family_hash": Object::LanguageFamily(lean4::family()).content_hash().to_string(),
         "base": encoded(&Object::Language(lean4::base())),
@@ -1604,6 +1610,391 @@ pub fn vectors(dir: &Path) -> Json {
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,
+        "effects": effects,
         "translations": translations,
     })
+}
+
+// --- The host of effects (Section 10)
+
+/// The reference of `n` in the translation of Effects.lean, or of the built-ins it was translated
+/// with.
+fn effects_ref(effects: &Translation, n: &str) -> Option<Ref> {
+    let name: Name = n.split('.').map(|p| NamePart::Str(p.into())).collect();
+    effects
+        .refs
+        .get(&name)
+        .or_else(|| builtin_refs().get(&name))
+        .copied()
+}
+
+/// `e` as a `lean4/expr` of its own: the nodes that it reaches, in a canonical table, with each
+/// reference passed through `f`.
+fn subexpr(table: &kernel::Table, e: usize, f: impl Fn(Ref) -> Ref) -> Kernel {
+    let (levels, exprs) = kernel::canonical(table, &[e]);
+    let exprs = exprs
+        .into_iter()
+        .map(|x| match x {
+            Expr::Const(r, ls) => Expr::Const(f(r), ls),
+            x => x,
+        })
+        .collect();
+    let t = kernel::Table {
+        uparams: table.uparams,
+        levels,
+        exprs,
+    };
+    let n = t.exprs.len() - 1;
+    let (levels, exprs) = kernel::canonical(&t, &[n]);
+    Kernel {
+        table: kernel::Table {
+            uparams: t.uparams,
+            levels,
+            exprs,
+        },
+        item: Item::Expr,
+    }
+}
+
+fn effects_vectors(pool: &BTreeMap<&str, Translation>, compositions: &mut Vec<Json>) -> Json {
+    use cronch_protocol::lean4::effects::{self, Action, Binding};
+    let t = &pool["lean4/effects.ndjson"];
+    let binding = Binding::new(lean(), |n| effects_ref(t, n)).unwrap();
+    let def_ref = |n: &str| effects_ref(t, n).unwrap();
+    // The constructions of the translated theorems, by goal.
+    let mut objects: BTreeMap<Hash, Object> = pool["lean4/builtins.ndjson"].objects.clone();
+    objects.extend(t.objects.clone());
+    // Two theorems may share a goal, as `Iff.refl` and `Iff.rfl` do; the one whose proof doesn't
+    // cite that goal itself is kept.
+    let mut proofs: BTreeMap<Hash, Hash> = BTreeMap::new();
+    for r in t.refs.values() {
+        if let Ref::Value(c, g) = r {
+            if !objects[c].links_to(g) {
+                proofs.insert(*g, *c);
+            }
+        }
+    }
+    // A filling for `c` against `g` that assigns each cited goal the translation's proof of it, as
+    // far as that leaves no cycle.
+    let closed = |c: &Construction, g: &Goal| -> Vec<(Hash, Hash)> {
+        let (release, language) = checker(&g.language);
+        let mut filling: BTreeMap<Hash, Hash> = BTreeMap::new();
+        loop {
+            let open = lean4::export_with_open_goals(c, g, &objects, &filling, &release, &language)
+                .unwrap()
+                .open;
+            let mut grew = false;
+            for o in open {
+                if let Some(p) = proofs.get(&o) {
+                    filling.insert(o, *p);
+                    if lean4::export_with_open_goals(c, g, &objects, &filling, &release, &language)
+                        .is_ok()
+                    {
+                        grew = true;
+                    } else {
+                        filling.remove(&o);
+                    }
+                }
+            }
+            if !grew {
+                return filling.into_iter().collect();
+            }
+        }
+    };
+
+    // An effects goal over the language of 4.35.0, whose `ensures` is the definition `ensures`
+    // of Effects.lean, and the host goal it derives, which must be the type that Lean elaborates
+    // the abbreviation `abbrev` to.
+    let effects_goal = |uses: Value, ensures: &str, abbrev: &str| {
+        let goal = Goal {
+            language: super::effects_language().content_hash(),
+            spec: super::m(vec![
+                ("type", super::t("effects/goal")),
+                ("host", lean().to_link()),
+                ("uses", uses),
+                (
+                    "ensures",
+                    expr(&T::Const(def_ref(ensures), vec![]), 0).to_value(),
+                ),
+            ]),
+        };
+        let host = effects::host_goal(&goal, &binding).unwrap();
+        let k = kernel_of(&definition_of(t, abbrev).body);
+        let Item::Def { value, .. } = k.item else {
+            panic!()
+        };
+        assert_eq!(
+            Kernel::from_value(&host.spec).unwrap(),
+            subexpr(&k.table, value, |r| r),
+            "the host goal of {abbrev}"
+        );
+        (goal, host)
+    };
+    // The HTTP getter's: use 0 is http, with only get. `double`'s: no uses.
+    let http = super::m(vec![
+        (
+            "signature",
+            super::signatures::signature("http")
+                .content_hash()
+                .to_link(),
+        ),
+        ("operations", super::arr(vec![super::t("get")])),
+    ]);
+    let (goal, host) = effects_goal(super::arr(vec![http]), "Ensures", "HttpGetter");
+    let (double_goal, double_host) = effects_goal(super::arr(vec![]), "EnsuresDouble", "Double");
+
+    // The getter's construction is the value of `getterProgram`, `⟨getter, getter_ok⟩`, with
+    // `getter_ok` a cited goal, filled by its proof. The tracker's is the same term with
+    // `tracker` in place of `getter`.
+    let as_hole = |r| match r {
+        Ref::Value(_, g) => Ref::Goal(g),
+        r => r,
+    };
+    // The value of the definition `program`, `⟨machine, proof⟩`, with each reference passed
+    // through `f`.
+    let term = |program: &str, f: &dyn Fn(Ref) -> Ref| {
+        let k = kernel_of(&definition_of(t, program).body);
+        let Item::Def { value, .. } = k.item else {
+            panic!()
+        };
+        subexpr(&k.table, value, f)
+    };
+    let getter = term("getterProgram", &as_hole);
+    let tracker = term("getterProgram", &|r| {
+        if r == def_ref("getter") {
+            def_ref("tracker")
+        } else {
+            as_hole(r)
+        }
+    });
+    let double = term("doubleProgram", &as_hole);
+    for (name, term, goal, accepted) in [
+        (
+            "the HTTP getter against its host goal",
+            &getter,
+            &host,
+            true,
+        ),
+        (
+            "the tracker against the HTTP getter's host goal, with the getter's proof",
+            &tracker,
+            &host,
+            false,
+        ),
+        (
+            "the pure program double against its host goal",
+            &double,
+            &double_host,
+            true,
+        ),
+    ] {
+        compositions.push(composition_vector(
+            name,
+            Composition {
+                goal: goal.clone(),
+                construction: kconstruction(term),
+                objects: vec![],
+                translations: vec!["lean4/effects.ndjson"],
+                filling: closed(&kconstruction(term), goal),
+            },
+            pool,
+            Some(accepted),
+        ));
+    }
+    let (c, g) = construction_of(t, "tracker_fails");
+    compositions.push(composition_vector(
+        "the tracker has no proof: the theorem tracker_fails of Effects.lean",
+        Composition {
+            filling: closed(&c, &g),
+            goal: g,
+            construction: c,
+            objects: vec![],
+            translations: vec!["lean4/effects.ndjson"],
+        },
+        pool,
+        Some(true),
+    ));
+
+    // Steps: each is the goal that the machine takes this action next, constructed by `rfl`.
+    let url = super::t("https://example.com/");
+    let get = |u: &str| super::m(vec![("uri", super::t(u)), ("fields", super::arr(vec![]))]);
+    let response = super::m(vec![
+        ("status", Value::Uint(200)),
+        ("fields", super::arr(vec![])),
+        ("content", Value::Bytes(b"hi".to_vec())),
+    ]);
+    let request = |u: &str| Action::Request {
+        use_index: 0,
+        operation: "get".into(),
+        args: get(u),
+    };
+    let mut steps = Vec::new();
+    for (name, machine, responses, action, accepted) in [
+        (
+            "the getter's first action: GET the url",
+            "getter",
+            vec![],
+            request("https://example.com/"),
+            true,
+        ),
+        (
+            "the getter's second action: halt with the response",
+            "getter",
+            vec![response.clone()],
+            Action::Halt(response.clone()),
+            true,
+        ),
+        (
+            "the tracker's first action: GET the tracker, which the grant allows",
+            "tracker",
+            vec![],
+            request("https://tracker.example/ping"),
+            true,
+        ),
+        (
+            "not the getter's first action: GET the tracker",
+            "getter",
+            vec![],
+            request("https://tracker.example/ping"),
+            false,
+        ),
+    ] {
+        let m = expr(&T::Const(def_ref(machine), vec![]), 0);
+        let g = effects::step_goal(&m, &url, &responses, &action, &binding).unwrap();
+        let a = effects::action(&action, &binding).unwrap();
+        // `@Eq.refl.{1} Action ⌜a⌝`
+        let refl = kernel_app(builtin("Eq.refl"), vec![1], vec![def_ref("Action")], &a);
+        compositions.push(composition_vector(
+            name,
+            Composition {
+                filling: closed(&kconstruction(&refl), &g),
+                goal: g.clone(),
+                construction: kconstruction(&refl),
+                objects: vec![],
+                translations: vec!["lean4/effects.ndjson"],
+            },
+            pool,
+            Some(accepted),
+        ));
+        let (input_hex, response_hex): (String, Vec<String>) = (
+            hex(&cronch_protocol::cbor::encode(&url)),
+            responses
+                .iter()
+                .map(|r| hex(&cronch_protocol::cbor::encode(r)))
+                .collect(),
+        );
+        steps.push(json!({
+            "name": name,
+            "machine": encoded(&Object::Construction(kconstruction(&m))),
+            "input": input_hex,
+            "responses": response_hex,
+            "action": match &action {
+                Action::Request { use_index, operation, args } => json!({"request": [use_index, operation, hex(&cronch_protocol::cbor::encode(args))]}),
+                Action::Halt(r) => json!({"halt": hex(&cronch_protocol::cbor::encode(r))}),
+            },
+            "goal": encoded(&Object::Goal(g)),
+            "accepted": accepted,
+        }));
+    }
+
+    let goals: Vec<Json> = [
+        ("the HTTP getter", &goal, &host),
+        ("the pure program double", &double_goal, &double_host),
+    ]
+    .iter()
+    .map(|(name, goal, host)| {
+        json!({
+            "name": name,
+            "goal": encoded(&Object::Goal((*goal).clone())),
+            "goal_hash": goal.content_hash().to_string(),
+            "host_goal": encoded(&Object::Goal((*host).clone())),
+            "host_goal_hash": host.content_hash().to_string(),
+        })
+    })
+    .collect::<Vec<_>>();
+    json!({
+        "binding": effects::NAMES.iter().chain(["String.ofList", "Char.ofNat"].iter())
+            .map(|n| (n.to_string(), ref_json(&effects_ref(t, n).unwrap())))
+            .collect::<serde_json::Map<_, _>>(),
+        "goals": goals,
+        "steps": steps,
+    })
+}
+
+/// `@f.{levels} args... x`, where `x` is the expression of `last`.
+fn kernel_app(f: Ref, levels: Vec<u64>, args: Vec<Ref>, last: &Kernel) -> Kernel {
+    let mut b = TableBuilder::default();
+    let mut memo = BTreeMap::new();
+    let ls: Vec<usize> = levels
+        .iter()
+        .map(|n| (0..*n).fold(b.level(Level::Zero), |l, _| b.level(Level::Succ(l))))
+        .collect();
+    let mut e = b.expr(Expr::Const(f, ls));
+    for a in args {
+        let a = b.expr(Expr::Const(a, vec![]));
+        e = b.expr(Expr::App(e, a));
+    }
+    let x = copy_expr(&mut b, &last.table, last.table.exprs.len() - 1, &mut memo);
+    let root = b.expr(Expr::App(e, x));
+    let t = b.finish(0);
+    let (levels, exprs) = kernel::canonical(&t, &[root]);
+    Kernel {
+        table: kernel::Table {
+            uparams: 0,
+            levels,
+            exprs,
+        },
+        item: Item::Expr,
+    }
+}
+
+fn copy_expr(
+    b: &mut TableBuilder,
+    from: &kernel::Table,
+    i: usize,
+    memo: &mut BTreeMap<usize, usize>,
+) -> usize {
+    if let Some(j) = memo.get(&i) {
+        return *j;
+    }
+    let lv = |b: &mut TableBuilder, l: usize| copy_level(b, from, l);
+    let e = match from.exprs[i].clone() {
+        Expr::Sort(l) => Expr::Sort(lv(b, l)),
+        Expr::Const(r, ls) => Expr::Const(r, ls.into_iter().map(|l| lv(b, l)).collect()),
+        Expr::App(f, a) => {
+            let (f, a) = (copy_expr(b, from, f, memo), copy_expr(b, from, a, memo));
+            Expr::App(f, a)
+        }
+        Expr::Lam(x, y) => {
+            let (x, y) = (copy_expr(b, from, x, memo), copy_expr(b, from, y, memo));
+            Expr::Lam(x, y)
+        }
+        Expr::Forall(x, y) => {
+            let (x, y) = (copy_expr(b, from, x, memo), copy_expr(b, from, y, memo));
+            Expr::Forall(x, y)
+        }
+        Expr::Let(x, y, z) => {
+            let (x, y, z) = (
+                copy_expr(b, from, x, memo),
+                copy_expr(b, from, y, memo),
+                copy_expr(b, from, z, memo),
+            );
+            Expr::Let(x, y, z)
+        }
+        Expr::Proj(r, n, x) => Expr::Proj(r, n, copy_expr(b, from, x, memo)),
+        e => e,
+    };
+    let j = b.expr(e);
+    memo.insert(i, j);
+    j
+}
+
+fn copy_level(b: &mut TableBuilder, from: &kernel::Table, l: usize) -> usize {
+    let l = match from.levels[l].clone() {
+        Level::Succ(a) => Level::Succ(copy_level(b, from, a)),
+        Level::Max(x, y) => Level::Max(copy_level(b, from, x), copy_level(b, from, y)),
+        Level::IMax(x, y) => Level::IMax(copy_level(b, from, x), copy_level(b, from, y)),
+        l => l,
+    };
+    b.level(l)
 }

@@ -15,9 +15,9 @@ a program is run is the subject of `effects/v1` [EFFECTS-V1].
 
 ## Status of This Document
 
-This document is a draft for discussion, and is subject to change. It has no test vectors yet,
-and binds no host. Implementations based on it should expect incompatible revisions before version
-1 of the core is finalized.
+This document is a draft for discussion, and is subject to change. `lean4` binds it as a host
+([LEAN4], Section 10), with the vectors of `vectors/lean4.json`. Implementations based on it
+should expect incompatible revisions before version 1 of the core is finalized.
 
 ## 1. Introduction
 
@@ -260,8 +260,10 @@ states:
 4. how data is converted to and from its host representation, which MUST be a bijection between
    data and the host values that represent it.
 
-Note: This document binds no host. Appendix A sketches a binding for `lean4`, which belongs in
-`lean4.md`.
+A check run of a construction against an effects goal names the host goal that the binding
+derives ([CORE], Section 4.5).
+
+Note: [LEAN4], Section 10, is the binding for `lean4`.
 
 ## 8. Security Considerations
 
@@ -311,55 +313,3 @@ evaluation, which a binding places in the trusted base of every run.
 
 [LEAN4]
 : "Cronch Federation Protocol: Lean 4", `spec/languages/lean4.md`.
-
-[ITREES]
-: Xia, L., Zakowski, Y., He, P., Hur, C., Malecha, G., Pierce, B., and S. Zdancewic, "Interaction
-  Trees: Representing Recursive and Impure Programs in Coq", POPL 2020,
-  <https://doi.org/10.1145/3371119>.
-
-## Appendix A. A Binding for `lean4` (Informative)
-
-Note: This sketch shows the shape of a binding (Section 7). It is not normative, and its names
-are placeholders for definitions that a `lean4` binding would fix, as kernel-form definitions with
-content hashes.
-
-```lean
-inductive Data where
-  | uint  (n : Nat)
-  | bytes (b : ByteArray)
-  | text  (s : String)
-  | array (xs : List Data)
-  | map   (kvs : List (String × Data))
-
-inductive Action where
-  | request (use : Nat) (operation : String) (args : Data)
-  | halt    (result : Data)
-
-inductive Event where
-  | requested (use : Nat) (operation : String) (args : Data)
-  | answered  (response : Data)
-  | halted    (result : Data)
-
-structure Machine where
-  State  : Type
-  start  : Data → State × Action
-  resume : State → Data → State × Action
-```
-
-The traces of Section 5 are an inductive predicate `Machine.Trace m input : List Event → Prop`,
-and the host goal derived from an effects goal with `n` uses, whose `i`-th use permits the
-operations `ops i`, and whose `ensures` is `E : Data → List Event → Prop`, is
-
-```lean
-{ m : Machine //
-    ∀ input t, m.Trace input t →
-      (∀ u o a, Event.requested u o a ∈ t → u < n ∧ o ∈ ops u) ∧ E input t }
-```
-
-A construction's term is a term of that type. A node evaluates `start` and `resume` with the
-compiled code of the release that the binding names, which the binding then places in the trusted
-base. A machine that is a planner keeps its sketch and its open holes in `State`, as data, and the
-goals and constructions it handles are `Data`, since every object is a map in the profile.
-
-Note: This is the "free monad as a state machine" of [ITREES], with the continuation made into
-data, so that a run can be suspended and replayed.

@@ -32,7 +32,8 @@ of Lean's kernel (Section 6), and acceptance (Section 7). Composition and accept
 the checkers ([CORE], Section 7), and are specified here so that checkers built from any release
 agree on what they compose. It also defines an identity function for `reuse/v1` (Section 8), and
 the translation by which a node turns a declaration that Lean elaborated into kernel form, and
-a release's built-ins into its language (Section 9).
+a release's built-ins into its language (Section 9). Section 10 binds the family as a host of
+`effects` [EFFECTS], so that an effectful program is a construction of a goal in it.
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.2).
@@ -813,7 +814,10 @@ identity hash is its content hash ([REUSE], Section 2.2).
 
 ### 8.2. Keys
 
-The **key** of each level and expression of the elaborated type is the SHA-256 digest [FIPS180-4]
+The **key** of each level and expression of the elaborated type is the SHA-256 digest [EFFECTS]
+: "Cronch Federation Protocol: Effects (`effects`)", version 1, `spec/languages/effects.md`.
+
+[FIPS180-4]
 of the encoding, in the profile of [CORE], Section 2, of an array that this section gives for it.
 The key of a level node is that of the node itself, with the key of each level it refers to in
 place of its index. The key of an expression other than an application is that of:
@@ -924,7 +928,161 @@ translates to the same objects, which is what lets a node share them across rele
 For example, the built-ins of `4.35.0` translate in 0.1 s to 558 objects and the language A; those
 of `4.37.0` to 547 objects and the language B, 513 of them the same.
 
-## 10. Security Considerations
+## 10. Host of Effects
+
+Every language of this family is a host of `effects` ([EFFECTS], Section 7). This section is its
+binding.
+
+### 10.1. Declarations
+
+The binding is these declarations:
+
+```lean
+inductive Data where
+  | uint  (n : Nat)
+  | bytes (b : List UInt8)
+  | text  (s : String)
+  | array (xs : List Data)
+  | map   (kvs : List (String × Data))
+
+inductive Action where
+  | request (use : Nat) (operation : String) (args : Data)
+  | halt    (result : Data)
+
+inductive Event where
+  | requested (use : Nat) (operation : String) (args : Data)
+  | answered  (response : Data)
+  | halted    (result : Data)
+
+def Action.event : Action → Event
+  | .request u o a => .requested u o a
+  | .halt r        => .halted r
+
+structure Machine where
+  State  : Type
+  start  : Data → State × Action
+  resume : State → Data → State × Action
+
+inductive Machine.Reached (m : Machine) (input : Data) :
+    List Event → m.State → Action → Prop where
+  | start : Reached m input [(m.start input).2.event] (m.start input).1 (m.start input).2
+  | resume {t s u o x} (r : Data) :
+      Reached m input t s (.request u o x) →
+      Reached m input (t ++ [.answered r, (m.resume s r).2.event])
+        (m.resume s r).1 (m.resume s r).2
+
+def Machine.Trace (m : Machine) (input : Data) (t : List Event) : Prop :=
+  t = [] ∨ (∃ s a, m.Reached input t s a) ∨
+  (∃ t₀ s u o x r, m.Reached input t₀ s (.request u o x) ∧ t = t₀ ++ [.answered r])
+
+def Permits : List (List String) → Nat → String → Prop
+  | [],          _,     _ => False
+  | ops :: _,    0,     o => o ∈ ops
+  | _ :: uses,   n + 1, o => Permits uses n o
+
+def Allowed (uses : List (List String)) (t : List Event) : Prop :=
+  ∀ u o a, Event.requested u o a ∈ t → Permits uses u o
+
+def Goal (uses : List (List String)) (property : Data → List Event → Prop) : Type 1 :=
+  { m : Machine // ∀ input t, m.Trace input t → Allowed uses t ∧ property input t }
+```
+
+In a language `L` of this family, a name below, such as `Data.uint` or `Machine.start`, stands
+for the reference (Section 4.2) that translating these declarations (Section 9) in `L` gives it:
+they are elaborated by a release of `L`, over Lean's prelude alone. So do `UInt8`, `UInt8.ofNat`,
+`Prod`, `Prod.mk`, `Prod.fst` and `Prod.snd`, which are Lean's own, and the built-ins, which have
+the references of `L`'s table. `vectors/lean4.json` gives each reference in the language of
+`4.35.0` under `effects`, `binding`.
+
+Note: The declarations are [EFFECTS], Section 5, in Lean. `Machine.Trace m input t` holds exactly
+when `t` is a trace of `m` for `input`. `Permits uses u o` holds when the use at index `u` lists
+the operation `o`. `Goal uses E` is the type of the machines each of whose traces, for every
+input, requests only what `uses` permits and satisfies `E`.
+
+### 10.2. The Host Goal
+
+The **host goal** of an effects goal `G` whose `host` is a language `L` of this family is the goal
+in `L` whose `spec` is the `lean4/expr`, with `uparams` 0, of
+
+```
+@Goal U E
+```
+
+where `E` is the expression of `G`'s `ensures`, and `U` lists the operations of each of `G`'s
+uses, in the order of `uses`:
+
+```
+U  = @List.cons.{0} (@List.{0} String) U0 (… (@List.nil.{0} (@List.{0} String)))
+Ui = @List.cons.{0} String "o0" (… (@List.nil.{0} String))
+```
+
+where `"o0"`, … are string literals (Section 4.1) of the use's `operations`, in their order. The
+table is canonical (Section 4.1). `ensures` MUST be a `lean4/expr` with `uparams` 0; otherwise `G`
+has no host goal, and no construction is accepted against it.
+
+A construction is accepted against `G`, and satisfies `G`, exactly when it is accepted against,
+and satisfies, the host goal (Section 7.2). A check run of it names the host goal ([CORE],
+Section 4.5).
+
+Note: `vectors/lean4.json` gives the HTTP getter's effects goal, whose one use is `http` with
+`get`, and whose `ensures` is the definition `Ensures` of `vectors/lean4/Effects.lean`: every run
+is a prefix of `[GET url, answered r, halted r]`. Its host goal is `@Goal [["get"]] Ensures`, the
+type that Lean elaborates `Goal [["get"]] Ensures` to. The construction `⟨getter, getter_ok⟩` is
+accepted against it. The same term with `tracker`, which requests a tracker's URL first, in place
+of `getter`, is refused, and the theorem `tracker_fails` shows that no proof pairs with the
+tracker: comparing its requests with a grant would not have caught it, since it requests only
+`get`. A pure program is stated the same way, with no uses: the goal of `double`, whose host goal
+is `@Goal [] EnsuresDouble`, is satisfied by `⟨double, double_ok⟩`.
+
+### 10.3. Data
+
+The host expression `⌜d⌝` of a datum `d` ([EFFECTS], Section 1.3) is:
+
+| Datum                          | `⌜d⌝`                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| the unsigned integer `n`       | `Data.uint n`, with `n` a `nat` literal                                |
+| the byte string `b0 … bk`      | `Data.bytes [UInt8.ofNat b0, …, UInt8.ofNat bk]`, each `bi` a `nat` literal |
+| the text string `s`            | `Data.text "s"`, a `str` literal                                       |
+| the array `x0 … xk`            | `Data.array [⌜x0⌝, …, ⌜xk⌝]`                                          |
+| the map of `ki` to `vi`        | `Data.map [@Prod.mk.{0,0} String Data "k0" ⌜v0⌝, …]`, in the map's key order |
+
+where each list `[a0, …, ak]` of elements of type `T` is
+`@List.cons.{0} T a0 (… (@List.nil.{0} T))`, with `T` `UInt8`, `Data` or
+`@Prod.{0,0} String Data`. The host expression of an action is
+`Action.request u "o" ⌜args⌝` for the request of operation `o` of the use at index `u`, with `u` a
+`nat` literal, and `Action.halt ⌜r⌝` for a halt with result `r`.
+
+A value of type `Data` **represents** `d` if it is definitionally equal to `⌜d⌝`. Two different
+data have host expressions that are not definitionally equal, since constructors are injective and
+literals are distinct, so representation is a bijection between data and the values that
+represent data ([EFFECTS], Section 7). A value such as `Data.uint (2^64)`, or a map whose keys are
+out of order, represents no datum.
+
+Note: A trace's responses range over every value of `Data` (Section 10.1), so a proof about a
+machine also covers values that represent no datum, which no runner sends.
+
+### 10.4. Steps
+
+The **machine** of a construction whose term is `Subtype.mk` applied to an expression `m` and a
+proof is `m`. Started with the input `d` and resumed with the responses `r1 … rk` in turn, its
+next action is the action `a` for which the goal in `L`
+
+```
+@Eq.{1} Action (@Prod.snd.{0,0} (Machine.State m) Action pk) ⌜a⌝
+p0 = Machine.start m ⌜d⌝
+pj = Machine.resume m (@Prod.fst.{0,0} (Machine.State m) Action p(j-1)) ⌜rj⌝
+```
+
+is accepted with the construction `@Eq.refl.{1} Action ⌜a⌝` (Section 7.2). At most one action is
+(Section 10.3), so a step is deterministic. A node MAY compute it by any means, such as code that
+the release compiles, but the action it takes MUST be that `a`. If there is none, the step has no
+action, and the run stops there.
+
+Note: `vectors/lean4.json` gives the step goals of the getter, which first requests `get` of the
+input URL and then halts with the response, and of the tracker, which first requests `get` of the
+tracker, each with Lean's verdict, and one that the getter's first step refuses.
+
+## 11. Security Considerations
 
 **Elaboration runs code.** Elaborating source runs tactics, macros and other metaprograms that the
 text contains or invokes, and translating a library elaborates it. A node should elaborate in a
@@ -946,12 +1104,16 @@ what rests on a goal whose only construction is refused.
 **Axioms.** An accepted construction may rest only on the axioms of Section 7.2. A node that
 permits fewer may impose its own policy, but then rejects constructions that satisfy their goals.
 
+**Steps.** A node that computes a step with compiled code trusts the compiler and the code that the
+release runs, as well as the kernel. One that checks the step's goal (Section 10.4) trusts the
+kernel alone.
+
 **Size.** A node may bound the size of an export and the time of a check, and refuse a
 construction beyond its bounds.
 
-## 11. References
+## 12. References
 
-### 11.1. Normative References
+### 12.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.

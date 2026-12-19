@@ -565,8 +565,7 @@ runner answers with an outcome, never a failure.
 
 Note: This section lists what the draft leaves open, for discussion before it is revised.
 
-- **Host bindings.** The `lean4` binding ([EFFECTS], Appendix A) belongs in
-  `spec/languages/lean4.md`, and waits for the changes to it that are in progress. A `verus` binding
+- **Host bindings.** `lean4` is a host (`spec/languages/lean4.md`, Section 10). A `verus` binding
   would make a Verus `fn` with a contract over the trace a program.
 - **Long runs.** A run is answered once. `jobs/v1` applies only to `solve` ([JOBS], Section 2); it
   could apply to runs, with the transcript head as the job's head.
