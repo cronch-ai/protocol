@@ -136,6 +136,13 @@ input and every response ([EFFECTS], Section 6). Its term denotes a **machine** 
 Section 5): `start(input)` and `resume(state, response)`, each of which returns a state and an
 action, either a request `requested(use, operation, args)` or a halt `halted(result)`.
 
+A program is also a complete construction of a **program goal** of a language that defines them,
+such as `lean4` ([LEAN4], Section 10), that the runner's checker accepts. Its uses are those that
+the language reads from the goal, and its machine's requests name a use's signature by its content
+hash instead of by the use's index: `requested(signature, operation, args)`. In a transcript, such
+a request's `use` is the index of the first use of the goal with that signature whose operations
+include `operation`.
+
 Everything up to a program is solved and checked by the core. This document specifies only how a
 program is run.
 
@@ -173,8 +180,8 @@ order of their encodings.
 : Optional. The `capability` that the runner sends to the executor with each `perform`
   ([EXECUTION], Section 3).
 
-A grant **covers** an effects goal if, for every use of the goal, the grant has a permission for
-the use's signature whose `operations` include every operation of the use.
+A grant **covers** an effects goal or a program goal if, for every use of the goal, the grant has
+a permission for the use's signature whose `operations` include every operation of the use.
 
 A grant **attenuates** another if every permission of the first is a permission of the second with
 the same `signature`, `executor` and `capability`, and with `operations` that are a subset of the
@@ -396,8 +403,9 @@ A runner is in the trusted base of every run it answers. This section states wha
 A runner that receives a run MUST NOT perform any of its requests unless:
 
 1. the run's envelope is signed, and `signed/v1` required, as Section 5.1 requires;
-2. `program` is the content hash of a complete construction of an effects goal, which the runner
-   holds, and which a checker that the runner trusts has accepted ([EFFECTS], Section 6);
+2. `program` is the content hash of a complete construction of an effects goal or a program goal
+   (Section 3), which the runner holds, and which a checker that the runner trusts has accepted
+   ([EFFECTS], Section 6);
 3. the grant is well-formed (Section 4), and covers the program's goal; and
 4. the input is data.
 
@@ -408,8 +416,8 @@ Otherwise it responds with a failure (Section 10), and does not start the run.
 A runner evaluates `start`, and then `resume`, as the host binding specifies. Before it performs
 a request `requested(use, operation, args)`, it MUST check that:
 
-1. `use` is the index of a use of the program's goal, and `operation` one of that use's
-   operations;
+1. `use` is the index of a use of the program's goal, or, for a program goal, `signature` is the
+   signature of one of its uses, and `operation` one of that use's operations;
 2. the grant permits `operation` for the use's signature;
 3. `args` matches the operation's `args` rule;
 4. the budget allows it (Section 7); and
@@ -565,9 +573,9 @@ runner answers with an outcome, never a failure.
 
 Note: This section lists what the draft leaves open, for discussion before it is revised.
 
-- **Host bindings.** The `lean4` binding ([EFFECTS], Appendix A) belongs in
-  `spec/languages/lean4.md`, and waits for the changes to it that are in progress. A `verus` binding
-  would make a Verus `fn` with a contract over the trace a program.
+- **Host bindings.** `lean4` defines program goals ([LEAN4], Section 10), and the effects goals
+  of [EFFECTS] are to be removed. A `verus` binding would make a Verus `fn` with a contract over
+  the trace a program.
 - **Long runs.** A run is answered once. `jobs/v1` applies only to `solve` ([JOBS], Section 2); it
   could apply to runs, with the transcript head as the job's head.
 - **Transcript calls.** Calls for an entry with its inclusion proof, and for a consistency proof
@@ -635,6 +643,9 @@ any party to which they are shown.
 
 [EXECUTION]
 : "Cronch Federation Protocol: Execution of Effects", version 1, `spec/execution-v1.md`.
+
+[LEAN4]
+: "Cronch Federation Protocol: Lean 4", `spec/languages/lean4.md`.
 
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages", version 1, `spec/signed-v1.md`.

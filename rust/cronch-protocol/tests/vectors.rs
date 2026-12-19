@@ -1228,6 +1228,8 @@ fn lean4() {
             assert_eq!(axioms.open, e.open, "{}", v.name);
         }
     }
+
+    lean4_programs(&serde_json::from_str::<serde_json::Value>(&text).unwrap());
 }
 
 #[cfg(feature = "rocq")]
@@ -1635,6 +1637,61 @@ fn http_descriptors() {
         assert_eq!(Some(&languages), v.languages.as_ref(), "{}", v.name);
         let keys: BTreeSet<String> = d.keys().iter().map(|k| k.to_string()).collect();
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
+    }
+}
+
+/// Programs: the uses that a runner reads from each goal, and the goal of each step.
+#[cfg(feature = "lean4")]
+fn lean4_programs(file: &serde_json::Value) {
+    use cronch_protocol::lean4::kernel::Ref;
+    use cronch_protocol::lean4::programs::{self, Action, Library, Uses};
+    use cronch_protocol::{cbor, Hash};
+    let programs = &file["programs"];
+    let hash = |v: &serde_json::Value| v.as_str().unwrap().parse::<Hash>().unwrap();
+    let reference = |n: &str| {
+        let r = programs["library"].get(n)?;
+        Some(match r[0].as_str().unwrap() {
+            "def" => Ref::Def(hash(&r[1])),
+            "member" => Ref::Member(hash(&r[1]), r[2].as_u64().unwrap()),
+            _ => panic!("{n}"),
+        })
+    };
+    let library = Library::new(hash(&file["languages"]["4.35.0"]), reference).unwrap();
+    let data = |v: &serde_json::Value| cbor::decode(&unhex(v.as_str().unwrap())).unwrap();
+    let goal = |v: &serde_json::Value| match Object::decode(&unhex(v.as_str().unwrap())).unwrap() {
+        Object::Goal(g) => g,
+        _ => panic!("not a goal"),
+    };
+    for v in programs["goals"].as_array().unwrap() {
+        let g = goal(&v["goal"]);
+        assert_eq!(g.content_hash(), hash(&v["goal_hash"]), "{}", v["name"]);
+        let expected: Option<Uses> = serde_json::from_value(v["uses"].clone()).unwrap();
+        assert_eq!(programs::uses(&g, &library).ok(), expected, "{}", v["name"]);
+    }
+    for v in programs["steps"].as_array().unwrap() {
+        let Object::Construction(m) =
+            Object::decode(&unhex(v["machine"].as_str().unwrap())).unwrap()
+        else {
+            panic!("not a construction")
+        };
+        let m = cronch_protocol::lean4::kernel::Kernel::from_value(&m.term).unwrap();
+        let a = &v["action"];
+        let action = match a.get("halt") {
+            Some(r) => Action::Halt(data(r)),
+            None => Action::Request {
+                signature: a["request"][0].as_str().unwrap().into(),
+                operation: a["request"][1].as_str().unwrap().into(),
+                args: data(&a["request"][2]),
+            },
+        };
+        let responses: Vec<_> = v["responses"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(data)
+            .collect();
+        let g = programs::step_goal(&m, &data(&v["input"]), &responses, &action, &library).unwrap();
+        assert_eq!(g, goal(&v["goal"]), "{}", v["name"]);
     }
 }
 

@@ -32,7 +32,8 @@ of Lean's kernel (Section 6), and acceptance (Section 7). Composition and accept
 the checkers ([CORE], Section 7), and are specified here so that checkers built from any release
 agree on what they compose. It also defines an identity function for `reuse/v1` (Section 8), and
 the translation by which a node turns a declaration that Lean elaborated into kernel form, and
-a release's built-ins into its language (Section 9).
+a release's built-ins into its language (Section 9). Section 10 defines programs: a program's
+goal is a goal in this family, so a program is checked as a proof is.
 
 How a node produces terms, by tactics, search or a model, is outside the scope of this document,
 as is the choice of checker ([CORE], Section 4.2).
@@ -925,7 +926,177 @@ translates to the same objects, which is what lets a node share them across rele
 For example, the built-ins of `4.35.0` translate in 0.1 s to 558 objects and the language A; those
 of `4.37.0` to 547 objects and the language B, 513 of them the same.
 
-## 10. Security Considerations
+## 10. Programs
+
+A **program** is a construction of a **program goal**: a goal that states which operations a
+machine may request and a property that every run of it satisfies. A program goal is a goal of this
+family like any other, so a program is checked as a proof is, by Lean's kernel. This section fixes
+the library that program goals are built from (10.1), how a runner reads a goal's uses (10.2), how
+data maps to Lean terms (10.3), and how a runner finds a machine's next action (10.4). How a
+program is run is the subject of `effects/v1` [EFFECTS-V1].
+
+### 10.1. The Library
+
+The library is these declarations:
+
+```lean
+inductive Data where
+  | uint  (n : Nat)
+  | bytes (b : List UInt8)
+  | text  (s : String)
+  | array (xs : List Data)
+  | map   (kvs : List (String × Data))
+
+inductive Action where
+  | request (signature : String) (operation : String) (args : Data)
+  | halt    (result : Data)
+
+inductive Event where
+  | requested (signature : String) (operation : String) (args : Data)
+  | answered  (response : Data)
+  | halted    (result : Data)
+
+def Action.event : Action → Event
+  | .request s o a => .requested s o a
+  | .halt r        => .halted r
+
+structure Machine where
+  State  : Type
+  start  : Data → State × Action
+  resume : State → Data → State × Action
+
+inductive Machine.Reached (m : Machine) (input : Data) :
+    List Event → m.State → Action → Prop where
+  | start : Reached m input [(m.start input).2.event] (m.start input).1 (m.start input).2
+  | resume {t s u o x} (r : Data) :
+      Reached m input t s (.request u o x) →
+      Reached m input (t ++ [.answered r, (m.resume s r).2.event])
+        (m.resume s r).1 (m.resume s r).2
+
+def Machine.Trace (m : Machine) (input : Data) (t : List Event) : Prop :=
+  t = [] ∨ (∃ s a, m.Reached input t s a) ∨
+  (∃ t₀ s u o x r, m.Reached input t₀ s (.request u o x) ∧ t = t₀ ++ [.answered r])
+
+def Permits : List (String × List String) → String → String → Prop
+  | [],              _, _ => False
+  | (s, ops) :: uses, t, o => (s = t ∧ o ∈ ops) ∨ Permits uses t o
+
+def Allowed (uses : List (String × List String)) (t : List Event) : Prop :=
+  ∀ s o a, Event.requested s o a ∈ t → Permits uses s o
+
+def Goal (uses : List (String × List String)) (property : Data → List Event → Prop) : Type 1 :=
+  { m : Machine // ∀ input t, m.Trace input t → Allowed uses t ∧ property input t }
+```
+
+A request names its operation by an effect signature's content hash, in text form ([CORE],
+Section 3), and the operation's name in that signature: `.request http "get" args`, where `http` is
+the content hash of the `http` signature ([SIGNATURES]). `Goal uses P` is the type of the machines
+each of whose traces, for every input, requests only what `uses` permits and satisfies `P`.
+
+In a language `L` of this family, a name below, such as `Data.uint` or `Machine.start`, stands
+for the reference (Section 4.2) that translating these declarations (Section 9) in `L` gives it:
+they are elaborated by a release of `L`, over Lean's prelude alone. So do `UInt8`, `UInt8.ofNat`,
+`Prod`, `Prod.mk`, `Prod.fst` and `Prod.snd`, which are Lean's own, and the built-ins, which have
+the references of `L`'s table. `vectors/lean4.json` gives each reference in the language of
+`4.35.0` under `programs`, `library`.
+
+Note: The declarations are [EFFECTS], Section 5, in Lean. `Machine.Trace m input t` holds exactly
+when `t` is a trace of `m` for `input`.
+
+### 10.2. Program Goals
+
+The **program goal** of a list of uses and a property `P`, a `lean4/expr` with `uparams` 0 whose
+type is `Data → List Event → Prop`, is the goal in `L` whose `spec` is the `lean4/expr`, with
+`uparams` 0, of
+
+```
+@Goal U P
+U  = @List.cons.{0} T U0 (… (@List.nil.{0} T))
+Ui = @Prod.mk.{0,0} String (@List.{0} String) "s" O
+O  = @List.cons.{0} String "o0" (… (@List.nil.{0} String))
+T  = @Prod.{0,0} String (@List.{0} String)
+```
+
+where the use `Ui` names the signature whose content hash is `s` and its operations `o0`, …, each
+a string literal (Section 4.1), in their order. The table is canonical (Section 4.1).
+
+A runner MUST read a goal's **uses** as the list of uses whose program goal, with some property, is
+exactly that goal, and MUST refuse a goal that is the program goal of none as no program goal. The
+reader needs only the references of `Goal`, `List.cons`, `List.nil` and `Prod.mk`, and no Lean.
+
+| Goal                                                     | Uses                  |
+| -------------------------------------------------------- | --------------------- |
+| `Goal [("bafyreieghtdk…", ["get"])] Ensures`             | `http`: `get`         |
+| `Goal [] EnsuresDouble`                                  | none: a pure program  |
+| `Goal [(http, ["get"])] Ensures`, `http` a definition    | refused: not literal  |
+| the goal of `tracker_fails`                              | refused: not `Goal`   |
+
+The third is the same type as the first to Lean, which unfolds `http`, but its uses can't be read
+without unfolding it, so it isn't a program goal.
+
+Note: `vectors/lean4.json` gives these four goals, from `vectors/lean4/Programs.lean`, under
+`programs`, `goals`. The HTTP getter's goal states that every run is a prefix of
+`[GET url, answered r, halted r]`. The construction `⟨getter, getter_ok⟩` is accepted against it.
+The same term with `tracker`, which requests a tracker's URL first, in place of `getter`, is
+refused, and the theorem `tracker_fails` shows that no proof pairs with the tracker: comparing its
+requests with a grant would not have caught it, since it requests only `get` of `http`. `double`
+is accepted against `Goal [] EnsuresDouble`.
+
+### 10.3. Data
+
+The expression `⌜d⌝` of a datum `d` ([EFFECTS], Section 1.3) is:
+
+| Datum                          | `⌜d⌝`                                                                  |
+| ------------------------------ | ---------------------------------------------------------------------- |
+| the unsigned integer `n`       | `Data.uint n`, with `n` a `nat` literal                                |
+| the byte string `b0 … bk`      | `Data.bytes [UInt8.ofNat b0, …, UInt8.ofNat bk]`, each `bi` a `nat` literal |
+| the text string `s`            | `Data.text "s"`, a `str` literal                                       |
+| the array `x0 … xk`            | `Data.array [⌜x0⌝, …, ⌜xk⌝]`                                          |
+| the map of `ki` to `vi`        | `Data.map [@Prod.mk.{0,0} String Data "k0" ⌜v0⌝, …]`, in the map's key order |
+
+where each list `[a0, …, ak]` of elements of type `T` is
+`@List.cons.{0} T a0 (… (@List.nil.{0} T))`, with `T` `UInt8`, `Data` or
+`@Prod.{0,0} String Data`. The expression of an action is `Action.request "s" "o" ⌜args⌝` for a
+request of the operation `o` of the signature whose content hash is `s`, and `Action.halt ⌜r⌝` for
+a halt with result `r`.
+
+A value of type `Data` **represents** `d` if it is definitionally equal to `⌜d⌝`. Two different
+data have expressions that are not definitionally equal, since constructors are injective and
+literals are distinct, so representation is a bijection between data and the values that
+represent data. A value such as `Data.uint (2^64)`, or a map whose keys are out of order,
+represents no datum.
+
+Note: A trace's responses range over every value of `Data` (Section 10.1), so a proof about a
+machine also covers values that represent no datum, which no runner sends.
+
+### 10.4. Steps
+
+The **machine** of a construction whose term is `Subtype.mk` applied to an expression `m` and a
+proof is `m`. Started with the input `d` and resumed with the responses `r1 … rk` in turn, its
+next action is the action `a` for which the goal in `L`
+
+```
+@Eq.{1} Action (@Prod.snd.{0,0} (Machine.State m) Action pk) ⌜a⌝
+p0 = Machine.start m ⌜d⌝
+pj = Machine.resume m (@Prod.fst.{0,0} (Machine.State m) Action p(j-1)) ⌜rj⌝
+```
+
+is accepted with the construction `@Eq.refl.{1} Action ⌜a⌝` (Section 7.2). At most one action is
+(Section 10.3), so a step is deterministic. A node MAY compute it by any means, such as code that
+the release compiles, but the action it takes MUST be that `a`. If there is none, the step has no
+action, and the run stops there.
+
+| Step goal                                          | Lean 4.35.0's kernel |
+| -------------------------------------------------- | -------------------- |
+| getter, started: `GET https://example.com/`        | accepted             |
+| getter, resumed with a response: halt with it      | accepted             |
+| tracker, started: `GET https://tracker.example/ping` | accepted           |
+| getter, started: `GET https://tracker.example/ping`  | rejected           |
+
+Note: `vectors/lean4.json` gives these step goals under `programs`, `steps`, and each as a
+composition of the same name, with Lean's verdict.
+
+## 11. Security Considerations
 
 **Elaboration runs code.** Elaborating source runs tactics, macros and other metaprograms that the
 text contains or invokes, and translating a library elaborates it. A node should elaborate in a
@@ -947,15 +1118,25 @@ what rests on a goal whose only construction is refused.
 **Axioms.** An accepted construction may rest only on the axioms of Section 7.2. A node that
 permits fewer may impose its own policy, but then rejects constructions that satisfy their goals.
 
+**Steps.** A node that computes a step with compiled code trusts the compiler and the code that the
+release runs, as well as the kernel. One that checks the step's goal (Section 10.4) trusts the
+kernel alone.
+
 **Size.** A node may bound the size of an export and the time of a check, and refuse a
 construction beyond its bounds.
 
-## 11. References
+## 12. References
 
-### 11.1. Normative References
+### 12.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
+
+[EFFECTS]
+: "Cronch Federation Protocol: Effects (`effects`)", version 1, `spec/languages/effects.md`.
+
+[EFFECTS-V1]
+: "Cronch Federation Protocol: Effectful Programs (`effects/v1`)", version 1, `spec/effects-v1.md`.
 
 [FIPS180-4]
 : National Institute of Standards and Technology, "Secure Hash Standard (SHS)", FIPS PUB 180-4,
@@ -970,6 +1151,9 @@ construction beyond its bounds.
 [REUSE]
 : "Cronch Federation Protocol: Reuse of Equivalent Goals (`reuse/v1`)", version 1,
   `spec/reuse-v1.md`.
+
+[SIGNATURES]
+: "Cronch Federation Protocol: Common Effect Signatures", `spec/signatures.md`.
 
 [RFC2119]
 : Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
