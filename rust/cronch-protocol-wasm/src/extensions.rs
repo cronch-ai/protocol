@@ -115,6 +115,7 @@ pub fn check_extensions(
         _ => rejection(Error::Invalid("an inclusion proof that doesn't hold")),
     })?;
     cronch_protocol::execution::check(&e).map_err(rejection)?;
+    cronch_protocol::effects::check(&e).map_err(rejection)?;
     Ok(())
 }
 

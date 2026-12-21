@@ -6,6 +6,7 @@
 mod budget_v1;
 mod dafny;
 mod deadline_v1;
+mod effects_v1;
 mod exchange_log;
 mod exchange_v1;
 mod execution_v1;
@@ -1273,6 +1274,7 @@ fn main() {
     write(&dir, "exchange-v1.json", exchange_v1::vectors());
     write(&dir, "exchange-v1-log.json", exchange_log::vectors());
     write(&dir, "execution-v1.json", execution_v1::vectors());
+    write(&dir, "effects-v1.json", effects_v1::vectors());
     write(&dir, "signed-v1.json", signed_v1::vectors());
     write(
         &dir,

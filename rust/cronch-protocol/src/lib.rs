@@ -25,6 +25,8 @@ pub mod cbor;
 pub mod dafny;
 #[cfg(feature = "deadline")]
 pub mod deadline;
+#[cfg(feature = "effects")]
+pub mod effects;
 pub mod error;
 #[cfg(feature = "exchange")]
 pub mod exchange;
