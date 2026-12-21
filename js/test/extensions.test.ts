@@ -53,6 +53,13 @@ test("a budget round-trips, and names the required units nobody counts", () => {
   assert.equal(unchecked(cronch.budgetExhausted("budget/v1:calls", undefined)).reason, "budget/v1:exhausted");
 });
 
+test("an extension call's namespace is named unsupported like a requirement", () => {
+  const ask = envelope({ type: "ab/v1:ask" } as Payload, { required: ["b/v1:x"] });
+  assert.equal(cronch.unsupportedRequirements(ask, ["ab/v1", "b/v1"], ["b/v1:x"]), undefined);
+  assert.deepEqual(cronch.notUnderstood(unchecked(cronch.unsupportedRequirements(ask, ["b/v1"], ["b/v1:x"]))), ["ab/v1"]);
+  assert.deepEqual(cronch.notUnderstood(unchecked(cronch.unsupportedRequirements(ask, [], []))), ["ab/v1", "b/v1:x"]);
+});
+
 test("a solve offers jobs, and job calls and results round-trip", () => {
   assert.equal(cronch.jobsOffered(solve), false);
   const offered = cronch.offerJobs(cronch.withDeadline(solve, 5n, false));

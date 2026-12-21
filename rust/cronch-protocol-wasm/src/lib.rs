@@ -455,8 +455,9 @@ pub fn with_requirement(
 }
 
 /// The `unsupported` failure for the requirements of `envelope` that a receiver does not
-/// understand: namespaces not in `implemented`, and extension names whose namespace is not in
-/// `implemented` or that are not in `understood`. `undefined` if it understands every one.
+/// understand: namespaces not in `implemented`, extension names whose namespace is not in
+/// `implemented` or that are not in `understood`, and the namespace of an extension call's `type`
+/// if it is not in `implemented`. `undefined` if it understands every one.
 #[wasm_bindgen(js_name = unsupportedRequirements, unchecked_return_type = "Outcome | undefined")]
 pub fn unsupported_requirements(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,

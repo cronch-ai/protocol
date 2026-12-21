@@ -289,6 +289,22 @@ fn extension_names() {
 }
 
 #[test]
+fn an_extension_call_s_namespace_is_unsupported_like_a_requirement() {
+    let mut call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Extension(extension("ab/v1:ask"))),
+    );
+    assert_eq!(call.unsupported(&[], |_| false), ["ab/v1"]);
+    assert!(call.unsupported(&["ab/v1"], |_| false).is_empty());
+    call.require("b/v1:x");
+    assert_eq!(call.unsupported(&[], |_| false), ["ab/v1", "b/v1:x"]);
+    call.insert_extension("ab/v1".into(), vec![0xa0], true);
+    assert_eq!(call.unsupported(&[], |_| false), ["ab/v1", "b/v1:x"]);
+    let failure = cronch_protocol::Failure::unsupported(&call.unsupported(&[], |_| false));
+    assert!(accept(&call, &respond(&call, Outcome::Failure(failure))).is_ok());
+}
+
+#[test]
 fn accepts_extension_results_only_from_the_call_s_extensions() {
     let call = Envelope::new(
         vec![7; 16],
