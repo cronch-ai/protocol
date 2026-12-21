@@ -4,7 +4,9 @@ A Cronch node in TypeScript, built only on the `cronch-protocol` package in `../
 encoding, content hash and signature is the package's, so this directory has no CBOR or crypto of
 its own. It answers the core's two calls over the HTTP transport, signed with `signed/v1`:
 
-- `solve`: with whatever construction its `solve` function returns, else `unsolved`.
+- `solve`: with whatever construction or failure its `solve` function returns, else `unsolved`.
+  The function gets the call's verified signer, or `undefined` for an unsigned call, so a node can
+  refuse unsigned solves by returning `signatureRequired` (`signed/v1:required`).
 - `fetch`: with an object it holds, else `not_found`.
 - any extension call: `unsupported`, naming the extension.
 
