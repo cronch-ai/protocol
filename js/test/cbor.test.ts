@@ -114,3 +114,36 @@ test("verifyBytes checks an effects/v1 outcome as spec/effects-v1.md, Section 5.
   rest.end = { result: "changed" };
   assert.equal(cronch.verifyBytes(outcome.runner, signedBytes(rest), signature), false);
 });
+
+// RFC 8032, Section 7.1, TEST 1's public key.
+const rfc8032Public = "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a";
+// "Ed25519" (67 45643235353139) then 32 bytes (5820), and "ML-DSA-65" (69 4d4c2d4453412d3635)
+// then 1952 bytes (5907a0).
+const ed25519Entry = "67456432353531395820" + rfc8032Public;
+const mlDsa65Entry = "694d4c2d4453412d36355907a0" + "22".repeat(1952);
+
+test("parseKey: a key's text form is the hex of its map; it gives back the public keys", () => {
+  assert.deepEqual(cronch.parseKey("a1" + ed25519Entry), { Ed25519: unhex(rfc8032Public) });
+  assert.deepEqual(cronch.parseKey("a1" + mlDsa65Entry), {
+    "ML-DSA-65": new Uint8Array(1952).fill(0x22),
+  });
+  assert.deepEqual(cronch.parseKey("a2" + ed25519Entry + mlDsa65Entry), {
+    Ed25519: unhex(rfc8032Public),
+    "ML-DSA-65": new Uint8Array(1952).fill(0x22),
+  });
+  const key = cronch.publicKey({ Ed25519: seed });
+  assert.equal(hex(cronch.encodeCbor(cronch.parseKey(key) as CborValue)), key);
+});
+
+test("parseKey throws a TypeError for what isn't a key's text form", () => {
+  for (const [why, text] of [
+    ["the text form before signed/v1 became hybrid (0.13.0)", "ed25519:" + rfc8032Public],
+    ["uppercase hex", ("a1" + ed25519Entry).toUpperCase()],
+    ["an Ed25519 key of 31 bytes", "a1674564323535313958" + "1f" + "11".repeat(31)],
+    ["an empty map", "a0"],
+    ["another algorithm, X25519", "a1665832353531395820" + rfc8032Public],
+    ["entries out of canonical order", "a2" + mlDsa65Entry + ed25519Entry],
+  ]) {
+    assert.equal(thrown(() => cronch.parseKey(text)).name, "TypeError", why);
+  }
+});
