@@ -332,6 +332,18 @@ test("dafny.json", () => {
   }
 });
 
+test("lean4BuiltinNames: the names of every built-in table, which a release's export declares", () => {
+  const names = cronch.lean4BuiltinNames();
+  assert.equal(names.length, 57);
+  const file = vectorFile("lean4.json");
+  for (const t of file.translations.filter((t: { with: string | null }) => t.with === null)) {
+    // The names of its language's table, in order.
+    const made = cronch.lean4Translate(fs.readFileSync(path.join(dir, t.export), "utf8"), {});
+    const language = unchecked(made.objects.find((o) => cronch.contentHash(o) === made.language));
+    assert.deepEqual(language.prelude.table.map((b: [string]) => b[0]), names, t.export);
+  }
+});
+
 test("lean4-identity.json", () => {
   const file = vectorFile("lean4-identity.json");
   // The goals are in the language of 4.35.0's built-ins.

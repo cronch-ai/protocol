@@ -10,8 +10,8 @@ reads:
 
 - **a conformance suite**, shipped in the npm package, that you point at any node's URL. It
   checks what only a whole node can get wrong: what it answers over the wire;
-- **the Lean releases' languages as package data**, so the platform stops generating and carrying
-  its own copy of them from the vectors.
+- **the names of the Lean built-ins**, so a node computes each release's language from its own Lean,
+  and the platform stops generating and carrying its own copy of them from the vectors.
 
 Everything else the platform reads vectors for is already tested here, through the same functions.
 
@@ -25,7 +25,7 @@ Checked at platform `60d0943` (pinned to 0.16.4) and protocol `0bf82c8`.
 | `conformance_test`: protocol's CBOR codec | `cbor.json` | `cbor_ffi.mjs`, Gleam value ⇄ npm `CborValue` | same | Delete. The adapter keeps a few hand-written round trips, one per value case. |
 | `conformance_test`: objects held and encoded back | `objects.json` | `linked_ffi.mjs`, JS object ⇄ Gleam ADT | `vectors.test.ts` "objects.json" | Delete. Platform's own service tests already round-trip every object it makes. |
 | `conformance_test`: signed check runs | `signed-v1-check-runs.json` | nothing: `linked.verify_check_run` is a one-line FFI call | `extensions.test.ts` | Delete. |
-| `conformance_test`: lean4 family and languages | `lean4.json` | `domain/lean4_builtins.gleam` (6,630 generated lines: each release's language object and built-ins summary) | `vectors.test.ts` "lean4.json" | **New export** (below). Platform deletes the generated module and its generator. |
+| `conformance_test`: lean4 family and languages | `lean4.json` | `domain/lean4_builtins.gleam` (6,630 generated lines: each release's language object and built-ins summary) | `vectors.test.ts` "lean4.json" | **New export** of the built-in names (below). Platform computes each language from its own Lean, and deletes the generated module and its generator. |
 | `conformance_test`: translations, kernel composition | `lean4.json` | the same carried summaries and languages; the calls are protocol's | `vectors.test.ts` "lean4.json" | Delete with the row above. |
 | `conformance_test`: source goal identity | `lean4-identity.json` | the same carried summary | `vectors.test.ts` "lean4-identity.json" | Delete with the row above. |
 | `domain/lean4_test`, `test/cronch/protocol/lean4_builtins` | `lean4/builtins*.ndjson`, `identity-gt.ndjson` | that the generated module matches the built-ins | same | Delete with the row above. |
@@ -98,23 +98,36 @@ calls in that order. `appendEntry`'s bytes are already tested here.
   wrangler dev, against the federation gateway's `POST /`. It installs nothing new: the suite is
   in the pinned package.
 
-## The Lean releases' languages as package data
+## Each node computes its Lean languages
 
-`lean4.md` Section 2 already names the releases, their commits and their languages (A and B). Today
-each consumer recomputes the language objects and built-ins summaries: protocol in its vector
-generator, the platform in `scripts/lean4_builtins.gleam` from the vendored `builtins*.ndjson`.
+Decided (Nolan, 2026-12-21): the package ships **no list of Lean releases**. A list in the package
+reads as "the Lean releases Cronch supports", and there is no such list: any release has a
+language, computed from its own built-ins (`lean4.md`, Section 2). So each node computes the
+language of each release it checks with, from that release's own Lean.
 
-New export:
+What protocol adds is spec data, not release data:
 
 ```ts
-lean4Releases(): { release: string; commit: string; language: CronchObject; summary: [string, Lean4Ref][] }[]
+lean4BuiltinNames(): string[]   // Appendix A, in table order: "Nat", "Nat.zero", ..., "String.rec"
 ```
 
-The data is what `gen_vectors` already computes, written into the package at build time. It is
-tested in `vectors.test.ts`: each release's `language` hashes to `lean4.json`'s `languages` entry,
-and translating `builtins*.ndjson` with no summary gives the same summary. The platform's
-`domain/lean4.gleam` keeps only which releases it checks with (its checker images), and gets each
-language and summary from the package.
+A node exports those names with the release's `lean4export` and translates the export alone:
+
+```
+names  = lean4BuiltinNames()                       // 57 names
+export = leanexport Empty -- names...              // run by the release's own Lean
+t      = lean4Translate(export, {})                // no summary: the export declares every built-in
+language = the object of t.objects whose hash is t.language
+summary  = t.refs                                  // what lean4Translate takes to translate a library
+```
+
+It is tested in `vectors.test.ts`: for each export of the built-ins in `vectors/lean4/`, the names
+of its language's table are `lean4BuiltinNames()`, in order.
+
+The platform does it at runtime: lean-checker, which already holds each release's Lean, exports
+the built-ins the first time a release is used; the Worker translates them, keeps the language as
+an object and the summary alongside it. `domain/lean4.gleam` keeps only which releases it checks
+with, and their languages become computed, not constants.
 
 This is the `lean4` language binding, not the core model: the core still knows only languages by
 hash.
@@ -126,24 +139,24 @@ Expand before contract, one PR at a time:
 1. protocol, feat: the suite (core + `signed/v1`), run here against the reference node and the
    broken ones. Release.
 2. platform, feat: `mise run integration` runs the suite against the federation gateway.
-3. protocol, feat: `lean4Releases()`, tested against `lean4.json`. Release.
-4. platform, refactor: pin the release; delete `domain/lean4_builtins.gleam`, its generator, and
+3. protocol, feat: `lean4BuiltinNames()`, tested against the built-ins' exports. Release.
+4. platform, feat: compute each release's language and summary at runtime, from lean-checker's
+   export of the built-ins.
+5. platform, refactor: pin the release; delete `domain/lean4_builtins.gleam`, its generator, and
    the conformance, message, check-run and Lean-built-ins tests. Move `holes.ndjson` to the
    platform's own fixtures. Waits on the tactics contract that deletes `domain/cbor`.
-5. platform, refactor: the log tests drop the vector; `pin-protocol.sh` stops copying
+6. platform, refactor: the log tests drop the vector; `pin-protocol.sh` stops copying
    `vectors/`; delete `test/fixtures/protocol-vectors/`.
-6. protocol, feat, one each: the suite's `deadline`, `budget`, `jobs/v1` and `exchange/v1`
+7. protocol, feat, one each: the suite's `deadline`, `budget`, `jobs/v1` and `exchange/v1`
    sections, each also run by the platform once it implements that extension.
 
-After 5, `grep -r vectors` in the platform finds nothing but `protocol.json`'s step metadata.
+After 6, `grep -r vectors` in the platform finds nothing but `protocol.json`'s step metadata.
 
 ## Open questions
 
-1. **Does `lean4Releases()` belong in the package?** Recommend yes. The spec already fixes the
-   table, so shipping its computed objects adds no new facts. The alternative is
-   `lean4Prelude(builtinsExport)`, with the platform exporting the built-ins from its own Lean
-   images at pin time. That keeps protocol free of release data, but the platform then needs a
-   Lean toolchain to pin.
+1. **Does a table of Lean releases belong in the package?** Decided no (Nolan, 2026-12-21): it
+   would read as the releases Cronch supports. The package gives the built-in names, and each node
+   computes its languages from its own Lean (above), at runtime in the platform.
 2. **What covers `linked_ffi.mjs`'s object mirror** once `objects.json` leaves? Recommend: the
    platform's own service tests, which round-trip every kind of object it makes, plus the suite for
    envelopes. The mirror itself is the remaining leak (Gleam ADTs that copy protocol's object
