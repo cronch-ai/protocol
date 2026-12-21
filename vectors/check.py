@@ -4014,6 +4014,13 @@ def composed(result):
     return formed, [text_form(h) for h in open_goals]
 
 
+def digested(result):
+    """`composed`'s result with the export replaced by the hex SHA-256 of its bytes, as the
+    lean4 vectors give it."""
+    formed, open_goals = result
+    return (None if formed is None else hashlib.sha256(formed.encode()).hexdigest()), open_goals
+
+
 def lean_open(involved):
     """The sorted hashes of the cited goals that composition leaves open."""
     return sorted(h for (h, _), (mode, _) in involved.items() if mode == ("open",))
@@ -4284,22 +4291,77 @@ def lean_ref_text(r):
     return [r[0]] + [text_form(x.hash) if isinstance(x, Link) else x for x in r[1:]]
 
 
+def lean_translations(directory, translations):
+    """Translates each export of the lean4 vectors' `translations`: yields each with its translation
+    (language, objects, refs, untranslated), or with the Invalid it raises."""
+    refs_of = {}
+    # The built-ins first: the others are translated with their references.
+    for t in sorted(translations, key=lambda t: t["with"] is not None):
+        ex = lean_parse_export((directory / t["export"]).read_text())
+        try:
+            translated = lean_translate_language(ex, refs_of.get(t["with"]))
+        except Invalid as e:
+            yield t, e
+            continue
+        refs_of[t["export"]] = translated[2]
+        yield t, translated
+
+
+def lean_vector_objects(v, pool):
+    """The objects a lean4 composition or definition vector is given."""
+    objects = {}
+    for t in v["translations"]:
+        objects.update(pool[t])
+    for hex_object in v["objects"]:
+        o = decode(bytes.fromhex(hex_object))
+        objects[content_hash(o)] = o
+    return objects
+
+
+def lean_vector_export(v, pool):
+    """Kernel composition of a lean4 composition or definition vector that has a release: the
+    export and the cited goals it leaves open, or None."""
+    objects, checker = lean_vector_objects(v, pool), Link(from_text(v["language"]))
+    if "definition" in v:
+        return lean_export(None, None, objects, {}, v["release"], v["commit"], checker, lean_hash(v["definition"]))
+    goal, c = decode(bytes.fromhex(v["goal"])), decode(bytes.fromhex(v["construction"]))
+    filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
+    return lean_export(c, goal, objects, filling, v["release"], v["commit"], checker)
+
+
+def lean_vector_exports(directory):
+    """The exports that the lean4 vectors give the SHA-256 of, by vector: [(vector, export)], for
+    tools that run a kernel on them. Raises Invalid if one's SHA-256 isn't the vector's."""
+    file = json.loads((directory / "lean4.json").read_text())
+    pool = {}
+    for t, translated in lean_translations(directory, file["translations"]):
+        if isinstance(translated, Invalid):
+            raise translated
+        pool[t["export"]] = translated[1]
+    out = []
+    for v in file["compositions"] + file["definitions"]:
+        if v.get("export_sha256") is None:
+            continue
+        formed, _ = composed(lean_vector_export(v, pool))
+        if digested((formed, None))[0] != v["export_sha256"]:
+            raise Invalid(f"lean4.json: {v['name']}: export")
+        out.append((v, formed))
+    return out
+
+
 def run_lean4(directory):
     failures = []
     file = json.loads((directory / "lean4.json").read_text())
     vectors, compositions, translations = file["vectors"], file["compositions"], file["translations"]
     definitions = file["definitions"]
-    pool, refs_of = {}, {}
-    # The built-ins first: the others are translated with their references.
-    for t in sorted(translations, key=lambda t: t["with"] is not None):
+    pool = {}
+    for t, translated in lean_translations(directory, translations):
         name = f"lean4.json: the translation of {t['export']}"
-        ex = lean_parse_export((directory / t["export"]).read_text())
-        try:
-            language, objects, refs, untranslated = lean_translate_language(ex, refs_of.get(t["with"]))
-        except Invalid as e:
-            failures.append(f"{name}: {e}")
+        if isinstance(translated, Invalid):
+            failures.append(f"{name}: {translated}")
             continue
-        pool[t["export"]], refs_of[t["export"]] = objects, refs
+        language, objects, refs, untranslated = translated
+        pool[t["export"]] = objects
         if text_form(language) != t["language"]:
             failures.append(f"{name}: language")
         if [text_form(h) for h in sorted(objects)] != t["objects"]:
@@ -4338,20 +4400,15 @@ def run_lean4(directory):
         name = f"lean4.json: {v['name']}"
         goal = decode(bytes.fromhex(v["goal"]))
         c = decode(bytes.fromhex(v["construction"]))
-        objects = {}
-        for t in v["translations"]:
-            objects.update(pool[t])
-        for hex_object in v["objects"]:
-            o = decode(bytes.fromhex(hex_object))
-            objects[content_hash(o)] = o
+        objects = lean_vector_objects(v, pool)
         filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
         if "release" not in v:
             if composed(lean_module(c, goal, objects, filling)) != (v["module"], v.get("open")):
                 failures.append(f"{name}: module")
             continue
         checker = Link(from_text(v["language"]))
-        export = lean_export(c, goal, objects, filling, v["release"], v["commit"], checker)
-        if composed(export) != (v["export"], v.get("open")):
+        export = lean_vector_export(v, pool)
+        if digested(composed(export)) != (v["export_sha256"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
             axioms = lean_axioms(c, goal, objects, filling, checker=checker)
@@ -4359,16 +4416,11 @@ def run_lean4(directory):
                 failures.append(f"{name}: axioms")
     for v in definitions:
         name = f"lean4.json: {v['name']}"
-        objects = {}
-        for t in v["translations"]:
-            objects.update(pool[t])
-        for hex_object in v["objects"]:
-            o = decode(bytes.fromhex(hex_object))
-            objects[content_hash(o)] = o
+        objects = lean_vector_objects(v, pool)
         d = lean_hash(v["definition"])
         checker = Link(from_text(v["language"]))
-        export = lean_export(None, None, objects, {}, v["release"], v["commit"], checker, d)
-        if composed(export) != (v["export"], v.get("open")):
+        export = lean_vector_export(v, pool)
+        if digested(composed(export)) != (v["export_sha256"], v.get("open")):
             failures.append(f"{name}: export")
         elif export is not None:
             if [text_form(h) for h in lean_axioms(None, None, objects, {}, d, checker)] != v["axioms"]:

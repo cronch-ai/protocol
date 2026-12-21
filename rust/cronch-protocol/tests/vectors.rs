@@ -969,6 +969,16 @@ fn lean4_dotted(n: &cronch_protocol::lean4::Name) -> String {
         .join(".")
 }
 
+/// The hex SHA-256 of an export's bytes, as `lean4.json` gives it.
+#[cfg(feature = "lean4")]
+fn export_sha256(export: &str) -> String {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(export.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4() {
@@ -993,7 +1003,7 @@ fn lean4() {
         release: String,
         commit: String,
         language: String,
-        export: Option<String>,
+        export_sha256: Option<String>,
         axioms: Option<Vec<String>>,
         open: Option<Vec<String>>,
     }
@@ -1020,7 +1030,7 @@ fn lean4() {
         release: Option<String>,
         commit: Option<String>,
         language: Option<String>,
-        export: Option<String>,
+        export_sha256: Option<String>,
         axioms: Option<Vec<String>>,
     }
 
@@ -1156,8 +1166,8 @@ fn lean4() {
         let export =
             lean4::export_with_open_goals(&c, &goal, &objects, &filling, &release, &language).ok();
         assert_eq!(
-            export.as_ref().map(|e| e.formed.clone()),
-            v.export,
+            export.as_ref().map(|e| export_sha256(&e.formed)),
+            v.export_sha256,
             "export: {}",
             v.name
         );
@@ -1204,8 +1214,8 @@ fn lean4() {
         let language: Hash = v.language.parse().unwrap();
         let export = lean4::export_definition(&d, &objects, &release, &language).ok();
         assert_eq!(
-            export.as_ref().map(|e| e.formed.clone()),
-            v.export,
+            export.as_ref().map(|e| export_sha256(&e.formed)),
+            v.export_sha256,
             "export: {}",
             v.name
         );

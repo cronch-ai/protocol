@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
@@ -10,6 +11,8 @@ const dir = path.join(import.meta.dirname, "..", "..", "vectors");
 // A hash's text form is base32, whose alphabet does not sort as the digest does.
 const byDigest = (x: Hash, y: Hash) => Buffer.compare(cronch.parseHash(x), cronch.parseHash(y));
 const load = cronch.vectors;
+/** The hex SHA-256 of an export's bytes, as `lean4.json` gives it. */
+const exportSha256 = (exported: string) => createHash("sha256").update(exported).digest("hex");
 
 /** A file of `vectors/` with more than a `vectors` list, its fields as its description defines them. */
 function vectorFile(name: string) {
@@ -120,16 +123,16 @@ test("lean4.json", () => {
       }
       continue;
     }
-    if (v.export === null) {
+    if (v.export_sha256 === null) {
       rejection(() => cronch.lean4ExportWithOpenGoals(...args, ...checker));
       rejection(() => cronch.lean4Export(...args, ...checker));
       continue;
     }
     const composed = cronch.lean4ExportWithOpenGoals(...args, ...checker);
-    assert.deepEqual(composed, { formed: v.export, open: v.open }, v.name);
+    assert.deepEqual({ ...composed, formed: exportSha256(composed.formed) }, { formed: v.export_sha256, open: v.open }, v.name);
     assert.deepEqual(cronch.lean4AxiomsWithOpenGoals(...args, v.language), v.axioms, v.name);
     if (v.open.length === 0) {
-      assert.equal(cronch.lean4Export(...args, ...checker), v.export, v.name);
+      assert.equal(exportSha256(cronch.lean4Export(...args, ...checker)), v.export_sha256, v.name);
       assert.deepEqual(cronch.lean4Axioms(...args, v.language), v.axioms, v.name);
     } else {
       rejection(() => cronch.lean4Export(...args, ...checker));
@@ -138,12 +141,12 @@ test("lean4.json", () => {
   }
   for (const v of file.definitions) {
     const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
-    if (v.export === null) {
+    if (v.export_sha256 === null) {
       rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language));
       continue;
     }
     const composed = cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language);
-    assert.deepEqual(composed, { formed: v.export, open: v.open }, v.name);
+    assert.deepEqual({ ...composed, formed: exportSha256(composed.formed) }, { formed: v.export_sha256, open: v.open }, v.name);
     const axioms = cronch.lean4DefinitionAxioms(v.definition, objects, v.language);
     assert.deepEqual(axioms, { formed: v.axioms, open: v.open }, v.name);
   }

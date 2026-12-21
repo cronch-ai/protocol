@@ -6,10 +6,10 @@ python3 check_vectors.py"""
 
 import json, os, pathlib, subprocess, sys, tempfile
 
+import exports
+
 here = pathlib.Path(__file__).resolve().parent
 toolchains = pathlib.Path(os.environ.get("LEAN_TOOLCHAINS", pathlib.Path.home() / ".elan/toolchains"))
-file = json.loads((here / "../../vectors/lean4.json").read_text())
-vectors = [v for v in file["compositions"] + file["definitions"] if v.get("export") is not None]
 failures = 0
 
 
@@ -18,11 +18,10 @@ def lean(release):
 
 
 with tempfile.TemporaryDirectory() as tmp:
-    paths = {}
+    written = exports.write(pathlib.Path(tmp))
+    vectors = [v for v, _ in written]
+    paths = {i: str(path) for i, (_, path) in enumerate(written)}
     for i, v in enumerate(vectors):
-        path = pathlib.Path(tmp) / f"{i}.ndjson"
-        path.write_text(v["export"])
-        paths[i] = str(path)
         run = subprocess.run([lean(v["release"]), "--run", str(here / "Check.lean"), paths[i]], capture_output=True, text=True)
         accepted = run.stdout.startswith("accepted")
         ok = accepted == v["accepted"]

@@ -6,6 +6,7 @@ use cronch_protocol::lean4::{self, name, Name, NamePart, Reference, Source};
 
 use cronch_protocol::{dafny, Construction, Definition, Goal, Hash, Language, Object};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::OnceLock;
@@ -254,7 +255,7 @@ fn composition_vector(
         v["release"] = json!(release.name);
         v["commit"] = json!(release.commit);
         v["language"] = json!(language.to_string());
-        v["export"] = json!(export.as_ref().map(|e| &e.formed));
+        v["export_sha256"] = json!(export.as_ref().map(|e| export_sha256(&e.formed)));
         if let Some(e) = export {
             v["open"] = open(&e.open);
             let axioms = lean4::axioms_with_open_goals(
@@ -483,6 +484,11 @@ fn kernel_of(form: &Value) -> Kernel {
     }
 }
 
+/// The hex SHA-256 of an export's bytes: the vectors give it instead of the export itself.
+fn export_sha256(export: &str) -> String {
+    hex(&Sha256::digest(export.as_bytes()))
+}
+
 /// The exports that Lean accepted, by vector name, as `tools/lean4/Check.lean` reports.
 const REJECTED_BY_LEAN: [&str; 3] = [
     "a construction whose term doesn't have its goal's type",
@@ -518,7 +524,7 @@ fn definition_vector_of(
         "release": release.name,
         "commit": release.commit,
         "language": language.to_string(),
-        "export": export.as_ref().map(|e| &e.formed),
+        "export_sha256": export.as_ref().map(|e| export_sha256(&e.formed)),
     });
     if let Some(e) = export {
         let axioms = lean4::definition_axioms(&d, &all, &language).unwrap();
@@ -1592,7 +1598,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, exactly `export`, or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form exactly `export` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
+        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`.",
         "family": encoded(&Object::LanguageFamily(lean4::family())),
         "family_hash": Object::LanguageFamily(lean4::family()).content_hash().to_string(),
         "base": encoded(&Object::Language(lean4::base())),

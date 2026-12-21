@@ -19,8 +19,10 @@ Three checks, then one outcome:
 Exit status: 0 agree, 1 review the kernel diff or a nanoda disagreement, 2 the two kernels disagree, 4 a tool failed.
 """
 
-import argparse, json, pathlib, re, subprocess, sys, tempfile
+import argparse, pathlib, re, subprocess, sys, tempfile
 from dataclasses import dataclass
+
+import exports as vector_exports
 
 here = pathlib.Path(__file__).resolve().parent
 root = here.parent.parent
@@ -130,15 +132,10 @@ def main():
     p.add_argument("--reviewed", action="store_true")
     a = p.parse_args()
 
-    vectors = json.loads((root / "vectors/lean4.json").read_text())
-    named = [(v["name"], v["export"]) for v in vectors["compositions"] + vectors["definitions"] if v.get("export")]
     with tempfile.TemporaryDirectory() as t:
         tmp = pathlib.Path(t)
-        exports = []
-        for i, (name, text) in enumerate(named):
-            path = tmp / f"vector{i}.ndjson"
-            path.write_text(text)
-            exports.append((name, path))
+        (tmp / "vectors").mkdir()
+        exports = [(v["name"], path) for v, path in vector_exports.write(tmp / "vectors")]
         exports += [(str(e), e.resolve()) for e in a.export]
         paths = [p for _, p in exports]
         rows = [Row(n, l, c, d) for (n, _), l, c, d in
