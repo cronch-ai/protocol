@@ -414,6 +414,7 @@ fn descriptors() {
             set(extensions),
             langs.iter().copied().collect(),
             BTreeSet::new(),
+            1 << 20,
         )
     };
     let d = make(
@@ -423,8 +424,12 @@ fn descriptors() {
         &[test_language().content_hash()],
     )
     .unwrap();
+    assert_eq!(d.max_message_bytes(), 1 << 20);
     assert_eq!(Descriptor::decode(&d.encode()), Ok(d));
     assert!(make("http://node.example/", &[1], &[], &[]).is_none());
+    assert!(make("http://127.0.0.1:8787/", &[1], &[], &[]).is_some());
+    assert!(make("http://127.0.0.1.example/", &[1], &[], &[]).is_none());
+    assert!(make("http://[::1]:x/", &[1], &[], &[]).is_none());
     assert!(make("https://", &[1], &[], &[]).is_none());
     assert!(make("https://node.example/", &[], &[], &[]).is_none());
     assert!(make("https://node.example/", &[1], &["jobs"], &[]).is_none());

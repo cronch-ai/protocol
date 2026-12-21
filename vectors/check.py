@@ -2594,14 +2594,27 @@ def ascending(items):
         raise Invalid("a list not in strictly ascending order")
 
 
+LOOPBACK = re.compile(r"(127\.0\.0\.1|\[::1\]|localhost)(:[0-9]+)?")
+
+
+def check_endpoint(endpoint):
+    if not isinstance(endpoint, str):
+        raise Invalid("an endpoint that is not text")
+    scheme, _, rest = endpoint.partition("://")
+    authority = re.split(r"[/?#]", rest, maxsplit=1)[0]
+    if scheme == "https" and authority != "":
+        return
+    if scheme == "http" and LOOPBACK.fullmatch(authority):
+        return
+    raise Invalid("an endpoint that is neither https nor http on a loopback authority")
+
+
 def check_descriptor(m):
-    fields(m, "node", ("endpoint", "versions", "extensions", "languages", "keys"))
-    endpoint = m["endpoint"]
-    if not isinstance(endpoint, str) or not endpoint.startswith("https://"):
-        raise Invalid("an endpoint that is not an https URI")
-    authority = re.split(r"[/?#]", endpoint[len("https://"):], maxsplit=1)[0]
-    if authority == "":
-        raise Invalid("an endpoint with an empty authority")
+    fields(m, "node", ("endpoint", "versions", "extensions", "languages", "keys", "max_message_bytes"))
+    check_endpoint(m["endpoint"])
+    size = m["max_message_bytes"]
+    if not isinstance(size, int) or size < 0:
+        raise Invalid("a max_message_bytes that is not an unsigned integer")
     lists = {k: m[k] for k in ("versions", "extensions", "languages", "keys")}
     if not all(isinstance(v, list) for v in lists.values()):
         raise Invalid("a descriptor field that is not a list")
@@ -2637,7 +2650,11 @@ def run_http(directory):
         stated = {k: sorted(m[k]) for k in ("versions", "extensions")}
         stated["languages"] = sorted(text_form(link.hash) for link in m["languages"])
         stated["keys"] = sorted(key_text(k) for k in m["keys"])
-        if m["endpoint"] != v["endpoint"] or any(stated[k] != sorted(v[k]) for k in stated):
+        if (
+            m["endpoint"] != v["endpoint"]
+            or m["max_message_bytes"] != v["max_message_bytes"]
+            or any(stated[k] != sorted(v[k]) for k in stated)
+        ):
             failures.append(f"{name}: the descriptor's fields")
     return len(vectors), failures
 

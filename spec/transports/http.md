@@ -9,7 +9,7 @@ This document specifies how nodes of the Cronch federation protocol exchange mes
 [RFC9110]. A sender sends each message in a `POST` request of its own, as CBOR [RFC8949], and the
 receiver answers a call with its response in the same exchange. A node describes itself, with its
 endpoint, the protocol versions, extensions and languages it implements, and its keys, in a
-document at a well-known URI [RFC8615].
+document at a well-known URI [RFC8615], with the size of the largest message it processes.
 
 ## Status of This Document
 
@@ -60,11 +60,18 @@ Node descriptor
 ## 2. Endpoints
 
 A node that receives messages over HTTP has an **endpoint**: an absolute URI [RFC3986] whose
-scheme is `https` ([RFC9110], Section 4.2.2), such as `https://node.example/`. A node states its
-endpoint in its node descriptor (Section 4).
+scheme is `https` ([RFC9110], Section 4.2.2), such as `https://node.example/`, or whose scheme is
+`http` and whose authority is a **loopback authority**: `127.0.0.1`, `[::1]` or `localhost`,
+optionally followed by `:` and a port of one or more digits, such as `http://127.0.0.1:8787/`. A
+node states its endpoint in its node descriptor (Section 4).
 
-A sender MUST use HTTP over TLS [RFC8446] for every request that this document defines, and MAY
-use any version of HTTP: HTTP/1.1 [RFC9112], HTTP/2 [RFC9113] or HTTP/3 [RFC9114].
+A sender MUST use HTTP over TLS [RFC8446] for every request that this document defines, except to
+an `http` endpoint, and MAY use any version of HTTP: HTTP/1.1 [RFC9112], HTTP/2 [RFC9113] or
+HTTP/3 [RFC9114].
+
+Note: A loopback authority names the sender's own machine, which no other machine can reach or
+intercept, so TLS adds nothing there. Browsers make the same exception for secure contexts
+[SECURE-CONTEXTS].
 
 ## 3. Messages
 
@@ -101,11 +108,16 @@ A receiver MUST NOT answer a call with `202 Accepted`. A receiver that declines 
 with a response whose result is a failure with the reason `refused` ([CORE], Section 5.3), with
 `200 OK`, and not with an HTTP error, so that the requester can correlate it with its request.
 
+The **size** of a message is the length of its envelope's encoding: the content of the `POST`
+after any `Content-Encoding` is removed. Let `N` be the `max_message_bytes` of the receiver's
+current descriptor (Section 4). A receiver MUST answer a message larger than `N` with
+`413 Content Too Large` and no content, without processing it, and MUST NOT answer a message of at
+most `N` with `413`. A sender that holds the receiver's descriptor SHOULD NOT send it a message
+larger than `N`.
+
 A receiver MAY also answer with any other status code that [RFC9110] defines, with its meaning
 there, and with no envelope as content, for example:
 
-- `413 Content Too Large` for a message that exceeds the size it is willing to process
-  ([CORE], Section 8);
 - `415 Unsupported Media Type` for a request whose `Content-Type` is not `application/cbor`;
 - `429 Too Many Requests` [RFC6585], or `503 Service Unavailable`, with a `Retry-After` field
   ([RFC9110], Section 10.2.3), when it is unwilling to process the message now.
@@ -141,7 +153,8 @@ requester will wait.
 
 A receiver MAY redirect a request with `307 Temporary Redirect` or `308 Permanent Redirect`
 ([RFC9110], Section 15.4), which preserve the method and content, and a sender MAY follow such a
-redirect to another `https` URI. A sender MUST NOT follow any other redirect of a `POST`.
+redirect to another URI that is an endpoint (Section 2). A sender MUST NOT follow any other
+redirect of a `POST`.
 
 ## 4. Node Descriptors
 
@@ -153,19 +166,19 @@ descriptor = {
   "extensions": [* namespace],
   "languages": [* link],
   "keys": [* key],
+  "max_message_bytes": uint,
 }
 ```
 
 A node's **descriptor** is a CBOR map, encoded in the profile of [CORE], Section 2, that matches
 the rule `descriptor` of `http.cddl`. A node that has an endpoint SHOULD serve its descriptor in
 answer to `GET` ([RFC9110], Section 9.3.1) at the well-known URI ([RFC8615]) `/.well-known/cronch`
-of the `https` origin [RFC6454] that it operates, for example
-`https://node.example/.well-known/cronch`, with `200 OK` and the `Content-Type`
-`application/cbor`.
+of the origin [RFC6454] that it operates, an `https` origin or an `http` origin whose authority is
+a loopback authority, for example `https://node.example/.well-known/cronch`, with `200 OK` and
+the `Content-Type` `application/cbor`.
 
 `endpoint`
-: The node's endpoint (Section 2), as an absolute URI whose scheme is `https`. It need not be at
-  the descriptor's origin.
+: The node's endpoint (Section 2). It need not be at the descriptor's origin.
 
 `versions`
 : The protocol versions that the node implements, the `version`s of the envelopes it accepts
@@ -181,14 +194,18 @@ of the `https` origin [RFC6454] that it operates, for example
 : The keys with which the node signs messages under `signed/v1` [SIGNED], in the encoding of
   that extension. The list is empty if the node signs none.
 
+`max_message_bytes`
+: The size, in bytes, of the largest message that the node processes (Section 3.1).
+
 The elements of each of `extensions`, `languages` and `keys` MUST appear in strictly ascending
 order of their encodings, as map keys do, and therefore without repetition. The map is closed, as
 are the maps of the core ([CORE], Section 2.3): it MUST NOT contain any key that this section does
 not define.
 
 A node that receives a descriptor MUST reject it if it violates the encoding profile, does not
-match `http.cddl`, violates the order of its lists, or has an `endpoint` that is not an absolute
-URI whose scheme is `https` and whose authority is not empty ([RFC9110], Section 4.2.2).
+match `http.cddl`, violates the order of its lists, or has an `endpoint` that is neither an
+absolute URI whose scheme is `https` and whose authority is not empty ([RFC9110], Section 4.2.2)
+nor one whose scheme is `http` and whose authority is a loopback authority (Section 2).
 
 A descriptor is advice. A node that relies on it may still find that a call is answered
 `unsupported` ([CORE], Section 5.3), for example because the descriptor it holds is out of date.
@@ -213,10 +230,13 @@ the strength of its descriptor trusts that origin's certificate.
 
 **Requests to other origins.** A node that sends requests to endpoints that other nodes name, for
 example in a descriptor, can be made to send requests to hosts it did not choose, including hosts
-on its own network. Such a node should restrict the hosts to which it sends requests.
+on its own network. Such a node should restrict the hosts to which it sends requests. A loopback
+endpoint (Section 2) that another machine names is the sending node's own machine, not that
+other's.
 
-**Resource exhaustion.** A receiver bounds the size of the messages it processes (Section 3.1) and
-the rate at which it processes them, and may refuse any call ([CORE], Section 8).
+**Resource exhaustion.** A receiver bounds the size of the messages it processes, and declares that
+bound (Section 3.1). It also bounds the rate at which it processes them, and may refuse any call
+([CORE], Section 8).
 
 ## 6. IANA Considerations
 
@@ -244,6 +264,10 @@ Status
 
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages (`signed/v1`)", version 1, `spec/signed-v1.md`.
+
+[SECURE-CONTEXTS]
+: West, M., "Secure Contexts", W3C Candidate Recommendation,
+  <https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy>.
 
 [RFC2119]
 : Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March
