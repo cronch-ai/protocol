@@ -32,6 +32,12 @@ export interface SecretKeyData {
   "ML-DSA-65"?: Uint8Array;
 }
 
+/** A `signed/v1` key's public keys, by algorithm: one or both. Made by `parseKey`. */
+export interface KeyData {
+  "Ed25519"?: Uint8Array;
+  "ML-DSA-65"?: Uint8Array;
+}
+
 export interface SignedData {
   key: string;
   audience?: string;
@@ -380,6 +386,22 @@ pub fn public_key_of(
     #[wasm_bindgen(unchecked_param_type = "SecretKeyData")] secret: JsValue,
 ) -> Result<String> {
     Ok(signed::public_key(&secret_key(&secret)?).to_string())
+}
+
+/// The public keys of the key whose text form is `key`, by algorithm. Throws a `TypeError` unless
+/// `key` is a key's text form: the lowercase hex of its one canonical encoding, a map of one or
+/// both of `Ed25519` (32 bytes) and `ML-DSA-65` (1952 bytes).
+#[wasm_bindgen(js_name = parseKey, unchecked_return_type = "KeyData")]
+pub fn parse_key(key: &str) -> Result<JsValue> {
+    let key = public_key(key)?;
+    let data = js_sys::Object::new();
+    if let Some(k) = key.ed25519() {
+        set(&data, ED25519, &Uint8Array::from(&k[..]).into());
+    }
+    if let Some(k) = key.ml_dsa_65() {
+        set(&data, ML_DSA_65, &Uint8Array::from(&k[..]).into());
+    }
+    Ok(data.into())
 }
 
 /// `envelope`, signed with the private keys `secret`, for `audience` if given, and with
