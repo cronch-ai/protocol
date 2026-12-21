@@ -1,4 +1,8 @@
 {
   "kind": "empty",
-  "changes": {}
+  "changes": {
+    "effects-v1.json": {
+      "added": "file"
+    }
+  }
 }
