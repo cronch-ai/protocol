@@ -31,6 +31,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          # The release tags, for scripts/check_release.py.
+          fetch-depth: 0
+      - name: The release files are what scripts/release.sh writes
+        working-directory: .
+        run: python3 scripts/check_release.py
       - name: Rustup
         # For a runner without them.
         run: |
