@@ -117,18 +117,18 @@ On the reference node: it serves its descriptor at `GET /.well-known/cronch`, wi
 number it enforces are one value. Its `413` path already counts the body as it streams in, so
 the `N + 1` check never buffers more than `N + 1` bytes.
 
-## Open questions
+## Decided (Nolan, 2026-12-21)
 
-1. **The reference node serves plain HTTP on `127.0.0.1`, and a descriptor's `endpoint` must be
-   `https`.** So the reference node, as the suite tests it, can't serve a valid descriptor. I'd
-   allow `http` for loopback hosts only (`127.0.0.1`, `::1`, `localhost`), the same exception
-   browsers make for secure contexts
+1. **Loopback endpoints may be `http`.** The reference node serves plain HTTP on `127.0.0.1`, and
+   a descriptor's `endpoint` must be `https`, so as the suite tests it, it couldn't serve a valid
+   descriptor. `http.md` Section 2 and Section 4 now also accept an `http` endpoint whose host is
+   a loopback address (`127.0.0.1`, `::1`, `localhost`), the same exception browsers make for
+   secure contexts
    ([W3C Secure Contexts](https://www.w3.org/TR/secure-contexts/#is-origin-trustworthy),
-   "potentially trustworthy" origins). The other way is a `--max-message-bytes` flag on the suite
-   in place of reading the descriptor, which leaves the descriptor untested locally.
-2. **A floor.** Should every node have to take messages of at least some size, say 1 MiB, so a
-   sender with no descriptor can still rely on something? I'd leave it out for now: no message
-   we send is near 1 MiB, and a floor can be added later without breaking anyone.
+   "potentially trustworthy" origins). Any other `http` endpoint is still rejected. The suite then
+   reads the reference node's descriptor like any other node's.
+2. **No floor for now.** No node has to take messages of at least some size. No message we send
+   is near 1 MiB, and a floor can be added later without breaking anyone.
 
 Not in scope: responses. A requester bounds the size of the responses it reads itself, and
 nothing it could declare would make the responder send a smaller one.
