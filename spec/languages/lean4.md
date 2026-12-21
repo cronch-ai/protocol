@@ -686,9 +686,10 @@ inductive block's lists hold, with `A` the names of its types and `P` its `param
 
 Here `b` is `true` for 1 and `false` for 0.
 
-Note: The vectors of `vectors/lean4.json` give exports in full. An implementation that writes
-the same export from the same objects agrees with every other, byte for byte, which lets a node
-cache a check by the export's hash.
+Note: The vectors of `vectors/lean4.json` give the SHA-256 of each export's bytes, and
+`tools/lean4/exports.py` writes the exports out. An implementation that writes the same export
+from the same objects agrees with every other, byte for byte, which lets a node cache a check by
+the export's hash.
 
 ## 7. Acceptance
 
