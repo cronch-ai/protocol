@@ -7,7 +7,7 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 
 const require = createRequire(pathToFileURL(`${process.cwd()}/`));
-const { instantiate } = await import(pathToFileURL(require.resolve("@cronch/lean")));
+const { instantiate } = await import(pathToFileURL(require.resolve("@cronch/lean")).href);
 const wasm = readFileSync(require.resolve("@cronch/lean/lean.wasm"));
 
 for (const path of process.argv.slice(2)) {

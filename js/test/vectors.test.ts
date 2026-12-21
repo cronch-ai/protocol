@@ -2,27 +2,24 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import * as cronch from "./cronch.js";
+import * as cronch from "./cronch.ts";
+import { hex, thrown, unchecked, unhex } from "./cronch.ts";
+import type { CronchObject, Hash, Lean4Ref } from "./cronch.ts";
 
 const dir = path.join(import.meta.dirname, "..", "..", "vectors");
-const hex = (bytes) => Buffer.from(bytes).toString("hex");
-const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
 // A hash's text form is base32, whose alphabet does not sort as the digest does.
-const byDigest = (x, y) => Buffer.compare(cronch.parseHash(x), cronch.parseHash(y));
+const byDigest = (x: Hash, y: Hash) => Buffer.compare(cronch.parseHash(x), cronch.parseHash(y));
+const load = cronch.vectors;
 
-function load(name) {
-  return JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")).vectors;
+/** A file of `vectors/` with more than a `vectors` list, its fields as its description defines them. */
+function vectorFile(name: string) {
+  return unchecked(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")));
 }
 
-function rejection(f) {
-  try {
-    f();
-  } catch (e) {
-    assert.equal(e.name, "CronchError", `not a CronchError: ${e}`);
-    assert.ok(e instanceof Error);
-    return e;
-  }
-  assert.fail("accepted");
+function rejection(f: () => unknown) {
+  const e = thrown(f);
+  assert.equal(e.name, "CronchError", `not a CronchError: ${e}`);
+  return e;
 }
 
 test("cbor.json", () => {
@@ -64,8 +61,8 @@ test("messages.json", () => {
 });
 
 test("lean4.json", () => {
-  const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4.json"), "utf8"));
-  const decode = (o) => cronch.decodeObject(unhex(o));
+  const file = vectorFile("lean4.json");
+  const decode = (o: string) => cronch.decodeObject(unhex(o));
   for (const v of file.vectors) {
     if (v.definition !== undefined) {
       const definition = decode(v.definition);
@@ -89,10 +86,10 @@ test("lean4.json", () => {
     }
     cronch.lean4CheckConstruction(construction, goal);
   }
-  const pool = {};
-  const refs = {};
+  const pool: Record<string, CronchObject[]> = {};
+  const refs: Record<string, Record<string, Lean4Ref>> = {};
   // The built-ins first: the others are translated with their references.
-  const ordered = [...file.translations.filter((t) => t.with === null), ...file.translations.filter((t) => t.with !== null)];
+  const ordered = [...file.translations.filter((t: { with: string | null }) => t.with === null), ...file.translations.filter((t: { with: string | null }) => t.with !== null)];
   for (const t of ordered) {
     const ndjson = fs.readFileSync(path.join(dir, t.export), "utf8");
     const made = cronch.lean4Translate(ndjson, t.with === null ? {} : refs[t.with]);
@@ -105,9 +102,9 @@ test("lean4.json", () => {
     pool[t.export] = made.objects;
   }
   for (const v of file.compositions) {
-    const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
-    const args = [decode(v.construction), decode(v.goal), objects, v.filling];
-    const checker = [v.release, v.commit, v.language];
+    const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
+    const args = [decode(v.construction), decode(v.goal), objects, v.filling] as const;
+    const checker = [v.release, v.commit, v.language] as const;
     if (v.release === undefined) {
       if (v.module === null) {
         rejection(() => cronch.lean4ModuleWithOpenGoals(...args));
@@ -140,7 +137,7 @@ test("lean4.json", () => {
     }
   }
   for (const v of file.definitions) {
-    const objects = [...v.translations.flatMap((t) => pool[t]), ...v.objects.map(decode)];
+    const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
     if (v.export === null) {
       rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language));
       continue;
@@ -153,7 +150,7 @@ test("lean4.json", () => {
 });
 
 test("rocq.json", () => {
-  const file = JSON.parse(fs.readFileSync(path.join(dir, "rocq.json"), "utf8"));
+  const file = vectorFile("rocq.json");
   assert.equal(cronch.rocqLanguageHash(), file.language_hash);
   assert.equal(cronch.contentHash(cronch.decodeObject(unhex(file.language))), file.language_hash);
   for (const v of file.vectors) {
@@ -165,7 +162,7 @@ test("rocq.json", () => {
       }
       cronch.rocqCheckDefinition(definition);
       if (v.files !== undefined) {
-        const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+        const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
         if (v.files === null) {
           rejection(() => cronch.rocqDefinitionFiles(definition, objects));
         } else {
@@ -189,8 +186,8 @@ test("rocq.json", () => {
       continue;
     }
     cronch.rocqCheckConstruction(construction);
-    const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
-    const args = [construction, goal, objects, v.filling];
+    const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
+    const args = [construction, goal, objects, v.filling] as const;
     if (v.files === null) {
       rejection(() => cronch.rocqFilesWithOpenGoals(...args));
       rejection(() => cronch.rocqFiles(...args));
@@ -207,7 +204,7 @@ test("rocq.json", () => {
 });
 
 test("verus.json", () => {
-  const file = JSON.parse(fs.readFileSync(path.join(dir, "verus.json"), "utf8"));
+  const file = vectorFile("verus.json");
   assert.equal(cronch.verusLanguageHash(), file.language_hash);
   assert.equal(cronch.contentHash(cronch.decodeObject(unhex(file.language))), file.language_hash);
   for (const v of file.vectors) {
@@ -219,7 +216,7 @@ test("verus.json", () => {
       }
       cronch.verusCheckDefinition(definition);
       if (v.module !== undefined) {
-        const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+        const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
         if (v.module === null) {
           rejection(() => cronch.verusDefinitionModule(definition, objects));
         } else {
@@ -243,8 +240,8 @@ test("verus.json", () => {
       continue;
     }
     cronch.verusCheckConstruction(construction);
-    const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
-    const args = [construction, goal, objects, v.filling];
+    const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
+    const args = [construction, goal, objects, v.filling] as const;
     if (v.module === null) {
       rejection(() => cronch.verusModuleWithOpenGoals(...args));
       rejection(() => cronch.verusModule(...args));
@@ -261,7 +258,7 @@ test("verus.json", () => {
 });
 
 test("dafny.json", () => {
-  const file = JSON.parse(fs.readFileSync(path.join(dir, "dafny.json"), "utf8"));
+  const file = vectorFile("dafny.json");
   assert.equal(cronch.dafnyLanguageHash(), file.language_hash);
   assert.equal(cronch.contentHash(cronch.decodeObject(unhex(file.language))), file.language_hash);
   for (const v of file.vectors) {
@@ -273,7 +270,7 @@ test("dafny.json", () => {
       }
       cronch.dafnyCheckDefinition(definition);
       if (v.module !== undefined) {
-        const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
+        const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
         if (v.module === null) {
           rejection(() => cronch.dafnyDefinitionModule(definition, objects));
         } else {
@@ -297,8 +294,8 @@ test("dafny.json", () => {
       continue;
     }
     cronch.dafnyCheckConstruction(construction);
-    const objects = v.objects.map((o) => cronch.decodeObject(unhex(o)));
-    const args = [construction, goal, objects, v.filling];
+    const objects = v.objects.map((o: string) => cronch.decodeObject(unhex(o)));
+    const args = [construction, goal, objects, v.filling] as const;
     if (v.module === null) {
       rejection(() => cronch.dafnyModuleWithOpenGoals(...args));
       rejection(() => cronch.dafnyModule(...args));
@@ -315,10 +312,11 @@ test("dafny.json", () => {
 });
 
 test("lean4-identity.json", () => {
-  const file = JSON.parse(fs.readFileSync(path.join(dir, "lean4-identity.json"), "utf8"));
+  const file = vectorFile("lean4-identity.json");
   // The goals are in the language of 4.35.0's built-ins.
   const builtins = cronch.lean4Translate(fs.readFileSync(path.join(dir, "lean4/builtins.ndjson"), "utf8"), {});
   const language = builtins.objects.find((o) => cronch.contentHash(o) === builtins.language);
+  assert.ok(language);
   for (const v of file.vectors) {
     const got = cronch.lean4Identity(cronch.decodeObject(unhex(v.goal)), language);
     assert.equal(hex(got.identityKey), v.identity_key, v.name);
