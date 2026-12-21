@@ -2289,9 +2289,8 @@ def check_transcript_entry(entry):
         check_hash(entry["run"])
         check_hash(entry["program"])
     elif kind == "effects/v1:requested":
-        fields(entry, kind, ("use", "operation", "args"))
-        if not isinstance(entry["use"], int) or entry["use"] < 0:
-            raise Invalid("a use that is not an unsigned integer")
+        fields(entry, kind, ("signature", "operation", "args"))
+        check_hash(entry["signature"])
         check_operation(entry["operation"])
     elif kind == "effects/v1:answered":
         fields(entry, kind, ("response",), ("receipt",))

@@ -1026,7 +1026,7 @@ reader needs only the references of `Goal`, `List.cons`, `List.nil` and `Prod.mk
 
 | Goal                                                     | Uses                  |
 | -------------------------------------------------------- | --------------------- |
-| `Goal [("bafyreieghtdk…", ["get"])] Ensures`             | `http`: `get`         |
+| `Goal [("bafyreiav5smc3…", ["get"])] Ensures`             | `http`: `get`         |
 | `Goal [] EnsuresDouble`                                  | none: a pure program  |
 | `Goal [(http, ["get"])] Ensures`, `http` a definition    | refused: not literal  |
 | the goal of `tracker_fails`                              | refused: not `Goal`   |

@@ -56,7 +56,7 @@ def Goal (uses : List (String × List String)) (property : Data → List Event �
 -- named by its content hash, and every run is a prefix of [GET url, answered r, halted r]. A non-URL
 -- input may only halt.
 
-def http : String := "bafyreieghtdk525x4vpji545onkpjdusfmzgwq374xohjrt4wz7x743wom"
+def http : String := "bafyreiav5smc3oioriryid4p4sj5u3vhmtlvgwjddv47z4h2npgn4haj44"
 
 def getArgs (url : String) : Data := .map [("uri", .text url), ("fields", .array [])]
 
@@ -71,7 +71,7 @@ def Ensures (input : Data) (t : List Event) : Prop :=
 -- The program goal. Its uses are a literal list, so that a runner can read them (Section 10.2);
 -- the vectors check that this is the goal that Section 10.2 forms from them.
 abbrev HttpGetter : Type 1 :=
-  Goal [("bafyreieghtdk525x4vpji545onkpjdusfmzgwq374xohjrt4wz7x743wom", ["get"])] Ensures
+  Goal [("bafyreiav5smc3oioriryid4p4sj5u3vhmtlvgwjddv47z4h2npgn4haj44", ["get"])] Ensures
 
 -- The same type, to Lean, with the signature named by a definition. A runner can't read its uses
 -- without unfolding `http`, so it isn't a program goal (Section 10.2).

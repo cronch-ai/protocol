@@ -1,7 +1,7 @@
 use super::exchange_v1::{extension, key_of, offer_with, secret, solve, REQUESTER};
 use super::{
-    arr, b, checker, complete, effects_language, example_goal, example_language, form, hex, m, mh,
-    program_goal, signatures, signed_v1, stated, t, u, Json,
+    arr, b, checker, complete, example_goal, example_language, form, hex, m, mh, program_goal,
+    signatures, signed_v1, stated, t, u, Json,
 };
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::exchange::{
@@ -150,12 +150,12 @@ fn both() -> BTreeSet<Hash> {
     BTreeSet::from([kernel(), axioms()])
 }
 
-/// The checkers of most offers: all of K and A for the example language, and K for `effects`.
+/// The checkers of most offers: all of K and A for the example language, and K for `dafny`.
 fn checkers() -> BTreeMap<Hash, Rule> {
     BTreeMap::from([
         (example_language().content_hash(), Rule::All(both())),
         (
-            effects_language().content_hash(),
+            cronch_protocol::dafny::language_hash(),
             Rule::Any(BTreeSet::from([kernel()])),
         ),
     ])
@@ -319,7 +319,7 @@ pub fn messages() -> Messages {
     };
     let answer = complete().content_hash();
     let other_answer = super::partial().content_hash();
-    let program = program_goal(arr(vec![]), "every run halts");
+    let program = super::dafny::goal("method(n: nat) returns (m: nat) ensures m == 2 * n");
     let holder_key = signed_v1::ed25519_1();
     let eve = secret(WITNESS);
     let run = |by: &SecretKey, goal: &Goal, checker: Hash, verdict: Verdict| {
@@ -640,7 +640,7 @@ pub fn messages() -> Messages {
                 false,
             ),
             acceptance(
-                "a pure program, which the rule for effects accepts",
+                "a goal in dafny, which the rule for dafny accepts",
                 &offer,
                 &program,
                 passes(&program, &[kernel()]),
@@ -744,14 +744,11 @@ fn replaced(mut encodings: Vec<Vec<u8>>, at: usize, entry: &Entry) -> Vec<Vec<u8
 
 pub fn vectors() -> Json {
     let g = example_goal();
-    let pure = program_goal(arr(vec![]), "every run is a prefix of [halted (2 * n)]");
-    let http = signatures::signature("http").content_hash().to_link();
+    let pure = program_goal(&[], "every run is a prefix of [halted (2 * n)]");
+    let http = signatures::signature("http").content_hash();
     let effectful = program_goal(
-        arr(vec![m(vec![
-            ("signature", http),
-            ("operations", arr(vec![t("get")])),
-        ])]),
-        "every run is a prefix of [requested get url, answered r, halted r]",
+        &[(http, &["get"])],
+        "every run is a prefix of [requested http get url, answered r, halted r]",
     );
     let split = [(CY, 1, 8), (BO, 3, 23), (DI, 9, 69)];
     let mut out = Vec::new();

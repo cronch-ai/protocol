@@ -85,7 +85,7 @@ test("a runner signs an outcome whose transcript head the principal recomputes",
 
   const trace: EffectsEntryData[] = [
     { type: "effects/v1:started", run: cronch.requestHash(request), program, input: run.input },
-    { type: "effects/v1:requested", use: 0n, operation: "get", args: run.input },
+    { type: "effects/v1:requested", signature: run.grant[0]!.signature, operation: "get", args: run.input },
     { type: "effects/v1:answered", response: "<p>Example Domain</p>" },
     { type: "effects/v1:halted", result: "<p>Example Domain</p>" },
   ];

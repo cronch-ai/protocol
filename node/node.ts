@@ -252,9 +252,9 @@ const same = (a: CborValue, b: CborValue) =>
  *
  * 1. their head is the one the outcome signs;
  * 2. the first is `started`, with the run's request hash, program and input;
- * 3. then requests and answers alternate, each request is of one of `uses` (the program goal's
- *    uses) and one of its operations, and the run's grant permits that operation of that use's
- *    signature (Section 4);
+ * 3. then requests and answers alternate, each request names the signature of one of `uses` (the
+ *    program goal's uses) and one of its operations, and the run's grant permits that operation of
+ *    that signature (Section 4);
  * 4. the last is `halted` with the outcome's result, after an answer, or `stopped` with the
  *    outcome's reason.
  *
@@ -282,12 +282,12 @@ export function checkTranscript(ran: Ran, uses: Use[], entries: Uint8Array[]): E
   let awaiting = false; // whether the last request has no answer yet
   for (const entry of rest) {
     if (entry.type === "effects/v1:requested" && !awaiting) {
-      const use = uses[Number(entry.use)];
+      const inGoal = uses.some((u) => u.signature === entry.signature && u.operations.includes(entry.operation));
       const permitted = run.grant.some(
-        (p) => p.signature === use?.signature && p.operations.includes(entry.operation),
+        (p) => p.signature === entry.signature && p.operations.includes(entry.operation),
       );
-      if (!use?.operations.includes(entry.operation) || !permitted) {
-        throw new Error(`the transcript requests ${entry.operation} of use ${entry.use}, outside the grant`);
+      if (!inGoal || !permitted) {
+        throw new Error(`the transcript requests ${entry.operation} of ${entry.signature}, outside the goal or the grant`);
       }
       awaiting = true;
     } else if (entry.type === "effects/v1:answered" && awaiting) {
