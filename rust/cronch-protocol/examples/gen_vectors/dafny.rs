@@ -33,7 +33,7 @@ fn source_with(text: &str, links: &[Reference]) -> Value {
     ])
 }
 
-fn goal(spec: &str) -> Goal {
+pub fn goal(spec: &str) -> Goal {
     goal_of(source(spec))
 }
 

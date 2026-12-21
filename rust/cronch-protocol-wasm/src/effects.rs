@@ -57,7 +57,7 @@ export interface EffectsOutcomeData extends EffectsOutcomeFields {
 /** An entry of a run's transcript. An answered entry's receipt is an execution/v1 receipt outcome. */
 export type EffectsEntryData =
   | { type: "effects/v1:started"; run: Hash; program: Hash; input: CborValue }
-  | { type: "effects/v1:requested"; use: bigint; operation: string; args: CborValue }
+  | { type: "effects/v1:requested"; signature: Hash; operation: string; args: CborValue }
   | { type: "effects/v1:answered"; response: CborValue; receipt?: Outcome }
   | { type: "effects/v1:halted"; result: CborValue }
   | { type: "effects/v1:stopped"; reason: Failure };
@@ -171,7 +171,7 @@ fn entry(value: &JsValue) -> Result<Entry> {
             input: cbor_field(value, "input")?,
         },
         effects::REQUESTED => Entry::Requested {
-            use_: uint_field(value, "use")?,
+            signature: hash(&string_field(value, "signature")?)?,
             operation: string_field(value, "operation")?,
             args: cbor_field(value, "args")?,
         },
@@ -210,11 +210,11 @@ fn entry_js(entry: &Entry) -> JsValue {
             effects::STARTED
         }
         Entry::Requested {
-            use_,
+            signature,
             operation,
             args,
         } => {
-            set(&data, "use", &JsValue::from(*use_));
+            set(&data, "signature", &signature.to_string().into());
             set(&data, "operation", &operation.into());
             set(&data, "args", &cbor::to_js(args));
             effects::REQUESTED

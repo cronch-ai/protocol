@@ -42,8 +42,8 @@ specifies how such a program is run, and what the party that runs it must check:
 - the checks that a **runner** makes (Section 8); and
 - the **federation signature** (Section 9), whose operations are calls of this protocol.
 
-The following are outside its scope: the binding of `effects` to each host language, which the
-host's language definition specifies ([EFFECTS], Section 7); the meaning of the operations of any
+The following are outside its scope: program goals and how a machine is evaluated, which each
+language that has them specifies ([EFFECTS], Section 6); the meaning of the operations of any
 signature other than the federation signature; the format of capabilities ([EXECUTION], Section
 1.1); and the association of runners' keys with runners.
 
@@ -74,7 +74,7 @@ This document uses the terms defined in [CORE], Section 1.3, in [BUDGET], Sectio
 [EXECUTION], Section 1.3, and in [EFFECTS], Section 1.3, and the following:
 
 Program
-: A complete construction of an effects goal that the runner's checker accepts.
+: A complete construction of a program goal that the runner's checker accepts (Section 3).
 
 Request, Response
 : An operation, with its arguments, that a machine emits; and the data with which it is resumed.
@@ -94,20 +94,20 @@ Outcome
 
 ## 2. Overview
 
-Note: A principal wants a program that pays overdue invoices, and that never pays an invoice
-twice. It states an effects goal: the program may use the operations `list_invoices` and `pay` of
-a signature for its accounting system, and every trace of it requests `pay` at most once per
-invoice. Nodes solve the goal with `solve`, as they would any other, and the principal checks the
-construction it receives, with the host's checker, as it would any other. The construction is then
-a program. The principal sends `effects/v1:run` to a runner it chooses, with an input and a grant
-that permits those two operations, each through an executor it chooses. The runner checks that the
-program is accepted, and that its goal uses no operation that the grant does not permit. It then
-steps the machine: at each request, it checks the request against the grant and the budget, has
-the executor perform it with `execution/v1:perform`, records the request and the receipt in the
-transcript, and resumes the machine with the response. When the machine halts, or
-the runner stops it, the runner signs an outcome with the result and the head of the transcript.
-The property that the goal states holds of the run's trace, because it holds of every trace of the
-program, whatever the responses.
+Note: A principal wants a program that pays overdue invoices, and that never pays an invoice twice.
+It states a program goal: the program may use the operations `list_invoices` and `pay` of a
+signature for its accounting system, and every trace of it requests `pay` at most once per invoice.
+Nodes solve the goal with `solve`, as they would any other, and the principal checks the
+construction it receives, with the goal language's checker, as it would any other. The construction
+is then a program. The principal sends `effects/v1:run` to a runner it chooses, with an input and a
+grant that permits those two operations, each through an executor it chooses. The runner checks that
+the program is accepted, and that its goal uses no operation that the grant does not permit. It then
+steps the machine: at each request, it checks the request against the grant and the budget, has the
+executor perform it with `execution/v1:perform`, records the request and the receipt in the
+transcript, and resumes the machine with the response. When the machine halts, or the runner stops
+it, the runner signs an outcome with the result and the head of the transcript. The property that
+the goal states holds of the run's trace, because it holds of every trace of the program, whatever
+the responses.
 
 ```mermaid
 sequenceDiagram
@@ -129,19 +129,13 @@ sequenceDiagram
 
 ## 3. Programs
 
-A **program** is a complete construction of a goal in the `effects` language [EFFECTS] that the
-runner's checker accepts. Its goal names the effect signatures and operations that it may request
-(its **uses**), and a property, in a host language, that every trace of it satisfies, for every
-input and every response ([EFFECTS], Section 6). Its term denotes a **machine** ([EFFECTS],
-Section 5): `start(input)` and `resume(state, response)`, each of which returns a state and an
-action, either a request `requested(use, operation, args)` or a halt `halted(result)`.
-
-A program is also a complete construction of a **program goal** of a language that defines them,
-such as `lean4` ([LEAN4], Section 10), that the runner's checker accepts. Its uses are those that
-the language reads from the goal, and its machine's requests name a use's signature by its content
-hash instead of by the use's index: `requested(signature, operation, args)`. In a transcript, such
-a request's `use` is the index of the first use of the goal with that signature whose operations
-include `operation`.
+A **program** is a complete construction of a **program goal** that the runner's checker accepts.
+A language defines its program goals, as `lean4` does ([LEAN4], Section 10). A program goal names
+the effect signatures and operations that its constructions may request (its **uses**), each
+signature by its content hash, and a property that every trace satisfies, for every input and every
+response. A program's term denotes a **machine** ([EFFECTS], Section 5): `start(input)` and
+`resume(state, response)`, each of which returns a state and an action, either a request
+`requested(signature, operation, args)` or a halt `halted(result)`.
 
 Everything up to a program is solved and checked by the core. This document specifies only how a
 program is run.
@@ -180,8 +174,8 @@ order of their encodings.
 : Optional. The `capability` that the runner sends to the executor with each `perform`
   ([EXECUTION], Section 3).
 
-A grant **covers** an effects goal or a program goal if, for every use of the goal, the grant has
-a permission for the use's signature whose `operations` include every operation of the use.
+A grant **covers** a program goal if, for every use of the goal, the grant has a permission for the
+use's signature whose `operations` include every operation of the use.
 
 A grant **attenuates** another if every permission of the first is a permission of the second with
 the same `signature`, `executor` and `capability`, and with `operations` that are a subset of the
@@ -299,7 +293,7 @@ started = {
 
 requested = {
   "type": "effects/v1:requested",
-  "use": uint,
+  "signature": hash,
   "operation": operation-name,
   "args": any,
 }
@@ -345,20 +339,20 @@ an outcome and show a single request, with its proof, to a third party.
 ### 6.2. Replay
 
 A transcript **replays** for a program if, beginning with `start(input)` for the input of its
-`started` entry, each action of the machine, evaluated as the host binding specifies, is the next
+`started` entry, each action of the machine, evaluated as the goal's language specifies, is the next
 entry of the transcript, and each `answered` entry's response resumes the machine to produce the
 following action, until the transcript ends. A transcript that ends in `stopped` replays if the
 entries before it do.
 
-Any node that holds the program, and trusts the host binding's evaluation, can decide whether a
+Any node that holds the program, and trusts its language's evaluation, can decide whether a
 transcript replays. A runner MUST produce only transcripts that replay. A node that finds that a
-transcript with a valid outcome does not replay has evidence that the runner, or the host's
+transcript with a valid outcome does not replay has evidence that the runner, or the language's
 evaluation, is faulty.
 
 Note: Replay confirms what the program requested, and that it requested nothing else. It does not
 confirm the responses, which are attested by the executors' receipts, or which an executor could
 have answered differently. The property of the goal holds of the trace whatever the responses were
-([EFFECTS], Section 6).
+([EFFECTS], Section 5).
 
 ## 7. Metering
 
@@ -403,9 +397,8 @@ A runner is in the trusted base of every run it answers. This section states wha
 A runner that receives a run MUST NOT perform any of its requests unless:
 
 1. the run's envelope is signed, and `signed/v1` required, as Section 5.1 requires;
-2. `program` is the content hash of a complete construction of an effects goal or a program goal
-   (Section 3), which the runner holds, and which a checker that the runner trusts has accepted
-   ([EFFECTS], Section 6);
+2. `program` is the content hash of a complete construction of a program goal (Section 3), which
+   the runner holds, and which a checker that the runner trusts has accepted;
 3. the grant is well-formed (Section 4), and covers the program's goal; and
 4. the input is data.
 
@@ -413,12 +406,12 @@ Otherwise it responds with a failure (Section 10), and does not start the run.
 
 ### 8.2. At Each Step
 
-A runner evaluates `start`, and then `resume`, as the host binding specifies. Before it performs
-a request `requested(use, operation, args)`, it MUST check that:
+A runner evaluates `start`, and then `resume`, as the goal's language specifies. Before it
+performs a request `requested(signature, operation, args)`, it MUST check that:
 
-1. `use` is the index of a use of the program's goal, or, for a program goal, `signature` is the
-   signature of one of its uses, and `operation` one of that use's operations;
-2. the grant permits `operation` for the use's signature;
+1. `signature` is the signature of a use of the program's goal, and `operation` one of that use's
+   operations;
+2. the grant permits `operation` for `signature`;
 3. `args` matches the operation's `args` rule;
 4. the budget allows it (Section 7); and
 5. if the operation is not `safe`, check 2 of Section 8.1 still holds: a checker that the runner
@@ -439,8 +432,8 @@ that restarts, and replays the transcript to recover its machine, sends the same
 that it may already have sent, and the executor does not perform it twice ([EXECUTION], Section 5).
 
 Note: Checks 1 and 2 cannot fail for a program that its checker accepted under a grant that covers
-its goal. A runner makes them anyway, since a defect in the host's evaluation, or in its checker,
-would otherwise let a request through that no proof covers.
+its goal. A runner makes them anyway, since a defect in the language's evaluation, or in its
+checker, would otherwise let a request through that no proof covers.
 
 ### 8.3. Stopping
 
@@ -451,7 +444,7 @@ is that reason, if:
   for check 3 or for a response that does not match its rule, `budget/v1:exhausted` for check 4,
   and `effects/v1:revoked` for check 5;
 - the deadline of the run passes: with `deadline/v1:expired` [DEADLINE];
-- the host's evaluation of a step fails, for example because it exceeds the runner's bounds on
+- the language's evaluation of a step fails, for example because it exceeds the runner's bounds on
   memory: with `refused`; or
 - the principal, or the runner's own policy, ends it: with `refused`.
 
@@ -553,7 +546,7 @@ receiver MUST NOT act on its content. A receiver that does not implement this ex
 reason as `unsolved`.
 
 `effects/v1:rejected`
-: The program is not a complete construction of an effects goal that the runner's checker accepts,
+: The program is not a complete construction of a program goal that the runner's checker accepts,
   or the runner cannot obtain it.
 
 `effects/v1:denied`
@@ -573,9 +566,8 @@ runner answers with an outcome, never a failure.
 
 Note: This section lists what the draft leaves open, for discussion before it is revised.
 
-- **Host bindings.** `lean4` defines program goals ([LEAN4], Section 10), and the effects goals
-  of [EFFECTS] are to be removed. A `verus` binding would make a Verus `fn` with a contract over
-  the trace a program.
+- **Other languages.** `lean4` defines program goals ([LEAN4], Section 10). A `verus` definition
+  would make a Verus `fn` with a contract over the trace a program.
 - **Long runs.** A run is answered once. `jobs/v1` applies only to `solve` ([JOBS], Section 2); it
   could apply to runs, with the transcript head as the job's head.
 - **Transcript calls.** Calls for an entry with its inclusion proof, and for a consistency proof
@@ -583,8 +575,8 @@ Note: This section lists what the draft leaves open, for discussion before it is
 - **Capabilities.** A grant names an executor and opaque capability bytes. An established format
   for attenuable capabilities could replace them.
 - **Effect models.** A signature states only shapes, so proofs hold for every response of the right
-  shape. A signature could carry a host-language model that constrains responses, such as that a
-  `read` returns what the last `write` wrote, which the executor is then trusted to honor.
+  shape. A signature could carry a model, in a goal's language, that constrains responses, such as
+  that a `read` returns what the last `write` wrote, which the executor is then trusted to honor.
 - **Concurrency.** A machine makes one request at a time. Concurrent requests need a richer action,
   and a rule for their order in the transcript.
 - **Termination.** No program is required to halt, and runs are bounded only by `effects/v1:steps`
@@ -594,8 +586,8 @@ Note: This section lists what the draft leaves open, for discussion before it is
 
 ## 12. Security Considerations
 
-**The trusted base of a run.** A run relies on the host's checker, which accepted the program; on
-the host's evaluation, which must compute what the checker reasoned about; on the runner, which
+**The trusted base of a run.** A run relies on the checker, which accepted the program; on the
+language's evaluation, which must compute what the checker reasoned about; on the runner, which
 checks every request; and on the executor of each operation, which acts in the world. The author of
 the program, and the nodes that proposed and solved it, are not trusted. Replay (Section 6.2) lets
 anyone check the runner's and the evaluation's part after the fact.
@@ -605,7 +597,7 @@ since the goal holds for every response. It can make the program act on false in
 the operations that it was granted.
 
 **Arguments carry data.** A grant bounds which operations a program requests, not what it sends in
-their arguments. A goal that must not disclose some input states so in `ensures`.
+their arguments. A goal that must not disclose some input states so in its property.
 
 **Untrusted responses.** `propose` returns what an arbitrary node sent, including text written to
 manipulate a model. A program that passes it on to a model should be proved to do only what its

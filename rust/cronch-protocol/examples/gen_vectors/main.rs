@@ -365,19 +365,13 @@ pub fn example_check_run() -> CheckRun {
 }
 
 fn pure_program_goal() -> Goal {
-    program_goal(arr(vec![]), "every run is a prefix of [halted (2 * n)]")
+    program_goal(&[], "every run is a prefix of [halted (2 * n)]")
 }
 
 fn effectful_program_goal() -> Goal {
     program_goal(
-        arr(vec![m(vec![
-            (
-                "signature",
-                signatures::signature("http").content_hash().to_link(),
-            ),
-            ("operations", arr(vec![t("get")])),
-        ])]),
-        "every run is a prefix of [requested get url, answered r, halted r]",
+        &[(signatures::signature("http").content_hash(), &["get"])],
+        "every run is a prefix of [requested http get url, answered r, halted r]",
     )
 }
 
@@ -426,18 +420,18 @@ fn figure() -> (Definition, Goal, Goal, Construction) {
     (d, g, h, c)
 }
 
-/// A program's goal: an effects goal over the example language, stating its uses and a property
-/// of every run.
-fn program_goal(uses: Value, ensures: &str) -> Goal {
-    Goal {
-        language: effects_language().content_hash(),
-        spec: m(vec![
-            ("type", t("effects/goal")),
-            ("host", example().to_link()),
-            ("uses", uses),
-            ("ensures", form("text", vec![("text", t(ensures))])),
-        ]),
-    }
+/// A program's goal, stated in the example language: the signatures and operations it may request,
+/// each signature by its content hash, and a property of every run, as `lean4` states one
+/// (spec/languages/lean4.md, Section 10.2).
+pub fn program_goal(uses: &[(Hash, &[&str])], ensures: &str) -> Goal {
+    let uses: Vec<String> = uses
+        .iter()
+        .map(|(signature, operations)| {
+            let operations: Vec<String> = operations.iter().map(|o| format!("{o:?}")).collect();
+            format!("(\"{signature}\", [{}])", operations.join(", "))
+        })
+        .collect();
+    stated(&format!("Goal [{}] ({ensures})", uses.join(", ")))
 }
 
 fn objects() -> Vec<(&'static str, Object)> {

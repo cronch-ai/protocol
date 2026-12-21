@@ -17,25 +17,9 @@ operation = {
 
 rule-name = tstr .regexp "[A-Za-z][A-Za-z0-9-]*"
 
-effects-goal = {
-  "type": "effects/goal",
-  "host": link,
-  "uses": [* use],
-  "ensures": form,
-}
-
-use = {
-  "signature": link,
-  "operations": [+ operation-name],
-}
-
 effects-prelude = {
   "type": "effects/prelude",
 }
 
 ; A unit of budget/v1, for example "budget/v1:requests" (budget-v1.md, Section 3).
 unit = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
-
-form = { "type": tstr .ne "", * tstr => any }
-
-link = #6.42(bstr .size 37)

@@ -5,29 +5,27 @@
 
 ## Abstract
 
-This document defines `effects`, the language family ([CORE], Section 4.1) in which effectful
-programs are stated. Its definitions are **effect signatures**, which declare operations and the
-shapes of their arguments and responses in CDDL [RFC8610]. Its goals are **effects goals**, which
-name the operations that a program may request, and a property that every run of it satisfies,
-written in a **host** language such as `lean4` [LEAN4]. Its constructions are terms of the host:
-state machines that emit requests and are resumed with responses, checked by the host's checker. How
-a program is run is the subject of `effects/v1` [EFFECTS-V1].
+This document defines `effects`, the language family ([CORE], Section 4.1) of **effect
+signatures**, which declare operations and the shapes of their arguments and responses in CDDL
+[RFC8610]. It also states, for every language, what an effectful program is: a state machine that
+emits requests and is resumed with responses, and a **program goal**, which names the operations
+that a program may request and a property that every run of it satisfies. A language that has
+programs, such as `lean4` [LEAN4], defines its program goals itself, and a program is checked by
+that language's checker. How a program is run is the subject of `effects/v1` [EFFECTS-V1].
 
 ## Status of This Document
 
-This document is a draft for discussion, and is subject to change. It has no test vectors yet,
-and binds no host. Implementations based on it should expect incompatible revisions before version
-1 of the core is finalized.
+This document is a draft for discussion, and is subject to change. Implementations based on it
+should expect incompatible revisions before version 1 of the core is finalized.
 
 ## 1. Introduction
 
 ### 1.1. Scope
 
-This document specifies, for effectful programs, the family's forms and its language: the
-encoding of signatures and goals (Sections 2 to 4), and what its checkers decide ([CORE],
-Section 7), composition and acceptance (Section 6), together with the semantics of a program as a machine
-(Section 5) on which acceptance rests. Composition and acceptance are delegated to a host, under a
-binding that the host's language definition specifies (Section 7).
+This document specifies the family's forms and its language: the encoding of effect signatures,
+and what its checkers decide of them (Sections 2 and 3). It also specifies what a program goal
+states (Section 4), the semantics of a program as a machine (Section 5), and what a language that
+has programs specifies (Section 6).
 
 The meaning of each operation, the running of programs, and the checks that a runner makes are
 outside its scope. [EXECUTION] performs operations, and [EFFECTS-V1] runs programs.
@@ -56,13 +54,9 @@ Operation
 : A named action of an effect signature, with the CDDL rules that its arguments and its response
   match, and its safety (Section 3).
 
-Host
-: The language in which an effectful program, and the property it satisfies, are written
-  (Section 7).
-
-Effects goal
-: A goal in this language: the operations a program may use, and the property its runs satisfy
-  (Section 4).
+Program goal
+: A goal, in a language that has programs, that states the operations a program may use, and the
+  property its runs satisfy (Section 4).
 
 Machine
 : The semantics of a program: an initial step, and a step that resumes it with a response
@@ -83,8 +77,7 @@ effects-prelude = { "type": "effects/prelude" }
 ```
 
 `vectors/objects.json` gives the content hashes of the family and of the language. Its definitions
-are effect signatures, and its goals are effects goals. Its constructions are terms of the host
-language, which the host checks.
+are effect signatures. It has no goals and no constructions.
 
 ## 3. Effect Signatures
 
@@ -148,45 +141,29 @@ does not rest on that prose.
 Note: Showing output to a person, and asking a person to approve a step, are operations like any
 other. A signature for them is a separate document.
 
-## 4. Effects Goals
+## 4. Program Goals
 
-```cddl
-effects-goal = {
-  "type": "effects/goal",
-  "host": link,
-  "uses": [* use],
-  "ensures": form,
-}
+A **program goal** is a goal, in a language that has programs (Section 6), that states:
 
-use = {
-  "signature": link,
-  "operations": [+ operation-name],
-}
-```
+- its **uses**: the operations that a program may request, grouped by the effect signature that
+  declares them, each signature named by its content hash. The uses MAY be empty: the goal is then
+  of a pure program, which halts without requesting anything; and
+- a **property** of an input and a trace (Section 5).
 
-The `spec` of an effects goal is the form `effects/goal`.
+A construction satisfies a program goal if its term is a machine for which every trace, for every
+input, satisfies:
 
-`host`
-: A link to the host language (Section 7). It MUST NOT link to a language of this family.
-
-`uses`
-: The operations that the program may request, grouped by the effect signature that declares
-  them. Each `signature` MUST link to a well-formed effect signature, and the uses MUST appear in
-  strictly ascending order of the encodings of their `signature`. Each use's
-  `operations` MUST be operations that its signature declares, in strictly ascending order of their
-  encodings. `uses` MAY be empty: the goal is then of a pure program, which halts without
-  requesting anything.
-
-`ensures`
-: A specification in a form of the host language, which the host binding (Section 7) reads as a
-  property of an input and a trace.
-
-This language defines no identity function ([CORE], Section 7). An effects goal's identity hash for
-`reuse/v1` is its content hash.
+1. **Uses.** Each request in the trace names the signature of a use of the goal, and one of that
+   use's operations; and
+2. **Property.** The property holds of the input and the trace.
 
 Note: The uses are the capabilities of the program, named in its type, as a list that a node reads
-without the host's toolchain. A runner compares them with a grant ([EFFECTS-V1], Section 8) before
-it runs anything.
+without the language's toolchain. A runner compares them with a grant ([EFFECTS-V1], Section 8)
+before it runs anything.
+
+Note: The set of traces is closed under prefixes (Section 5), so condition 2 is a safety property:
+it holds of every run, however early a runner stops it ([EFFECTS-V1], Section 8). A property that a
+run eventually halts is not one that a trace can show, and this document does not state one.
 
 Note: With no uses, every program, pure or effectful, is stated and run the same way. A pure
 `double` is `start(n) = halt(2 * n)`, under the property that every trace is a prefix of
@@ -199,19 +176,19 @@ A machine is a pair of functions over a state, whose type the program chooses:
 - `start(input)`, which returns a state and an action; and
 - `resume(state, response)`, which returns a state and an action.
 
-An **action** is either a request, of an operation, named by the index of a use and its name, with
-arguments that are data; or a halt, with a result that is data. The input, each response and the
-result are data.
+An **action** is either a request, of an operation, named by its signature's content hash and its
+name, with arguments that are data; or a halt, with a result that is data. The input, each response
+and the result are data.
 
 A **trace** of a machine for an input is a sequence of events, each:
 
-- `requested(use, operation, args)`;
+- `requested(signature, operation, args)`;
 - `answered(response)`; or
 - `halted(result)`.
 
-The **event** of an action is `requested(use, operation, args)` for a request, and `halted(result)`
-for a halt. The traces of a machine for an input are the smallest set that contains the empty
-sequence and:
+The **event** of an action is `requested(signature, operation, args)` for a request, and
+`halted(result)` for a halt. The traces of a machine for an input are the smallest set that contains
+the empty sequence and:
 
 - the sequence of one event, that of the action of `start(input)`; and
 - for each trace `t` that ends in a request, whose state after its last action is `s`, and for every
@@ -221,63 +198,44 @@ sequence and:
 A run follows one trace, from its start, and is stopped or halts at one of its events.
 
 Note: The response in a trace is any datum, not only one that matches the operation's response rule,
-so a host need not reason about CDDL. A runner never resumes a machine with a response that does not
-match ([EFFECTS-V1], Section 8), so a program loses nothing by handling only the responses it
+so a language need not reason about CDDL. A runner never resumes a machine with a response that does
+not match ([EFFECTS-V1], Section 8), so a program loses nothing by handling only the responses it
 expects and halting otherwise.
 
-Note: A machine's state is data of the host, not a closure. A runner may therefore suspend a run,
-move it, or keep it across a restart; and replaying a transcript ([EFFECTS-V1], Section 6.2) needs
-only the program, the input and the responses.
+Note: A machine's state is a value of the program's language, not a closure. A runner may therefore
+suspend a run, move it, or keep it across a restart; and replaying a transcript ([EFFECTS-V1],
+Section 6.2) needs only the program, the input and the responses.
 
-## 6. Constructions, Composition and Acceptance
+## 6. Languages with Programs
 
-The `term` of a construction of an effects goal is in a form of the host language, and the goals
-it cites are goals of the host language. Composition is the host's composition.
+A language **has programs** if its language definition specifies:
 
-A construction `C` is accepted against an effects goal `G` if and only if it is accepted against
-the host goal that the host binding derives from `G`, and satisfies `G` if and only if it
-satisfies that host goal. That goal states that the term is a machine (Section 5) for which every
-trace, for every input, satisfies:
-
-1. **Uses.** Each request in the trace names a use of `G`, by its index in `uses`, and one of that
-   use's `operations`; and
-2. **Ensures.** The property that `ensures` states holds of the input and the trace.
-
-Note: The set of traces is closed under prefixes (Section 5), so condition 2 is a safety property:
-it holds of every run, however early a runner stops it ([EFFECTS-V1], Section 8). A property that a
-run eventually halts is not one that a trace can show, and this document does not state one.
-
-## 7. Host Bindings
-
-A language is a **host** of `effects` if its language definition specifies a binding, which
-states:
-
-1. the host types that represent data, events and machines, as Section 5 describes them;
-2. the host goal that it derives from an effects goal, and so the obligation of Section 6;
+1. its program goals (Section 4), and how a node reads a program goal's uses, which MUST need no
+   more than the goal object and the references of that language's own declarations;
+2. the values that represent data, events and machines, as Section 5 describes them;
 3. how a node evaluates the initial step and the resuming step of a machine, which MUST be
    deterministic: the same machine, input and responses always produce the same requests and
    result; and
-4. how data is converted to and from its host representation, which MUST be a bijection between
-   data and the host values that represent it.
+4. how data is converted to and from the values that represent it, which MUST be a bijection
+   between data and those values.
 
-Note: This document binds no host. Appendix A sketches a binding for `lean4`, which belongs in
-`lean4.md`.
+Note: `lean4` has programs ([LEAN4], Section 10).
 
-## 8. Security Considerations
+## 7. Security Considerations
 
 **Shapes, not truth.** An effect signature states the shapes of responses, not what an operation
 does. A proof about a program holds for every response, so an executor that responds falsely
 cannot make a program violate its goal. It can make the program act on false information.
 
 **Arguments carry data.** The uses of a goal bound which operations a program requests, not what it
-sends in their arguments. A goal that must not disclose some input states so in `ensures`.
+sends in their arguments. A goal that must not disclose some input states so in its property.
 
-**Trust in the host.** A program is checked by the host's checker, and run by the host's
-evaluation, which a binding places in the trusted base of every run.
+**Trust in the language.** A program is checked by its language's checker, and run by its
+language's evaluation, which that language places in the trusted base of every run.
 
-## 9. References
+## 8. References
 
-### 9.1. Normative References
+### 8.1. Normative References
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
@@ -304,62 +262,10 @@ evaluation, which a binding places in the trusted base of every run.
 : Fielding, R., Ed., Nottingham, M., Ed., and J. Reschke, Ed., "HTTP Semantics", STD 97, RFC 9110,
   June 2022, <https://www.rfc-editor.org/info/rfc9110>.
 
-### 9.2. Informative References
+### 8.2. Informative References
 
 [EXECUTION]
 : "Cronch Federation Protocol: Execution of Effects", version 1, `spec/execution-v1.md`.
 
 [LEAN4]
 : "Cronch Federation Protocol: Lean 4", `spec/languages/lean4.md`.
-
-[ITREES]
-: Xia, L., Zakowski, Y., He, P., Hur, C., Malecha, G., Pierce, B., and S. Zdancewic, "Interaction
-  Trees: Representing Recursive and Impure Programs in Coq", POPL 2020,
-  <https://doi.org/10.1145/3371119>.
-
-## Appendix A. A Binding for `lean4` (Informative)
-
-Note: This sketch shows the shape of a binding (Section 7). It is not normative, and its names
-are placeholders for definitions that a `lean4` binding would fix, as kernel-form definitions with
-content hashes.
-
-```lean
-inductive Data where
-  | uint  (n : Nat)
-  | bytes (b : ByteArray)
-  | text  (s : String)
-  | array (xs : List Data)
-  | map   (kvs : List (String × Data))
-
-inductive Action where
-  | request (use : Nat) (operation : String) (args : Data)
-  | halt    (result : Data)
-
-inductive Event where
-  | requested (use : Nat) (operation : String) (args : Data)
-  | answered  (response : Data)
-  | halted    (result : Data)
-
-structure Machine where
-  State  : Type
-  start  : Data → State × Action
-  resume : State → Data → State × Action
-```
-
-The traces of Section 5 are an inductive predicate `Machine.Trace m input : List Event → Prop`,
-and the host goal derived from an effects goal with `n` uses, whose `i`-th use permits the
-operations `ops i`, and whose `ensures` is `E : Data → List Event → Prop`, is
-
-```lean
-{ m : Machine //
-    ∀ input t, m.Trace input t →
-      (∀ u o a, Event.requested u o a ∈ t → u < n ∧ o ∈ ops u) ∧ E input t }
-```
-
-A construction's term is a term of that type. A node evaluates `start` and `resume` with the
-compiled code of the release that the binding names, which the binding then places in the trusted
-base. A machine that is a planner keeps its sketch and its open holes in `State`, as data, and the
-goals and constructions it handles are `Data`, since every object is a map in the profile.
-
-Note: This is the "free monad as a state machine" of [ITREES], with the continuation made into
-data, so that a run can be suspended and replayed.

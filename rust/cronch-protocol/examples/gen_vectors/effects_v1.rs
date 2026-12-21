@@ -114,7 +114,7 @@ fn halted_transcript(request: &Envelope) -> Vec<Entry> {
             input: t(URL),
         },
         Entry::Requested {
-            use_: 0,
+            signature: http(),
             operation: "get".into(),
             args: t(URL),
         },
@@ -598,10 +598,10 @@ pub fn vectors() -> Json {
         ]),
     ));
     out.push(invalid_entry_vector(
-        "a requested entry whose use is text",
+        "a requested entry whose signature is text",
         m(vec![
             ("type", t(effects::REQUESTED)),
-            ("use", t("0")),
+            ("signature", t(&http().to_string())),
             ("operation", t("get")),
             ("args", t(URL)),
         ]),

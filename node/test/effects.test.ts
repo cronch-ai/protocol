@@ -30,7 +30,7 @@ function honestTrace(request: Envelope): EffectsEntryData[] {
   const data = cronch.effectsRunOf(request)!;
   return [
     { type: "effects/v1:started", run: cronch.requestHash(request), program: data.program, input: data.input },
-    { type: "effects/v1:requested", use: 0n, operation: "get", args: data.input },
+    { type: "effects/v1:requested", signature: http_, operation: "get", args: data.input },
     { type: "effects/v1:answered", response: page },
     { type: "effects/v1:halted", result: page },
   ];
@@ -141,13 +141,13 @@ test("A rejects a transcript that isn't the one signed, or that the grant doesn'
       "a request of an operation the use doesn't have",
       { ...honest, trace: swapped("effects/v1:requested", (e) => ({ ...e, operation: "put" })) },
       (e) => e,
-      /requests put of use 0, outside the grant/,
+      /requests put of .*, outside the goal or the grant/,
     ],
     [
-      "a request of a use the goal doesn't have",
-      { ...honest, trace: swapped("effects/v1:requested", (e) => ({ ...e, use: 1n })) },
+      "a request of a signature the goal doesn't have",
+      { ...honest, trace: swapped("effects/v1:requested", (e) => ({ ...e, signature: program })) },
       (e) => e,
-      /requests get of use 1, outside the grant/,
+      /requests get of .*, outside the goal or the grant/,
     ],
     [
       "another run's transcript",
@@ -163,7 +163,7 @@ test("A rejects a transcript that isn't the one signed, or that the grant doesn'
     ],
     [
       "two requests with no answer between them",
-      { ...honest, trace: swapped("effects/v1:answered", (e) => ({ type: "effects/v1:requested", use: 0n, operation: "get", args: "https://example.com/" })) },
+      { ...honest, trace: swapped("effects/v1:answered", (e) => ({ type: "effects/v1:requested", signature: http_, operation: "get", args: "https://example.com/" })) },
       (e) => e,
       /requested out of order/,
     ],
@@ -183,5 +183,5 @@ test("A checks the grant against the run's own grant, not the goal's uses alone"
     const narrow = { ...runOf(bKey), grant: [] };
     const ran = await run(a, b.peer, narrow);
     assert.ok("outcome" in ran);
-    assert.throws(() => checkTranscript(ran, uses, b.entries(ran)), /outside the grant/);
+    assert.throws(() => checkTranscript(ran, uses, b.entries(ran)), /outside the goal or the grant/);
   }));

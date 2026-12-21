@@ -56,7 +56,7 @@ started = {
 
 requested = {
   "type": "effects/v1:requested",
-  "use": uint,
+  "signature": hash,
   "operation": operation-name,
   "args": any,
 }

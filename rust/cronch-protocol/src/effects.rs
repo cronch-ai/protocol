@@ -353,7 +353,7 @@ pub enum Entry {
         input: Value,
     },
     Requested {
-        use_: u64,
+        signature: Hash,
         operation: String,
         args: Value,
     },
@@ -385,13 +385,13 @@ impl Entry {
                 ],
             ),
             Entry::Requested {
-                use_,
+                signature,
                 operation,
                 args,
             } => (
                 REQUESTED,
                 vec![
-                    ("use", Value::Uint(*use_)),
+                    ("signature", wire::hash(signature)),
                     ("operation", wire::text(operation)),
                     ("args", wire::clone_value(args)),
                 ],
@@ -431,7 +431,7 @@ impl Entry {
                 input: f.required("input")?,
             },
             REQUESTED => Entry::Requested {
-                use_: to_uint(f.required("use")?, "a use that isn't an integer")?,
+                signature: wire::to_hash(&f.required("signature")?)?,
                 operation: to_operation(f.required("operation")?)?,
                 args: f.required("args")?,
             },
