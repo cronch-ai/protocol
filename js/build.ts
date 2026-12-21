@@ -44,6 +44,35 @@ run("wasm-bindgen", [
   path.join(target, "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
 ], here);
 
+// The Lean releases' languages and built-in summaries (lean4.ts), from the exports of their built-ins
+// that vectors/lean4.json's `languages` lists: translated once here, so the package ships the
+// result and not the exports.
+const cronch = await import(path.join(here, "pkg", "cronch_protocol.js"));
+cronch.initSync({ module: fs.readFileSync(path.join(here, "pkg", "cronch_protocol_bg.wasm")) });
+const lean4 = path.join(here, "..", "vectors", "lean4");
+const exports = fs
+  .readdirSync(lean4)
+  .filter((f) => /^builtins.*\.ndjson$/.test(f))
+  .map((f) => fs.readFileSync(path.join(lean4, f), "utf8"));
+const languages: Record<string, string> = JSON.parse(
+  fs.readFileSync(path.join(here, "..", "vectors", "lean4.json"), "utf8"),
+).languages;
+const releases = Object.keys(languages).map((release) => {
+  const text = exports.find((e) => JSON.parse(e.slice(0, e.indexOf("\n"))).meta.lean.version === release);
+  if (text === undefined) throw new Error(`no export of Lean ${release}'s built-ins in vectors/lean4`);
+  const { meta } = JSON.parse(text.slice(0, text.indexOf("\n")));
+  const t = cronch.lean4Translate(text, {});
+  const language = t.objects.find((o: unknown) => cronch.contentHash(o) === t.language);
+  return {
+    release,
+    commit: meta.lean.githash,
+    language: Buffer.from(cronch.encodeObject(language)).toString("hex"),
+    summary: t.refs,
+  };
+});
+fs.writeFileSync(path.join(here, "lean4-releases.json"), JSON.stringify(releases));
+run(process.execPath, [path.join(here, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.lean4.json"], here);
+
 // The reference node and the conformance suite (../node), compiled to JavaScript so the package
 // can ship them as `cronch-protocol/node`, `cronch-protocol/conformance` and the bin
 // `cronch-conformance`: Node.js won't strip TypeScript's types from a file in node_modules.

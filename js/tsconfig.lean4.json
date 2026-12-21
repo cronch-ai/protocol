@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.node.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    "outDir": "pkg",
+    "resolveJsonModule": true
+  },
+  "files": ["lean4.ts"]
+}

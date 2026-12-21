@@ -37,6 +37,16 @@ command that checks any node by its URL and key:
 npx cronch-conformance http://127.0.0.1:8787/ --key <node key>
 ```
 
+And the Lean releases whose built-ins it translates (`lean4.ts`), each with its commit, its
+`lean4` language and the summary of its built-ins that `lean4Translate` takes, so a node needn't
+translate the built-ins itself:
+
+```js
+import { lean4Releases } from "cronch-protocol/lean4";
+
+const [{ release, language, summary }] = lean4Releases(); // "4.35.0", language A, ...
+```
+
 To build and test it:
 
 ```sh

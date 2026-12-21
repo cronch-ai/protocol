@@ -7,3 +7,4 @@ node_modules/
 __pycache__/
 .lean/
 .nanoda/
+js/lean4-releases.json

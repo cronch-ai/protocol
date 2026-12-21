@@ -6,6 +6,7 @@ import { test } from "node:test";
 import * as cronch from "./cronch.ts";
 import { hex, thrown, unchecked, unhex } from "./cronch.ts";
 import type { CronchObject, Hash, Lean4Ref } from "./cronch.ts";
+import { lean4Releases } from "cronch-protocol/lean4";
 
 const dir = path.join(import.meta.dirname, "..", "..", "vectors");
 // A hash's text form is base32, whose alphabet does not sort as the digest does.
@@ -329,6 +330,34 @@ test("dafny.json", () => {
         rejection(() => cronch.dafnyModule(...args));
       }
     }
+  }
+});
+
+test("lean4Releases: lean4.json's releases, each with its language and built-ins' summary", () => {
+  const file = vectorFile("lean4.json");
+  const releases = lean4Releases();
+  assert.deepEqual(releases.map((r) => r.release), Object.keys(file.languages));
+  for (const r of releases) {
+    // Its language is the one lean4.json names for it.
+    assert.equal(cronch.contentHash(r.language), file.languages[r.release], r.release);
+    // Its commit is its export of the built-ins', and its summary what lean4.json gives that
+    // export's translation.
+    const builtins = file.translations.find((t: { with: string | null; language: Hash }) =>
+      t.with === null && t.language === file.languages[r.release]);
+    const ndjson = fs.readFileSync(path.join(dir, builtins.export), "utf8");
+    const { meta } = JSON.parse(ndjson.slice(0, ndjson.indexOf("\n")));
+    assert.equal(r.commit, meta.lean.githash, r.release);
+    assert.deepEqual(r.summary, builtins.refs, r.release);
+  }
+  // And the summary does its job: each export lean4.json translates "with" a release's built-ins
+  // gives the same language and objects translated with that release's summary instead.
+  for (const t of file.translations.filter((t: { with: string | null }) => t.with !== null)) {
+    const release = releases.find((r) =>
+      cronch.contentHash(r.language) === file.translations.find((b: { export: string }) => b.export === t.with).language);
+    assert.ok(release, t.export);
+    const made = cronch.lean4Translate(fs.readFileSync(path.join(dir, t.export), "utf8"), release.summary);
+    assert.equal(made.language, t.language, t.export);
+    assert.deepEqual(made.objects.map((o) => cronch.contentHash(o)).sort(byDigest), t.objects, t.export);
   }
 });
 

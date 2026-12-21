@@ -23,6 +23,10 @@
       "types": "./pkg/node/conformance.d.ts",
       "default": "./pkg/node/conformance.js"
     },
+    "./lean4": {
+      "types": "./pkg/lean4.d.ts",
+      "default": "./pkg/lean4.js"
+    },
     "./vectors/messages.json": "./pkg/vectors/messages.json",
     "./cronch_protocol.wasm": "./pkg/cronch_protocol_bg.wasm"
   },

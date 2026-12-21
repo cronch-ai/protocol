@@ -107,7 +107,7 @@ generator, the platform in `scripts/lean4_builtins.gleam` from the vendored `bui
 New export:
 
 ```ts
-lean4Releases(): { release: string; commit: string; language: CronchObject; summary: [string, Lean4Ref][] }[]
+lean4Releases(): { release: string; commit: string; language: CronchObject; summary: Record<string, Lean4Ref> }[]
 ```
 
 The data is what `gen_vectors` already computes, written into the package at build time. It is

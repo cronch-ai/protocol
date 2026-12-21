@@ -1,8 +1,8 @@
 // The package as a user installs it: `npm pack`, installed into an empty project, which then
-// imports the reference node from `cronch-protocol/node` and fetches an object from one node
-// with another, then runs the conformance suite against that node, both from
-// `cronch-protocol/conformance` and as the `cronch-conformance` bin, with nothing from this
-// repository on its path.
+// reads the Lean releases from `cronch-protocol/lean4`, imports the reference node from
+// `cronch-protocol/node` and fetches an object from one node with another, then runs the
+// conformance suite against that node, both from `cronch-protocol/conformance` and as the
+// `cronch-conformance` bin, with nothing from this repository on its path.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -20,8 +20,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { call, newKey, put, serve } from "cronch-protocol/node";
 import { conformance } from "cronch-protocol/conformance";
+import { lean4Releases } from "cronch-protocol/lean4";
 import type { Key, Node } from "cronch-protocol/node";
 import type { CronchObject } from "cronch-protocol";
+import { contentHash } from "cronch-protocol";
+
+assert.deepEqual(lean4Releases().map((r) => [r.release, contentHash(r.language)]), [
+  ["4.35.0", "bafyreicjssppqoqsq3qiguccessmewa7jnghsxrsahpyoxbtmwmdfwen6y"],
+  ["4.37.0-rc1", "bafyreihj7ayt7mesm2tgp5ppsetlujcn35tsup62bprifgee5kvapy7d5e"],
+]);
 
 const b: Node = { key: newKey(), objects: new Map(), solve: () => undefined };
 const object: CronchObject = {
