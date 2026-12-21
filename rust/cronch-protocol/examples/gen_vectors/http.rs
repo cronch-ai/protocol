@@ -9,17 +9,31 @@ use std::collections::BTreeSet;
 
 const ENDPOINT: &str = "https://node.example/";
 
+/// 16 MiB, the reference node's limit.
+const MAX_MESSAGE_BYTES: u64 = 16 * 1024 * 1024;
+
 fn texts(items: &[&str]) -> BTreeSet<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
 fn descriptor(endpoint: &str, extensions: &[&str], languages: &[Hash], keys: &[Key]) -> Descriptor {
+    sized(endpoint, extensions, languages, keys, MAX_MESSAGE_BYTES)
+}
+
+fn sized(
+    endpoint: &str,
+    extensions: &[&str],
+    languages: &[Hash],
+    keys: &[Key],
+    max_message_bytes: u64,
+) -> Descriptor {
     Descriptor::new(
         endpoint.to_string(),
         BTreeSet::from([1]),
         texts(extensions),
         languages.iter().copied().collect(),
         keys.iter().copied().collect(),
+        max_message_bytes,
     )
     .unwrap()
 }
@@ -33,6 +47,7 @@ fn by_hand(changes: Vec<(&str, Option<Value>)>) -> Vec<u8> {
         ("extensions", arr(vec![t("budget/v1")])),
         ("languages", arr(vec![super::lean4::lean().to_link()])),
         ("keys", arr(vec![])),
+        ("max_message_bytes", u(MAX_MESSAGE_BYTES)),
     ];
     for (key, value) in changes {
         fields.retain(|(k, _)| *k != key);
@@ -79,12 +94,56 @@ pub fn vectors() -> Json {
             "a node with an Ed25519 key and a key of both algorithms",
             descriptor(ENDPOINT, &["signed/v1"], &[], &[key_c, key_a]),
         ),
+        (
+            "a node that takes messages of up to 1 MiB",
+            sized(ENDPOINT, &[], &[], &[], 1024 * 1024),
+        ),
+        (
+            "a size past 32 bits",
+            sized(ENDPOINT, &[], &[], &[], 1 << 32),
+        ),
+        (
+            "an http endpoint on 127.0.0.1, with a port",
+            descriptor("http://127.0.0.1:8787/", &["signed/v1"], &[], &[key_a]),
+        ),
+        (
+            "an http endpoint on [::1]",
+            descriptor("http://[::1]/", &[], &[], &[]),
+        ),
+        (
+            "an http endpoint on localhost, with a port and a path",
+            descriptor("http://localhost:8080/cronch", &[], &[], &[]),
+        ),
     ];
     let version = |n: u64| u(n);
     let invalid: Vec<(&str, Vec<u8>)> = vec![
         (
             "an http endpoint",
             by_hand(vec![("endpoint", Some(t("http://node.example/")))]),
+        ),
+        (
+            "an http endpoint on another loopback address",
+            by_hand(vec![("endpoint", Some(t("http://127.0.0.2/")))]),
+        ),
+        (
+            "an http endpoint on a host that starts with localhost",
+            by_hand(vec![("endpoint", Some(t("http://localhost.example/")))]),
+        ),
+        (
+            "an http endpoint on localhost in capitals",
+            by_hand(vec![("endpoint", Some(t("http://LOCALHOST/")))]),
+        ),
+        (
+            "an http endpoint on 127.0.0.1 with userinfo",
+            by_hand(vec![("endpoint", Some(t("http://user@127.0.0.1/")))]),
+        ),
+        (
+            "an http endpoint on 127.0.0.1 with an empty port",
+            by_hand(vec![("endpoint", Some(t("http://127.0.0.1:/")))]),
+        ),
+        (
+            "an http endpoint on 127.0.0.1 with a port that isn't digits",
+            by_hand(vec![("endpoint", Some(t("http://127.0.0.1:http/")))]),
         ),
         (
             "an endpoint with no authority",
@@ -183,6 +242,21 @@ pub fn vectors() -> Json {
             by_hand(vec![("keys", Some(arr(vec![item(&key_b), item(&key_a)])))]),
         ),
         ("without keys", by_hand(vec![("keys", None)])),
+        (
+            "without max_message_bytes",
+            by_hand(vec![("max_message_bytes", None)]),
+        ),
+        // The size 16777216 (`1a01000000`) replaced by -1 (`20`).
+        ("a negative max_message_bytes", {
+            let canonical = hex(&by_hand(vec![]));
+            let size = "6d61785f6d6573736167655f62797465731a01000000";
+            assert!(canonical.contains(size));
+            unhex(&canonical.replace(size, "6d61785f6d6573736167655f627974657320"))
+        }),
+        (
+            "max_message_bytes as text",
+            by_hand(vec![("max_message_bytes", Some(t("16777216")))]),
+        ),
         ("another type", by_hand(vec![("type", Some(t("peer")))])),
         (
             "an undefined key",
@@ -210,6 +284,7 @@ pub fn vectors() -> Json {
             "extensions": d.extensions(),
             "languages": d.languages().iter().map(Hash::to_string).collect::<Vec<_>>(),
             "keys": keys,
+            "max_message_bytes": d.max_message_bytes(),
         }));
     }
     for (name, bytes) in invalid {
@@ -217,7 +292,7 @@ pub fn vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": "invalid" }));
     }
     json!({
-        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `languages` (each as the text form of its link) and `keys` (each key as hex), the lists as sets. A receiver MUST reject an invalid vector; `error` is `invalid`.",
+        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `languages` (each as the text form of its link), `keys` (each key as hex), the lists as sets, and `max_message_bytes`. A receiver MUST reject an invalid vector; `error` is `invalid`.",
         "vectors": out,
     })
 }

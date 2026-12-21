@@ -1594,6 +1594,7 @@ struct DescriptorVector {
     extensions: Option<BTreeSet<String>>,
     languages: Option<BTreeSet<String>>,
     keys: Option<BTreeSet<String>>,
+    max_message_bytes: Option<u64>,
     error: Option<String>,
 }
 
@@ -1637,6 +1638,12 @@ fn http_descriptors() {
         assert_eq!(Some(&languages), v.languages.as_ref(), "{}", v.name);
         let keys: BTreeSet<String> = d.keys().iter().map(|k| k.to_string()).collect();
         assert_eq!(Some(&keys), v.keys.as_ref(), "{}", v.name);
+        assert_eq!(
+            Some(d.max_message_bytes()),
+            v.max_message_bytes,
+            "{}",
+            v.name
+        );
     }
 }
 

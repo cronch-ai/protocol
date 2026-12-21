@@ -23,6 +23,7 @@ pub struct Descriptor {
     extensions: BTreeSet<String>,
     languages: BTreeSet<Hash>,
     keys: BTreeSet<Key>,
+    max_message_bytes: u64,
 }
 
 impl Descriptor {
@@ -32,6 +33,7 @@ impl Descriptor {
         extensions: BTreeSet<String>,
         languages: BTreeSet<Hash>,
         keys: BTreeSet<Key>,
+        max_message_bytes: u64,
     ) -> Option<Descriptor> {
         if !is_endpoint(&endpoint)
             || versions.is_empty()
@@ -45,6 +47,7 @@ impl Descriptor {
             extensions,
             languages,
             keys,
+            max_message_bytes,
         })
     }
 
@@ -67,6 +70,12 @@ impl Descriptor {
 
     pub fn keys(&self) -> &BTreeSet<Key> {
         &self.keys
+    }
+
+    /// The size, in bytes, of the largest message the node processes: larger ones are answered
+    /// `413 Content Too Large`.
+    pub fn max_message_bytes(&self) -> u64 {
+        self.max_message_bytes
     }
 
     pub fn encode(&self) -> Vec<u8> {
@@ -98,6 +107,7 @@ impl Descriptor {
             ("extensions", texts(&self.extensions)),
             ("languages", Value::Array(languages)),
             ("keys", Value::Array(keys)),
+            ("max_message_bytes", Value::Uint(self.max_message_bytes)),
         ]))
     }
 
@@ -117,17 +127,48 @@ impl Descriptor {
             let encoding = cbor::encode(&v);
             Ok((Key::decode(&encoding)?, encoding))
         })?;
+        let max_message_bytes = match f.required("max_message_bytes")? {
+            Value::Uint(n) => n,
+            _ => return Err(Error::Invalid("a size that isn't an integer")),
+        };
         f.finish()?;
-        Descriptor::new(endpoint, versions, extensions, languages, keys)
-            .ok_or(Error::Invalid("not a valid descriptor"))
+        Descriptor::new(
+            endpoint,
+            versions,
+            extensions,
+            languages,
+            keys,
+            max_message_bytes,
+        )
+        .ok_or(Error::Invalid("not a valid descriptor"))
     }
 }
 
-/// An absolute URI whose scheme is `https`, with an authority that isn't empty.
+/// An absolute URI whose scheme is `https`, with an authority that isn't empty, or whose scheme
+/// is `http`, with a loopback authority.
 fn is_endpoint(s: &str) -> bool {
-    s.strip_prefix("https://")
-        .and_then(|rest| rest.split(['/', '?', '#']).next())
-        .is_some_and(|authority| !authority.is_empty())
+    match (s.strip_prefix("https://"), s.strip_prefix("http://")) {
+        (Some(rest), _) => !authority(rest).is_empty(),
+        (_, Some(rest)) => is_loopback(authority(rest)),
+        _ => false,
+    }
+}
+
+/// The authority of a URI, given what follows its `scheme://`.
+fn authority(rest: &str) -> &str {
+    rest.split(['/', '?', '#']).next().unwrap_or_default()
+}
+
+/// `127.0.0.1`, `[::1]` or `localhost`, with or without a port of one or more digits.
+fn is_loopback(authority: &str) -> bool {
+    ["127.0.0.1", "[::1]", "localhost"].iter().any(|host| {
+        authority.strip_prefix(host).is_some_and(|port| {
+            port.is_empty()
+                || port
+                    .strip_prefix(':')
+                    .is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
+        })
+    })
 }
 
 fn text_item(value: Value) -> Result<(String, Vec<u8>), Error> {
