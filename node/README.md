@@ -13,6 +13,16 @@ by the peer's key, answers that call, has a result the call permits, and, for `f
 the hash asked for. It does not check a construction against its goal: that is the requester's
 next step (`spec/core.md`, Section 6.3).
 
+As an `effects/v1` principal, `run` sends a run to a runner and returns its outcome, or the failure
+it answered with. It throws unless the outcome is of that run and program, its signatures verify,
+and its runner is the peer (`spec/effects-v1.md`, Section 5.2). `checkTranscript` then takes the
+run's transcript entries and the program goal's uses, and throws unless the entries hash to the
+head the outcome signs, start that run, request only what the uses and the grant allow, and end as
+the outcome says (Section 6.1). It doesn't replay them (Section 6.2).
+
+The protocol has no call yet that reads a transcript's entries from a runner (`effects-v1.md`,
+Section 11, "Transcript calls"), so `checkTranscript` takes them from wherever the caller got them.
+
 ```ts
 import { call, newKey, put, serve } from "./node.ts";
 
