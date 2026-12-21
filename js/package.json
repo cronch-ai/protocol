@@ -19,7 +19,15 @@
       "types": "./pkg/node/node.d.ts",
       "default": "./pkg/node/node.js"
     },
+    "./conformance": {
+      "types": "./pkg/node/conformance.d.ts",
+      "default": "./pkg/node/conformance.js"
+    },
+    "./vectors/messages.json": "./pkg/vectors/messages.json",
     "./cronch_protocol.wasm": "./pkg/cronch_protocol_bg.wasm"
+  },
+  "bin": {
+    "cronch-conformance": "pkg/node/cronch-conformance.js"
   },
   "files": [
     "pkg/"

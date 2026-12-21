@@ -7,6 +7,7 @@
     "strict": true,
     "erasableSyntaxOnly": true,
     "verbatimModuleSyntax": true,
+    "rewriteRelativeImportExtensions": true,
     "skipLibCheck": false,
     "declaration": true,
     "rootDir": "../node",
@@ -14,5 +15,5 @@
     "typeRoots": ["node_modules/@types"],
     "paths": { "cronch-protocol": ["./pkg/cronch_protocol.d.ts"] }
   },
-  "files": ["../node/node.ts"]
+  "files": ["../node/node.ts", "../node/conformance.ts", "../node/cronch-conformance.ts"]
 }

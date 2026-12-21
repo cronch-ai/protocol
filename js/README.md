@@ -30,6 +30,13 @@ The package also ships the reference node (`../node`), compiled to JavaScript, a
 import { call, newKey, put, serve } from "cronch-protocol/node";
 ```
 
+And the conformance suite (`../node/conformance.ts`), as `cronch-protocol/conformance` and as a
+command that checks any node by its URL and key:
+
+```sh
+npx cronch-conformance http://127.0.0.1:8787/ --key <node key>
+```
+
 To build and test it:
 
 ```sh
