@@ -166,6 +166,17 @@ pub fn base_language() -> JsValue {
     to_js(&Object::Language(lean4::base()))
 }
 
+/// The names of the built-ins (spec/languages/lean4.md, Appendix A), in the order of every
+/// built-in table: what a node exports from a release with `lean4export` to compute that
+/// release's language, by translating the export alone.
+#[wasm_bindgen(js_name = lean4BuiltinNames)]
+pub fn builtin_names() -> Vec<String> {
+    lean4::builtins::NAMES
+        .iter()
+        .map(|(name, _)| (*name).into())
+        .collect()
+}
+
 /// The `lean4` family.
 #[wasm_bindgen(js_name = lean4Family, unchecked_return_type = "CronchObject")]
 pub fn family() -> JsValue {
