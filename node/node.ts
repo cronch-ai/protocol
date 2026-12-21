@@ -184,8 +184,11 @@ export async function call(key: Key, peer: Peer, payload: Call): Promise<Outcome
   return result;
 }
 
-/** `request` sent to `peer`, and its response, after every check of `call`'s but the fetched object's hash. */
-async function send(key: Key, peer: Peer, request: Envelope): Promise<Envelope> {
+/**
+ * `request`, an envelope already signed (or left unsigned) by its sender, sent to `peer`, and its
+ * response, after every check of `call`'s but the fetched object's hash.
+ */
+export async function send(key: Key, peer: Peer, request: Envelope): Promise<Envelope> {
   const sent = await fetch(peer.url, {
     method: "POST",
     headers: { "content-type": "application/cbor", accept: "application/cbor" },

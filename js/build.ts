@@ -1,4 +1,5 @@
 import { execFileSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import { wasmBindgenVersion } from "./wasm-bindgen-version.ts";
 
@@ -43,6 +44,14 @@ run("wasm-bindgen", [
   path.join(target, "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
 ], here);
 
-// The reference node (../node), compiled to JavaScript so the package can ship it as
-// `cronch-protocol/node`: Node.js won't strip TypeScript's types from a file in node_modules.
+// The reference node and the conformance suite (../node), compiled to JavaScript so the package
+// can ship them as `cronch-protocol/node`, `cronch-protocol/conformance` and the bin
+// `cronch-conformance`: Node.js won't strip TypeScript's types from a file in node_modules.
 run(process.execPath, [path.join(here, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.node.json"], here);
+
+// The suite sends messages.json's invalid envelopes, so the package carries that one vector file.
+fs.mkdirSync(path.join(here, "pkg", "vectors"), { recursive: true });
+fs.copyFileSync(
+  path.join(here, "..", "vectors", "messages.json"),
+  path.join(here, "pkg", "vectors", "messages.json"),
+);

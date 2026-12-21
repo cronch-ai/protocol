@@ -1,6 +1,8 @@
 // The package as a user installs it: `npm pack`, installed into an empty project, which then
 // imports the reference node from `cronch-protocol/node` and fetches an object from one node
-// with another, with nothing from this repository on its path.
+// with another, then runs the conformance suite against that node, both from
+// `cronch-protocol/conformance` and as the `cronch-conformance` bin, with nothing from this
+// repository on its path.
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
@@ -14,7 +16,10 @@ const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 
 const user = `
 import assert from "node:assert/strict";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { call, newKey, put, serve } from "cronch-protocol/node";
+import { conformance } from "cronch-protocol/conformance";
 import type { Key, Node } from "cronch-protocol/node";
 import type { CronchObject } from "cronch-protocol";
 
@@ -29,12 +34,17 @@ try {
   const a: Key = newKey();
   assert.deepEqual(await call(a, { url: served.url, key: b.key.public }, { type: "fetch", hash }), object);
   console.log("fetched");
+  const found = await conformance({ url: served.url, key: b.key.public });
+  assert.deepEqual(found.filter((f) => f.failure !== undefined), []);
+  const { stdout } = await promisify(execFile)("node_modules/.bin/cronch-conformance", [served.url, "--key", b.key.public]);
+  assert.equal(stdout.split("\\n").filter((l) => l.startsWith("ok ")).length, found.length);
+  console.log("conforms");
 } finally {
   await served.close();
 }
 `;
 
-test("the packed package serves its reference node as cronch-protocol/node", () => {
+test("the packed package serves its reference node and conformance suite", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cronch-packed-"));
   try {
     const [{ filename }] = JSON.parse(
@@ -60,7 +70,10 @@ test("the packed package serves its reference node as cronch-protocol/node", () 
       ],
       { cwd: dir, stdio: "inherit" },
     );
-    assert.equal(execFileSync(process.execPath, ["user.ts"], { cwd: dir, encoding: "utf8" }).trim(), "fetched");
+    assert.equal(
+      execFileSync(process.execPath, ["user.ts"], { cwd: dir, encoding: "utf8" }).trim(),
+      "fetched\nconforms",
+    );
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

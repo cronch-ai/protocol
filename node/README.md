@@ -39,6 +39,45 @@ It serves plain HTTP on 127.0.0.1, for tests and demos on one machine. The trans
 HTTPS between machines, and a node descriptor at `/.well-known/cronch`, which this node doesn't
 serve yet.
 
+## The conformance suite
+
+`conformance.ts` checks any node over HTTP, given its URL and key, as a requester that requires
+every response to be signed by that key (`spec/signed-v1.md`, Section 8, lets it). The package
+ships it as `cronch-protocol/conformance` and the command `cronch-conformance`:
+
+```
+$ npx cronch-conformance http://127.0.0.1:8787/ --key <node key>
+ok    fetch of an unknown hash
+ok    solve, then fetch the construction
+ok    an extension call it doesn't implement
+ok    a call requiring an extension it doesn't implement
+ok    an unsigned call
+ok    a message that doesn't conform
+ok    a message that isn't a call
+```
+
+| Check | Sends | Passes if |
+| --- | --- | --- |
+| fetch of an unknown hash | `fetch` of a fresh goal's hash | `not_found`, signed, answering the call |
+| solve, then fetch the construction | `solve` of a fresh goal | a failure, or a construction that a `fetch` of its hash gives back |
+| an extension call it doesn't implement | `conformance-probe/v1:ping` | `unsupported`, detail `["conformance-probe/v1"]` |
+| a call requiring an extension it doesn't implement | `fetch`, requiring `conformance-probe/v1` | `unsupported`, detail `["conformance-probe/v1"]` |
+| an unsigned call | an unsigned `solve` | a permitted result, signed by the node |
+| a message that doesn't conform | each invalid envelope of `vectors/messages.json` | HTTP 400 (`spec/transports/http.md`, Section 3.1) |
+| a message that isn't a call | an unsigned goal | HTTP 202 |
+
+Every check that reads a response also holds it to `call`'s checks above. It exits 1 if any check
+fails, with a line saying what the node did, for example:
+
+```
+FAIL  fetch of an unknown hash: the response isn't signed by the peer's key
+```
+
+`test/conformance.test.ts` runs it against this node, which passes, and against nodes broken one
+way each, which must fail exactly the check aimed at that way.
+
+## Testing
+
 To test it, build `../js` first (its README), then:
 
 ```sh
