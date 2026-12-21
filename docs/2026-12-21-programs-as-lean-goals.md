@@ -109,8 +109,7 @@ The fix is in the vector format, not the design: a composition gives the SHA-256
 export instead of the export's bytes, and an implementation compares hashes. That takes each effects
 composition from 1.1 to 2.0 MB down to 21 to 31 KB. Done for every composition, `lean4.json` would be
 about 1.4 MB, smaller than main's 3.0 MB, whose exports are most of its size too. When a hash
-doesn't match, `gen_vectors` can write the expected export out again for debugging. This is open
-question 3.
+doesn't match, `gen_vectors` can write the expected export out again for debugging. This is decision 3.
 
 ## What stays
 
@@ -133,15 +132,17 @@ These are two PRs, expand then contract:
 2. **Contract.** `effects.md` drops effects goals (Sections 4, 6 and 7, and Appendix A).
    `effects-v1.md`'s `requested` entry names `signature` instead of `use`.
 
-## Open questions
+## Decided
+
+Nolan agreed to each recommendation on 2026-12-21.
 
 1. **The signature hash is a string in the goal, not a link.** The goal object therefore doesn't
    list `http` among its references, so fetching a goal doesn't fetch its signatures. A runner
    fetches each signature by hash when it checks the grant. The alternative is a new kind of
    reference in `lean4` kernel form that points at a non-Lean object, which changes every `lean4`
-   implementation for one lookup. **Recommend: a string.**
-2. **#147's transcripts say `"use": 0`.** **Recommend: let #147 merge as it is**, and change the
-   field in the contract PR, so neither PR waits on the other.
+   implementation for one lookup. **Decided: a string.**
+2. **#147's transcripts say `"use": 0`.** **Decided: #147 merges as it is**, and the contract PR changes the
+   field, so neither PR waits on the other.
 3. **Export hashes in vectors.** Should a composition give the hash of its expected export instead
-   of the export itself, for every `lean4` composition? **Recommend: yes, as its own small PR
+   of the export itself, for every `lean4` composition? **Decided: yes, as its own small PR
    before the expand PR.**
