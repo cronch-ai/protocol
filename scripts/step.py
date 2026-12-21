@@ -11,11 +11,21 @@ pins, in order. The kind says what such a step must do:
 - recompose: only what the composer makes changed (the `export` or `module` of a composition), so
   every checker built with the composer is a new checker; no stored object changes.
 - reencode: a stored object's bytes changed, or an entry was removed, so stored names change.
+
+A reencode also names its `families`: the language families of the stored objects it changes, so
+a user that keeps no object of those families can cross it as an empty step. An entry made from a
+source file that itself changed (a Lean export under vectors/) is a new input, not a reencode of
+what the old source made, so it names no family. "*" stands for an object whose family can't be
+told: every family.
 """
 import hashlib
 import json
+import pathlib
 import subprocess
 import sys
+
+sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "vectors"))
+import check  # noqa: E402
 
 # The vector lists whose outputs a user stores: objects and their encoding, signatures and signed
 # objects, and each language's objects and compositions. Not stored: messages and extensions
@@ -37,6 +47,10 @@ UNSOURCED = {"cbor.json", "objects.json", "signatures.json", "signed-v1.json",
 # How an entry is named across releases, per list; otherwise the first of KEYS it has.
 NAMED_BY = {("lean4.json", "translations"): "export"}
 KEYS = ("name", "description", "comment", "hex", "input")
+# Where an unsourced list keeps an entry's object bytes.
+OBJECT_BYTES = {"objects.json": "hex", "signatures.json": "definition"}
+# Top-level fields of a language file made from a vectors source file.
+MADE_FROM = {("lean4.json", "programs"): ["lean4/programs.ndjson"]}
 
 
 def git(*args):
@@ -113,6 +127,94 @@ def diff(a, b):
     return out
 
 
+def show(ref, path):
+    return git("show", f"{ref}:vectors/{path}").stdout
+
+
+def pool(docs):
+    """Every object in the vectors, decoded, by content hash: whatever string decodes as one."""
+    out = {}
+
+    def walk(v):
+        if isinstance(v, dict):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, list):
+            for x in v:
+                walk(x)
+        elif isinstance(v, str) and v[:1] == "a" and len(v) % 2 == 0:
+            try:
+                m = check.decode(bytes.fromhex(v))
+            except (ValueError, check.Invalid):
+                return
+            if isinstance(m, dict) and isinstance(m.get("type"), str):
+                out[check.content_hash(m)] = m
+
+    walk(docs)
+    return out
+
+
+def family_of(m, objects, depth=4):
+    """The name of the language family object `m` is in, or "*"."""
+    if depth == 0 or not isinstance(m, dict):
+        return "*"
+    up = {"language_family": None, "language": "family", "goal": "language",
+          "definition": "language", "tool": "language", "check_run": "goal"}
+    t = m.get("type")
+    if t == "language_family":
+        return m.get("name", "*")
+    if t == "construction":
+        found = {family_of(objects.get(h), objects, depth - 1) for h in check.links(m.get("term"))}
+        return found.pop() if len(found) == 1 else "*"
+    link = m.get(up.get(t) or "")
+    if not isinstance(link, check.Link):
+        return "*"
+    return family_of(objects.get(link.hash), objects, depth - 1)
+
+
+def families(a, b, source_changed):
+    """The families of the stored objects that changed or went from `a` to `b` (see the top);
+    `source_changed(path)` says whether the source file vectors/<path> changed."""
+    objects = pool(a)
+    out = set()
+
+    for file in sorted(set(a) & STORED):
+        if file not in b:
+            out.add("*")
+            continue
+        (la, fa), (lb, fb) = parts(a[file]), parts(b[file])
+        own = file.split(".")[0].split("-")[0]
+        for field in sorted(fa.keys() & fb.keys() - PROSE):
+            if fa[field] != fb[field] and not all(
+                    source_changed(p) for p in MADE_FROM.get((file, field), [None]) if p):
+                out.add(own if file not in UNSOURCED else "*")
+        for name in sorted(la):
+            A = {key(file, name, e): e for e in la[name]}
+            B = {key(file, name, e): e for e in lb.get(name, [])}
+            for k, e in A.items():
+                new = B.get(k)
+                if new is not None:
+                    old = same_form(e, new)
+                    if old == new or (isinstance(old, dict) and not {
+                            x for x in set(old) | set(new)
+                            if x not in PROSE and old.get(x) != new.get(x)} - COMPOSED):
+                        continue
+                if file in UNSOURCED:
+                    field = OBJECT_BYTES.get(file)
+                    try:
+                        m = check.decode(bytes.fromhex(e[field]))
+                    except (KeyError, TypeError, ValueError, check.Invalid):
+                        out.add("*")
+                        continue
+                    out.add(family_of(m, objects))
+                    continue
+                sources = ([e["export"]] if name == "translations" else
+                           e.get("translations", []) if name == "compositions" else [])
+                if not any(source_changed(p) for p in sources):
+                    out.add(own)
+    return sorted(out)
+
+
 def kind(changes):
     result = "empty"
     for where, c in changes.items():
@@ -135,9 +237,11 @@ def hand_written(changes):
 
 
 def step(a, b):
-    changes = diff(vectors(a), vectors(b))
+    va, vb = vectors(a), vectors(b)
+    changes = diff(va, vb)
     out = {"kind": kind(changes)}
     if out["kind"] == "reencode":
+        out["families"] = families(va, vb, lambda p: show(a, p) != show(b, p))
         out["hand_written"] = hand_written(changes)
     out["changes"] = changes
     return out

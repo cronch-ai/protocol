@@ -1,5 +1,12 @@
 {
   "kind": "reencode",
+  "families": [
+    "*",
+    "dafny",
+    "lean4",
+    "rocq",
+    "verus"
+  ],
   "hand_written": [
     "objects.json[vectors]",
     "signatures.json[signatures]",

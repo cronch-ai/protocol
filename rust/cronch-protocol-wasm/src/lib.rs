@@ -97,6 +97,9 @@ type Conversion = fn(&[u8], &Migrations) -> Result<Vec<u8>>;
 const CONVERSIONS: &[(&str, Option<Conversion>)] = &[
     // Languages as data: written by the cutover, with its vectors in migrations/0.15.7-0.16.0/.
     ("0.16.0", Some(migrate_0157)),
+    // Programs as Lean goals: effects goals gone, so a new effects family, language and
+    // signatures. Vectors in migrations/0.16.4-0.16.5/.
+    ("0.16.5", Some(migrate_0164)),
 ];
 
 #[derive(Deserialize)]
@@ -196,6 +199,86 @@ fn migrate_0157(bytes: &[u8], mappings: &Migrations) -> Result<Vec<u8>> {
             let changed = remap_hash(&mut tool.language, &mappings.objects)
                 | remap_hash(&mut tool.program, &mappings.objects)
                 | remap_hash(&mut tool.built_from, &mappings.objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed tool cannot be re-encoded; rebuild and re-sign it",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
+        }
+    }
+}
+
+/// The effects family and language of 0.16.4, which 0.16.5 replaces (its forms dropped
+/// `effects-goal`).
+const EFFECTS_FAMILY_0164: &str = "bafyreicsuulecf3iywpjmqjd6f3xlpznxfx3g242fy6a444ihx3hsmragu";
+const EFFECTS_LANGUAGE_0164: &str = "bafyreihglqht4qs2f55hx75vdjxm2zavb6poepji5cs7gcqms3rmwlhasu";
+
+/// 0.16.4 -> 0.16.5: the old effects family and language become this release's; a definition in
+/// the old effects language (an effect signature) moves to the new one; an effects goal is refused,
+/// since 0.16.5 has no form for it (a program goal is a host-language goal, effects.md Section 4).
+/// Everything else only has its links rewritten by the caller's object table, and signed objects
+/// whose links would change are refused, as in 0.16.0.
+fn migrate_0164(bytes: &[u8], mappings: &Migrations) -> Result<Vec<u8>> {
+    let old_family: Hash = EFFECTS_FAMILY_0164.parse().expect("a hash");
+    let old_language: Hash = EFFECTS_LANGUAGE_0164.parse().expect("a hash");
+    let family = Object::LanguageFamily(cronch_protocol::language::effects());
+    let language = Object::Language(cronch_protocol::language::effects_language());
+    let mut objects = mappings.objects.clone();
+    objects.insert(old_family, family.content_hash());
+    objects.insert(old_language, language.content_hash());
+    let hash = Hash::of(bytes);
+    if hash == old_family {
+        return Ok(family.encode());
+    }
+    if hash == old_language {
+        return Ok(language.encode());
+    }
+    let object = Object::decode(bytes).map_err(rejection)?;
+    match object {
+        Object::LanguageFamily(_) => Ok(bytes.to_vec()),
+        Object::Language(mut language) => {
+            remap_hash(&mut language.family, &objects);
+            remap_value(&mut language.prelude, &objects);
+            Ok(Object::Language(language).encode())
+        }
+        Object::Goal(mut goal) => {
+            if goal.language == old_language {
+                return Err(js_sys::Error::new(
+                    "an effects goal has no form from 0.16.5; state the program as a goal in its host language",
+                )
+                .into());
+            }
+            remap_hash(&mut goal.language, &objects);
+            remap_value(&mut goal.spec, &objects);
+            Ok(Object::Goal(goal).encode())
+        }
+        Object::Construction(mut construction) => {
+            remap_value(&mut construction.term, &objects);
+            Ok(Object::Construction(construction).encode())
+        }
+        Object::Definition(mut definition) => {
+            remap_hash(&mut definition.language, &objects);
+            remap_value(&mut definition.body, &objects);
+            Ok(Object::Definition(definition).encode())
+        }
+        Object::CheckRun(mut run) => {
+            let changed = remap_hash(&mut run.construction, &objects)
+                | remap_hash(&mut run.goal, &objects)
+                | remap_hash(&mut run.checker, &objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed check run cannot be re-encoded; retain it as historical evidence and re-run the checker",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
+        }
+        Object::Tool(mut tool) => {
+            let changed = remap_hash(&mut tool.language, &objects)
+                | remap_hash(&mut tool.program, &objects)
+                | remap_hash(&mut tool.built_from, &objects);
             if changed {
                 return Err(js_sys::Error::new(
                     "a signed tool cannot be re-encoded; rebuild and re-sign it",
