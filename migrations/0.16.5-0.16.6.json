@@ -1,0 +1,12 @@
+{
+  "kind": "empty",
+  "changes": {
+    "http.json[vectors]": {
+      "added": 14,
+      "changed": {
+        "hex": 24,
+        "hex,max_message_bytes": 4
+      }
+    }
+  }
+}
