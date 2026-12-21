@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as cronch from "cronch-protocol";
 import type { CronchObject, Envelope, Outcome } from "cronch-protocol";
-import { answer, call, newKey, put, serve } from "../node.ts";
+import { answer, call, newKey, put, serve, signatureRequired } from "../node.ts";
 import type { Construction, Goal, Key, Node } from "../node.ts";
 
 // Any language will do: the node relays goals and constructions, it doesn't read them.
@@ -89,6 +89,29 @@ const envelope = (payload: Envelope["payload"], required: string[] = []): Envelo
   payload,
   ext: {},
   required,
+});
+
+test("B's solve sees who signed the call, and refuses an unsigned one `signed/v1:required`", async () => {
+  const signers: (string | undefined)[] = [];
+  const b = solver();
+  const solves = b.solve;
+  b.solve = (asked, signer) => {
+    signers.push(signer);
+    return signer ? solves(asked, signer) : signatureRequired;
+  };
+  const a = newKey();
+  const served = await started(b);
+  try {
+    assert.deepEqual(await call(a, served.peer, { type: "solve", goal }), proof);
+  } finally {
+    served.close();
+  }
+  const unsigned = await answered(b, cronch.encodeEnvelope(envelope({ type: "solve", goal })));
+  assert.deepEqual((unsigned.payload as { result: Outcome }).result, {
+    type: "failure",
+    reason: "signed/v1:required",
+  });
+  assert.deepEqual(signers, [a.public, undefined]);
 });
 
 test("B answers an unsigned call too, signed by its own key for no audience", async () => {

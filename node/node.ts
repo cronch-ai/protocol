@@ -40,6 +40,13 @@ export function newKey(): Key {
 
 export type Goal = Extract<Call, { type: "solve" }>["goal"];
 export type Construction = Extract<CronchObject, { type: "construction" }>;
+export type Failure = Extract<Outcome, { type: "failure" }>;
+
+/**
+ * The failure a `solve` returns to refuse a call that isn't signed by a key it accepts
+ * (signed-v1.md, Section 7). It carries no `detail`.
+ */
+export const signatureRequired: Failure = Object.freeze({ type: "failure", reason: "signed/v1:required" });
 
 /** What a node answers with, and what it serves to `fetch`. */
 export interface Node {
@@ -47,8 +54,15 @@ export interface Node {
   key: Key;
   /** The objects `fetch` serves, by content hash. */
   objects: Map<Hash, CronchObject>;
-  /** A construction for `goal`, or `undefined` for none (answered `unsolved`). */
-  solve: (goal: Goal) => Construction | undefined | Promise<Construction | undefined>;
+  /**
+   * A construction for `goal`, a failure, or `undefined` for none (answered `unsolved`). `signer` is
+   * the key that signed the call, already verified, or `undefined` if the call is unsigned: return
+   * `signatureRequired` to refuse a call whose signer you don't accept.
+   */
+  solve: (
+    goal: Goal,
+    signer: string | undefined,
+  ) => Construction | Failure | undefined | Promise<Construction | Failure | undefined>;
 }
 
 /** `object` stored in `node` for `fetch`, by its content hash. */
@@ -70,9 +84,9 @@ function failure(reason: string, detail?: Uint8Array): Outcome {
 }
 
 /** The result of a call whose requirements this node understands (core.md, Sections 6.1, 6.2 and 6.5). */
-async function resultOf(node: Node, call: Call): Promise<Outcome> {
+async function resultOf(node: Node, call: Call, signer: string | undefined): Promise<Outcome> {
   if (call.type === "solve") {
-    return (await node.solve(call.goal)) ?? failure("unsolved");
+    return (await node.solve(call.goal, signer)) ?? failure("unsolved");
   }
   if (call.type === "fetch") {
     return node.objects.get(call.hash) ?? { type: "not_found" };
@@ -102,7 +116,7 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
     payload: {
       type: "response",
       request: cronch.requestHash(envelope),
-      result: unsupported ?? (await resultOf(node, payload)),
+      result: unsupported ?? (await resultOf(node, payload, signer)),
     },
     ext: {},
     required: [],
@@ -211,8 +225,6 @@ export async function send(key: Key, peer: Peer, request: Envelope): Promise<Env
 }
 
 const resultIn = (response: Envelope) => (response.payload as { result: Outcome }).result;
-
-export type Failure = Extract<Outcome, { type: "failure" }>;
 
 /** A run that `peer` answered with an outcome: the run's envelope, and the outcome's fields. */
 export interface Ran {
