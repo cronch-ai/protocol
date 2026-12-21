@@ -91,9 +91,7 @@ async function resultOf(node: Node, call: Call, signer: string | undefined): Pro
   if (call.type === "fetch") {
     return node.objects.get(call.hash) ?? { type: "not_found" };
   }
-  // An extension call: this node implements no extension that defines calls.
-  const namespace = call.type.slice(0, call.type.indexOf(":"));
-  return failure("unsupported", cronch.encodeCbor([namespace]));
+  throw new Error(`${call.type}: unsupportedRequirements answers every extension call`);
 }
 
 /** How `node` answers the bytes of one message: core.md, Section 8, in order. */

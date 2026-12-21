@@ -2064,16 +2064,28 @@ impl Envelope {
     }
 
     /// The requirements that are not namespaces in `implemented`, nor extension names whose
-    /// namespace is in `implemented` and that `understands` accepts.
+    /// namespace is in `implemented` and that `understands` accepts, and, for an extension call,
+    /// its `type`'s namespace if that is not in `implemented` (core.md, Section 6.5): in key
+    /// order, each once.
     pub fn unsupported<'a>(
         &'a self,
         implemented: &[&str],
         understands: impl Fn(&str) -> bool,
     ) -> Vec<&'a str> {
-        self.not_understood(|r| match r.split_once(':') {
+        let mut missing = self.not_understood(|r| match r.split_once(':') {
             None => implemented.contains(&r),
             Some((ns, _)) => implemented.contains(&ns) && understands(r),
-        })
+        });
+        if let Payload::Call(Call::Extension(call)) = &self.payload {
+            let ns = call.namespace();
+            if !implemented.contains(&ns) {
+                let at = missing.binary_search_by(|r| wire::key_order(r.as_bytes(), ns.as_bytes()));
+                if let Err(i) = at {
+                    missing.insert(i, ns);
+                }
+            }
+        }
+        missing
     }
 }
 
