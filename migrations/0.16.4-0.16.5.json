@@ -1,0 +1,69 @@
+{
+  "kind": "reencode",
+  "families": [
+    "effects"
+  ],
+  "hand_written": [
+    "objects.json[vectors]",
+    "signatures.json[signatures]"
+  ],
+  "changes": {
+    "effects-v1.json[vectors]": {
+      "added": 1,
+      "removed": 1,
+      "changed": {
+        "entries,head": 2,
+        "hex": 14,
+        "hex,outcome_signed_bytes,request_hash": 2,
+        "hex,request": 5,
+        "hex,request_hash": 2
+      }
+    },
+    "exchange-v1-log.json[vectors]": {
+      "changed": {
+        "hex": 32
+      }
+    },
+    "exchange-v1.json[vectors]": {
+      "added": 1,
+      "removed": 1,
+      "changed": {
+        "goal,hex,runs": 1,
+        "goal,runs": 1,
+        "hex": 2,
+        "hex,request": 1,
+        "hex,request_hash": 2
+      }
+    },
+    "lean4.json": {
+      "changed": {
+        "fields": [
+          "programs"
+        ]
+      }
+    },
+    "lean4.json[compositions]": {
+      "changed": {
+        "construction,export_sha256,filling,goal": 2,
+        "construction,export_sha256,goal": 4,
+        "export_sha256,goal": 1
+      }
+    },
+    "lean4.json[translations]": {
+      "changed": {
+        "objects,refs": 1
+      }
+    },
+    "objects.json[vectors]": {
+      "changed": {
+        "hash,hex": 1,
+        "hash,hex,links": 5
+      }
+    },
+    "signatures.json[signatures]": {
+      "changed": {
+        "content_hash,definition": 3
+      }
+    }
+  }
+}
