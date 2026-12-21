@@ -17,6 +17,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          # The release tags, for scripts/check_release.py.
+          fetch-depth: 0
       - name: Rustup
         # The runner doesn't come with it. Stable is for `cargo metadata`, run outside rust/
         # and so its rust-toolchain file.
@@ -39,6 +42,10 @@ jobs:
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
+      - name: The release files are what scripts/release.sh writes
+        # So a release whose step another merge outdated is never published.
+        if: steps.version.outputs.exists == 'false'
+        run: python3 scripts/check_release.py
       - name: Package the crate
         if: steps.version.outputs.exists == 'false'
         working-directory: rust

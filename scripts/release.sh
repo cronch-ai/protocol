@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # Prepares a release: scripts/release.sh 0.16.1
 #
-# Writes the version once (rust/Cargo.toml's workspace version, js/package.json, Cargo.lock),
-# writes the migration step from the last release, migrations/<last>-<version>.json, with its kind
-# computed from the vectors (scripts/step.py), and commits `chore: release <version>` on a branch.
-# Merging that commit to main publishes the release (release.yml).
+# Writes the version once (rust/Cargo.toml's workspace version, js/package.json and its lock,
+# Cargo.lock), writes the migration step from the last release, migrations/<last>-<version>.json,
+# with its kind computed from the vectors (scripts/step.py), and commits `chore: release <version>`
+# on a branch.
+# Merging that commit to main publishes the release (release.yml). CI runs scripts/check_release.py,
+# which fails a release made any other way, or whose step the vectors on main have since outdated.
 #
 # Refuses a reencode step that changes objects with no kept source unless the step's hand-written
 # vectors are in migrations/<last>-<version>/; js/test/migrate.test.js runs them through migrate().
@@ -29,11 +31,12 @@ if [[ -n $needs ]] && ! compgen -G "$step/*.json" >/dev/null; then
 fi
 
 sed -i "0,/^version = \".*\"/s//version = \"$version\"/" rust/Cargo.toml
-node -e 'const f="js/package.json",p=require("./"+f);p.version=process.argv[1];require("fs").writeFileSync(f,JSON.stringify(p,null,2)+"\n")' "$version"
+(cd js && npm version "$version" --no-git-tag-version --allow-same-version >/dev/null)
 (cd rust && cargo update -w -q)
 
 git switch -q -c "release-$version"
-git add rust/Cargo.toml rust/Cargo.lock js/package.json "$step.json"
+git add rust/Cargo.toml rust/Cargo.lock js/package.json js/package-lock.json "$step.json"
 [[ -d $step ]] && git add "$step"
 git commit -q -m "chore: release $version"
+python3 scripts/check_release.py
 echo "${last#v} > $version: $kind step, committed on release-$version"
