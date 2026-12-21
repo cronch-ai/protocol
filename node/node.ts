@@ -6,7 +6,18 @@ import fs from "node:fs";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import * as cronch from "cronch-protocol";
-import type { Call, CronchObject, Envelope, Hash, Outcome, SecretKeyData } from "cronch-protocol";
+import type {
+  Call,
+  CborValue,
+  CronchObject,
+  EffectsEntryData,
+  EffectsOutcomeData,
+  EffectsRunData,
+  Envelope,
+  Hash,
+  Outcome,
+  SecretKeyData,
+} from "cronch-protocol";
 
 cronch.initSync({
   module: fs.readFileSync(new URL(import.meta.resolve("cronch-protocol/cronch_protocol.wasm"))),
@@ -164,6 +175,17 @@ export async function call(key: Key, peer: Peer, payload: Call): Promise<Outcome
     peer.key,
     false,
   );
+  const result = resultIn(await send(key, peer, request));
+  if (payload.type === "fetch" && result.type !== "failure" && result.type !== "not_found") {
+    if (cronch.contentHash(result as CronchObject) !== payload.hash) {
+      throw new Error("the fetched object isn't the one asked for");
+    }
+  }
+  return result;
+}
+
+/** `request` sent to `peer`, and its response, after every check of `call`'s but the fetched object's hash. */
+async function send(key: Key, peer: Peer, request: Envelope): Promise<Envelope> {
   const sent = await fetch(peer.url, {
     method: "POST",
     headers: { "content-type": "application/cbor", accept: "application/cbor" },
@@ -179,12 +201,107 @@ export async function call(key: Key, peer: Peer, payload: Call): Promise<Outcome
     throw new Error("the response doesn't answer this call");
   }
   const result = response.payload.result;
+  const payload = request.payload as Call;
   if (!permitted(payload, result)) throw new Error(`a ${payload.type} doesn't permit the result ${result.type}`);
   cronch.notUnderstood(result); // throws if an `unsupported` failure's detail isn't a list of requirements
-  if (payload.type === "fetch" && result.type !== "failure" && result.type !== "not_found") {
-    if (cronch.contentHash(result as CronchObject) !== payload.hash) {
-      throw new Error("the fetched object isn't the one asked for");
+  return response;
+}
+
+const resultIn = (response: Envelope) => (response.payload as { result: Outcome }).result;
+
+export type Failure = Extract<Outcome, { type: "failure" }>;
+
+/** A run that `peer` answered with an outcome: the run's envelope, and the outcome's fields. */
+export interface Ran {
+  request: Envelope;
+  outcome: EffectsOutcomeData;
+}
+
+/**
+ * `run` sent to `peer`, as its runner, signed by `key` as the run's principal (effects-v1.md,
+ * Section 5.1), and the outcome, or the failure `peer` answered with. On top of `call`'s checks, it
+ * throws unless the outcome is of this run and this program, its signatures verify under its
+ * `runner`, and its `runner` is `peer.key` (Section 5.2).
+ *
+ * The outcome is the runner's attestation, not a checked result: `checkTranscript` checks the
+ * transcript it commits to.
+ */
+export async function run(key: Key, peer: Peer, data: EffectsRunData): Promise<Ran | Failure> {
+  const request = cronch.effectsRunEnvelope(data, randomBytes(16), key.secret, peer.key);
+  const response = await send(key, peer, request);
+  const result = resultIn(response);
+  if (result.type === "failure") return result as Failure;
+  const accepted = cronch.effectsAccept(request, response); // throws for another run, program or signer
+  const outcome = cronch.effectsOutcomeOf(accepted as Outcome);
+  if (outcome.runner !== peer.key) throw new Error("the outcome names another runner");
+  return { request, outcome };
+}
+
+/** One use of a program's goal: an effect signature, and the operations of it the program may request. */
+export interface Use {
+  signature: Hash;
+  operations: string[];
+}
+
+const same = (a: CborValue, b: CborValue) =>
+  Buffer.compare(cronch.encodeCbor(a), cronch.encodeCbor(b)) === 0;
+
+/**
+ * The entries of `ran`'s transcript, decoded, if `entries` (their encodings, in order) are that
+ * transcript (effects-v1.md, Section 6.1). Throws unless:
+ *
+ * 1. their head is the one the outcome signs;
+ * 2. the first is `started`, with the run's request hash, program and input;
+ * 3. then requests and answers alternate, each request is of one of `uses` (the program goal's
+ *    uses) and one of its operations, and the run's grant permits that operation of that use's
+ *    signature (Section 4);
+ * 4. the last is `halted` with the outcome's result, after an answer, or `stopped` with the
+ *    outcome's reason.
+ *
+ * It doesn't replay the transcript (Section 6.2), so it doesn't confirm that the program made
+ * these requests, only that the runner says it did, and that the grant allowed them.
+ */
+export function checkTranscript(ran: Ran, uses: Use[], entries: Uint8Array[]): EffectsEntryData[] {
+  const head = cronch.effectsTranscriptHead(entries);
+  const signed = ran.outcome.transcript;
+  if (head.size !== signed.size || Buffer.compare(head.root, signed.root) !== 0) {
+    throw new Error("the entries aren't the transcript the outcome signs");
+  }
+  const run = cronch.effectsRunOf(ran.request)!;
+  const decoded = entries.map((e) => cronch.effectsDecodeEntry(e));
+  const [first, ...rest] = decoded;
+  if (
+    first?.type !== "effects/v1:started" ||
+    first.run !== cronch.requestHash(ran.request) ||
+    first.program !== run.program ||
+    !same(first.input, run.input)
+  ) {
+    throw new Error("the transcript doesn't start this run");
+  }
+  const last = rest.pop();
+  let awaiting = false; // whether the last request has no answer yet
+  for (const entry of rest) {
+    if (entry.type === "effects/v1:requested" && !awaiting) {
+      const use = uses[Number(entry.use)];
+      const permitted = run.grant.some(
+        (p) => p.signature === use?.signature && p.operations.includes(entry.operation),
+      );
+      if (!use?.operations.includes(entry.operation) || !permitted) {
+        throw new Error(`the transcript requests ${entry.operation} of use ${entry.use}, outside the grant`);
+      }
+      awaiting = true;
+    } else if (entry.type === "effects/v1:answered" && awaiting) {
+      awaiting = false;
+    } else {
+      throw new Error(`the transcript has ${entry.type} out of order`);
     }
   }
-  return result;
+  const end = ran.outcome.end;
+  const ended =
+    (last?.type === "effects/v1:halted" && !awaiting && "result" in end && same(last.result, end.result)) ||
+    (last?.type === "effects/v1:stopped" &&
+      "stopped" in end &&
+      same(last.reason as unknown as CborValue, end.stopped as unknown as CborValue));
+  if (!ended) throw new Error("the transcript doesn't end as the outcome says");
+  return decoded;
 }
