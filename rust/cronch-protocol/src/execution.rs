@@ -188,7 +188,7 @@ impl Receipt {
     }
 
     /// The receipt as a map with its `type`, as it appears in `subcontracts`.
-    fn to_value(&self) -> Value {
+    pub(crate) fn to_value(&self) -> Value {
         let mut fields = self.all_fields();
         fields.push(("type", wire::text(RECEIPT)));
         wire::map(fields)
@@ -221,6 +221,10 @@ impl Receipt {
         Receipt::read(e.reader()).map(Some)
     }
 
+    pub(crate) fn from_value(value: Value) -> Result<Receipt, Error> {
+        Receipt::read(Fields::of(value, RECEIPT)?)
+    }
+
     fn read(mut f: Fields) -> Result<Receipt, Error> {
         let request = wire::to_hash(&f.required("request")?)?;
         let response = wire::to_bytes(f.required("response")?)?;
@@ -239,7 +243,7 @@ impl Receipt {
                 }
                 receipts
                     .into_iter()
-                    .map(|r| Receipt::read(Fields::of(r, RECEIPT)?))
+                    .map(Receipt::from_value)
                     .collect::<Result<Vec<_>, _>>()?
             }
         };

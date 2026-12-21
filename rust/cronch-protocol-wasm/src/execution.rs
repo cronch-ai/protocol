@@ -31,16 +31,16 @@ export interface ExecutionReceiptData {
 }
 "#;
 
-fn hash(text: &str) -> Result<Hash> {
+pub(crate) fn hash(text: &str) -> Result<Hash> {
     text.parse().map_err(|e| type_error(&format!("{e}")))
 }
 
-fn public_key(text: &str) -> Result<Key> {
+pub(crate) fn public_key(text: &str) -> Result<Key> {
     text.parse()
         .map_err(|_| type_error("a key is its encoding as lowercase hexadecimal digits"))
 }
 
-fn secret_key(secret: &JsValue) -> Result<SecretKey> {
+pub(crate) fn secret_key(secret: &JsValue) -> Result<SecretKey> {
     let seed = |name: &str| -> Result<Option<[u8; 32]>> {
         let value = Reflect::get(secret, &name.into()).unwrap_or_default();
         if value.is_undefined() {
@@ -59,14 +59,14 @@ fn secret_key(secret: &JsValue) -> Result<SecretKey> {
         .ok_or_else(|| type_error("a secret key has a seed of Ed25519, ML-DSA-65 or both"))
 }
 
-fn string_field(value: &JsValue, name: &str) -> Result<String> {
+pub(crate) fn string_field(value: &JsValue, name: &str) -> Result<String> {
     Reflect::get(value, &name.into())
         .unwrap_or_default()
         .as_string()
         .ok_or_else(|| type_error(&format!("the {name} field is a string")))
 }
 
-fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
+pub(crate) fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
     Reflect::get(value, &name.into())
         .unwrap_or_default()
         .dyn_into::<Uint8Array>()
@@ -74,7 +74,7 @@ fn bytes_field(value: &JsValue, name: &str) -> Result<Vec<u8>> {
         .map_err(|_| type_error(&format!("the {name} field is a Uint8Array")))
 }
 
-fn signatures_js(signatures: &cronch_protocol::signed::Signatures) -> JsValue {
+pub(crate) fn signatures_js(signatures: &cronch_protocol::signed::Signatures) -> JsValue {
     let data = js_sys::Object::new();
     if let Some(signature) = signatures.ed25519() {
         set(&data, ED25519, &Uint8Array::from(&signature[..]).into());
@@ -85,7 +85,7 @@ fn signatures_js(signatures: &cronch_protocol::signed::Signatures) -> JsValue {
     data.into()
 }
 
-fn receipt(outcome: &JsValue) -> Result<Receipt> {
+pub(crate) fn receipt(outcome: &JsValue) -> Result<Receipt> {
     let outcome = from_js::<Outcome>(outcome)?;
     Receipt::of(&outcome)
         .map_err(rejection)?

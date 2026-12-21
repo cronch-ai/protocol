@@ -604,7 +604,8 @@ struct MessageVector {
     feature = "reuse",
     feature = "jobs",
     all(feature = "exchange", feature = "crypto"),
-    all(feature = "execution", feature = "crypto")
+    all(feature = "execution", feature = "crypto"),
+    all(feature = "effects", feature = "crypto")
 ))]
 fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
     let cbor::Value::Map(entries) = value else {
@@ -620,7 +621,8 @@ fn field(value: &cbor::Value, key: &str) -> Option<cbor::Value> {
     feature = "reuse",
     feature = "jobs",
     all(feature = "exchange", feature = "crypto"),
-    all(feature = "execution", feature = "crypto")
+    all(feature = "execution", feature = "crypto"),
+    all(feature = "effects", feature = "crypto")
 ))]
 fn extension_part(envelope: &[u8]) -> Vec<u8> {
     let payload = field(&cbor::decode(envelope).unwrap(), "payload").unwrap();
@@ -2174,5 +2176,172 @@ fn signatures() {
         let validator = jsonschema::draft202012::new(&schema).unwrap();
         let valid = serde_json::from_str(&v.value).is_ok_and(|value| validator.is_valid(&value));
         assert_eq!(valid, v.valid, "generate: {}", v.name);
+    }
+}
+
+#[cfg(all(feature = "effects", feature = "crypto"))]
+#[derive(Deserialize)]
+struct EffectsVector {
+    name: String,
+    kind: String,
+    valid: bool,
+    error: Option<String>,
+    hex: Option<String>,
+    request: Option<String>,
+    request_hash: Option<String>,
+    receiver: Option<String>,
+    outcome_signed_bytes: Option<String>,
+    entries: Option<Vec<String>>,
+    leaves: Option<Vec<String>>,
+    head: Option<EffectsHead>,
+}
+
+#[cfg(all(feature = "effects", feature = "crypto"))]
+#[derive(Deserialize)]
+struct EffectsHead {
+    size: u64,
+    root: String,
+}
+
+#[cfg(all(feature = "effects", feature = "crypto"))]
+fn conforms_with_effects(rule: &str, bytes: &[u8]) -> bool {
+    let spec = ["effects-v1.cddl", "execution-v1.cddl", "budget-v1.cddl"]
+        .iter()
+        .map(|f| std::fs::read_to_string(root().join("spec").join(f)).unwrap())
+        .fold(cddl(rule), |spec, file| format!("{spec}\n{file}"));
+    // As in `cddl`, map keys that are units are checked as text here.
+    let original = "spent = { * unit => amount }";
+    assert!(spec.contains(original));
+    let spec = spec.replace(original, "spent = { * tstr => amount }");
+    cddl::validate_cbor_from_slice(&spec, bytes, None).is_ok()
+}
+
+#[cfg(all(feature = "effects", feature = "crypto"))]
+#[test]
+fn effects() {
+    use cronch_protocol::effects::{self, Discard, Entry, TreeHead};
+    use cronch_protocol::{signed, Key};
+
+    #[derive(Deserialize)]
+    struct File {
+        vectors: Vec<EffectsVector>,
+    }
+    let text = std::fs::read_to_string(root().join("vectors/effects-v1.json")).unwrap();
+    for v in serde_json::from_str::<File>(&text).unwrap().vectors {
+        let head = |h: TreeHead| {
+            let expected = v.head.as_ref().unwrap();
+            assert_eq!(h.size, expected.size, "size: {}", v.name);
+            assert_eq!(hex(&h.root), expected.root, "root: {}", v.name);
+        };
+        match v.kind.as_str() {
+            "tree" => {
+                let leaves: Vec<Vec<u8>> = v.leaves.iter().flatten().map(|l| unhex(l)).collect();
+                head(TreeHead::of(&leaves));
+                continue;
+            }
+            "transcript" => {
+                let encodings: Vec<Vec<u8>> =
+                    v.entries.iter().flatten().map(|e| unhex(e)).collect();
+                let entries: Result<Vec<Entry>, _> =
+                    encodings.iter().map(|e| Entry::decode(e)).collect();
+                let cddl_ok = encodings.iter().all(|e| conforms_with_effects("entry", e));
+                match entries {
+                    Ok(entries) => {
+                        assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                        assert!(cddl_ok, "doesn't match the CDDL: {}", v.name);
+                        for (entry, bytes) in entries.iter().zip(&encodings) {
+                            assert_eq!(&entry.encode(), bytes, "re-encoded: {}", v.name);
+                        }
+                        head(TreeHead::of_transcript(&entries));
+                        head(TreeHead::of(&encodings));
+                    }
+                    Err(_) => {
+                        assert!(!v.valid, "rejected a valid vector: {}", v.name);
+                        assert_eq!(v.error.as_deref(), Some("invalid"), "{}", v.name);
+                        assert!(!cddl_ok, "CDDL: {}", v.name);
+                    }
+                }
+                continue;
+            }
+            _ => {}
+        }
+        let bytes = unhex(v.hex.as_ref().unwrap());
+        let envelope = Envelope::decode(&bytes).unwrap();
+        assert!(conforms("message", &bytes), "core CDDL: {}", v.name);
+        let got = match v.kind.as_str() {
+            "message" => effects::check(&envelope).map_err(|_| "invalid"),
+            "exchange" => {
+                let request = Envelope::decode(&unhex(v.request.as_ref().unwrap())).unwrap();
+                let Payload::Response(r) = &envelope.payload else {
+                    panic!("not a response: {}", v.name)
+                };
+                effects::accept(&request, r)
+                    .map(|_| ())
+                    .map_err(|e| match e {
+                        Discard::OtherRequest => "request",
+                        Discard::OtherProgram => "program",
+                        Discard::BadSignature => "signature",
+                        _ => "mismatch",
+                    })
+            }
+            kind => panic!("unknown kind {kind}: {}", v.name),
+        };
+        let ours = matches!(
+            &envelope.payload,
+            Payload::Call(cronch_protocol::Call::Extension(_))
+        ) || matches!(&envelope.payload, Payload::Response(r) if matches!(r.result, Outcome::Extension(_)));
+        let matches = ours && conforms_with_effects("run / outcome", &extension_part(&bytes));
+        match got {
+            Ok(()) => {
+                assert!(v.valid, "accepted an invalid vector: {}", v.name);
+                if v.kind != "message" {
+                    continue;
+                }
+                assert_eq!(envelope.encode(), bytes, "re-encoded: {}", v.name);
+                assert_eq!(
+                    Some(envelope.request_hash().to_string()),
+                    v.request_hash,
+                    "request hash: {}",
+                    v.name
+                );
+                assert_eq!(matches, ours, "doesn't match the CDDL: {}", v.name);
+                if let Some(receiver) = &v.receiver {
+                    let receiver: Key = receiver.parse().unwrap();
+                    assert!(signed::verify(&envelope, &[receiver]).unwrap().is_some());
+                }
+                if let Payload::Response(r) = &envelope.payload {
+                    if let Some(outcome) = effects::Outcome::of(&r.result).unwrap() {
+                        assert!(effects::verify_outcome(&outcome), "signature: {}", v.name);
+                        assert_eq!(
+                            Some(hex(&outcome.signed_bytes())),
+                            v.outcome_signed_bytes,
+                            "signed bytes: {}",
+                            v.name
+                        );
+                    }
+                }
+            }
+            Err(e) => {
+                assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
+                assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
+                if v.kind == "message" {
+                    // Signing requirements and orders are beyond the CDDL.
+                    let beyond_cddl = [
+                        "a run whose signature is not required",
+                        "an unsigned run",
+                        "a run whose grant is out of order",
+                        "a run whose grant names one signature twice",
+                        "a run with a permission whose operations are out of order",
+                        "an outcome spent in a bare unit",
+                    ];
+                    assert_eq!(
+                        matches,
+                        beyond_cddl.contains(&v.name.as_str()),
+                        "CDDL: {}",
+                        v.name
+                    );
+                }
+            }
+        }
     }
 }

@@ -127,7 +127,7 @@ pub fn verify_bytes(
     Ok(signed::verify_bytes(&key, message, &signatures))
 }
 
-fn to_js(value: &Value) -> JsValue {
+pub(crate) fn to_js(value: &Value) -> JsValue {
     match value {
         Value::Uint(n) => BigInt::from(*n).into(),
         Value::Bytes(b) => Uint8Array::from(&b[..]).into(),
@@ -158,7 +158,7 @@ fn text(utf8: &[u8]) -> String {
 /// the recursion on a cyclic value.
 const MAX_DEPTH: usize = cbor::MAX_DEPTH + 1;
 
-fn from_js(value: &JsValue, depth: usize) -> Result<Value> {
+pub(crate) fn from_js(value: &JsValue, depth: usize) -> Result<Value> {
     if depth > MAX_DEPTH {
         return Err(type_error("nested deeper than the encoding profile allows"));
     }

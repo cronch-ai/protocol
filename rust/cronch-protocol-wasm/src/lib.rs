@@ -13,6 +13,7 @@ use wasm_bindgen::JsCast;
 
 mod cbor;
 mod dafny;
+mod effects;
 mod exchange;
 mod execution;
 mod extensions;
