@@ -2,41 +2,50 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
-import * as cronch from "./cronch.js";
+import * as cronch from "./cronch.ts";
+import { hex, thrown, unhex } from "./cronch.ts";
 
-const file = path.join(import.meta.dirname, "..", "..", "vectors", "exchange-v1-log.json");
-const vectors = JSON.parse(fs.readFileSync(file, "utf8")).vectors;
-const hex = (bytes) => Buffer.from(bytes).toString("hex");
-
-// A vector's `hex` is the encoding of an array of byte strings: the entries' encodings.
-function entriesOf(text) {
-  const b = Buffer.from(text, "hex");
-  let at = 0;
-  const argument = (major) => {
-    const head = b[at++];
-    assert.equal(head >> 5, major);
-    const info = head & 31;
-    if (info < 24) return info;
-    const size = 1 << (info - 24);
-    const n = b.readUIntBE(at, size);
-    at += size;
-    return n;
-  };
-  return Array.from({ length: argument(4) }, () => {
-    const n = argument(2);
-    at += n;
-    return new Uint8Array(b.subarray(at - n, at));
-  });
+interface Payment {
+  commit: number;
+  party: string;
+  effort: number;
+  amount: number;
 }
 
-function payoutOf(v) {
+interface Vector {
+  name: string;
+  kind: "log" | "payout";
+  hex: string;
+  valid?: boolean;
+  log?: string;
+  reveal?: number;
+  clock?: string;
+  error?: string;
+  bounty: number;
+  accepted: Record<string, string[]>;
+  state: "open" | "expired" | "settled";
+  closed?: number;
+  payments?: Payment[];
+}
+
+const file = path.join(import.meta.dirname, "..", "..", "vectors", "exchange-v1-log.json");
+const vectors: Vector[] = JSON.parse(fs.readFileSync(file, "utf8")).vectors;
+
+// A vector's `hex` is the encoding of an array of byte strings: the entries' encodings.
+function entriesOf(text: string): Uint8Array[] {
+  const entries = cronch.decodeCbor(unhex(text));
+  assert.ok(Array.isArray(entries) && entries.every((e) => e instanceof Uint8Array));
+  return entries;
+}
+
+function payoutOf(v: Vector) {
   return {
     state: v.state,
     ...(v.closed === undefined ? {} : { closed: BigInt(v.closed) }),
     ...(v.payments === undefined
       ? {}
       : {
-          payments: v.payments.map((p) => ({
+          payments: v.payments.map((p: Payment) => ({
             commit: p.commit,
             party: p.party,
             effort: BigInt(p.effort),
@@ -52,15 +61,11 @@ test("exchange-v1-log.json: each log is read, or rejected for its reason", () =>
     if (v.valid) {
       const log = cronch.readLog(entries);
       assert.equal(log.name, v.log, v.name);
-      assert.equal(log.reveal, BigInt(v.reveal), v.name);
+      assert.equal(log.reveal, BigInt(v.reveal!), v.name);
       assert.equal(log.clock, v.clock, v.name);
       assert.equal(log.items.length, entries.length, v.name);
     } else {
-      assert.throws(
-        () => cronch.readLog(entries),
-        (e) => e.name === "CronchError" && e.log === v.error,
-        v.name,
-      );
+      assertLogError(() => cronch.readLog(entries), v.error, v.name);
     }
   }
 });
@@ -76,7 +81,7 @@ test("exchange-v1-log.json: each payout", () => {
 // receives, at the time it receives it. The entries it writes are the vector's, byte for byte,
 // and the payout is 8, 23 and 69.
 test("a host that appends the example's calls writes the example's log", () => {
-  const example = vectors.find((v) => v.name === "the example, for a proof");
+  const example = theExample();
   const want = entriesOf(example.hex);
   const read = cronch.readLog(want);
 
@@ -96,7 +101,7 @@ test("a host that appends the example's calls writes the example's log", () => {
 
   const { items } = cronch.readLog(log);
   assert.deepEqual(
-    items.map((i) => `${i.time} ${i.kind} ${i.party ?? ""}`.trim()),
+    items.map((i) => `${i.time} ${i.kind} ${"party" in i ? i.party : ""}`.trim()),
     [
       "0 terms",
       "0 bounty",
@@ -109,8 +114,10 @@ test("a host that appends the example's calls writes the example's log", () => {
       "21 head",
     ],
   );
+  const payout = cronch.bountyPayout(log, 1, example.accepted);
+  assert.equal(payout?.state, "settled");
   assert.deepEqual(
-    cronch.bountyPayout(log, 1, example.accepted).payments.map((p) => [p.party, p.amount]),
+    payout.payments.map((p) => [p.party, p.amount]),
     [
       ["did:web:cy.example", 8n],
       ["did:web:bo.example", 23n],
@@ -120,28 +127,34 @@ test("a host that appends the example's calls writes the example's log", () => {
 });
 
 // An entry's body: the byte string under `body` in the entry's map.
-function bodyOf(entry) {
-  const outcome = cronch.entryResult(entry);
-  return outcome.body;
+function bodyOf(entry: Uint8Array): Uint8Array {
+  const { body } = cronch.decodeCbor(entry) as { body: Uint8Array };
+  return body;
+}
+
+function theExample(): Vector {
+  const example = vectors.find((v) => v.name === "the example, for a proof");
+  assert.ok(example);
+  return example;
+}
+
+/** Asserts that `f` throws a `CronchError` whose `log` field is `reason`. */
+function assertLogError(f: () => unknown, reason: string | undefined, message?: string) {
+  const e = thrown(f);
+  assert.equal(e.name, "CronchError", message);
+  assert.equal((e as { log?: string }).log, reason, message);
 }
 
 test("a host appends nothing that a reader would reject", () => {
-  const example = vectors.find((v) => v.name === "the example, for a proof");
-  const entries = entriesOf(example.hex);
-  const last = cronch.readLog(entries).items.at(-1).time;
+  const entries = entriesOf(theExample().hex);
+  const last = cronch.readLog(entries).items.at(-1)!.time;
   // Earlier than the entry before.
-  assert.throws(
-    () => cronch.appendEntry(entries, last - 1n, bodyOf(entries[2])),
-    (e) => e.name === "CronchError" && e.log === "time",
-  );
+  assertLogError(() => cronch.appendEntry(entries, last - 1n, bodyOf(entries[2])), "time");
   // A body that is not a call of this log: the log's own terms.
-  assert.throws(
-    () => cronch.appendEntry(entries, last, bodyOf(entries[0])),
-    (e) => e.name === "CronchError" && e.log === "body",
-  );
+  assertLogError(() => cronch.appendEntry(entries, last, bodyOf(entries[0])), "body");
   // A commit is appended, and answered with its entry.
   const entry = cronch.appendEntry(entries, last + 1n, bodyOf(entries[2]));
   const result = cronch.entryResult(entry);
   assert.equal(result.type, "exchange/v1:entry");
-  assert.equal(result.time, last + 1n);
+  assert.equal((result as { time?: bigint }).time, last + 1n);
 });

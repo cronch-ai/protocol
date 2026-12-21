@@ -2151,6 +2151,246 @@ def run_execution(directory):
     return len(vectors), failures
 
 
+# --- effects/v1
+
+OUTCOME_PREFIX = b"cronch/effects/v1/outcome\x00"
+OPERATION_NAME = r"[a-z][a-z0-9_]*"
+
+
+def effects_part(envelope):
+    payload = envelope["payload"]
+    part = payload["result"] if payload["type"] == "response" else payload
+    kind = part.get("type")
+    return part if isinstance(kind, str) and kind.startswith("effects/v1:") else None
+
+
+def exact_keys(m, what, required, optional=()):
+    """An untyped map with every required key and no undefined one."""
+    if not isinstance(m, dict):
+        raise Invalid(f"{what} is not a map")
+    if not set(required) <= set(m) <= set(required) | set(optional):
+        raise Invalid(f"{what} without a required key, or with an undefined key")
+
+
+def check_operation(v):
+    if not isinstance(v, str) or re.fullmatch(OPERATION_NAME, v) is None:
+        raise Invalid("not an operation name")
+
+
+def strictly_ascending(items):
+    return all(a < b for a, b in zip(items, items[1:]))
+
+
+def check_grant(grant):
+    if not isinstance(grant, list):
+        raise Invalid("a grant is not an array")
+    for permission in grant:
+        exact_keys(permission, "a permission", ("signature", "operations", "executor"), ("capability",))
+        check_hash(permission["signature"])
+        operations = permission["operations"]
+        if not isinstance(operations, list) or operations == []:
+            raise Invalid("operations are not a non-empty array")
+        for operation in operations:
+            check_operation(operation)
+        if not strictly_ascending([encode(o) for o in operations]):
+            raise Invalid("operations not in strictly ascending order of their encodings")
+        check_signer_key(permission["executor"], "executor")
+        if "capability" in permission:
+            check_bytes(permission["capability"])
+    if not strictly_ascending([p["signature"] for p in grant]):
+        raise Invalid("permissions not in strictly ascending order of signature")
+
+
+def check_failure(m):
+    if not isinstance(m, dict) or m.get("type") != "failure":
+        raise Invalid("not a failure")
+    check_result(m)
+
+
+def check_outcome(part):
+    fields(
+        part,
+        "effects/v1:outcome",
+        ("request", "program", "end", "transcript", "spent", "runner", "signature"),
+    )
+    check_hash(part["request"])
+    check_hash(part["program"])
+    end = part["end"]
+    if not isinstance(end, dict) or len(end) != 1:
+        raise Invalid("an end that is not one of result or stopped")
+    if "stopped" in end:
+        check_failure(end["stopped"])
+    elif "result" not in end:
+        raise Invalid("an end that is not one of result or stopped")
+    head = part["transcript"]
+    exact_keys(head, "a tree head", ("size", "root"))
+    if not isinstance(head["size"], int) or head["size"] < 0:
+        raise Invalid("a tree head's size is not an unsigned integer")
+    if not isinstance(head["root"], bytes) or len(head["root"]) != 32:
+        raise Invalid("a tree head's root is not 32 bytes")
+    spent = part["spent"]
+    if not isinstance(spent, dict):
+        raise Invalid("spent is not a map")
+    for unit, amount in spent.items():
+        if not is_extension_name(unit):
+            raise Invalid("not a unit")
+        if not isinstance(amount, int) or amount < 0:
+            raise Invalid("an amount that is not an unsigned integer")
+    check_signer_key(part["runner"], "runner")
+    check_signatures(part["signature"], part["runner"])
+
+
+def check_effects_message(envelope, receiver):
+    part = effects_part(envelope)
+    if part is None:
+        return
+    kind = part["type"]
+    if kind == "effects/v1:run":
+        fields(part, kind, ("program", "input", "grant"))
+        check_hash(part["program"])
+        check_grant(part["grant"])
+        if "signed/v1" not in envelope["required"]:
+            raise Invalid("a run that does not require signed/v1")
+        if receiver is not None:
+            check_signed(envelope, receiver)
+    elif kind == "effects/v1:outcome":
+        check_outcome(part)
+    else:
+        raise Invalid("an effects/v1 call or result that effects-v1.md does not define")
+
+
+def outcome_signed_bytes(outcome):
+    return OUTCOME_PREFIX + encode({k: v for k, v in outcome.items() if k != "signature"})
+
+
+def effects_outcome(request, response):
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
+        return "mismatch"
+    run = request["payload"]
+    result = payload["result"]
+    if result["type"] == "failure":
+        return None
+    if result["type"] != "effects/v1:outcome" or run.get("type") != "effects/v1:run":
+        return "mismatch"
+    if result["request"] != payload["request"]:
+        return "request"
+    if result["program"] != run["program"]:
+        return "program"
+    if not verify_signatures(result["runner"], outcome_signed_bytes(result), result["signature"]):
+        return "signature"
+    return None
+
+
+def check_transcript_entry(entry):
+    kind = entry.get("type") if isinstance(entry, dict) else None
+    if kind == "effects/v1:started":
+        fields(entry, kind, ("run", "program", "input"))
+        check_hash(entry["run"])
+        check_hash(entry["program"])
+    elif kind == "effects/v1:requested":
+        fields(entry, kind, ("use", "operation", "args"))
+        if not isinstance(entry["use"], int) or entry["use"] < 0:
+            raise Invalid("a use that is not an unsigned integer")
+        check_operation(entry["operation"])
+    elif kind == "effects/v1:answered":
+        fields(entry, kind, ("response",), ("receipt",))
+        if "receipt" in entry:
+            check_receipt(entry["receipt"])
+    elif kind == "effects/v1:halted":
+        fields(entry, kind, ("result",))
+    elif kind == "effects/v1:stopped":
+        fields(entry, kind, ("reason",))
+        check_failure(entry["reason"])
+    else:
+        raise Invalid("not a transcript entry")
+
+
+def merkle_tree_hash(leaves):
+    """RFC 9162, Section 2.1.1."""
+    if not leaves:
+        return hashlib.sha256(b"").digest()
+    if len(leaves) == 1:
+        return hashlib.sha256(b"\x00" + leaves[0]).digest()
+    k = 1
+    while 2 * k < len(leaves):
+        k *= 2
+    return hashlib.sha256(b"\x01" + merkle_tree_hash(leaves[:k]) + merkle_tree_hash(leaves[k:])).digest()
+
+
+def run_effects(directory):
+    failures, vectors = [], json.loads((directory / "effects-v1.json").read_text())["vectors"]
+    for v in vectors:
+        name = f"effects-v1.json: {v['name']}"
+        if v["kind"] in ("tree", "transcript"):
+            leaves = [bytes.fromhex(x) for x in v.get("leaves", v.get("entries", []))]
+            result = None
+            if v["kind"] == "transcript":
+                try:
+                    for leaf in leaves:
+                        entry = decode(leaf)
+                        check_transcript_entry(entry)
+                        if encode(entry) != leaf:
+                            raise Invalid("not canonical")
+                except Invalid:
+                    result = "invalid"
+            if not v["valid"]:
+                if result != v["error"]:
+                    failures.append(f"{name}: outcome {result}, not {v['error']}")
+                continue
+            if result is not None:
+                failures.append(f"{name}: rejected a valid vector ({result})")
+                continue
+            head = {"size": len(leaves), "root": merkle_tree_hash(leaves).hex()}
+            if head != v["head"]:
+                failures.append(f"{name}: head {head}, not {v['head']}")
+            continue
+        b = bytes.fromhex(v["hex"])
+        try:
+            envelope = decode(b)
+            check_envelope(envelope)
+        except Invalid:
+            failures.append(f"{name}: not a valid envelope")
+            continue
+        receiver = [key_of_text(v["receiver"])] if "receiver" in v else None
+        result = None
+        try:
+            check_effects_message(envelope, receiver)
+            if v["kind"] == "exchange":
+                request = decode(bytes.fromhex(v["request"]))
+                check_envelope(request)
+                check_effects_message(request, None)
+                result = effects_outcome(request, envelope)
+        except (Invalid, BadSignature, WrongAudience):
+            result = "invalid"
+        if not v["valid"]:
+            if result != v["error"]:
+                failures.append(f"{name}: outcome {result}, not {v['error']}")
+            continue
+        if result is not None:
+            failures.append(f"{name}: rejected a valid vector ({result})")
+            continue
+        if v["kind"] != "message":
+            continue
+        if encode(envelope) != b:
+            failures.append(f"{name}: re-encodes to different bytes")
+        if text_form(multihash(b)) != v["request_hash"]:
+            failures.append(f"{name}: request hash differs")
+        part = effects_part(envelope)
+        if "outcome_signed_bytes" in v:
+            message = outcome_signed_bytes(part)
+            if message.hex() != v["outcome_signed_bytes"]:
+                failures.append(f"{name}: outcome signed bytes differ")
+            if not verify_signatures(part["runner"], message, part["signature"]):
+                failures.append(f"{name}: outcome signature does not verify")
+            secret = secret_key(v["secret_key"])
+            if public_key_of(secret) != part["runner"]:
+                failures.append(f"{name}: not the secret key's public key")
+            if sign_with(secret, message) != part["signature"]:
+                failures.append(f"{name}: outcome signature differs")
+    return len(vectors), failures
+
+
 # --- inclusion/v1
 
 
@@ -4963,6 +5203,7 @@ def main():
         run_check_runs,
         run_tools,
         run_dafny,
+        run_effects,
         run_exchange,
         run_exchange_log,
         run_execution,

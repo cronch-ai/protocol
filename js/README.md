@@ -27,7 +27,9 @@ To build and test it:
 
 ```sh
 rustup target add wasm32-unknown-unknown
-cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./wasm-bindgen-version.cjs")')"
+cargo install wasm-bindgen-cli --locked --version "$(node wasm-bindgen-version.ts)"
+npm ci
 npm run build
+npm run typecheck
 npm test
 ```

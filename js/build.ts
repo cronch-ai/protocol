@@ -1,11 +1,10 @@
-"use strict";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { wasmBindgenVersion } from "./wasm-bindgen-version.ts";
 
-const { execFileSync } = require("node:child_process");
-const path = require("node:path");
-
-const wasmBindgenVersion = require("./wasm-bindgen-version.cjs");
-const rust = path.join(__dirname, "..", "rust");
-const run = (cmd, args, cwd) => execFileSync(cmd, args, { stdio: "inherit", cwd });
+const here = import.meta.dirname;
+const rust = path.join(here, "..", "rust");
+const run = (cmd: string, args: string[], cwd: string) => execFileSync(cmd, args, { stdio: "inherit", cwd });
 
 const version = execFileSync("wasm-bindgen", ["--version"], { encoding: "utf8" }).trim();
 if (version !== `wasm-bindgen ${wasmBindgenVersion}`) {
@@ -16,7 +15,7 @@ if (version !== `wasm-bindgen ${wasmBindgenVersion}`) {
   process.exit(1);
 }
 
-const { target_directory: target } = JSON.parse(
+const { target_directory: target }: { target_directory: string } = JSON.parse(
   execFileSync("cargo", ["metadata", "--format-version", "1", "--no-deps"], {
     cwd: rust,
     encoding: "utf8",
@@ -38,8 +37,8 @@ run("wasm-bindgen", [
   "--target",
   "web",
   "--out-dir",
-  path.join(__dirname, "pkg"),
+  path.join(here, "pkg"),
   "--out-name",
   "cronch_protocol",
   path.join(target, "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
-]);
+], here);

@@ -79,7 +79,7 @@ def lean_verdicts(toolchain: pathlib.Path, exports: list) -> list:
 
 
 def nanoda_verdicts(exports: list) -> list:
-    out = run(["node", here / "nanoda.mjs", *exports]).stdout.splitlines()
+    out = run(["node", here / "nanoda.mts", *exports]).stdout.splitlines()
     return [verdict(line) for line in out] if len(out) == len(exports) else ["error"] * len(exports)
 
 

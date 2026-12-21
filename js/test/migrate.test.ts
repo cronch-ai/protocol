@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import { test } from "node:test";
-import { contentHash, decodeObject, migrate, version } from "./cronch.js";
+import { contentHash, decodeObject, hex, migrate, unhex, version } from "./cronch.ts";
+import type { Vector } from "./cronch.ts";
 
 const dir = new URL("../../migrations/", import.meta.url);
 const steps = fs
@@ -9,16 +10,15 @@ const steps = fs
   .filter((f) => f.endsWith(".json"))
   .map((f) => {
     const [from, to] = f.slice(0, -".json".length).split("-");
-    return { from, to, ...JSON.parse(fs.readFileSync(new URL(f, dir), "utf8")) };
+    const step: { hand_written?: unknown[] } = JSON.parse(fs.readFileSync(new URL(f, dir), "utf8"));
+    return { from, to, ...step };
   });
-const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
-const hex = (bytes) => Buffer.from(bytes).toString("hex");
 const bytes = unhex("a10102");
-const key = (release) => release.split(".").map((n) => n.padStart(6, "0")).join(".");
-const mappings = (vector) => ({
+const key = (release: string) => release.split(".").map((n) => n.padStart(6, "0")).join(".");
+const mappings = (vector: Vector) => ({
   objects: vector.objects ?? {},
   languages: Object.fromEntries(
-    Object.entries(vector.languages ?? {}).map(([from, bytes]) => [
+    Object.entries<string>(vector.languages ?? {}).map(([from, bytes]) => [
       from,
       decodeObject(unhex(bytes)),
     ]),
@@ -37,7 +37,8 @@ test("each step's hand-written vectors are what migrate makes, or migrate refuse
       continue;
     }
     for (const f of fs.readdirSync(vectors)) {
-      for (const v of JSON.parse(fs.readFileSync(new URL(f, vectors), "utf8")).vectors) {
+      const file: { vectors: Vector[] } = JSON.parse(fs.readFileSync(new URL(f, vectors), "utf8"));
+      for (const v of file.vectors) {
         if (v.throws) {
           assert.throws(
             () => migrate(step.from, unhex(v.old), mappings(v)),
@@ -61,7 +62,7 @@ test("after the last hand-written step, every release's bytes are this release's
     .filter((s) => s.hand_written?.length)
     .map((s) => s.to)
     .sort((a, b) => (key(a) < key(b) ? -1 : 1))
-    .at(-1);
+    .at(-1)!;
   const after = [last, ...steps.map((s) => s.from).filter((r) => key(r) > key(last))];
   for (const release of after) {
     assert.equal(hex(migrate(release, bytes)), hex(bytes), release);

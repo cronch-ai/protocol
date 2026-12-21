@@ -60,8 +60,10 @@ jobs:
         if: steps.version.outputs.exists == 'false'
         working-directory: js
         run: |
-          cargo install wasm-bindgen-cli --locked --version "$(node -p 'require("./wasm-bindgen-version.cjs")')"
+          cargo install wasm-bindgen-cli --locked --version "$(node wasm-bindgen-version.ts)"
+          npm ci
           npm run build
+          npm run typecheck
           npm test
           npm pack --pack-destination ..
       - name: Create release

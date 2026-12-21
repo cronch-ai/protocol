@@ -581,7 +581,8 @@ Note: This section lists what the draft leaves open, for discussion before it is
   and a rule for their order in the transcript.
 - **Termination.** No program is required to halt, and runs are bounded only by `effects/v1:steps`
   and the deadline.
-- **Vectors.** None yet. They follow once this design is settled.
+- **Vectors.** `vectors/effects-v1.json` has runs, outcomes, transcript entries and heads. Replay
+  and the federation signature have none yet.
 
 ## 12. Security Considerations
 
