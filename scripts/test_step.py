@@ -32,6 +32,13 @@ cases = [
     ("an object's bytes changed", with_("objects.json", "vectors", {"name": "a", "hex": "02"}),
      "reencode"),
     ("an object removed", with_("objects.json", "vectors", {"name": "b", "hex": "02"}), "reencode"),
+    # Since 0.16.3 the vectors give an export's SHA-256, not its text: sha256("x") is 2d71...a881.
+    ("an export given by its hash", with_("lean4.json", "compositions", {
+        "name": "p", "goal": "g",
+        "export_sha256": "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"}),
+     "empty"),
+    ("an export given by another hash", with_("lean4.json", "compositions", {
+        "name": "p", "goal": "g", "export_sha256": "00" * 32}), "recompose"),
 ]
 for what, new, want in cases:
     got = kind(diff(old, new))

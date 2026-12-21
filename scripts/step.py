@@ -12,6 +12,7 @@ pins, in order. The kind says what such a step must do:
   every checker built with the composer is a new checker; no stored object changes.
 - reencode: a stored object's bytes changed, or an entry was removed, so stored names change.
 """
+import hashlib
 import json
 import subprocess
 import sys
@@ -25,7 +26,7 @@ STORED = {
     "lean4.json", "lean4-identity.json", "verus.json", "rocq.json", "dafny.json",
 }
 # Fields that are the composer's output, not a stored object.
-COMPOSED = {"export", "module"}
+COMPOSED = {"export", "export_sha256", "module"}
 # Prose about a vector, never stored.
 PROSE = {"description", "comment"}
 # Stored lists whose objects come from no kept source (a Lean export, a Verus crate, a Rocq or
@@ -56,6 +57,18 @@ def key(file, name, entry):
     return json.dumps(value, sort_keys=True)
 
 
+def same_form(old, new):
+    """`old` with its Lean `export` given as `export_sha256` when `new` gives only the hash, as the
+    vectors do since 0.16.3, so an export compares by its hash, not by how it was written."""
+    if not (isinstance(old, dict) and isinstance(new, dict)
+            and "export" in old and "export_sha256" in new and "export" not in new):
+        return old
+    e = old["export"]
+    old = {k: v for k, v in old.items() if k != "export"}
+    old["export_sha256"] = hashlib.sha256(e.encode()).hexdigest() if isinstance(e, str) else e
+    return old
+
+
 def parts(doc):
     """A vector file's lists, and its other top-level fields as one entry named ""."""
     if isinstance(doc, list):
@@ -83,6 +96,7 @@ def diff(a, b):
             B = {key(file, name, e): e for e in lb.get(name, [])}
             changed = {}
             for k in A.keys() & B.keys():
+                A[k] = same_form(A[k], B[k])
                 if A[k] != B[k]:
                     if isinstance(A[k], dict) and isinstance(B[k], dict):
                         f = tuple(sorted(x for x in set(A[k]) | set(B[k])
