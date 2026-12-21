@@ -23,6 +23,13 @@ import { initSync } from "cronch-protocol";
 initSync({ module: wasm });
 ```
 
+The package also ships the reference node (`../node`), compiled to JavaScript, as
+`cronch-protocol/node`. It loads the WebAssembly itself, in Node.js:
+
+```js
+import { call, newKey, put, serve } from "cronch-protocol/node";
+```
+
 To build and test it:
 
 ```sh
