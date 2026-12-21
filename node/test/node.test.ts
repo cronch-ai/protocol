@@ -1,0 +1,178 @@
+// Two reference nodes talking over HTTP on this machine, and a hostile one that a requester must
+// catch. Run with `npm test` in node/.
+
+import assert from "node:assert/strict";
+import http from "node:http";
+import { randomBytes } from "node:crypto";
+import { test } from "node:test";
+import * as cronch from "cronch-protocol";
+import type { CronchObject, Envelope, Outcome } from "cronch-protocol";
+import { answer, call, newKey, put, serve } from "../node.ts";
+import type { Construction, Goal, Key, Node } from "../node.ts";
+
+// Any language will do: the node relays goals and constructions, it doesn't read them.
+const language = cronch.contentHash(cronch.combinatorsLanguage());
+const source = (text: string) => ({ type: "lean4/source", release: "4.35.0", text, links: [] });
+const goal: Goal = { type: "goal", language, spec: source("2 + 2 = 4") };
+const proof: Construction = { type: "construction", term: source("by decide") };
+
+/** A node that solves `goal` with `proof`, and keeps what it answers for `fetch`. */
+function solver(key = newKey()): Node {
+  const node: Node = {
+    key,
+    objects: new Map(),
+    solve: (asked) => {
+      if (cronch.contentHash(asked) !== cronch.contentHash(goal)) return undefined;
+      put(node, proof);
+      return proof;
+    },
+  };
+  return node;
+}
+
+async function started(node: Node) {
+  const served = await serve(node);
+  return { peer: { url: served.url, key: node.key.public }, close: served.close };
+}
+
+test("A asks B to solve a goal, then fetches the construction by its hash", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  try {
+    const solved = await call(a, b.peer, { type: "solve", goal });
+    assert.deepEqual(solved, proof);
+    const hash = cronch.contentHash(proof);
+    assert.deepEqual(await call(a, b.peer, { type: "fetch", hash }), proof);
+  } finally {
+    b.close();
+  }
+});
+
+test("B answers a goal it can't solve `unsolved`, and an unknown hash `not_found`", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  try {
+    const other: Goal = { ...goal, spec: source("2 + 2 = 5") };
+    assert.deepEqual(await call(a, b.peer, { type: "solve", goal: other }), {
+      type: "failure",
+      reason: "unsolved",
+    });
+    const hash = cronch.contentHash(other);
+    assert.deepEqual(await call(a, b.peer, { type: "fetch", hash }), { type: "not_found" });
+  } finally {
+    b.close();
+  }
+});
+
+test("B answers an extension call it doesn't implement `unsupported`, naming the namespace", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  try {
+    const result = await call(a, b.peer, { type: "reuse/v1:lookup", goal: "x" });
+    assert.equal(result.type, "failure");
+    assert.deepEqual(cronch.notUnderstood(result), ["reuse/v1"]);
+  } finally {
+    b.close();
+  }
+});
+
+/** The envelope `bytes` that `node` answers 200 with, decoded. */
+async function answered(node: Node, bytes: Uint8Array): Promise<Envelope> {
+  const reply = await answer(node, bytes);
+  assert.equal(reply.status, 200);
+  return cronch.decodeEnvelope((reply as { body: Uint8Array }).body);
+}
+
+const envelope = (payload: Envelope["payload"], required: string[] = []): Envelope => ({
+  type: "envelope",
+  nonce: randomBytes(16),
+  payload,
+  ext: {},
+  required,
+});
+
+test("B answers an unsigned call too, signed by its own key for no audience", async () => {
+  const b = solver();
+  const response = await answered(b, cronch.encodeEnvelope(envelope({ type: "solve", goal })));
+  assert.equal(cronch.verifyEnvelope(response, []), b.key.public);
+  assert.equal(cronch.signedOf(response)?.audience, undefined);
+});
+
+test("B answers http.md's table: 400 for what it discards, 202 for a message that isn't a call", async () => {
+  const b = solver();
+  assert.equal((await answer(b, Uint8Array.of(0xa0))).status, 400); // not an envelope
+  const signedForSomeoneElse = cronch.signEnvelope(
+    envelope({ type: "fetch", hash: cronch.contentHash(proof) }),
+    newKey().secret,
+    newKey().public,
+    false,
+  );
+  assert.equal((await answer(b, cronch.encodeEnvelope(signedForSomeoneElse))).status, 400);
+  assert.equal((await answer(b, cronch.encodeEnvelope(envelope(proof)))).status, 202);
+});
+
+test("B answers a call requiring an extension it doesn't implement `unsupported`", async () => {
+  const b = solver();
+  const required = cronch.withDeadline(envelope({ type: "solve", goal }), 1000n, true);
+  const response = await answered(b, cronch.encodeEnvelope(required));
+  assert.equal(response.payload.type, "response");
+  const result = (response.payload as { result: Outcome }).result;
+  assert.deepEqual(cronch.notUnderstood(result), ["deadline/v1"]);
+});
+
+/** A server that answers every call with `respond(call)`, signed by `key`. */
+async function hostile(key: Key, respond: (request: Envelope) => Envelope["payload"]) {
+  const server = http.createServer(async (request, response) => {
+    const parts: Buffer[] = [];
+    for await (const part of request) parts.push(part);
+    const received = cronch.decodeEnvelope(new Uint8Array(Buffer.concat(parts)));
+    const reply = cronch.signEnvelope(envelope(respond(received)), key.secret, null, false);
+    response.writeHead(200, { "content-type": "application/cbor" }).end(cronch.encodeEnvelope(reply));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address() as { port: number };
+  return { url: `http://127.0.0.1:${address.port}/`, close: () => server.close() };
+}
+
+const answering = (request: Envelope, result: Outcome): Envelope["payload"] => ({
+  type: "response",
+  request: cronch.requestHash(request),
+  result,
+});
+
+test("A rejects a response that isn't signed by the peer, doesn't answer its call, or isn't permitted", async () => {
+  const a = newKey();
+  const b = newKey();
+  const impostor = newKey();
+  const goalObject: CronchObject = goal;
+  const cases: [string, Key, (request: Envelope) => Envelope["payload"], RegExp][] = [
+    ["signed by another key", impostor, (r) => answering(r, proof), /isn't signed by the peer's key/],
+    [
+      "answering another call",
+      b,
+      () => ({ type: "response", request: cronch.contentHash(goal), result: proof }),
+      /doesn't answer this call/,
+    ],
+    ["a goal for a solve", b, (r) => answering(r, goalObject), /doesn't permit the result goal/],
+  ];
+  for (const [name, signer, respond, error] of cases) {
+    const server = await hostile(signer, respond);
+    try {
+      await assert.rejects(call(a, { url: server.url, key: b.public }, { type: "solve", goal }), error, name);
+    } finally {
+      server.close();
+    }
+  }
+});
+
+test("A rejects a fetched object whose hash isn't the one it asked for", async () => {
+  const a = newKey();
+  const b = newKey();
+  const server = await hostile(b, (r) => answering(r, { type: "construction", term: source("sorry") }));
+  try {
+    const hash = cronch.contentHash(proof);
+    await assert.rejects(call(a, { url: server.url, key: b.public }, { type: "fetch", hash }), /isn't the one asked for/);
+  } finally {
+    server.close();
+  }
+});

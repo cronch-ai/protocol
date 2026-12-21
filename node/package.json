@@ -1,0 +1,21 @@
+{
+  "name": "cronch-node",
+  "private": true,
+  "description": "A minimal reference node of the Cronch federation protocol, built only on the cronch-protocol package",
+  "license": "Apache-2.0",
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "typecheck": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "dependencies": {
+    "cronch-protocol": "file:../js"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
+  }
+}

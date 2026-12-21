@@ -82,6 +82,12 @@ jobs:
       - name: JS tests
         working-directory: js
         run: npm test
+      - name: Reference node
+        working-directory: node
+        run: |
+          npm ci
+          npm run typecheck
+          npm test
       - name: Actions lockfile
         working-directory: .
         env:
