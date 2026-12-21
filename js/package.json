@@ -18,7 +18,9 @@
     "./cronch_protocol.wasm": "./pkg/cronch_protocol_bg.wasm"
   },
   "files": [
-    "pkg/"
+    "pkg/",
+    "gleam/gleam.toml",
+    "gleam/src/"
   ],
   "engines": {
     "node": ">=20.11"

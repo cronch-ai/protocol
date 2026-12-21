@@ -1,0 +1,12 @@
+name = "cronch_protocol"
+version = "0.16.2"
+description = "Gleam bindings to cronch-protocol, the protocol's reference implementation for JavaScript"
+licences = ["Apache-2.0"]
+repository = { type = "github", user = "cronch-ai", repo = "protocol", path = "js/gleam" }
+target = "javascript"
+
+[dependencies]
+gleam_stdlib = ">= 1.0.0 and < 2.0.0"
+
+[dev_dependencies]
+gleeunit = ">= 1.0.0 and < 2.0.0"

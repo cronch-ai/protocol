@@ -2,6 +2,7 @@ target/
 .verus/
 .claude/
 js/pkg/
+js/gleam/build/
 node_modules/
 .dafny/
 __pycache__/

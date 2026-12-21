@@ -82,6 +82,19 @@ jobs:
       - name: JS tests
         working-directory: js
         run: npm test
+      - name: Gleam bindings' tests
+        working-directory: js/gleam
+        # Gleam's release binary, pinned by checksum: bump both together.
+        env:
+          GLEAM_VERSION: 1.19.2
+          GLEAM_SHA256: 2ba2afb66ca9f6dcc01a4a6e9169b6942963bad6483bec9571ddc078cfe6f41f
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/gleam.tar.gz" \
+            "https://github.com/gleam-lang/gleam/releases/download/v$GLEAM_VERSION/gleam-v$GLEAM_VERSION-x86_64-unknown-linux-musl.tar.gz"
+          echo "$GLEAM_SHA256  $RUNNER_TEMP/gleam.tar.gz" | sha256sum -c
+          tar xzf "$RUNNER_TEMP/gleam.tar.gz" -C "$RUNNER_TEMP"
+          "$RUNNER_TEMP/gleam" format --check src test
+          "$RUNNER_TEMP/gleam" test
       - name: Actions lockfile
         working-directory: .
         env:

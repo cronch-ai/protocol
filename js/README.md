@@ -33,3 +33,29 @@ npm run build
 npm run typecheck
 npm test
 ```
+
+## Gleam
+
+`gleam/` is the Gleam package `cronch_protocol`: bindings to this package, released inside its
+tarball, so a Gleam node calls the reference implementation instead of keeping its own copy.
+`cronch_protocol/hash` has content hashes, `cronch_protocol/cbor` values of the encoding
+profile, and `cronch_protocol/signed` `signed/v1` verification. A project that installs the
+tarball depends on the bindings by path, which keeps the two at one release:
+
+```toml
+[dependencies]
+cronch_protocol = { path = "node_modules/cronch-protocol/gleam" }
+```
+
+```gleam
+import cronch_protocol/cbor
+import cronch_protocol/hash
+
+let assert Ok(bytes) = cbor.encode(cbor.Map([]))
+hash.to_string(hash.of(bytes))
+// "bafyreigbtj4x7ip5legnfznufuopl4sg4knzc2cof6duas4b3q2fy6swua"
+```
+
+Under Node.js (22.18 or later, which runs the bindings' TypeScript) the WebAssembly loads on first
+use. Anywhere else, pass the compiled module to `cronch_protocol.load` once, before any other
+call. To test the bindings, after `npm run build`: `cd gleam && gleam test`.
