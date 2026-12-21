@@ -1,5 +1,11 @@
 {
   "kind": "reencode",
+  "families": [
+    "dafny",
+    "lean4",
+    "rocq",
+    "verus"
+  ],
   "hand_written": [],
   "changes": {
     "dafny.json[vectors]": {

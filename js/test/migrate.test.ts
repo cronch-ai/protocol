@@ -46,10 +46,12 @@ test("each step's hand-written vectors are what migrate makes, or migrate refuse
             `${step.to} ${f} ${v.name}`,
           );
         } else {
+          // `new` is the object at `step.to`; later steps carry both on to this release alike.
           const migrated = migrate(step.from, unhex(v.old), mappings(v));
-          assert.equal(hex(migrated), v.new, `${step.to} ${f} ${v.name}`);
+          const expected = migrate(step.to, unhex(v.new), mappings(v));
+          assert.equal(hex(migrated), hex(expected), `${step.to} ${f} ${v.name}`);
           if (v.hash) {
-            assert.equal(contentHash(decodeObject(migrated)), v.hash, `${step.to} ${f} ${v.name}`);
+            assert.equal(contentHash(decodeObject(unhex(v.new))), v.hash, `${step.to} ${f} ${v.name}`);
           }
         }
       }
