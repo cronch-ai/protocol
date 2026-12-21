@@ -42,3 +42,7 @@ run("wasm-bindgen", [
   "cronch_protocol",
   path.join(target, "wasm32-unknown-unknown", "release", "cronch_protocol_wasm.wasm"),
 ], here);
+
+// The reference node (../node), compiled to JavaScript so the package can ship it as
+// `cronch-protocol/node`: Node.js won't strip TypeScript's types from a file in node_modules.
+run(process.execPath, [path.join(here, "node_modules", "typescript", "bin", "tsc"), "-p", "tsconfig.node.json"], here);

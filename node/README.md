@@ -23,8 +23,11 @@ the outcome says (Section 6.1). It doesn't replay them (Section 6.2).
 The protocol has no call yet that reads a transcript's entries from a runner (`effects-v1.md`,
 Section 11, "Transcript calls"), so `checkTranscript` takes them from wherever the caller got them.
 
+The `cronch-protocol` package ships it compiled, as `cronch-protocol/node` (`../js/build.ts`
+builds it); from this directory it's `./node.ts`:
+
 ```ts
-import { call, newKey, put, serve } from "./node.ts";
+import { call, newKey, put, serve } from "cronch-protocol/node";
 
 const b = { key: newKey(), objects: new Map(), solve: () => undefined };
 const hash = put(b, { type: "construction", term: { type: "lean4/source", release: "4.35.0", text: "rfl", links: [] } });
