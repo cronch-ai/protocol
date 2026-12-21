@@ -141,8 +141,8 @@ Nolan agreed to each recommendation on 2026-12-21.
    fetches each signature by hash when it checks the grant. The alternative is a new kind of
    reference in `lean4` kernel form that points at a non-Lean object, which changes every `lean4`
    implementation for one lookup. **Decided: a string.**
-2. **#147's transcripts say `"use": 0`.** **Decided: #147 merges as it is**, and the contract PR changes the
-   field, so neither PR waits on the other.
+2. **#147's transcripts say `"use": 0`.** **Decided: #147 merges as it is**, and the contract PR
+   changes the field, so neither PR waits on the other.
 3. **Export hashes in vectors.** Should a composition give the hash of its expected export instead
    of the export itself, for every `lean4` composition? **Decided: yes, as its own small PR
    before the expand PR.**
