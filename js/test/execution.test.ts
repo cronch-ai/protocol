@@ -1,17 +1,14 @@
 import assert from "node:assert/strict";
-import fs from "node:fs";
-import path from "node:path";
 import { test } from "node:test";
-import * as cronch from "./cronch.js";
+import * as cronch from "./cronch.ts";
+import { unchecked, unhex } from "./cronch.ts";
+import type { Envelope } from "./cronch.ts";
 
-const vectors = JSON.parse(
-  fs.readFileSync(path.join(import.meta.dirname, "..", "..", "vectors", "execution-v1.json"), "utf8"),
-).vectors;
-const unhex = (s) => new Uint8Array(Buffer.from(s, "hex"));
-const bytes = (n, from = 0) => new Uint8Array(n).map((_, i) => from + i);
-const utf8 = (s) => new TextEncoder().encode(s);
+const vectors = cronch.vectors("execution-v1.json");
+const bytes = (n: number, from = 0) => new Uint8Array(n).map((_, i) => from + i);
+const utf8 = (s: string) => new TextEncoder().encode(s);
 
-function rejected(f) {
+function rejected(f: () => unknown) {
   assert.throws(f, (error) => error instanceof Error && error.name === "CronchError");
 }
 
@@ -52,7 +49,7 @@ test("execution/v1 exchange vectors accept only matching signed receipts", () =>
     if (accepted !== undefined) {
       assert.equal(cronch.executionVerifyReceipt(accepted), true, vector.name);
     } else {
-      assert.equal(response.payload.result.type, "failure", vector.name);
+      assert.equal(unchecked(response.payload).result.type, "failure", vector.name);
     }
   }
 });
@@ -116,7 +113,7 @@ test("receipts are signed, parsed, and accepted against their request hash", () 
   assert.equal(details.executor, executorKey);
   assert.equal(details.performedAtMs, 1234n);
 
-  const response = {
+  const response: Envelope = {
     type: "envelope",
     nonce: bytes(16, 20),
     payload: { type: "response", request: requestHash, result },
@@ -124,6 +121,7 @@ test("receipts are signed, parsed, and accepted against their request hash", () 
     required: [],
   };
   const accepted = cronch.executionAccept(request, response, []);
+  assert.ok(accepted);
   assert.equal(cronch.executionVerifyReceipt(accepted), true);
 
   const unsignedRequest = { ...request, required: [] };
@@ -136,17 +134,18 @@ test("receipts are signed, parsed, and accepted against their request hash", () 
     undefined,
     [],
   );
-  const unsignedResponse = {
+  const unsignedResponse: Envelope = {
     ...response,
-    payload: { ...response.payload, request: unsignedRequestHash, result: unsignedReceipt },
+    payload: { type: "response", request: unsignedRequestHash, result: unsignedReceipt },
   };
   rejected(() => cronch.executionAccept(unsignedRequest, unsignedResponse, []));
 
-  const tampered = {
+  const tampered: Envelope = {
     ...response,
     payload: {
-      ...response.payload,
-      result: { ...result, response: utf8("changed") },
+      type: "response",
+      request: requestHash,
+      result: unchecked({ ...result, response: utf8("changed") }),
     },
   };
   rejected(() => cronch.executionAccept(request, tampered, []));

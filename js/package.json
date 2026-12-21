@@ -24,7 +24,12 @@
     "node": ">=20.11"
   },
   "scripts": {
-    "build": "node build.cjs",
-    "test": "node --test test/*.test.js"
+    "build": "node build.ts",
+    "typecheck": "tsc",
+    "test": "node --test test/*.test.ts"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.8",
+    "typescript": "7.1.2"
   }
 }

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Installs nanoda (@cronch/lean, from cronch-ai/lean-wasm) into $1 (default: .nanoda) and prints the
-# directory to use as NODE_PATH, for tools/lean4/nanoda.mjs.
+# directory to use as NODE_PATH, for tools/lean4/nanoda.mts.
 set -euo pipefail
 
 version="0.5.0"

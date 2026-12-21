@@ -1,20 +1,22 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as cronch from "./cronch.js";
+import * as cronch from "./cronch.ts";
+import { thrown, unchecked } from "./cronch.ts";
+import type { CronchObject, Envelope, JobResultData, Payload } from "./cronch.ts";
 
-const utf8 = (s) => new TextEncoder().encode(s);
-const bytes = (n, from = 0) => new Uint8Array(n).map((_, i) => from + i);
+const utf8 = (s: string) => new TextEncoder().encode(s);
+const bytes = (n: number, from = 0) => new Uint8Array(n).map((_, i) => from + i);
 const nonce = bytes(16);
 
-const family = { type: "language_family", name: "example", forms: "form = any\n" };
-const language = { type: "language", family: cronch.contentHash(family), prelude: { type: "example/prelude" } };
-const goal = {
+const family: CronchObject = { type: "language_family", name: "example", forms: "form = any\n" };
+const language: CronchObject = { type: "language", family: cronch.contentHash(family), prelude: { type: "example/prelude" } };
+const goal: CronchObject = {
   type: "goal",
   language: cronch.contentHash(language),
   spec: { type: "example/text", text: "1 = 1" },
 };
 
-const envelope = (payload, fields = {}) => ({
+const envelope = (payload: Payload, fields: Partial<Envelope> = {}): Envelope => ({
   type: "envelope",
   nonce,
   payload,
@@ -24,15 +26,6 @@ const envelope = (payload, fields = {}) => ({
 });
 
 const solve = envelope({ type: "solve", goal });
-
-function thrown(f) {
-  try {
-    f();
-  } catch (e) {
-    return e;
-  }
-  assert.fail("nothing thrown");
-}
 
 test("a deadline round-trips, and is required only when asked", () => {
   assert.equal(cronch.deadlineOf(solve), undefined);
@@ -53,10 +46,11 @@ test("a budget round-trips, and names the required units nobody counts", () => {
   const implemented = ["budget/v1", "x/v1"];
   assert.equal(cronch.unsupportedRequirements(sent, implemented, ["x/v1:usd"]), undefined);
   const unknown = cronch.unsupportedRequirements(sent, ["budget/v1"], []);
+  assert.ok(unknown?.type === "failure");
   assert.equal(unknown.reason, "unsupported");
   assert.deepEqual(cronch.notUnderstood(unknown), ["x/v1:usd"]);
   assert.equal(thrown(() => cronch.withBudget(solve, budget, false, ["y/v1:eur"])).name, "TypeError");
-  assert.equal(cronch.budgetExhausted("budget/v1:calls", undefined).reason, "budget/v1:exhausted");
+  assert.equal(unchecked(cronch.budgetExhausted("budget/v1:calls", undefined)).reason, "budget/v1:exhausted");
 });
 
 test("a solve offers jobs, and job calls and results round-trip", () => {
@@ -71,13 +65,14 @@ test("a solve offers jobs, and job calls and results round-trip", () => {
   assert.equal(cronch.jobCallOf(solve), undefined);
 
   const head = cronch.contentHash(goal);
-  for (const result of [
+  const results: JobResultData[] = [
     { kind: "job", id: job },
     { kind: "running" },
     { kind: "running", head },
     { kind: "finished", head },
     { kind: "failed", failure: { type: "failure", reason: "unsolved" } },
-  ]) {
+  ];
+  for (const result of results) {
     const outcome = cronch.jobResult(result);
     assert.deepEqual(cronch.jobResultOf(outcome), result);
     const response = envelope({ type: "response", request: head, result: outcome });
@@ -88,9 +83,9 @@ test("a solve offers jobs, and job calls and results round-trip", () => {
 
 test("checkExtensions rejects data that doesn't match its extension", () => {
   cronch.checkExtensions(solve);
-  const bad = { ...solve, ext: { "deadline/v1": utf8("nope") } };
+  const bad: Envelope = { ...solve, ext: { "deadline/v1": utf8("nope") } };
   assert.equal(thrown(() => cronch.checkExtensions(bad)).name, "CronchError");
-  const badJob = envelope({ type: "jobs/v1:poll", job: bytes(3) });
+  const badJob = envelope(unchecked({ type: "jobs/v1:poll", job: bytes(3) }));
   assert.equal(thrown(() => cronch.checkExtensions(badJob)).name, "CronchError");
 });
 
@@ -101,19 +96,19 @@ test("a signed envelope verifies, for its audience only", () => {
   const node = cronch.publicKey(other);
   // {"Ed25519": h'…' (32 bytes), "ML-DSA-65": h'…' (1952 bytes)}, as hex.
   assert.match(key, /^a267456432353531395820[0-9a-f]{64}694d4c2d4453412d36355907a0[0-9a-f]{3904}$/);
-  assert.equal(thrown(() => cronch.publicKey({})).name, "TypeError");
+  assert.equal(thrown(() => cronch.publicKey(unchecked({}))).name, "TypeError");
 
   assert.equal(cronch.verifyEnvelope(solve, [node]), undefined);
   const signed = cronch.signEnvelope(solve, secret, node, true);
   assert.deepEqual(signed.required, ["signed/v1"]);
-  assert.equal(cronch.signedOf(signed).key, key);
-  assert.equal(cronch.signedOf(signed).audience, node);
-  assert.equal(cronch.signedOf(signed).signature["Ed25519"].length, 64);
-  assert.equal(cronch.signedOf(signed).signature["ML-DSA-65"].length, 3309);
+  assert.equal(cronch.signedOf(signed)!.key, key);
+  assert.equal(cronch.signedOf(signed)!.audience, node);
+  assert.equal(cronch.signedOf(signed)!.signature["Ed25519"]!.length, 64);
+  assert.equal(cronch.signedOf(signed)!.signature["ML-DSA-65"]!.length, 3309);
   assert.equal(cronch.verifyEnvelope(signed, [node]), key);
   assert.equal(thrown(() => cronch.verifyEnvelope(signed, [key])).name, "CronchError");
 
-  const tampered = { ...signed, nonce: bytes(16, 9) };
+  const tampered: Envelope = { ...signed, nonce: bytes(16, 9) };
   assert.equal(thrown(() => cronch.verifyEnvelope(tampered, [node])).name, "CronchError");
 
   const message = cronch.signedBytes(signed, key, node);
@@ -136,13 +131,13 @@ test("a signed check run verifies, and a changed one does not", () => {
   assert.deepEqual(cronch.decodeObject(cronch.encodeObject(run)), run);
   assert.equal(cronch.verifyCheckRun(run), cronch.publicKey(secret));
 
-  const flipped = { ...run, verdict: "failed" };
+  const flipped: CronchObject = { ...run, verdict: "failed" };
   assert.equal(thrown(() => cronch.verifyCheckRun(flipped)).name, "CronchError");
   assert.equal(thrown(() => cronch.verifyCheckRun(goal)).name, "CronchError");
 });
 
 test("an inclusion proof is built from a chain and checked by the requester", () => {
-  const construction = {
+  const construction: CronchObject = {
     type: "construction",
     term: { type: "example/text", text: "rfl", links: [["goal", { "/": cronch.contentHash(goal) }]] },
   };
