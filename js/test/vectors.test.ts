@@ -63,6 +63,24 @@ test("messages.json", () => {
   }
 });
 
+test("http.json", () => {
+  const set = (items: unknown[]) => [...items].map(String).sort();
+  for (const v of vectorFile("http.json").vectors) {
+    const bytes = unhex(v.hex);
+    if (!v.valid) {
+      assert.equal(rejection(() => cronch.decodeDescriptor(bytes)).kind, "invalid", v.name);
+      continue;
+    }
+    const d = cronch.decodeDescriptor(bytes);
+    assert.equal(hex(cronch.encodeDescriptor(d)), v.hex, `re-encoded: ${v.name}`);
+    assert.equal(d.endpoint, v.endpoint, v.name);
+    assert.equal(d.max_message_bytes, BigInt(v.max_message_bytes), v.name);
+    for (const k of ["versions", "extensions", "languages", "keys"] as const) {
+      assert.deepEqual(set(d[k]), set(v[k]), `${k}: ${v.name}`);
+    }
+  }
+});
+
 test("lean4.json", () => {
   const file = vectorFile("lean4.json");
   const decode = (o: string) => cronch.decodeObject(unhex(o));

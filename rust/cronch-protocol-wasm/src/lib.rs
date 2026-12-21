@@ -17,6 +17,7 @@ mod effects;
 mod exchange;
 mod execution;
 mod extensions;
+mod http;
 mod lean4;
 mod rocq;
 mod verus;
