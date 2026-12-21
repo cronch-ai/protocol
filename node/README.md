@@ -37,9 +37,10 @@ const served = await serve(b);
 const object = await call(newKey(), { url: served.url, key: b.key.public }, { type: "fetch", hash });
 ```
 
-It serves plain HTTP on 127.0.0.1, for tests and demos on one machine. The transport requires
-HTTPS between machines, and a node descriptor at `/.well-known/cronch`, which this node doesn't
-serve yet.
+It serves plain HTTP on 127.0.0.1, for tests and demos on one machine: the transport allows `http`
+only on a loopback authority, and requires HTTPS between machines. Its descriptor is at
+`/.well-known/cronch`, with its endpoint, `signed/v1`, its key, and `max_message_bytes` of 16 MiB,
+the size past which it answers `413`.
 
 ## The conformance suite
 
@@ -56,6 +57,9 @@ ok    a call requiring an extension it doesn't implement
 ok    an unsigned call
 ok    a message that doesn't conform
 ok    a message that isn't a call
+ok    its descriptor
+ok    a message at its size limit
+ok    a message over its size limit
 ```
 
 | Check | Sends | Passes if |
@@ -67,6 +71,12 @@ ok    a message that isn't a call
 | an unsigned call | an unsigned `solve` | a permitted result, signed by the node |
 | a message that doesn't conform | each invalid envelope of `vectors/messages.json` | HTTP 400 (`spec/transports/http.md`, Section 3.1) |
 | a message that isn't a call | an unsigned goal | HTTP 202 |
+| its descriptor | `GET /.well-known/cronch` at the URL's origin | HTTP 200, `application/cbor`, a valid descriptor listing the key given |
+| a message at its size limit | a `fetch` of a fresh hash, padded to exactly `max_message_bytes` | `not_found`, signed, answering the call |
+| a message over its size limit | the same, padded to `max_message_bytes` + 1 | HTTP 413 |
+
+The padding is the advisory extension `conformance-probe/v1`, whose data is a byte string of zeros:
+a node ignores it (`spec/core.md`, Section 5.2), so the padded `fetch` is answered as the plain one.
 
 Every check that reads a response also holds it to `call`'s checks above. It exits 1 if any check
 fails, with a line saying what the node did, for example:

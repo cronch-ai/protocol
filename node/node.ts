@@ -128,13 +128,38 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
 /** The most bytes a message may have: larger ones are answered `413 Content Too Large`. */
 export const maxMessage = 16 * 1024 * 1024;
 
-/** Serves `node` at `http://<host>:<port>/` until `close` is called. Port 0 picks a free one. */
+/** The path of a node's descriptor at its origin (http.md, Section 4). */
+export const wellKnown = "/.well-known/cronch";
+
+/**
+ * The encoding of `node`'s descriptor, with `endpoint` as its endpoint (http.md, Section 4). Throws
+ * a `CronchError` for an endpoint that is neither `https` nor `http` on a loopback authority.
+ */
+export function descriptor(node: Node, endpoint: string): Uint8Array {
+  return cronch.encodeDescriptor({
+    endpoint,
+    versions: [1n],
+    extensions: implemented,
+    languages: [],
+    keys: [node.key.public],
+    max_message_bytes: BigInt(maxMessage),
+  });
+}
+
+/**
+ * Serves `node` at `http://<host>:<port>/` until `close` is called, and its descriptor at
+ * `/.well-known/cronch` if `host` is a loopback address. Port 0 picks a free one.
+ */
 export function serve(
   node: Node,
   port = 0,
   host = "127.0.0.1",
 ): Promise<{ url: string; close: () => void }> {
+  let described: Uint8Array | undefined;
   const server = http.createServer(async (request, response) => {
+    if (request.method === "GET" && request.url === wellKnown && described) {
+      return response.writeHead(200, { "content-type": "application/cbor" }).end(described);
+    }
     if (request.method !== "POST" || request.url !== "/") return response.writeHead(404).end();
     if (request.headers["content-type"] !== "application/cbor") return response.writeHead(415).end();
     const parts: Buffer[] = [];
@@ -152,7 +177,11 @@ export function serve(
     server.listen(port, host, () => {
       const address = server.address();
       const bound = typeof address === "object" && address ? address.port : port;
-      resolve({ url: `http://${host}:${bound}/`, close: () => server.close() });
+      const url = `http://${host}:${bound}/`;
+      try {
+        described = descriptor(node, url);
+      } catch {}
+      resolve({ url, close: () => server.close() });
     });
   });
 }

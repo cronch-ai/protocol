@@ -8,8 +8,8 @@
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import * as cronch from "cronch-protocol";
-import type { Call, CronchObject, Envelope, Outcome } from "cronch-protocol";
-import { call, newKey, send } from "./node.ts";
+import type { Call, CronchObject, DescriptorData, Envelope, Outcome } from "cronch-protocol";
+import { call, newKey, send, wellKnown } from "./node.ts";
 import type { Goal, Key, Peer } from "./node.ts";
 
 /** A namespace no node implements: the suite's probe for `unsupported`. */
@@ -48,6 +48,42 @@ async function post(url: string, bytes: Uint8Array, contentType = "application/c
   });
   await answered.arrayBuffer();
   return answered.status;
+}
+
+/** The node's descriptor, from `/.well-known/cronch` at the origin of its URL (http.md, Section 4). */
+async function descriptorOf(peer: Peer): Promise<DescriptorData> {
+  const answered = await fetch(new URL(wellKnown, peer.url));
+  const bytes = new Uint8Array(await answered.arrayBuffer());
+  if (answered.status !== 200) throw new Error(`answered GET ${wellKnown} with HTTP ${answered.status}, not 200`);
+  const type = answered.headers.get("content-type");
+  if (type !== "application/cbor") throw new Error(`served its descriptor as ${type}, not application/cbor`);
+  return cronch.decodeDescriptor(bytes);
+}
+
+/**
+ * A `fetch` of a fresh hash, signed by `key` for `peer`, whose encoding is exactly `size` bytes.
+ * It is padded with the advisory extension `conformance-probe/v1`, whose data is a byte string of
+ * zeros, which a node ignores (core.md, Section 5.2), so it is answered as the plain `fetch` is.
+ */
+function paddedTo(size: number, key: Key, peer: Peer): Envelope {
+  const hash = cronch.contentHash(freshGoal());
+  const padded = (k: number) =>
+    cronch.signEnvelope(
+      envelope({ type: "fetch", hash }, { [probe]: cronch.encodeCbor(new Uint8Array(k)) }),
+      key.secret,
+      peer.key,
+      false,
+    );
+  // Both signatures have a fixed length, so the size grows with `k` one for one, except where the
+  // byte string's header grows: a few steps settle on `size`, or show it can't be hit exactly.
+  let k = 0;
+  for (let step = 0; step < 4; step++) {
+    const call = padded(k);
+    const length = cronch.encodeEnvelope(call).length;
+    if (length === size) return call;
+    k = Math.max(0, k + size - length);
+  }
+  throw new Error(`the suite can't build a message of exactly ${size} bytes`);
 }
 
 /** The invalid envelopes of `vectors/messages.json`, which the package ships. */
@@ -139,6 +175,32 @@ export const checks: Check[] = [
     run: async (_key, peer) => {
       const status = await post(peer.url, cronch.encodeEnvelope(envelope(freshGoal())));
       if (status !== 202) throw new Error(`answered an unsolicited object with HTTP ${status}, not 202`);
+    },
+  },
+  {
+    // http.md, Section 4.
+    name: "its descriptor",
+    run: async (_key, peer) => {
+      const d = await descriptorOf(peer);
+      if (!d.keys.includes(peer.key)) throw new Error("its descriptor doesn't list the key given");
+    },
+  },
+  {
+    // http.md, Section 3.1: a message of at most `max_message_bytes` is never answered 413.
+    name: "a message at its size limit",
+    run: async (key, peer) => {
+      const limit = Number((await descriptorOf(peer)).max_message_bytes);
+      const result = resultOf(await send(key, peer, paddedTo(limit, key, peer)));
+      if (result.type !== "not_found") throw new Error(`answered ${describe(result)}, not not_found`);
+    },
+  },
+  {
+    // http.md, Section 3.1: a larger one is.
+    name: "a message over its size limit",
+    run: async (key, peer) => {
+      const limit = Number((await descriptorOf(peer)).max_message_bytes);
+      const status = await post(peer.url, cronch.encodeEnvelope(paddedTo(limit + 1, key, peer)));
+      if (status !== 413) throw new Error(`answered a message of ${limit + 1} bytes with HTTP ${status}, not 413`);
     },
   },
 ];

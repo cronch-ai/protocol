@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as cronch from "cronch-protocol";
 import type { CronchObject, Envelope, Outcome } from "cronch-protocol";
-import { answer, call, newKey, put, serve, signatureRequired } from "../node.ts";
+import { answer, call, newKey, put, serve, signatureRequired, wellKnown } from "../node.ts";
 import type { Construction, Goal, Key, Node } from "../node.ts";
 
 // Any language will do: the node relays goals and constructions, it doesn't read them.
@@ -132,6 +132,26 @@ test("B answers http.md's table: 400 for what it discards, 202 for a message tha
   );
   assert.equal((await answer(b, cronch.encodeEnvelope(signedForSomeoneElse))).status, 400);
   assert.equal((await answer(b, cronch.encodeEnvelope(envelope(proof)))).status, 202);
+});
+
+test("B serves its descriptor: its endpoint, signed/v1, its key and 16 MiB", async () => {
+  const b: Node = { key: newKey(), objects: new Map(), solve: () => undefined };
+  const served = await serve(b);
+  try {
+    const answered = await fetch(new URL(wellKnown, served.url));
+    assert.equal(answered.status, 200);
+    assert.equal(answered.headers.get("content-type"), "application/cbor");
+    assert.deepEqual(cronch.decodeDescriptor(new Uint8Array(await answered.arrayBuffer())), {
+      endpoint: served.url,
+      versions: [1n],
+      extensions: ["signed/v1"],
+      languages: [],
+      keys: [b.key.public],
+      max_message_bytes: 16777216n,
+    });
+  } finally {
+    served.close();
+  }
 });
 
 test("B answers a call requiring an extension it doesn't implement `unsupported`", async () => {
