@@ -10,6 +10,9 @@ its own. It answers the core's two calls over the HTTP transport, signed with `s
 - `fetch`: with an object it holds, else `not_found`.
 - any extension call: `unsupported`, naming the extension.
 
+It implements `deadline/v1`: a call whose deadline elapses before its result is ready is answered
+`deadline/v1:expired` then.
+
 As a requester, `call` signs a call for a peer, sends it, and throws unless the response is signed
 by the peer's key, answers that call, has a result the call permits, and, for `fetch`, hashes to
 the hash asked for. It does not check a construction against its goal: that is the requester's
@@ -39,7 +42,7 @@ const object = await call(newKey(), { url: served.url, key: b.key.public }, { ty
 
 It serves plain HTTP on 127.0.0.1, for tests and demos on one machine: the transport allows `http`
 only on a loopback authority, and requires HTTPS between machines. Its descriptor is at
-`/.well-known/cronch`, with its endpoint, `signed/v1`, its key, and `max_message_bytes` of 16 MiB,
+`/.well-known/cronch`, with its endpoint, its extensions, its key, and `max_message_bytes` of 16 MiB,
 the size past which it answers `413`.
 
 ## The conformance suite
@@ -60,6 +63,9 @@ ok    a message that isn't a call
 ok    its descriptor
 ok    a message at its size limit
 ok    a message over its size limit
+ok    a call requiring a deadline
+ok    deadline data that doesn't conform
+ok    a deadline on a message that isn't a call
 ```
 
 | Check | Sends | Passes if |
@@ -74,6 +80,12 @@ ok    a message over its size limit
 | its descriptor | `GET /.well-known/cronch` at the URL's origin | HTTP 200, `application/cbor`, a valid descriptor listing the key given |
 | a message at its size limit | a `fetch` of a fresh hash, padded to exactly `max_message_bytes` | `not_found`, signed, answering the call |
 | a message over its size limit | the same, padded to `max_message_bytes` + 1 | HTTP 413 |
+| a call requiring a deadline | a `fetch` of a fresh hash, requiring `deadline/v1` with a timeout of 60 s | `not_found`, signed, answering the call |
+| deadline data that doesn't conform | an unsigned `fetch` with each of 5 bad `deadline/v1` data: a timeout of 0, no timeout, an extra key, a text timeout, a timeout not in its shortest form | HTTP 400 (`spec/deadline-v1.md`, Section 2) |
+| a deadline on a message that isn't a call | an unsigned goal with a valid deadline, then with a timeout of 0 | HTTP 202, then HTTP 400 (Section 3) |
+
+The checks of an extension, the last three so far, run only if the node's descriptor lists the
+extension, and print `skip` otherwise.
 
 The padding is the advisory extension `conformance-probe/v1`, whose data is a byte string of zeros:
 a node ignores it (`spec/core.md`, Section 5.2), so the padded `fetch` is answered as the plain one.

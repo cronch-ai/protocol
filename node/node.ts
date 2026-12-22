@@ -24,7 +24,7 @@ cronch.initSync({
 });
 
 /** The extensions this node implements (core.md, Section 5.2). */
-export const implemented = ["signed/v1"];
+export const implemented = ["deadline/v1", "signed/v1"];
 
 /** A `signed/v1` key: its private seeds and its public text form. */
 export interface Key {
@@ -94,6 +94,24 @@ async function resultOf(node: Node, call: Call, signer: string | undefined): Pro
   throw new Error(`${call.type}: unsupportedRequirements answers every extension call`);
 }
 
+/**
+ * `result`, unless the call's `deadline/v1` timeout of `timeout` milliseconds elapses first:
+ * then the failure `deadline/v1:expired` (deadline-v1.md, Section 5).
+ */
+async function within(timeout: bigint | undefined, result: Promise<Outcome>): Promise<Outcome> {
+  // setTimeout fires at once for a delay past 2^31 - 1 ms (about 24 days): no wait is that long.
+  if (timeout === undefined || timeout > 2_147_483_647n) return result;
+  let timer: NodeJS.Timeout | undefined;
+  const expired = new Promise<Outcome>((resolve) => {
+    timer = setTimeout(() => resolve(failure("deadline/v1:expired")), Number(timeout));
+  });
+  try {
+    return await Promise.race([result, expired]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /** How `node` answers the bytes of one message: core.md, Section 8, in order. */
 export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
   let envelope: Envelope;
@@ -114,7 +132,7 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
     payload: {
       type: "response",
       request: cronch.requestHash(envelope),
-      result: unsupported ?? (await resultOf(node, payload, signer)),
+      result: unsupported ?? (await within(cronch.deadlineOf(envelope), resultOf(node, payload, signer))),
     },
     ext: {},
     required: [],

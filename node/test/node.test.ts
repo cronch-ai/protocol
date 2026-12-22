@@ -134,7 +134,7 @@ test("B answers http.md's table: 400 for what it discards, 202 for a message tha
   assert.equal((await answer(b, cronch.encodeEnvelope(envelope(proof)))).status, 202);
 });
 
-test("B serves its descriptor: its endpoint, signed/v1, its key and 16 MiB", async () => {
+test("B serves its descriptor: its endpoint, its extensions, its key and 16 MiB", async () => {
   const b: Node = { key: newKey(), objects: new Map(), solve: () => undefined };
   const served = await serve(b);
   try {
@@ -144,7 +144,7 @@ test("B serves its descriptor: its endpoint, signed/v1, its key and 16 MiB", asy
     assert.deepEqual(cronch.decodeDescriptor(new Uint8Array(await answered.arrayBuffer())), {
       endpoint: served.url,
       versions: [1n],
-      extensions: ["signed/v1"],
+      extensions: ["deadline/v1", "signed/v1"],
       languages: [],
       keys: [b.key.public],
       max_message_bytes: 16777216n,
@@ -156,11 +156,34 @@ test("B serves its descriptor: its endpoint, signed/v1, its key and 16 MiB", asy
 
 test("B answers a call requiring an extension it doesn't implement `unsupported`", async () => {
   const b = solver();
-  const required = cronch.withDeadline(envelope({ type: "solve", goal }), 1000n, true);
+  const required: Envelope = {
+    ...envelope({ type: "solve", goal }),
+    ext: { "example/v1": cronch.encodeCbor({}) },
+    required: ["example/v1"],
+  };
   const response = await answered(b, cronch.encodeEnvelope(required));
   assert.equal(response.payload.type, "response");
   const result = (response.payload as { result: Outcome }).result;
-  assert.deepEqual(cronch.notUnderstood(result), ["deadline/v1"]);
+  assert.deepEqual(cronch.notUnderstood(result), ["example/v1"]);
+});
+
+test("B answers `deadline/v1:expired` once a call's deadline elapses, and the result if it comes first", async () => {
+  let slow = false;
+  const b: Node = {
+    key: newKey(),
+    objects: new Map(),
+    solve: () => (slow ? new Promise((resolve) => setTimeout(() => resolve(proof), 1000)) : proof),
+  };
+  const resultFor = async (timeout: bigint) => {
+    const call = cronch.withDeadline(envelope({ type: "solve", goal }), timeout, true);
+    const response = await answered(b, cronch.encodeEnvelope(call));
+    return (response.payload as { result: Outcome }).result;
+  };
+  assert.deepEqual(await resultFor(50n), proof);
+  slow = true;
+  const started = Date.now();
+  assert.deepEqual(await resultFor(50n), { type: "failure", reason: "deadline/v1:expired" });
+  assert.ok(Date.now() - started < 500);
 });
 
 /** A server that answers every call with `respond(call)`, signed by `key`. */

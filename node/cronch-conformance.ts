@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // cronch-conformance <url> --key <node key>: runs the conformance suite against the node at <url>,
-// prints one line per check, and exits 1 if any fails.
+// prints one line per check, and exits 1 if any fails. A check of an extension
+// the node's descriptor doesn't list is skipped.
 
 import { conformance } from "./conformance.ts";
 
@@ -14,7 +15,9 @@ if (!url || !key) {
 }
 
 const found = await conformance({ url, key });
-for (const { check, failure } of found) {
-  console.log(failure === undefined ? `ok    ${check}` : `FAIL  ${check}: ${failure}`);
+for (const { check, failure, skipped } of found) {
+  if (failure !== undefined) console.log(`FAIL  ${check}: ${failure}`);
+  else if (skipped !== undefined) console.log(`skip  ${check}: ${skipped}`);
+  else console.log(`ok    ${check}`);
 }
 process.exit(found.some((f) => f.failure !== undefined) ? 1 : 0);

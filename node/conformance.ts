@@ -103,8 +103,26 @@ const same = (a: string[] | undefined, b: string[]) => JSON.stringify(a) === JSO
 /** One check: it throws, saying what the node did wrong, unless the node passes. */
 export interface Check {
   name: string;
+  /** The extension the check is about, if any: it runs only if the node's descriptor lists it. */
+  extension?: string;
   run: (key: Key, peer: Peer) => Promise<void>;
 }
+
+/** `deadline/v1` data of `timeout_ms` milliseconds (deadline-v1.md, Section 2). */
+const deadline = (timeout: bigint) => cronch.encodeCbor({ timeout_ms: timeout });
+
+/** `deadline/v1` data that a node implementing it must discard (deadline-v1.md, Section 2). */
+const badDeadlines: { name: string; bytes: Uint8Array }[] = [
+  { name: "a timeout of zero", bytes: deadline(0n) },
+  { name: "no timeout", bytes: cronch.encodeCbor({}) },
+  { name: "a key other than timeout_ms", bytes: cronch.encodeCbor({ timeout_ms: 1000n, unit: "ms" }) },
+  { name: "a timeout that isn't an integer", bytes: cronch.encodeCbor({ timeout_ms: "1000" }) },
+  // {"timeout_ms": 16}, with 16 in two bytes (0x19 0x0010) instead of one (0x10).
+  {
+    name: "a timeout not in its shortest form",
+    bytes: Uint8Array.of(0xa1, 0x6a, ...new TextEncoder().encode("timeout_ms"), 0x19, 0x00, 0x10),
+  },
+];
 
 export const checks: Check[] = [
   {
@@ -203,23 +221,77 @@ export const checks: Check[] = [
       if (status !== 413) throw new Error(`answered a message of ${limit + 1} bytes with HTTP ${status}, not 413`);
     },
   },
+
+  // deadline/v1.
+  {
+    // deadline-v1.md, Section 5, and core.md, Section 5.2: a node that implements it understands it.
+    name: "a call requiring a deadline",
+    extension: "deadline/v1",
+    run: async (key, peer) => {
+      const fetch = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) });
+      const required = cronch.withDeadline(fetch, 60_000n, true);
+      const result = resultOf(await send(key, peer, cronch.signEnvelope(required, key.secret, peer.key, false)));
+      if (result.type !== "not_found") throw new Error(`answered ${describe(result)}, not not_found`);
+    },
+  },
+  {
+    // deadline-v1.md, Section 2: discarded, answered 400 (http.md, Section 3.1).
+    name: "deadline data that doesn't conform",
+    extension: "deadline/v1",
+    run: async (_key, peer) => {
+      for (const { name, bytes } of badDeadlines) {
+        const call = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) }, { "deadline/v1": bytes });
+        const status = await post(peer.url, cronch.encodeEnvelope(call));
+        if (status !== 400) throw new Error(`answered a deadline with ${name} with HTTP ${status}, not 400`);
+      }
+    },
+  },
+  {
+    // deadline-v1.md, Section 3: ignored on a message that isn't a call, after its data is checked.
+    name: "a deadline on a message that isn't a call",
+    extension: "deadline/v1",
+    run: async (_key, peer) => {
+      const object = (data: Uint8Array) =>
+        cronch.encodeEnvelope(envelope(freshGoal(), { "deadline/v1": data }));
+      const ignored = await post(peer.url, object(deadline(60_000n)));
+      if (ignored !== 202) throw new Error(`answered an object with a deadline with HTTP ${ignored}, not 202`);
+      const discarded = await post(peer.url, object(deadline(0n)));
+      if (discarded !== 400)
+        throw new Error(`answered an object with a timeout of zero with HTTP ${discarded}, not 400`);
+    },
+  },
 ];
 
 function describe(result: Outcome): string {
   return result.type === "failure" ? `failure ${result.reason}` : result.type;
 }
 
-/** What one check found: `failure` says what the node did wrong, and is absent if it passed. */
+/**
+ * What one check found: `failure` says what the node did wrong, and is absent if it passed.
+ * `skipped` says why the check didn't run: the node doesn't list its extension.
+ */
 export interface Found {
   check: string;
   failure?: string;
+  skipped?: string;
 }
 
-/** Every check, run in order against `peer`, as a fresh requester key. */
+/**
+ * Every check, run in order against `peer`, as a fresh requester key. A check of an extension runs
+ * only if the node's descriptor lists that extension.
+ */
 export async function conformance(peer: Peer): Promise<Found[]> {
   const key = newKey();
   const found: Found[] = [];
+  let extensions: string[] = [];
+  try {
+    extensions = (await descriptorOf(peer)).extensions;
+  } catch {} // "its descriptor" fails, and says why
   for (const check of checks) {
+    if (check.extension !== undefined && !extensions.includes(check.extension)) {
+      found.push({ check: check.name, skipped: `its descriptor doesn't list ${check.extension}` });
+      continue;
+    }
     try {
       await check.run(key, peer);
       found.push({ check: check.name });
