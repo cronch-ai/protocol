@@ -1,0 +1,24 @@
+{
+  "kind": "reencode",
+  "families": [],
+  "hand_written": [],
+  "changes": {
+    "lean4.json": {
+      "changed": {
+        "fields": [
+          "programs"
+        ]
+      }
+    },
+    "lean4.json[compositions]": {
+      "changed": {
+        "construction,export_sha256,filling": 2
+      }
+    },
+    "lean4.json[translations]": {
+      "changed": {
+        "objects,refs": 1
+      }
+    }
+  }
+}
