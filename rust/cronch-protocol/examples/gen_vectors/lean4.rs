@@ -1604,7 +1604,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows.",
+        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows. For each of `machines`, the machine that a runner reads from the construction `program` (Section 10.4) MUST be the `term` of the construction `machine`, or the construction MUST be refused if `machine` is null.",
         "family": encoded(&Object::LanguageFamily(lean4::family())),
         "family_hash": Object::LanguageFamily(lean4::family()).content_hash().to_string(),
         "base": encoded(&Object::Language(lean4::base())),
@@ -1802,6 +1802,7 @@ fn programs_vectors(pool: &BTreeMap<&str, Translation>, compositions: &mut Vec<J
         ));
     }
     let (c, g) = construction_of(t, "tracker_fails");
+    let fails_construction = c.clone();
     compositions.push(composition_vector(
         "the tracker has no proof: the theorem tracker_fails of Programs.lean",
         Composition {
@@ -1864,6 +1865,11 @@ fn programs_vectors(pool: &BTreeMap<&str, Translation>, compositions: &mut Vec<J
         let a = programs::action(&action, &library).unwrap();
         // `@Eq.refl.{1} Action ⌜a⌝`
         let refl = kernel_app(builtin("Eq.refl"), vec![1], vec![def_ref("Action")], &a);
+        assert_eq!(
+            programs::step_construction(&action, &library).unwrap(),
+            kconstruction(&refl),
+            "{name}"
+        );
         compositions.push(composition_vector(
             name,
             Composition {
@@ -1919,12 +1925,38 @@ fn programs_vectors(pool: &BTreeMap<&str, Translation>, compositions: &mut Vec<J
         })
     })
     .collect::<Vec<_>>();
+    // The machine a runner reads from each program: `m` of `Subtype.mk m h`, or null.
+    let machines: Vec<Json> = [
+        ("the HTTP getter", kconstruction(&getter)),
+        ("the pure program double", kconstruction(&double)),
+        (
+            "the tracker paired with the getter's proof",
+            kconstruction(&tracker),
+        ),
+        (
+            "the theorem tracker_fails, which is no program",
+            fails_construction,
+        ),
+    ]
+    .iter()
+    .map(|(name, program)| {
+        let machine = programs::machine(program, &library)
+            .ok()
+            .map(|m| encoded(&Object::Construction(kconstruction(&m))));
+        json!({
+            "name": name,
+            "program": encoded(&Object::Construction(program.clone())),
+            "machine": machine,
+        })
+    })
+    .collect();
     json!({
         "library": programs::NAMES.iter().chain(["String.ofList", "Char.ofNat"].iter())
             .map(|n| (n.to_string(), ref_json(&programs_ref(t, n).unwrap())))
             .collect::<serde_json::Map<_, _>>(),
         "goals": goals,
         "steps": steps,
+        "machines": machines,
     })
 }
 
