@@ -13,6 +13,10 @@ its own. It answers the core's two calls over the HTTP transport, signed with `s
 It implements `deadline/v1`: a call whose deadline elapses before its result is ready is answered
 `deadline/v1:expired` then. It implements `budget/v1`, and counts `budget/v1:calls` exactly: it
 sends no calls of its own, so it consumes none. A call requiring any other unit is `unsupported`.
+It implements `jobs/v1`: a `solve` that offers jobs is answered at once with a job, whose `poll`
+gives its status and, once solved, its head, which `fetch` serves. It answers `poll` and `cancel`
+only to the key that signed the `solve`; to any other the job is unknown. A job cancelled before
+its result is done with the failure `unsolved`.
 
 As a requester, `call` signs a call for a peer, sends it, and throws unless the response is signed
 by the peer's key, answers that call, has a result the call permits, and, for `fetch`, hashes to
@@ -71,6 +75,11 @@ ok    a call requiring a budget
 ok    a budget requiring a unit it doesn't count
 ok    budget data that doesn't conform
 ok    a budget on a message that isn't a call
+ok    a poll or a cancel of an unknown job
+ok    a solve that offers jobs
+ok    jobs data that doesn't conform
+ok    jobs data on a message that isn't a call
+ok    a job call that doesn't conform
 ```
 
 | Check | Sends | Passes if |
@@ -92,8 +101,13 @@ ok    a budget on a message that isn't a call
 | a budget requiring a unit it doesn't count | a `fetch` limiting and requiring `conformance-probe/v1:units` | `unsupported`, detail `["conformance-probe/v1:units"]` (`spec/budget-v1.md`, Section 5) |
 | budget data that doesn't conform | an unsigned `fetch` with each of 6 bad `budget/v1` data: no limits, no `limits` key, an extra key, a text limit, a unit that isn't an extension name, a limit not in its shortest form | HTTP 400 (Section 2) |
 | a budget on a message that isn't a call | an unsigned goal with a valid budget, then with no limits | HTTP 202, then HTTP 400 (Section 4) |
+| a poll or a cancel of an unknown job | a `jobs/v1:poll`, then a `jobs/v1:cancel`, of 16 random bytes | `jobs/v1:unknown_job`, with no detail (`spec/jobs-v1.md`, Section 4) |
+| a solve that offers jobs | a `solve` of a fresh goal carrying `jobs/v1`; if answered with a job, a `poll` and a `cancel` of it | a core result, or a job whose `poll` and `cancel` each give a `jobs/v1:status` (Sections 3 to 5) |
+| jobs data that doesn't conform | an unsigned `fetch` whose `jobs/v1` data is a map with a key, an array, or an integer | HTTP 400 (Section 2) |
+| jobs data on a message that isn't a call | an unsigned goal with `jobs/v1` data `{}`, then a map with a key | HTTP 202, then HTTP 400 (Section 2) |
+| a job call that doesn't conform | an unsigned `poll` with a 3-byte job identifier, a `cancel` with a 65-byte one, a `poll` with none | HTTP 400 (Section 5) |
 
-The checks of an extension, the deadline and budget ones so far, run only if the node's descriptor lists the
+The checks of an extension, the deadline, budget and jobs ones so far, run only if the node's descriptor lists the
 extension, and print `skip` otherwise.
 
 The padding is the advisory extension `conformance-probe/v1`, whose data is a byte string of zeros:

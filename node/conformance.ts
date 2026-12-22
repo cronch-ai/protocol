@@ -8,7 +8,7 @@
 import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import * as cronch from "cronch-protocol";
-import type { Call, CronchObject, DescriptorData, Envelope, Outcome } from "cronch-protocol";
+import type { Call, CronchObject, DescriptorData, Envelope, JobResultData, Outcome } from "cronch-protocol";
 import { call, newKey, send, wellKnown } from "./node.ts";
 import type { Goal, Key, Peer } from "./node.ts";
 
@@ -156,6 +156,27 @@ const badDeadlines: Bad[] = [
   { name: "a timeout that isn't an integer", bytes: cronch.encodeCbor({ timeout_ms: "1000" }) },
   { name: "a timeout not in its shortest form", bytes: sixteenInTwoBytes("timeout_ms") },
 ];
+
+/** `jobs/v1` data that a node implementing it must discard: it must be an empty map (jobs-v1.md, Section 2). */
+const badJobs: Bad[] = [
+  { name: "a key", bytes: cronch.encodeCbor({ poll: 1n }) },
+  { name: "an array", bytes: cronch.encodeCbor([]) },
+  { name: "an integer", bytes: cronch.encodeCbor(0n) },
+];
+
+/** `jobs/v1` calls that don't match their rule, which a node implementing it must discard (Section 5). */
+const badJobCalls: { name: string; payload: unknown }[] = [
+  { name: "a job identifier of 3 bytes", payload: { type: "jobs/v1:poll", job: new Uint8Array(3) } },
+  { name: "a job identifier of 65 bytes", payload: { type: "jobs/v1:cancel", job: new Uint8Array(65) } },
+  { name: "no job identifier", payload: { type: "jobs/v1:poll" } },
+];
+
+/** The `jobs/v1` status in `result`, or a throw saying what `result` is instead. */
+function statusOf(result: Outcome, of: string): JobResultData {
+  const status = result.type === "jobs/v1:status" ? cronch.jobResultOf(result) : undefined;
+  if (!status) throw new Error(`answered ${of} with ${describe(result)}, not a jobs/v1:status`);
+  return status;
+}
 
 /** `budget/v1` data limiting calls to `calls` (budget-v1.md, Section 2). */
 const budget = (calls: bigint) => cronch.encodeCbor({ limits: { "budget/v1:calls": calls } });
@@ -333,6 +354,57 @@ export const checks: Check[] = [
     name: "a budget on a message that isn't a call",
     extension: "budget/v1",
     run: (_key, peer) => ignoresOnObject(peer, "budget/v1", budget(10n), badBudgets[0]),
+  },
+
+  // jobs/v1.
+  {
+    // jobs-v1.md, Section 4.
+    name: "a poll or a cancel of an unknown job",
+    extension: "jobs/v1",
+    run: async (key, peer) => {
+      for (const kind of ["poll", "cancel"] as const) {
+        const result = await call(key, peer, cronch.jobCall({ kind, job: randomBytes(16) }));
+        if (result.type !== "failure" || result.reason !== "jobs/v1:unknown_job" || "detail" in result)
+          throw new Error(`answered a ${kind} of an unknown job with ${describe(result)}, not jobs/v1:unknown_job`);
+      }
+    },
+  },
+  {
+    // jobs-v1.md, Sections 3 to 5: a node may answer a solve as the core does. If it answers with
+    // a job, a poll and then a cancel of it, signed by the same key, are answered with its status.
+    name: "a solve that offers jobs",
+    extension: "jobs/v1",
+    run: async (key, peer) => {
+      const solve = cronch.offerJobs(envelope({ type: "solve", goal: freshGoal() }));
+      const result = resultOf(await send(key, peer, cronch.signEnvelope(solve, key.secret, peer.key, false)));
+      if (result.type !== "jobs/v1:job") return;
+      const job = cronch.jobResultOf(result) as Extract<JobResultData, { kind: "job" }>;
+      statusOf(await call(key, peer, cronch.jobCall({ kind: "poll", job: job.id })), "a poll of its job");
+      statusOf(await call(key, peer, cronch.jobCall({ kind: "cancel", job: job.id })), "a cancel of its job");
+    },
+  },
+  {
+    // jobs-v1.md, Section 2.
+    name: "jobs data that doesn't conform",
+    extension: "jobs/v1",
+    run: (_key, peer) => discardsBad(peer, "jobs/v1", badJobs),
+  },
+  {
+    // jobs-v1.md, Section 2: ignored on a message that isn't a solve, after its data is checked.
+    name: "jobs data on a message that isn't a call",
+    extension: "jobs/v1",
+    run: (_key, peer) => ignoresOnObject(peer, "jobs/v1", cronch.encodeCbor({}), badJobs[0]),
+  },
+  {
+    // jobs-v1.md, Section 5: discarded, answered 400.
+    name: "a job call that doesn't conform",
+    extension: "jobs/v1",
+    run: async (_key, peer) => {
+      for (const { name, payload } of badJobCalls) {
+        const status = await post(peer.url, cronch.encodeEnvelope(envelope(payload as Call)));
+        if (status !== 400) throw new Error(`answered a job call with ${name} with HTTP ${status}, not 400`);
+      }
+    },
   },
 ];
 
