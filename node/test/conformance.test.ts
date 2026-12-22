@@ -41,10 +41,12 @@ interface Quirks {
   limit?: number;
   /** The keys its descriptor lists, if not its own. */
   keys?: string[];
+  /** The extensions its descriptor lists, if not the ones it implements. */
+  extensions?: string[];
 }
 
 /** `handler` served on 127.0.0.1 for `node`, as `serve` serves a node, but for `quirks`. */
-async function serving(node: Node, handler: Handler, { limit = maxMessage, keys }: Quirks = {}) {
+async function serving(node: Node, handler: Handler, { limit = maxMessage, keys, extensions }: Quirks = {}) {
   let described: Uint8Array = new Uint8Array();
   const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && request.url === wellKnown) {
@@ -64,9 +66,12 @@ async function serving(node: Node, handler: Handler, { limit = maxMessage, keys 
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as { port: number };
   const url = `http://127.0.0.1:${port}/`;
-  described = keys
-    ? cronch.encodeDescriptor({ ...cronch.decodeDescriptor(descriptor(node, url)), keys })
-    : descriptor(node, url);
+  const own = cronch.decodeDescriptor(descriptor(node, url));
+  described = cronch.encodeDescriptor({
+    ...own,
+    keys: keys ?? own.keys,
+    extensions: extensions ?? own.extensions,
+  });
   return { url, close: () => server.close() };
 }
 
@@ -116,9 +121,13 @@ const payloadType = (call: Envelope) => call.payload.type;
 const isSigned = (call: Envelope) => cronch.signedOf(call) !== undefined;
 const fetchedHeld = (node: Node, call: Envelope) =>
   call.payload.type === "fetch" && node.objects.has((call.payload as { hash: string }).hash);
-/** A plain `fetch` of a hash `node` doesn't hold: no requirements, no padding. */
+/** A plain `fetch` of a hash `node` doesn't hold: no requirements, no padding, no deadline. */
 const fetchedUnknown = (node: Node, call: Envelope) =>
-  call.payload.type === "fetch" && call.required.length === 0 && !(probe in call.ext) && !fetchedHeld(node, call);
+  call.payload.type === "fetch" &&
+  call.required.length === 0 &&
+  !(probe in call.ext) &&
+  !("deadline/v1" in call.ext) &&
+  !fetchedHeld(node, call);
 
 /** Each broken node, and the one check it must fail. */
 const broken: [string, (node: Node) => Handler, Quirks?][] = [
@@ -201,7 +210,7 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
     (node) =>
       except(
         node,
-        (c) => payloadType(c) === "goal",
+        (c) => payloadType(c) === "goal" && Object.keys(c.ext).length === 0,
         () => ({ status: 400 }),
       ),
   ],
@@ -211,10 +220,44 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
   ["a message at its size limit", reference, { limit: maxMessage - 1 }],
   // takes one byte more than it declares
   ["a message over its size limit", reference, { limit: maxMessage + 1 }],
+  [
+    "a call requiring a deadline",
+    // lists deadline/v1, but answers a call requiring it `unsupported`
+    (node) =>
+      except(
+        node,
+        (c) => c.required.includes("deadline/v1"),
+        (c) => respond(node, c, unsupported("deadline/v1")),
+      ),
+  ],
+  [
+    "deadline data that doesn't conform",
+    // answers a call whatever its deadline data, as if it had none
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "fetch" && "deadline/v1" in c.ext,
+        (c) => respond(node, c, { type: "not_found" }),
+      ),
+  ],
+  [
+    "a deadline on a message that isn't a call",
+    // discards an unsolicited object that carries a deadline
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "goal" && "deadline/v1" in c.ext,
+        () => ({ status: 400 }),
+      ),
+  ],
 ];
 
+function unsupported(namespace: string): Outcome {
+  return { type: "failure", reason: "unsupported", detail: cronch.encodeCbor([namespace]) };
+}
+
 function failure(): Outcome {
-  return { type: "failure", reason: "unsupported", detail: cronch.encodeCbor([probe]) };
+  return unsupported(probe);
 }
 
 const failed = (found: { check: string; failure?: string }[]) => found.filter((f) => f.failure !== undefined);
@@ -239,6 +282,21 @@ test("a reference node that solves nothing passes every check too", async () => 
   const served = await serve(node);
   try {
     assert.deepEqual(failed(await conformance({ url: served.url, key: node.key.public })), []);
+  } finally {
+    served.close();
+  }
+});
+
+test("a node that doesn't list an extension skips its checks, and passes the rest", async () => {
+  const node = solver();
+  const served = await serving(node, reference(node), { extensions: ["signed/v1"] });
+  try {
+    const found = await conformance({ url: served.url, key: node.key.public });
+    assert.deepEqual(failed(found), []);
+    assert.deepEqual(
+      found.filter((f) => f.skipped !== undefined).map((f) => f.check),
+      checks.filter((c) => c.extension === "deadline/v1").map((c) => c.name),
+    );
   } finally {
     served.close();
   }
@@ -273,7 +331,7 @@ test("the wrong key fails every check that reads a response", async () => {
     const found = failed(await conformance({ url: served.url, key: newKey().public }));
     assert.deepEqual(
       found.map((f) => f.check),
-      [...checks.slice(0, 5), checks[7], checks[8]].map((c) => c.name),
+      [...checks.slice(0, 5), checks[7], checks[8], checks[10]].map((c) => c.name),
     );
     // The node discards a call signed for another key, and signs its answer to an unsigned one with its own.
     for (const f of found.slice(0, 4))
@@ -281,6 +339,7 @@ test("the wrong key fails every check that reads a response", async () => {
     assert.equal(found[4].failure, "the response isn't signed by the peer's key");
     assert.equal(found[5].failure, "its descriptor doesn't list the key given");
     assert.match(found[6].failure!, /^no response: HTTP 400/);
+    assert.match(found[7].failure!, /^no response: HTTP 400: the node discarded the call/);
   } finally {
     served.close();
   }
