@@ -932,7 +932,8 @@ A **program** is a construction of a **program goal**: a goal that states which 
 machine may request and a property that every run of it satisfies. A program goal is a goal of this
 family like any other, so a program is checked as a proof is, by Lean's kernel. This section fixes
 the library that program goals are built from (10.1), how a runner reads a goal's uses (10.2), how
-data maps to Lean terms (10.3), and how a runner finds a machine's next action (10.4). How a
+data maps to Lean terms (10.3), how a runner finds a machine's next action (10.4), and how a
+program goal splits into a proof goal and a program that cites it (10.5). How a
 program is run is the subject of `effects/v1` [EFFECTS-V1].
 
 ### 10.1. The Library
@@ -1109,6 +1110,47 @@ Note: `vectors/lean4.json` gives these under `programs`, `machines`. Reading the
 check the program: the third is read, and a runner refuses it because its checker does
 ([EFFECTS-V1], Section 8.1). Without the reference of `Subtype.mk`, a runner could not tell `⟨m, h⟩`
 from `f T P m h` for some other `f` of the same type, whose value need not involve `m` at all.
+
+### 10.5. Splits
+
+A node that has a machine for a program goal can split the goal into a proof goal and a program
+that cites it, and solve the proof goal as it solves any goal. For the program goal `G` whose `spec`
+is `@Goal U P` (Section 10.2) and a machine `m`, a `lean4/expr` with `uparams` 0, the
+**obligation** `O(G, m)` is the goal in `L` whose `spec` is the `lean4/expr`, with `uparams` 0, of
+
+```
+∀ input : Data, ∀ t : @List.{0} Event,
+  Machine.Trace m input t → And (Allowed U t) (P input t)
+```
+
+and the **sketch** `S(G, m)` is the construction whose `term` is the `lean4/expr`, with `uparams`
+0, of
+
+```
+@Subtype.mk.{2} Machine (fun m' => ∀ input t, Machine.Trace m' input t → And (Allowed U t) (P input t))
+  m (goal O(G, m))
+```
+
+where `goal O(G, m)` is the `const` whose reference is `["goal", h]` (Section 4.2), `h` the content
+hash of `O(G, m)`, and each `∀` and `fun` is a `forall` or `lam` node, with the binder types of the
+first. A split MUST refuse a goal that is no program goal. A node need not split a program goal to
+solve it, and a construction of `G` need not be a sketch.
+
+`S(G, m)` is accepted against `G` with `O(G, m)` as an assumption, because the body of `Goal` is
+the predicate of the sketch, with `U` and `P` put in. Its machine (Section 10.4) is `m`. The split
+is a function of `G` and `m` alone, so every node that splits `G` by `m` cites the same
+obligation, with the same content hash, and finds a proof of it by lookup if any node holds one.
+
+| Program goal                                   | Machine   | Obligation              | Sketch                      |
+| ---------------------------------------------- | --------- | ----------------------- | --------------------------- |
+| `Goal [("bafyreiav5smc3…", ["get"])] Ensures`   | `getter`  | the goal of `getter_ok` | `⟨getter, getter_ok⟩`        |
+| `Goal [] EnsuresDouble`                        | `double`  | the goal of `double_ok` | `⟨double, double_ok⟩`        |
+| `Goal [("bafyreiav5smc3…", ["get"])] Ensures`   | `tracker` | a goal with no proof    | `⟨tracker, h⟩`, never closed |
+| `Goal [(http, ["get"])] Ensures`, `http` a definition | `getter` | refused          | refused                     |
+
+Note: `vectors/lean4.json` gives these under `programs`, `splits`. The first two sketches are the
+programs of the compositions that Lean's kernel accepts, holes and all. The tracker's obligation is
+formed, since splitting checks nothing; `tracker_fails` shows it has no proof.
 
 ## 11. Security Considerations
 

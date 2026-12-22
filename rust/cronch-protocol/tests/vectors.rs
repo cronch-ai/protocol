@@ -1727,6 +1727,29 @@ fn lean4_programs(file: &serde_json::Value) {
         });
         assert_eq!(got, expected, "{}", v["name"]);
     }
+    for v in programs["splits"].as_array().unwrap() {
+        let Object::Construction(m) =
+            Object::decode(&unhex(v["machine"].as_str().unwrap())).unwrap()
+        else {
+            panic!("not a construction")
+        };
+        let m = cronch_protocol::lean4::kernel::Kernel::from_value(&m.term).unwrap();
+        let g = goal(&v["goal"]);
+        let obligation = programs::obligation(&g, &m, &library).ok();
+        let sketch = programs::sketch(&g, &m, &library).ok();
+        assert_eq!(
+            obligation.map(|o| Object::Goal(o).encode()),
+            v["obligation"].as_str().map(unhex),
+            "the obligation of {}",
+            v["name"]
+        );
+        assert_eq!(
+            sketch.map(|c| Object::Construction(c).encode()),
+            v["sketch"].as_str().map(unhex),
+            "the sketch of {}",
+            v["name"]
+        );
+    }
 }
 
 #[cfg(feature = "lean4")]
