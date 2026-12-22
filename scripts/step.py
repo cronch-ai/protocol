@@ -83,6 +83,15 @@ def same_form(old, new):
     return old
 
 
+def differs(old, new):
+    """Whether `new`, a top-level field's value, changes what `old` held: a map that only gains
+    keys keeps every entry it had (the lean4 programs library naming one more declaration), so
+    it adds, like a list's new entry; anything else differs if it isn't equal."""
+    if isinstance(old, dict) and isinstance(new, dict):
+        return any(k not in new or differs(v, new[k]) for k, v in old.items())
+    return old != new
+
+
 def parts(doc):
     """A vector file's lists, and its other top-level fields as one entry named ""."""
     if isinstance(doc, list):
@@ -102,9 +111,11 @@ def diff(a, b):
             out[file] = {"removed": "file"}
             continue
         (la, fa), (lb, fb) = parts(a[file]), parts(b[file])
-        fields = sorted(k for k in fa.keys() & fb.keys() - PROSE if fa[k] != fb[k])
-        if fields:
-            out[f"{file}"] = {"changed": {"fields": fields}}
+        common = fa.keys() & fb.keys() - PROSE
+        fields = sorted(k for k in common if differs(fa[k], fb[k]))
+        grew = sorted(k for k in common if fa[k] != fb[k] and k not in fields)
+        if fields or grew:
+            out[f"{file}"] = {k: {"fields": v} for k, v in (("changed", fields), ("grew", grew)) if v}
         for name in sorted(set(la) | set(lb)):
             A = {key(file, name, e): e for e in la.get(name, [])}
             B = {key(file, name, e): e for e in lb.get(name, [])}
@@ -185,7 +196,7 @@ def families(a, b, source_changed):
         (la, fa), (lb, fb) = parts(a[file]), parts(b[file])
         own = file.split(".")[0].split("-")[0]
         for field in sorted(fa.keys() & fb.keys() - PROSE):
-            if fa[field] != fb[field] and not all(
+            if differs(fa[field], fb[field]) and not all(
                     source_changed(p) for p in MADE_FROM.get((file, field), [None]) if p):
                 out.add(own if file not in UNSOURCED else "*")
         for name in sorted(la):

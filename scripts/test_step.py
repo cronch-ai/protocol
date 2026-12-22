@@ -10,8 +10,15 @@ sys.path.insert(0, str(pathlib.Path(__file__).parent.parent / "vectors"))
 from check import Link, content_hash, encode  # noqa: E402
 
 old = {"objects.json": {"vectors": [{"name": "a", "hex": "01"}]},
-       "lean4.json": {"compositions": [{"name": "p", "export": "x", "goal": "g"}]},
+       "lean4.json": {"compositions": [{"name": "p", "export": "x", "goal": "g"}],
+                      "programs": {"library": {"Data": ["member", "h", 0]}}},
        "exchange-v1.json": {"vectors": [{"name": "e", "hex": "01"}]}}
+
+
+def with_field(file, field, value):
+    new = json.loads(json.dumps(old))
+    new[file][field] = value
+    return new
 
 
 def with_(file, lst, entry, extra=None):
@@ -42,6 +49,14 @@ cases = [
      "empty"),
     ("an export given by another hash", with_("lean4.json", "compositions", {
         "name": "p", "goal": "g", "export_sha256": "00" * 32}), "recompose"),
+    ("the programs library names one more declaration", with_field("lean4.json", "programs", {
+        "library": {"Data": ["member", "h", 0], "Eq.refl": ["member", "e", 1]}}), "empty"),
+    ("the programs library gains a list", with_field("lean4.json", "programs", {
+        "library": {"Data": ["member", "h", 0]}, "machines": []}), "empty"),
+    ("a programs library reference changed", with_field("lean4.json", "programs", {
+        "library": {"Data": ["member", "h2", 0]}}), "reencode"),
+    ("a programs library name removed", with_field("lean4.json", "programs", {"library": {}}),
+     "reencode"),
 ]
 for what, new, want in cases:
     got = kind(diff(old, new))
