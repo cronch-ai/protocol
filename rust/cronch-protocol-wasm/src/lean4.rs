@@ -563,6 +563,20 @@ pub fn program_uses(
     Ok(to_js(&uses))
 }
 
+/// The machine of the program `program` (spec/languages/lean4.md, Section 10.4): `m`, if its term
+/// is `@Subtype.mk.{u} T P m h`, as a `lean4/expr` in the form that a construction's `term` has.
+/// Throws a `CronchError` for any other construction, which a runner refuses.
+#[wasm_bindgen(js_name = lean4ProgramMachine, unchecked_return_type = "unknown")]
+pub fn program_machine(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] program: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let m = programs::machine(&construction(&program)?, &self::library(&library)?)
+        .map_err(rejection)?;
+    let c = to_js(&Object::Construction(Construction { term: m.to_value() }));
+    Ok(js_sys::Reflect::get(&c, &"term".into()).unwrap_or_default())
+}
+
 /// The step goal (spec/languages/lean4.md, Section 10.4) that the machine `machine`, a
 /// `lean4/expr` in the form that a construction's `term` has, started with `input` and resumed
 /// with each of `responses` in turn, takes the action `action` next. A lean4 checker accepts it,

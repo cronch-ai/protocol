@@ -6,7 +6,7 @@ use super::kernel::{canonical, Expr, Item, Kernel, Level, Ref, Table, TableBuild
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::object::Goal;
+use crate::object::{Construction, Goal};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The constants that the library's expressions name, by their Lean names.
-pub const NAMES: [&str; 25] = [
+pub const NAMES: [&str; 26] = [
     "Goal",
     "Machine.State",
     "Machine.start",
@@ -40,6 +40,7 @@ pub const NAMES: [&str; 25] = [
     "Prod.snd",
     "Nat",
     "Eq",
+    "Subtype.mk",
 ];
 
 /// A language of the family and the references that the library's declarations translate to in it.
@@ -304,6 +305,21 @@ pub fn uses(program: &Goal, library: &Library) -> Result<Uses, Error> {
         return Err(not);
     }
     Ok(out)
+}
+
+/// The machine of the program `program` (Section 10.4): `m`, if its term is
+/// `@Subtype.mk.{u} T P m h`. A runner refuses every other construction.
+pub fn machine(program: &Construction, library: &Library) -> Result<Kernel, Error> {
+    let not = Error::Invalid("a construction that isn't Subtype.mk of a machine and a proof");
+    let k = super::kernel_form(&program.term).map_err(|_| not)?;
+    if !matches!(k.item, Item::Expr) {
+        return Err(not);
+    }
+    let (head, args) = spine(&k.table, last(&k).map_err(|_| not)?);
+    if args.len() != 4 || !is_const(&k.table, head, library.refs["Subtype.mk"]) {
+        return Err(not);
+    }
+    Ok(sub(&k, args[2]))
 }
 
 /// The head of the application `e` and its arguments, in order.

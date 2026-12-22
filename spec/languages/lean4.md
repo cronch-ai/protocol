@@ -996,8 +996,8 @@ each of whose traces, for every input, requests only what `uses` permits and sat
 In a language `L` of this family, a name below, such as `Data.uint` or `Machine.start`, stands
 for the reference (Section 4.2) that translating these declarations (Section 9) in `L` gives it:
 they are elaborated by a release of `L`, over Lean's prelude alone. So do `UInt8`, `UInt8.ofNat`,
-`Prod`, `Prod.mk`, `Prod.fst` and `Prod.snd`, which are Lean's own, and the built-ins, which have
-the references of `L`'s table. `vectors/lean4.json` gives each reference in the language of
+`Prod`, `Prod.mk`, `Prod.fst`, `Prod.snd` and `Subtype.mk`, which are Lean's own, and the
+built-ins, which have the references of `L`'s table. `vectors/lean4.json` gives each reference in the language of
 `4.35.0` under `programs`, `library`.
 
 Note: The declarations are [EFFECTS], Section 5, in Lean. `Machine.Trace m input t` holds exactly
@@ -1071,9 +1071,11 @@ machine also covers values that represent no datum, which no runner sends.
 
 ### 10.4. Steps
 
-The **machine** of a construction whose term is `Subtype.mk` applied to an expression `m` and a
-proof is `m`. Started with the input `d` and resumed with the responses `r1 … rk` in turn, its
-next action is the action `a` for which the goal in `L`
+The **machine** of a program is `m` if its term is `@Subtype.mk.{u} T P m h`, a `const` of the
+reference of `Subtype.mk` applied to four arguments, for any `u`, `T`, `P` and `h`. A runner MUST
+read a program's machine this way, and MUST refuse a program whose term has no such form, without
+unfolding any constant. Started with the input `d` and resumed with the responses `r1 … rk` in turn,
+its next action is the action `a` for which the goal in `L`
 
 ```
 @Eq.{1} Action (@Prod.snd.{0,0} (Machine.State m) Action pk) ⌜a⌝
@@ -1095,6 +1097,18 @@ action, and the run stops there.
 
 Note: `vectors/lean4.json` gives these step goals under `programs`, `steps`, and each as a
 composition of the same name, with Lean's verdict.
+
+| Program                                     | Machine     |
+| ------------------------------------------- | ----------- |
+| `⟨getter, getter_ok⟩`                        | `getter`    |
+| `⟨double, double_ok⟩`                        | `double`    |
+| `⟨tracker, getter_ok⟩`, which Lean refuses   | `tracker`   |
+| `tracker_fails`, a theorem                   | refused     |
+
+Note: `vectors/lean4.json` gives these under `programs`, `machines`. Reading the machine doesn't
+check the program: the third is read, and a runner refuses it because its checker does
+([EFFECTS-V1], Section 8.1). Without the reference of `Subtype.mk`, a runner could not tell `⟨m, h⟩`
+from `f T P m h` for some other `f` of the same type, whose value need not involve `m` at all.
 
 ## 11. Security Considerations
 

@@ -4668,6 +4668,24 @@ class LeanLibrary:
             raise not_program
         return uses
 
+    def machine(self, construction):
+        """The machine of the program `construction`: `m`, if its term is
+        `@Subtype.mk.{u} T P m h`. Raises Invalid for any other construction."""
+        not_program = Invalid("a construction that isn't Subtype.mk of a machine and a proof")
+        term = construction["term"]
+        if not isinstance(term, dict) or term.get("type") != "lean4/expr" or not term["exprs"]:
+            raise not_program
+        exprs = term["exprs"]
+        e, args = len(exprs) - 1, []
+        while exprs[e][0] == "app":
+            args.append(exprs[e][2])
+            e = exprs[e][1]
+        if len(args) != 4 or exprs[e][0] != "const" or exprs[e][1] != self.refs["Subtype.mk"]:
+            raise not_program
+        m = lean_effects_table(LeanTerm(None, (term, args[::-1][2])))
+        m["uparams"] = term["uparams"]
+        return m
+
     def step_goal(self, machine, d, responses, a):
         """The goal that `machine`, started with `d` and resumed with each of `responses`, takes
         the action `a` next."""
@@ -4714,7 +4732,17 @@ def run_lean4_programs(file, refs_of):
                                  [decode(bytes.fromhex(r)) for r in v["responses"]], a)
         if encode(goal).hex() != v["goal"]:
             failures.append(name)
-    return len(programs["goals"]) + len(programs["steps"]), failures
+    for v in programs["machines"]:
+        name = f"lean4.json: the machine of {v['name']}"
+        try:
+            m = {"type": "construction", "term": library.machine(decode(bytes.fromhex(v["program"])))}
+            m = encode(m).hex()
+        except Invalid:
+            m = None
+        if m != v["machine"]:
+            failures.append(name)
+    count = len(programs["goals"]) + len(programs["steps"]) + len(programs["machines"])
+    return count, failures
 
 
 # --- The identity function of lean4 (spec/languages/lean4.md, Identity)
