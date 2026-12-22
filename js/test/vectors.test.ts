@@ -5,7 +5,7 @@ import path from "node:path";
 import { test } from "node:test";
 import * as cronch from "./cronch.ts";
 import { hex, thrown, unchecked, unhex } from "./cronch.ts";
-import type { CronchObject, Hash, Lean4Ref } from "./cronch.ts";
+import type { CronchObject, Hash, Lean4Action, Lean4Ref, Lean4Use } from "./cronch.ts";
 
 const dir = path.join(import.meta.dirname, "..", "..", "vectors");
 // A hash's text form is base32, whose alphabet does not sort as the digest does.
@@ -169,6 +169,34 @@ test("lean4.json", () => {
     const axioms = cronch.lean4DefinitionAxioms(v.definition, objects, v.language);
     assert.deepEqual(axioms, { formed: v.axioms, open: v.open }, v.name);
   }
+});
+
+test("lean4.json programs: uses, program goals and step goals", () => {
+  const { languages, programs } = vectorFile("lean4.json");
+  const library = { language: languages["4.35.0"], refs: programs.library };
+  const decode = (h: string) => cronch.decodeObject(unhex(h));
+  for (const v of programs.goals) {
+    const goal = decode(v.goal);
+    assert.equal(cronch.contentHash(goal), v.goal_hash, v.name);
+    if (v.uses === null) rejection(() => cronch.lean4ProgramUses(goal, library));
+    else assert.deepEqual(cronch.lean4ProgramUses(goal, library), v.uses, v.name);
+  }
+  const data = (h: string) => cronch.decodeCbor(unhex(h));
+  for (const v of programs.steps) {
+    const machine = unchecked(decode(v.machine)).term;
+    const action: Lean4Action = "halt" in v.action
+      ? { halt: data(v.action.halt) }
+      : { request: [v.action.request[0], v.action.request[1], data(v.action.request[2])] };
+    const goal = cronch.lean4StepGoal(machine, data(v.input), v.responses.map(data), action, library);
+    assert.equal(hex(cronch.encodeObject(goal)), v.goal, v.name);
+    // The uses that a program goal is formed from are the uses read back from it.
+    const http = "bafyreiav5smc3oioriryid4p4sj5u3vhmtlvgwjddv47z4h2npgn4haj44";
+    for (const uses of [[], [[http, ["get", "post"]]]] as Lean4Use[][]) {
+      const formed = cronch.lean4ProgramGoal(uses, machine, library);
+      assert.deepEqual(cronch.lean4ProgramUses(formed, library), uses, v.name);
+    }
+  }
+  rejection(() => cronch.lean4ProgramUses(decode(programs.steps[0].goal), library));
 });
 
 test("rocq.json", () => {
