@@ -1,12 +1,12 @@
 //! Programs in `lean4` (spec/languages/lean4.md, "Programs"): the program goal of a list of uses
-//! and a property, the uses that a runner reads from one, and the expression of each datum and
-//! action.
+//! and a property, the uses that a runner reads from one, the expression of each datum and
+//! action, and the split of a program goal by a machine into an obligation and a sketch.
 
 use super::kernel::{canonical, Expr, Item, Kernel, Level, Ref, Table, TableBuilder};
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
-use crate::object::{Construction, Goal};
+use crate::object::{Construction, Goal, Object};
 use alloc::boxed::Box;
 use alloc::collections::BTreeMap;
 use alloc::string::{String, ToString};
@@ -14,8 +14,13 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The constants that the library's expressions name, by their Lean names.
-pub const NAMES: [&str; 27] = [
+pub const NAMES: [&str; 32] = [
     "Goal",
+    "Machine",
+    "Machine.Trace",
+    "Event",
+    "Allowed",
+    "And",
     "Machine.State",
     "Machine.start",
     "Machine.resume",
@@ -149,12 +154,12 @@ pub enum Action {
 
 /// The host expression `⌜d⌝` of the datum `value`, as a `lean4/expr`.
 pub fn datum(value: &Value, library: &Library) -> Result<Kernel, Error> {
-    kernel(&library.data(value)?, None)
+    kernel(&library.data(value)?, &[])
 }
 
 /// The host expression `⌜a⌝` of the action `action`, as a `lean4/expr`.
 pub fn action(action: &Action, library: &Library) -> Result<Kernel, Error> {
-    kernel(&library.action(action)?, None)
+    kernel(&library.action(action)?, &[])
 }
 
 impl Library {
@@ -187,13 +192,7 @@ pub fn step_goal(
     action: &Action,
     library: &Library,
 ) -> Result<Goal, Error> {
-    if !matches!(machine.item, Item::Expr) || machine.table.uparams != 0 {
-        return Err(Error::Invalid(
-            "a machine that isn't a lean4/expr without universe parameters",
-        ));
-    }
-    machine.check()?;
-    let m = T::Copy(last(machine)?);
+    let m = T::Copy(0, machine_expr(machine)?);
     let state = app(library.c("Machine.State"), vec![m.clone()]);
     let fst_snd = |name: &str, p: T| {
         app(
@@ -221,7 +220,7 @@ pub fn step_goal(
     );
     Ok(Goal {
         language: library.language,
-        spec: kernel(&eq, Some(&machine.table))?.to_value(),
+        spec: kernel(&eq, &[&machine.table])?.to_value(),
     })
 }
 
@@ -233,7 +232,7 @@ pub fn step_construction(action: &Action, library: &Library) -> Result<Construct
         vec![library.c("Action"), library.action(action)?],
     );
     Ok(Construction {
-        term: kernel(&refl, None)?.to_value(),
+        term: kernel(&refl, &[])?.to_value(),
     })
 }
 
@@ -274,11 +273,11 @@ pub fn goal(
         .collect();
     let t = app(
         library.c("Goal"),
-        vec![library.list(pair, uses), T::Copy(last(property)?)],
+        vec![library.list(pair, uses), T::Copy(0, last(property)?)],
     );
     Ok(Goal {
         language: library.language,
-        spec: kernel(&t, Some(&property.table))?.to_value(),
+        spec: kernel(&t, &[&property.table])?.to_value(),
     })
 }
 
@@ -333,6 +332,90 @@ pub fn machine(program: &Construction, library: &Library) -> Result<Kernel, Erro
         return Err(not);
     }
     Ok(sub(&k, args[2]))
+}
+
+/// The obligation of the machine `machine` (a `lean4/expr`) against the program goal `program`
+/// `@Goal U P` (Section 10.5): the goal
+/// `∀ input : Data, ∀ t : List Event, Machine.Trace m input t → And (Allowed U t) (P input t)`.
+pub fn obligation(program: &Goal, machine: &Kernel, library: &Library) -> Result<Goal, Error> {
+    let (goal, uses, property) = parts(program, library)?;
+    let m = machine_expr(machine)?;
+    let safe = library.safe(T::Copy(1, m), T::Copy(0, uses), T::Copy(0, property));
+    Ok(Goal {
+        language: library.language,
+        spec: kernel(&safe, &[&goal.table, &machine.table])?.to_value(),
+    })
+}
+
+/// The sketch of the machine `machine` against the program goal `program` (Section 10.5): the
+/// construction `@Subtype.mk.{2} Machine (fun m => ∀ input t, ...) m h`, where `h` cites the
+/// obligation `obligation(program, machine)` as its one hole.
+pub fn sketch(program: &Goal, machine: &Kernel, library: &Library) -> Result<Construction, Error> {
+    let hole = Object::Goal(obligation(program, machine, library)?).content_hash();
+    let (goal, uses, property) = parts(program, library)?;
+    let m = machine_expr(machine)?;
+    let predicate = T::Lam(
+        Box::new(library.c("Machine")),
+        Box::new(library.safe(T::BVar(2), T::Copy(0, uses), T::Copy(0, property))),
+    );
+    let term = app(
+        T::Const(library.refs["Subtype.mk"], vec![L::Two]),
+        vec![
+            library.c("Machine"),
+            predicate,
+            T::Copy(1, m),
+            T::Const(Ref::Goal(hole), vec![]),
+        ],
+    );
+    Ok(Construction {
+        term: kernel(&term, &[&goal.table, &machine.table])?.to_value(),
+    })
+}
+
+impl Library {
+    /// `∀ input : Data, ∀ t : List Event, Machine.Trace m input t → And (Allowed U t) (P input t)`,
+    /// where `m` is the machine as it reads under the three binders.
+    fn safe(&self, m: T, uses: T, property: T) -> T {
+        let forall = |ty: T, body: T| T::Forall(Box::new(ty), Box::new(body));
+        let trace = app(self.c("Machine.Trace"), vec![m, T::BVar(1), T::BVar(0)]);
+        let holds = app(
+            self.c("And"),
+            vec![
+                app(self.c("Allowed"), vec![uses, T::BVar(1)]),
+                app(property, vec![T::BVar(2), T::BVar(1)]),
+            ],
+        );
+        forall(
+            self.c("Data"),
+            forall(
+                app(self.c0("List", 1), vec![self.c("Event")]),
+                forall(trace, holds),
+            ),
+        )
+    }
+}
+
+/// The kernel form of the program goal `program`, with the indices of its `U` and `P`.
+fn parts(program: &Goal, library: &Library) -> Result<(Kernel, usize, usize), Error> {
+    uses(program, library)?;
+    let not = Error::Invalid("a goal that isn't a program goal");
+    let k = super::kernel_form(&program.spec).map_err(|_| not)?;
+    let (_, args) = spine(&k.table, last(&k)?);
+    match args.as_slice() {
+        [u, p] => Ok((k, *u, *p)),
+        _ => Err(not),
+    }
+}
+
+/// The index of the expression of `machine`, a closed `lean4/expr`.
+fn machine_expr(machine: &Kernel) -> Result<usize, Error> {
+    if !matches!(machine.item, Item::Expr) || machine.table.uparams != 0 {
+        return Err(Error::Invalid(
+            "a machine that isn't a lean4/expr without universe parameters",
+        ));
+    }
+    machine.check()?;
+    last(machine)
 }
 
 /// The head of the application `e` and its arguments, in order.
@@ -403,6 +486,7 @@ fn utf8(b: &[u8]) -> Result<String, Error> {
 enum L {
     Zero,
     One,
+    Two,
 }
 
 #[derive(Clone)]
@@ -411,8 +495,12 @@ enum T {
     App(Box<T>, Box<T>),
     Nat(u64, Ref),
     Str(String, Ref, Ref),
-    /// The expression at this index of the table that `kernel` is given.
-    Copy(usize),
+    BVar(u64),
+    Lam(Box<T>, Box<T>),
+    Forall(Box<T>, Box<T>),
+    /// The expression at an index (the second) of one of the tables that `kernel` is given (the
+    /// first).
+    Copy(usize, usize),
 }
 
 fn app(f: T, args: Vec<T>) -> T {
@@ -421,7 +509,7 @@ fn app(f: T, args: Vec<T>) -> T {
 }
 
 /// The `lean4/expr` of `t`, whose `Copy` nodes are expressions of `from`, in a canonical table.
-fn kernel(t: &T, from: Option<&Table>) -> Result<Kernel, Error> {
+fn kernel(t: &T, from: &[&Table]) -> Result<Kernel, Error> {
     let mut b = TableBuilder::default();
     let mut copied = BTreeMap::new();
     let root = add(&mut b, t, from, &mut copied)?;
@@ -440,8 +528,8 @@ fn kernel(t: &T, from: Option<&Table>) -> Result<Kernel, Error> {
 fn add(
     b: &mut TableBuilder,
     t: &T,
-    from: Option<&Table>,
-    copied: &mut BTreeMap<usize, usize>,
+    from: &[&Table],
+    copied: &mut BTreeMap<(usize, usize), usize>,
 ) -> Result<usize, Error> {
     let e = match t {
         T::Const(r, ls) => {
@@ -449,9 +537,11 @@ fn add(
                 .iter()
                 .map(|l| {
                     let zero = b.level(Level::Zero);
+                    let one = b.level(Level::Succ(zero));
                     match l {
                         L::Zero => zero,
-                        L::One => b.level(Level::Succ(zero)),
+                        L::One => one,
+                        L::Two => b.level(Level::Succ(one)),
                     }
                 })
                 .collect();
@@ -464,22 +554,29 @@ fn add(
         }
         T::Nat(n, r) => Expr::Nat(n.to_string(), *r),
         T::Str(s, o, c) => Expr::Str(s.clone(), *o, *c),
-        T::Copy(i) => {
-            let from = from.ok_or(Error::Invalid("no table to copy an expression from"))?;
-            return copy(b, from, *i, copied);
+        T::BVar(i) => Expr::BVar(*i),
+        T::Lam(ty, x) => Expr::Lam(add(b, ty, from, copied)?, add(b, x, from, copied)?),
+        T::Forall(ty, x) => Expr::Forall(add(b, ty, from, copied)?, add(b, x, from, copied)?),
+        T::Copy(n, i) => {
+            let table = from
+                .get(*n)
+                .ok_or(Error::Invalid("no table to copy an expression from"))?;
+            return copy(b, table, *n, *i, copied);
         }
     };
     Ok(b.expr(e))
 }
 
-/// Adds the expression `i` of `from`, with what it reaches, and returns its index in `b`.
+/// Adds the expression `i` of `from`, the table numbered `n`, with what it reaches, and returns
+/// its index in `b`.
 fn copy(
     b: &mut TableBuilder,
     from: &Table,
+    n: usize,
     i: usize,
-    copied: &mut BTreeMap<usize, usize>,
+    copied: &mut BTreeMap<(usize, usize), usize>,
 ) -> Result<usize, Error> {
-    if let Some(j) = copied.get(&i) {
+    if let Some(j) = copied.get(&(n, i)) {
         return Ok(*j);
     }
     let missing = Error::Invalid("an index past the end of its table");
@@ -492,20 +589,22 @@ fn copy(
                 .map(|l| copy_level(b, from, *l))
                 .collect::<Result<_, _>>()?,
         ),
-        Expr::App(f, a) => Expr::App(copy(b, from, *f, copied)?, copy(b, from, *a, copied)?),
-        Expr::Lam(t, x) => Expr::Lam(copy(b, from, *t, copied)?, copy(b, from, *x, copied)?),
-        Expr::Forall(t, x) => Expr::Forall(copy(b, from, *t, copied)?, copy(b, from, *x, copied)?),
+        Expr::App(f, a) => Expr::App(copy(b, from, n, *f, copied)?, copy(b, from, n, *a, copied)?),
+        Expr::Lam(t, x) => Expr::Lam(copy(b, from, n, *t, copied)?, copy(b, from, n, *x, copied)?),
+        Expr::Forall(t, x) => {
+            Expr::Forall(copy(b, from, n, *t, copied)?, copy(b, from, n, *x, copied)?)
+        }
         Expr::Let(t, v, x) => Expr::Let(
-            copy(b, from, *t, copied)?,
-            copy(b, from, *v, copied)?,
-            copy(b, from, *x, copied)?,
+            copy(b, from, n, *t, copied)?,
+            copy(b, from, n, *v, copied)?,
+            copy(b, from, n, *x, copied)?,
         ),
         Expr::Nat(n, r) => Expr::Nat(n.clone(), *r),
         Expr::Str(s, o, c) => Expr::Str(s.clone(), *o, *c),
-        Expr::Proj(r, n, x) => Expr::Proj(*r, *n, copy(b, from, *x, copied)?),
+        Expr::Proj(r, k, x) => Expr::Proj(*r, *k, copy(b, from, n, *x, copied)?),
     };
     let j = b.expr(e);
-    copied.insert(i, j);
+    copied.insert((n, i), j);
     Ok(j)
 }
 

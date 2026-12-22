@@ -120,8 +120,12 @@ theorem allowed_of_ensures (input : Data) (t : List Event) :
     simp [Permits]
   | _ => obtain ⟨x, hp⟩ := h; have := hp.subset hm; simp at this
 
+-- Its statement is the obligation of `getter` against `HttpGetter` (Section 10.5): the uses are
+-- `HttpGetter`'s literal, not `http`, which Lean accepts by unfolding `http`.
 theorem getter_ok :
-    ∀ input t, getter.Trace input t → Allowed [(http, ["get"])] t ∧ Ensures input t :=
+    ∀ input t, getter.Trace input t →
+      Allowed [("bafyreiav5smc3oioriryid4p4sj5u3vhmtlvgwjddv47z4h2npgn4haj44", ["get"])] t ∧
+        Ensures input t :=
   fun input t h => ⟨allowed_of_ensures input t (getter_ensures input t h), getter_ensures input t h⟩
 
 def getterProgram : HttpGetter := ⟨getter, getter_ok⟩

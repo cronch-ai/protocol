@@ -4536,8 +4536,8 @@ def lean_effects_table(term):
         n = t.node
         if n[0] == "const":
             node = ["const", n[1], [level(l) for l in n[2]]]
-        elif n[0] == "app":
-            node = ["app", add(n[1]), add(n[2])]
+        elif n[0] in ("app", "lam", "forall"):
+            node = [n[0], add(n[1]), add(n[2])]
         else:
             node = list(n)
         k["exprs"].append(node)
@@ -4691,6 +4691,40 @@ class LeanLibrary:
         m["uparams"] = term["uparams"]
         return m
 
+    def safe(self, m, uses, prop):
+        """`∀ input : Data, ∀ t : List Event, Machine.Trace m input t → And (Allowed uses t)
+        (prop input t)`, with `m` the machine as it reads under the three binders."""
+        def bvar(i):
+            return LeanTerm(["bvar", i])
+
+        def forall(ty, body):
+            return LeanTerm(["forall", ty, body])
+
+        trace = self.app(self.c("Machine.Trace"), m, bvar(1), bvar(0))
+        holds = self.app(self.c("And"), self.app(self.c("Allowed"), uses, bvar(1)),
+                         self.app(prop, bvar(2), bvar(1)))
+        return forall(self.c("Data"),
+                      forall(self.app(self.c("List", [0]), self.c("Event")), forall(trace, holds)))
+
+    def split(self, goal, machine):
+        """The obligation of `machine` against the program goal `goal` `@Goal U P`, and the sketch
+        `@Subtype.mk.{2} Machine (fun m => ...) machine h` whose `h` cites it (Section 10.5).
+        Raises Invalid if `goal` is no program goal."""
+        self.uses(goal)
+        if machine.get("type") != "lean4/expr" or machine["uparams"] != 0 or not machine["exprs"]:
+            raise Invalid("a machine that isn't a lean4/expr without universe parameters")
+        spec = goal["spec"]
+        root = spec["exprs"][-1]
+        uses = LeanTerm(None, (spec, spec["exprs"][root[1]][2]))
+        prop = LeanTerm(None, (spec, root[2]))
+        m = LeanTerm(None, (machine, len(machine["exprs"]) - 1))
+        obligation = {"type": "goal", "language": Link(self.language),
+                      "spec": lean_effects_table(self.safe(m, uses, prop))}
+        hole = LeanTerm(["const", ["goal", Link(content_hash(obligation))], []])
+        pred = LeanTerm(["lam", self.c("Machine"), self.safe(LeanTerm(["bvar", 2]), uses, prop)])
+        term = self.app(self.c("Subtype.mk", [2]), self.c("Machine"), pred, m, hole)
+        return obligation, {"type": "construction", "term": lean_effects_table(term)}
+
     def step_goal(self, machine, d, responses, a):
         """The goal that `machine`, started with `d` and resumed with each of `responses`, takes
         the action `a` next."""
@@ -4749,7 +4783,19 @@ def run_lean4_programs(file, refs_of):
             m = None
         if m != v["machine"]:
             failures.append(name)
-    count = len(programs["goals"]) + len(programs["steps"]) + len(programs["machines"])
+    for v in programs["splits"]:
+        name = f"lean4.json: the split of {v['name']}"
+        goal = decode(bytes.fromhex(v["goal"]))
+        machine = decode(bytes.fromhex(v["machine"]))["term"]
+        try:
+            obligation, sketch = library.split(goal, machine)
+        except Invalid:
+            obligation = sketch = None
+        got = [None if x is None else encode(x).hex() for x in (obligation, sketch)]
+        hashes = [None if x is None else text_form(content_hash(x)) for x in (obligation, sketch)]
+        if got != [v["obligation"], v["sketch"]] or hashes != [v["obligation_hash"], v["sketch_hash"]]:
+            failures.append(name)
+    count = sum(len(programs[k]) for k in ("goals", "steps", "machines", "splits"))
     return count, failures
 
 
