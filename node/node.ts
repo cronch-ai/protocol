@@ -17,6 +17,8 @@ import type {
   JobCallData,
   JobResultData,
   Hash,
+  Lean4Action,
+  Lean4Library,
   Outcome,
   SecretKeyData,
 } from "cronch-protocol";
@@ -512,8 +514,8 @@ const same = (a: CborValue, b: CborValue) =>
  * 4. the last is `halted` with the outcome's result, after an answer, or `stopped` with the
  *    outcome's reason.
  *
- * It doesn't replay the transcript (Section 6.2), so it doesn't confirm that the program made
- * these requests, only that the runner says it did, and that the grant allowed them.
+ * It doesn't replay the transcript (Section 6.2; `replay` does), so it doesn't confirm that the
+ * program made these requests, only that the runner says it did, and that the grant allowed them.
  */
 export function checkTranscript(ran: Ran, uses: Use[], entries: Uint8Array[]): EffectsEntryData[] {
   const head = cronch.effectsTranscriptHead(entries);
@@ -558,4 +560,120 @@ export function checkTranscript(ran: Ran, uses: Use[], entries: Uint8Array[]): E
       same(last.reason as unknown as CborValue, end.stopped as unknown as CborValue));
   if (!ended) throw new Error("the transcript doesn't end as the outcome says");
   return decoded;
+}
+
+/**
+ * A lean4 checker: whether it accepts `construction` against `goal` (core.md, Section 7). Any
+ * checker the node trusts will do, such as Lean's kernel run locally, or a checker node it calls.
+ */
+export type Check = (construction: Construction, goal: Goal) => Promise<boolean>;
+
+/** What a node needs to step lean4 programs: the library in the program's language, and a checker. */
+export interface Programs {
+  library: Lean4Library;
+  check: Check;
+}
+
+/**
+ * Whether `action` is the next action of `machine`, started with `input` and resumed with each of
+ * `responses` (lean4.md, Section 10.4): whether `check` accepts `@Eq.refl ⌜action⌝` against the
+ * step goal. This, not the evaluator that proposed `action`, decides it.
+ */
+export async function isNextAction(
+  programs: Programs,
+  machine: unknown,
+  input: CborValue,
+  responses: CborValue[],
+  action: Lean4Action,
+): Promise<boolean> {
+  const goal = cronch.lean4StepGoal(machine, input, responses, action, programs.library);
+  const construction = cronch.lean4StepConstruction(action, programs.library) as Construction;
+  return programs.check(construction, goal as Goal);
+}
+
+/** Proposes a machine's next action: any evaluator, such as code that a Lean release compiles. */
+export type Evaluate = (machine: unknown, input: CborValue, responses: CborValue[]) => Promise<Lean4Action>;
+
+/** Performs a request and returns its response. */
+export type Perform = (signature: Hash, operation: string, args: CborValue) => Promise<CborValue>;
+
+/**
+ * Runs `program`, a construction of `goal` that a checker the caller trusts has accepted, on
+ * `input`, and returns the trace's events as transcript entries (without `started`). At each step
+ * `evaluate` proposes the action, `isNextAction` confirms it, and a request is performed only if
+ * one of the goal's uses names its signature and operation (effects-v1.md, Section 8.2, check 1).
+ * It stops with `refused` when a proposed action isn't the machine's (Section 8.3), and with
+ * `effects/v1:denied` for a request outside the uses. Grants, budgets and executors are the
+ * caller's: `perform` is where they go.
+ */
+export async function execute(
+  programs: Programs,
+  program: Construction,
+  goal: Goal,
+  input: CborValue,
+  evaluate: Evaluate,
+  perform: Perform,
+): Promise<EffectsEntryData[]> {
+  const uses = cronch.lean4ProgramUses(goal as CronchObject, programs.library);
+  const machine = cronch.lean4ProgramMachine(program, programs.library);
+  const entries: EffectsEntryData[] = [];
+  const responses: CborValue[] = [];
+  const stop = (reason: string): EffectsEntryData[] => {
+    entries.push({ type: "effects/v1:stopped", reason: { reason } });
+    return entries;
+  };
+  for (;;) {
+    const action = await evaluate(machine, input, responses);
+    if (!(await isNextAction(programs, machine, input, responses, action))) return stop("refused");
+    if ("halt" in action) {
+      entries.push({ type: "effects/v1:halted", result: action.halt });
+      return entries;
+    }
+    const [signature, operation, args] = action.request;
+    entries.push({ type: "effects/v1:requested", signature, operation, args });
+    if (!uses.some(([s, ops]) => s === signature && ops.includes(operation))) return stop("effects/v1:denied");
+    const response = await perform(signature, operation, args);
+    entries.push({ type: "effects/v1:answered", response });
+    responses.push(response);
+  }
+}
+
+/**
+ * Throws unless `entries`, a transcript's decoded entries, replay for `program` (effects-v1.md,
+ * Section 6.2): from the input of its `started` entry, each `requested` or `halted` entry is the
+ * machine's next action (`isNextAction`), and each `answered` entry's response resumes it. A
+ * transcript that ends in `stopped` replays if the entries before it do.
+ */
+export async function replay(programs: Programs, program: Construction, entries: EffectsEntryData[]): Promise<void> {
+  const machine = cronch.lean4ProgramMachine(program, programs.library);
+  const [first, ...rest] = entries;
+  if (first?.type !== "effects/v1:started") throw new Error("the transcript doesn't start a run");
+  const responses: CborValue[] = [];
+  let awaiting = false; // whether the last action is a request with no answer yet
+  for (const [i, entry] of rest.entries()) {
+    const ended = () => {
+      if (i !== rest.length - 1) throw new Error(`the transcript goes on after ${entry.type}`);
+    };
+    let action: Lean4Action;
+    if (entry.type === "effects/v1:answered" && awaiting) {
+      responses.push(entry.response);
+      awaiting = false;
+      continue;
+    } else if (entry.type === "effects/v1:stopped") {
+      ended();
+      return;
+    } else if (entry.type === "effects/v1:requested" && !awaiting) {
+      action = { request: [entry.signature, entry.operation, entry.args] };
+    } else if (entry.type === "effects/v1:halted" && !awaiting) {
+      action = { halt: entry.result };
+      ended();
+    } else {
+      throw new Error(`the transcript has ${entry.type} out of order`);
+    }
+    if (!(await isNextAction(programs, machine, first.input, responses, action))) {
+      throw new Error(`entry ${i + 1} (${entry.type}) isn't the program's next action`);
+    }
+    awaiting = entry.type === "effects/v1:requested";
+  }
+  if (awaiting || rest.length === 0) throw new Error("the transcript ends mid-run");
 }
