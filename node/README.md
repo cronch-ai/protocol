@@ -93,6 +93,9 @@ ok    a solve that offers jobs
 ok    jobs data that doesn't conform
 ok    jobs data on a message that isn't a call
 ok    a job call that doesn't conform
+ok    its logs
+ok    a commit to its log
+ok    a read of a log it doesn't host
 ```
 
 | Check | Sends | Passes if |
@@ -119,8 +122,11 @@ ok    a job call that doesn't conform
 | jobs data that doesn't conform | an unsigned `fetch` whose `jobs/v1` data is a map with a key, an array, or an integer | HTTP 400 (Section 2) |
 | jobs data on a message that isn't a call | an unsigned goal with `jobs/v1` data `{}`, then a map with a key | HTTP 202, then HTTP 400 (Section 2) |
 | a job call that doesn't conform | an unsigned `poll` with a 3-byte job identifier, a `cancel` with a 65-byte one, a `poll` with none | HTTP 400 (Section 5) |
+| its logs | for each log the descriptor lists, `exchange/v1:read` from 0, then from where the last page ended, until a page is empty (`fetchLog`) | each page answers its read, is signed by the node with `signed/v1` required, and from 0 starts with the entry the log is named for; the entries are a log a reader accepts, hosted by the node's key (`spec/exchange-v1.md`, Sections 9.2 and 9.4). Passes if it lists none |
+| a commit to its log | an `exchange/v1:commit` of a fresh digest to the first log listed, then the log read from 0 | `refused`, or an entry whose `body` is the commit's envelope as sent, and which the log then has byte for byte (Section 9.1) |
+| a read of a log it doesn't host | `exchange/v1:read` of a fresh hash from 0 | `refused` (Section 9.4) |
 
-The checks of an extension, the deadline, budget and jobs ones so far, run only if the node's descriptor lists the
+The checks of an extension, the deadline, budget, jobs and exchange ones so far, run only if the node's descriptor lists the
 extension, and print `skip` otherwise.
 
 The padding is the advisory extension `conformance-probe/v1`, whose data is a byte string of zeros:
