@@ -1,0 +1,14 @@
+{
+  "kind": "empty",
+  "changes": {
+    "exchange-v1.json[vectors]": {
+      "added": 18
+    },
+    "http.json[vectors]": {
+      "added": 8,
+      "changed": {
+        "logs": 9
+      }
+    }
+  }
+}
