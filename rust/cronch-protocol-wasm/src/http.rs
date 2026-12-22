@@ -17,6 +17,8 @@ export interface DescriptorData {
   languages: Hash[];
   keys: string[];
   max_message_bytes: bigint;
+  /** The names of the logs that the node hosts; absent if it hosts none. */
+  logs?: Hash[];
 }
 "#;
 
@@ -28,6 +30,8 @@ struct DescriptorData {
     languages: BTreeSet<String>,
     keys: BTreeSet<String>,
     max_message_bytes: u64,
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    logs: BTreeSet<String>,
 }
 
 /// The encoding of the descriptor `data` describes. Throws a `CronchError` unless it is a valid
@@ -51,6 +55,11 @@ pub fn encode_descriptor(
                 .map_err(|_| type_error("a key is its encoding as lowercase hexadecimal digits"))
         })
         .collect::<Result<_>>()?;
+    let logs = data
+        .logs
+        .iter()
+        .map(|h| h.parse::<Hash>().map_err(|e| type_error(&format!("{e}"))))
+        .collect::<Result<_>>()?;
     let descriptor = Descriptor::new(
         data.endpoint,
         data.versions,
@@ -58,6 +67,7 @@ pub fn encode_descriptor(
         languages,
         keys,
         data.max_message_bytes,
+        logs,
     )
     .ok_or_else(|| rejection(cronch_protocol::Error::Invalid("not a valid descriptor")))?;
     Ok(descriptor.encode())
@@ -75,6 +85,7 @@ pub fn decode_descriptor(bytes: &[u8]) -> Result<JsValue> {
         languages: d.languages().iter().map(Hash::to_string).collect(),
         keys: d.keys().iter().map(Key::to_string).collect(),
         max_message_bytes: d.max_message_bytes(),
+        logs: d.logs().iter().map(Hash::to_string).collect(),
     };
     let serializer =
         serde_wasm_bindgen::Serializer::new().serialize_large_number_types_as_bigints(true);

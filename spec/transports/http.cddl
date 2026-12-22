@@ -1,9 +1,10 @@
 ; Cronch Federation Protocol: the HTTP transport.
 ;
 ; The node descriptor, served at /.well-known/cronch. It is encoded in the profile of core.md,
-; Section 2. It refers to the rules `namespace` and `link` of core.cddl and the rule `key` of
-; signed-v1.cddl. Requirements that CDDL cannot express (the order of the lists and the scheme and
-; authority of `endpoint`) are specified in http.md.
+; Section 2. It refers to the rules `namespace`, `link` and `hash` of core.cddl and the rule `key`
+; of signed-v1.cddl. Requirements that CDDL cannot express (the order of the lists, the scheme and
+; authority of `endpoint`, and `exchange/v1` among `extensions` when `logs` is present) are
+; specified in http.md.
 
 descriptor = {
   "type": "node",
@@ -13,4 +14,5 @@ descriptor = {
   "languages": [* link],
   "keys": [* key],
   "max_message_bytes": uint,
+  ? "logs": [+ hash],
 }

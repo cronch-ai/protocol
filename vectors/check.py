@@ -1343,6 +1343,8 @@ HEAD_PREFIX = b"cronch/exchange/v1/head\x00"
 PARTY = re.compile(r"did:[a-z0-9]+:[A-Za-z0-9._%:-]+")
 CLOCKS = {f"e{b}": b for b in range(10) if b != 3}
 POSTED = ("exchange/v1:commit", "exchange/v1:reveal", "exchange/v1:head")
+READ = "exchange/v1:read"
+ENTRIES = "exchange/v1:entries"
 MASK32 = 0xFFFFFFFF
 
 
@@ -1607,6 +1609,22 @@ def check_exchange_message(envelope):
             raise Invalid("an entry that does not require signed/v1")
     elif kind in POSTED and envelope["payload"]["type"] != "response":
         check_posted(part)
+    elif kind == READ and envelope["payload"]["type"] != "response":
+        fields(part, kind, ("log", "from"))
+        check_hash(part["log"])
+        if not isinstance(part["from"], int):
+            raise Invalid("a from that is not an integer")
+    elif kind == ENTRIES and envelope["payload"]["type"] == "response":
+        fields(part, kind, ("log", "from", "entries"))
+        check_hash(part["log"])
+        if not isinstance(part["from"], int):
+            raise Invalid("a from that is not an integer")
+        if not isinstance(part["entries"], list):
+            raise Invalid("entries that are not a list")
+        for e in part["entries"]:
+            check_bytes(e)
+        if "signed/v1" not in required:
+            raise Invalid("entries that do not require signed/v1")
     else:
         raise Invalid("an exchange/v1 call or result that exchange-v1.md does not define")
 
@@ -1679,6 +1697,24 @@ def entry_outcome(call, response):
     if payload["result"]["body"] != encode(call):
         return "mismatch"
     if signer(response) is None:
+        return "signature"
+    return None
+
+
+def entries_outcome(call, response, host):
+    """None if a reader of a log whose host's key is `host` accepts the entries that answer the
+    read, else why not (exchange/v1, Reading by a Call)."""
+    payload = response["payload"]
+    if payload["type"] != "response" or payload["request"] != multihash(encode(call)):
+        return "mismatch"
+    read, entries = call["payload"], payload["result"]
+    if read["type"] != READ:
+        return "mismatch"
+    if entries["log"] != read["log"] or entries["from"] != read["from"]:
+        return "mismatch"
+    if read["from"] == 0 and entries["entries"] and multihash(entries["entries"][0]) != read["log"]:
+        return "mismatch"
+    if signer(response) != host:
         return "signature"
     return None
 
@@ -1984,6 +2020,8 @@ def run_exchange(directory):
             check_envelope(request)
             if envelope["payload"]["result"]["type"] == "exchange/v1:entry":
                 got = entry_outcome(request, envelope)
+            elif envelope["payload"]["result"]["type"] == ENTRIES:
+                got = entries_outcome(request, envelope, key_of_text(v["host"]))
             elif request["payload"]["type"] == "exchange/v1:dispute":
                 got = ruling_outcome(request, envelope)
             else:
@@ -2610,7 +2648,9 @@ def check_endpoint(endpoint):
 
 
 def check_descriptor(m):
-    fields(m, "node", ("endpoint", "versions", "extensions", "languages", "keys", "max_message_bytes"))
+    fields(
+        m, "node", ("endpoint", "versions", "extensions", "languages", "keys", "max_message_bytes"), ("logs",)
+    )
     check_endpoint(m["endpoint"])
     size = m["max_message_bytes"]
     if not isinstance(size, int) or size < 0:
@@ -2628,6 +2668,12 @@ def check_descriptor(m):
         check_signer_key(k)
     for items in lists.values():
         ascending(items)
+    if "logs" in m:
+        check_hash_set(m["logs"])
+        if not m["logs"]:
+            raise Invalid("logs that list no log")
+        if "exchange/v1" not in m["extensions"]:
+            raise Invalid("logs without exchange/v1 among the extensions")
 
 
 def run_http(directory):
@@ -2650,6 +2696,7 @@ def run_http(directory):
         stated = {k: sorted(m[k]) for k in ("versions", "extensions")}
         stated["languages"] = sorted(text_form(link.hash) for link in m["languages"])
         stated["keys"] = sorted(key_text(k) for k in m["keys"])
+        stated["logs"] = sorted(text_form(h) for h in m.get("logs", []))
         if (
             m["endpoint"] != v["endpoint"]
             or m["max_message_bytes"] != v["max_message_bytes"]

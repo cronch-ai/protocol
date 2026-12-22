@@ -670,7 +670,8 @@ A party that reads a log MUST reject it if:
   is an offer whose `signed/v1` signature does not verify, by the conditions 1 and 2 of [SIGNED],
   Section 5; or that is a head that does not verify against the entries before it (Section 9.3).
 
-Section 12 specifies one way of publishing a log. Others are outside the scope of this document.
+Section 9.4 specifies how a party reads a log from its host, and Section 12 how a host publishes
+a log as a Git branch. Other ways are outside the scope of this document.
 
 ### 9.3. Heads
 
@@ -720,6 +721,63 @@ that party's choice.
 Note: This is the role of the signed tree heads and the monitors of Certificate Transparency
 [CT]. A log of this document has a chain where [CT] has a Merkle tree, so that an entry is shown
 to be in a log by the entries from it to a head.
+
+### 9.4. Reading by a Call
+
+```cddl
+read = {
+  "type": "exchange/v1:read",
+  "log": hash,
+  "from": uint,
+}
+
+entries = {
+  "type": "exchange/v1:entries",
+  "log": hash,
+  "from": uint,
+  "entries": [* bstr],
+}
+```
+
+`exchange/v1:read` is a call ([CORE], Section 6.5), by which a party asks a node for entries of
+the log named `log`. It permits the result `exchange/v1:entries`, and a failure. It is not one of
+the calls that a host appends (Section 9.1), so a read never changes a log. It is not required
+to be signed.
+
+`log`
+: The name of the log.
+
+`from`
+: The position of the first entry asked for, or answered with.
+
+`entries`
+: The encodings of entries of the log, in the profile of [CORE], Section 2, in order of position
+  from `from`.
+
+A node that hosts the log named `log`, of n entries, MUST answer a read with `entries` whose `log`
+and `from` are the read's, and whose `entries` are the encodings of the entries at positions
+`from` to `from` + k - 1, for a k of its choice: at least 1 if `from` is less than n, and 0
+otherwise. The envelope of the response MUST carry `signed/v1`, signed by the host's key, and
+MUST list `signed/v1` in `required`.
+
+A node that does not host the log MUST answer a read with the reason `refused`.
+
+A reader MUST discard a response whose result is `exchange/v1:entries` if:
+
+- the call it answers is not an `exchange/v1:read`;
+- its `log` or its `from` is not the read's;
+- its `from` is 0, and its `entries` are not empty and the hash of the first of them is not `log`;
+  or
+- the response's `signed/v1` signature does not verify ([SIGNED], Section 5), or is not by the
+  key that is the `host` of the log's terms.
+
+A reader reads a whole log by reading from 0, and then from `from` plus the number of entries in
+the last answer, until an answer has no entries. It then reads the log as Section 9.2 specifies.
+
+Note: A host may send fewer entries than it has, for example to keep a response small. A reader
+learns the host's key from the terms in the entry at position 0. Two answers signed by a host
+whose entries at one position differ show, as two heads do (Section 9.3), that the host has shown
+two logs.
 
 ## 10. Answers
 
@@ -999,9 +1057,14 @@ document does not restrict what a requester does with a term it has paid for.
 
 **Hosts are trusted for time.** The time of an entry is whatever its host writes. A host can
 favour a party by the times and the order it gives, by delaying a call, or by refusing one. The
-chain of entries and the witnesses' heads (Section 9.4) show a host that rewrites what it has
+chain of entries and the witnesses' heads (Section 9.3) show a host that rewrites what it has
 shown. They do not show one that misstates a time when it first appends an entry. A party that
 does not trust a log's host should not answer on it.
+
+**Reading.** A host may refuse a read, or answer with fewer entries than it has, and so withhold
+the end of a log from a reader. A reader that holds a head of the log (Section 9.3), from a
+witness that it relies on, knows a size that the log has reached, and the hash of the entry at
+that size.
 
 **Guessable answers.** A commit is the digest of a reveal (Section 10), which holds nothing
 secret but the construction. A party that can guess the construction can confirm the guess
@@ -1025,7 +1088,7 @@ contradicted by anyone that runs that program on the same construction and goal,
 public, and a payout that disagrees with the holder's own check runs is shown wrong by the bytes
 of those check runs alone. This document gives no party the means to recover what it is owed.
 
-**Signatures of heads.** The domain-separation prefix of a head (Section 9.4) prevents its
+**Signatures of heads.** The domain-separation prefix of a head (Section 9.3) prevents its
 signature from being valid as that of a ruling, a `signed/v1` signature or an `execution/v1`
 receipt, and conversely.
 

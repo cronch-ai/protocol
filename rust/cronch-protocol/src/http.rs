@@ -24,9 +24,15 @@ pub struct Descriptor {
     languages: BTreeSet<Hash>,
     keys: BTreeSet<Key>,
     max_message_bytes: u64,
+    logs: BTreeSet<Hash>,
 }
 
+/// The extension whose logs a descriptor lists.
+const EXCHANGE: &str = "exchange/v1";
+
 impl Descriptor {
+    /// `None` unless the endpoint is `https`, or `http` on a loopback authority, there is a
+    /// version, every extension is a namespace, and a node with logs implements `exchange/v1`.
     pub fn new(
         endpoint: String,
         versions: BTreeSet<u64>,
@@ -34,10 +40,12 @@ impl Descriptor {
         languages: BTreeSet<Hash>,
         keys: BTreeSet<Key>,
         max_message_bytes: u64,
+        logs: BTreeSet<Hash>,
     ) -> Option<Descriptor> {
         if !is_endpoint(&endpoint)
             || versions.is_empty()
             || !extensions.iter().all(|e| wire::is_namespace(e.as_bytes()))
+            || (!logs.is_empty() && !extensions.contains(EXCHANGE))
         {
             return None;
         }
@@ -48,6 +56,7 @@ impl Descriptor {
             languages,
             keys,
             max_message_bytes,
+            logs,
         })
     }
 
@@ -78,6 +87,11 @@ impl Descriptor {
         self.max_message_bytes
     }
 
+    /// The names of the logs that the node hosts, which `exchange/v1:read` reads.
+    pub fn logs(&self) -> &BTreeSet<Hash> {
+        &self.logs
+    }
+
     pub fn encode(&self) -> Vec<u8> {
         let texts = |set: &BTreeSet<String>| {
             let mut items: Vec<&String> = set.iter().collect();
@@ -97,7 +111,7 @@ impl Descriptor {
         let mut keys: Vec<Vec<u8>> = self.keys.iter().map(Key::encode).collect();
         keys.sort();
         let keys = keys.iter().filter_map(|k| decode_value(k).ok()).collect();
-        cbor::encode(&wire::map(vec![
+        let mut fields = vec![
             ("type", wire::text("node")),
             ("endpoint", wire::text(&self.endpoint)),
             (
@@ -108,7 +122,11 @@ impl Descriptor {
             ("languages", Value::Array(languages)),
             ("keys", Value::Array(keys)),
             ("max_message_bytes", Value::Uint(self.max_message_bytes)),
-        ]))
+        ];
+        if !self.logs.is_empty() {
+            fields.push(("logs", wire::hash_set(&self.logs)));
+        }
+        cbor::encode(&wire::map(fields))
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Descriptor, Error> {
@@ -131,6 +149,16 @@ impl Descriptor {
             Value::Uint(n) => n,
             _ => return Err(Error::Invalid("a size that isn't an integer")),
         };
+        let logs = match f.optional("logs") {
+            Some(v) => {
+                let logs = wire::to_hash_set(v)?;
+                if logs.is_empty() {
+                    return Err(Error::Invalid("logs that list no log"));
+                }
+                logs
+            }
+            None => BTreeSet::new(),
+        };
         f.finish()?;
         Descriptor::new(
             endpoint,
@@ -139,6 +167,7 @@ impl Descriptor {
             languages,
             keys,
             max_message_bytes,
+            logs,
         )
         .ok_or(Error::Invalid("not a valid descriptor"))
     }

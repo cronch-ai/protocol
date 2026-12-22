@@ -5,7 +5,7 @@ use super::{
 };
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::exchange::{
-    self, Commit, Entry, Head, Offer, Payout, Posting, Reveal, Rule, Terms,
+    self, Commit, Entries, Entry, Head, Offer, Payout, Posting, Read, Reveal, Rule, Terms,
 };
 use cronch_protocol::Response;
 use cronch_protocol::{signed, Call, Construction, Envelope, Goal, Hash, Key, Object, Payload};
@@ -217,6 +217,34 @@ fn example(g: &Goal, cy_revealed: u64) -> Book {
     book
 }
 
+/// The example's log with a witness's head: the first vector of exchange-v1-log.json.
+fn witnessed() -> Book {
+    let mut book = example(&example_goal(), 1);
+    book.witness(21);
+    book
+}
+
+/// The name of the first log of exchange-v1-log.json.
+pub fn example_log() -> Hash {
+    witnessed().name()
+}
+
+/// The name of the log of exchange-v1-log.json of one entry, whose clock counts microseconds.
+pub fn microsecond_log() -> Hash {
+    Book::new(10_000_000, 6).name()
+}
+
+/// A response to `call` whose result is `entries`, signed by `signer`.
+fn entries_for(call: &Envelope, entries: &Entries, signer: &str, required: bool) -> Envelope {
+    let response = Response {
+        request: call.request_hash(),
+        result: entries.to_outcome(),
+    };
+    let mut envelope = Envelope::new(vec![0x57; 16], Payload::Response(response));
+    signed::sign(&mut envelope, &secret(signer), None, required).unwrap();
+    envelope
+}
+
 /// A response to `call` whose result is the entry for it at time 4, signed by the host.
 pub fn entry_response(call: &Envelope) -> Envelope {
     entry_for(call, call, true)
@@ -351,6 +379,46 @@ pub fn messages() -> Messages {
         ]
     };
     let object = |o: Object| cbor::decode(&o.encode()).unwrap();
+    let read_of = |from: u64| {
+        Envelope::new(
+            vec![0x56; 16],
+            Payload::Call(
+                Read {
+                    log: example_log(),
+                    from,
+                }
+                .to_call(),
+            ),
+        )
+    };
+    let encodings = witnessed().encodings();
+    let page = |log: Hash, from: u64, positions: std::ops::Range<usize>| Entries {
+        log,
+        from,
+        entries: encodings[positions].to_vec(),
+    };
+    let (read_0, read_2, read_9) = (read_of(0), read_of(2), read_of(9));
+    let answer = |read: &Envelope, entries: Entries| entries_for(read, &entries, HOST, true);
+    let named = example_log();
+    let read_fields = |from: Value, log: Value| vec![("log", log), ("from", from)];
+    let entries_fields =
+        |entries: Value| vec![("log", mh(&named)), ("from", u(2)), ("entries", entries)];
+    let host_signed = |payload: Response, required: bool| {
+        let mut envelope = Envelope::new(vec![0x57; 16], Payload::Response(payload));
+        signed::sign(&mut envelope, &secret(HOST), None, required).unwrap();
+        envelope
+    };
+    let entries_result = |fields: Vec<(&str, Value)>| Response {
+        request: read_2.request_hash(),
+        result: cronch_protocol::Outcome::Extension(extension(exchange::ENTRIES, fields)),
+    };
+    let unsigned_entries = Envelope::new(
+        vec![0x57; 16],
+        Payload::Response(Response {
+            request: read_2.request_hash(),
+            result: page(named, 2, 2..5).to_outcome(),
+        }),
+    );
     let unsigned_entry = {
         let Payload::Response(r) = entry_response(&commit).payload else {
             unreachable!()
@@ -384,6 +452,17 @@ pub fn messages() -> Messages {
             ),
             ("a head", headed.clone(), None),
             ("an entry", entry_response(&commit), None),
+            ("a read", read_2.clone(), None),
+            (
+                "entries 2 to 4 of a log",
+                answer(&read_2, page(named, 2, 2..5)),
+                None,
+            ),
+            (
+                "no entries, at the end of a log",
+                answer(&read_9, page(named, 9, 9..9)),
+                None,
+            ),
         ],
         invalid: vec![
             (
@@ -501,6 +580,46 @@ pub fn messages() -> Messages {
                 entry_for(&commit, &commit, false),
             ),
             ("an unsigned entry", unsigned_entry),
+            (
+                "a read whose from is text",
+                call(exchange::READ, read_fields(t("2"), mh(&named))),
+            ),
+            (
+                "a read of a log named by its link, not its hash",
+                call(exchange::READ, read_fields(u(2), named.to_link())),
+            ),
+            (
+                "a read with an undefined key",
+                call(exchange::READ, {
+                    let mut fields = read_fields(u(2), mh(&named));
+                    fields.push(("to", u(5)));
+                    fields
+                }),
+            ),
+            (
+                "entries whose entry is a map, not a byte string",
+                host_signed(
+                    entries_result(entries_fields(arr(vec![
+                        cbor::decode(&encodings[2]).unwrap()
+                    ]))),
+                    true,
+                ),
+            ),
+            (
+                "entries without a from",
+                host_signed(
+                    entries_result(vec![
+                        ("log", mh(&named)),
+                        ("entries", arr(vec![b(&encodings[2])])),
+                    ]),
+                    true,
+                ),
+            ),
+            (
+                "entries whose signature is not required",
+                entries_for(&read_2, &page(named, 2, 2..5), HOST, false),
+            ),
+            ("unsigned entries", unsigned_entries),
         ],
         exchanges: vec![
             (
@@ -546,6 +665,80 @@ pub fn messages() -> Messages {
                     r.result = entry.to_outcome();
                     e
                 },
+                Some("signature"),
+            ),
+            (
+                "entries 0 and 1, from the start of a log",
+                read_0.clone(),
+                answer(&read_0, page(named, 0, 0..2)),
+                None,
+            ),
+            (
+                "entries 2 to 4 of a log",
+                read_2.clone(),
+                answer(&read_2, page(named, 2, 2..5)),
+                None,
+            ),
+            (
+                "no entries, at the end of a log",
+                read_9.clone(),
+                answer(&read_9, page(named, 9, 9..9)),
+                None,
+            ),
+            (
+                "entries for a commit",
+                commit.clone(),
+                answer(&commit, page(named, 2, 2..5)),
+                Some("mismatch"),
+            ),
+            (
+                "an entry for a read",
+                read_2.clone(),
+                entry_response(&read_2),
+                Some("mismatch"),
+            ),
+            (
+                "entries of another log",
+                read_2.clone(),
+                answer(&read_2, page(microsecond_log(), 2, 2..5)),
+                Some("mismatch"),
+            ),
+            (
+                "entries from another position",
+                read_2.clone(),
+                answer(&read_2, page(named, 3, 3..5)),
+                Some("mismatch"),
+            ),
+            (
+                "entries from the start of another log",
+                read_0.clone(),
+                answer(
+                    &read_0,
+                    Entries {
+                        log: named,
+                        from: 0,
+                        entries: Book::new(10_000_000, 6).encodings(),
+                    },
+                ),
+                Some("mismatch"),
+            ),
+            (
+                "entries altered after signing",
+                read_2.clone(),
+                {
+                    let mut e = answer(&read_2, page(named, 2, 2..5));
+                    let Payload::Response(r) = &mut e.payload else {
+                        unreachable!()
+                    };
+                    r.result = page(named, 2, 2..4).to_outcome();
+                    e
+                },
+                Some("signature"),
+            ),
+            (
+                "entries signed by a key that is not the host's",
+                read_2.clone(),
+                entries_for(&read_2, &page(named, 2, 2..5), WITNESS, true),
                 Some("signature"),
             ),
         ],
@@ -753,11 +946,7 @@ pub fn vectors() -> Json {
     let split = [(CY, 1, 8), (BO, 3, 23), (DI, 9, 69)];
     let mut out = Vec::new();
 
-    let witnessed = {
-        let mut book = example(&g, 1);
-        book.witness(21);
-        book
-    };
+    let witnessed = witnessed();
     out.push(log_vector(
         "the example's log, with a witness's head",
         witnessed.encodings(),

@@ -1595,6 +1595,7 @@ struct DescriptorVector {
     languages: Option<BTreeSet<String>>,
     keys: Option<BTreeSet<String>>,
     max_message_bytes: Option<u64>,
+    logs: Option<BTreeSet<String>>,
     error: Option<String>,
 }
 
@@ -1644,6 +1645,8 @@ fn http_descriptors() {
             "{}",
             v.name
         );
+        let logs: BTreeSet<String> = d.logs().iter().map(|h| h.to_string()).collect();
+        assert_eq!(Some(&logs), v.logs.as_ref(), "{}", v.name);
     }
 }
 
@@ -1797,6 +1800,7 @@ struct ExchangeVector {
     request: Option<String>,
     request_hash: Option<String>,
     receiver: Option<String>,
+    host: Option<String>,
     ruling_signed_bytes: Option<String>,
     head_signed_bytes: Option<String>,
     digest: Option<String>,
@@ -1848,7 +1852,7 @@ fn exchange_parts_conform(envelope: &Envelope, bytes: &[u8]) -> bool {
     };
     let part = !ours
         || exchange_conforms(
-            "sealed / dispute / ruling / entry / commit / reveal / head",
+            "sealed / dispute / ruling / entry / commit / reveal / head / read / entries",
             &extension_part(bytes),
         );
     data && part
@@ -1923,6 +1927,8 @@ fn exchange() {
                         "a dispute whose signature is not required",
                         "an entry whose signature is not required",
                         "an unsigned entry",
+                        "entries whose signature is not required",
+                        "unsigned entries",
                         "a rule whose checkers are not in ascending order",
                         "a rule that lists a checker twice",
                         "a rule for a language named by its name",
@@ -1964,6 +1970,9 @@ fn exchange() {
                 };
                 let got = if exchange::Entry::of(&r.result).is_ok_and(|e| e.is_some()) {
                     exchange::accept_entry(&request, &envelope).map(|_| ())
+                } else if exchange::Entries::of(&r.result).is_ok_and(|e| e.is_some()) {
+                    let host: Key = v.host.as_ref().unwrap().parse().unwrap();
+                    exchange::accept_entries(&request, &envelope, &host).map(|_| ())
                 } else if matches!(request.payload, Payload::Call(Call::Extension(_))) {
                     exchange::accept_ruling(&request, r).map(|_| ())
                 } else {
