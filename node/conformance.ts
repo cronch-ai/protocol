@@ -108,19 +108,69 @@ export interface Check {
   run: (key: Key, peer: Peer) => Promise<void>;
 }
 
+/** A unit no node counts: it is in the probe's namespace. */
+export const probeUnit = `${probe}:units`;
+
+/** Bad data, its name, and its bytes. */
+type Bad = { name: string; bytes: Uint8Array };
+
+/** A map of one key, `key`, to 16 in two bytes (0x19 0x0010), not in its shortest form (0x10). */
+const sixteenInTwoBytes = (key: string) => {
+  const k = new TextEncoder().encode(key);
+  return Uint8Array.of(0xa1, 0x60 + k.length, ...k, 0x19, 0x00, 0x10);
+};
+
+/**
+ * Each of `bad` as `namespace`'s data on an unsigned `fetch`: a node that implements the extension
+ * discards each (its Section 2), so it answers HTTP 400 (http.md, Section 3.1).
+ */
+async function discardsBad(peer: Peer, namespace: string, bad: Bad[]) {
+  for (const { name, bytes } of bad) {
+    const call = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) }, { [namespace]: bytes });
+    const status = await post(peer.url, cronch.encodeEnvelope(call));
+    if (status !== 400) throw new Error(`answered ${namespace} data with ${name} with HTTP ${status}, not 400`);
+  }
+}
+
+/**
+ * `namespace`'s data on an unsigned goal, which isn't a call: the node ignores `good` (HTTP 202),
+ * but checks it first, so it discards `bad` (HTTP 400).
+ */
+async function ignoresOnObject(peer: Peer, namespace: string, good: Uint8Array, bad: Bad) {
+  const object = (data: Uint8Array) => cronch.encodeEnvelope(envelope(freshGoal(), { [namespace]: data }));
+  const ignored = await post(peer.url, object(good));
+  if (ignored !== 202) throw new Error(`answered an object with ${namespace} data with HTTP ${ignored}, not 202`);
+  const discarded = await post(peer.url, object(bad.bytes));
+  if (discarded !== 400)
+    throw new Error(`answered an object with ${namespace} data with ${bad.name} with HTTP ${discarded}, not 400`);
+}
+
 /** `deadline/v1` data of `timeout_ms` milliseconds (deadline-v1.md, Section 2). */
 const deadline = (timeout: bigint) => cronch.encodeCbor({ timeout_ms: timeout });
 
 /** `deadline/v1` data that a node implementing it must discard (deadline-v1.md, Section 2). */
-const badDeadlines: { name: string; bytes: Uint8Array }[] = [
+const badDeadlines: Bad[] = [
   { name: "a timeout of zero", bytes: deadline(0n) },
   { name: "no timeout", bytes: cronch.encodeCbor({}) },
   { name: "a key other than timeout_ms", bytes: cronch.encodeCbor({ timeout_ms: 1000n, unit: "ms" }) },
   { name: "a timeout that isn't an integer", bytes: cronch.encodeCbor({ timeout_ms: "1000" }) },
-  // {"timeout_ms": 16}, with 16 in two bytes (0x19 0x0010) instead of one (0x10).
+  { name: "a timeout not in its shortest form", bytes: sixteenInTwoBytes("timeout_ms") },
+];
+
+/** `budget/v1` data limiting calls to `calls` (budget-v1.md, Section 2). */
+const budget = (calls: bigint) => cronch.encodeCbor({ limits: { "budget/v1:calls": calls } });
+
+/** `budget/v1` data that a node implementing it must discard (budget-v1.md, Section 2). */
+const badBudgets: Bad[] = [
+  { name: "no limits", bytes: cronch.encodeCbor({ limits: {} }) },
+  { name: "no limits key", bytes: cronch.encodeCbor({}) },
+  { name: "a key other than limits", bytes: cronch.encodeCbor({ limits: { "budget/v1:calls": 1n }, unit: "x" }) },
+  { name: "a limit that isn't an integer", bytes: cronch.encodeCbor({ limits: { "budget/v1:calls": "1" } }) },
+  { name: "a unit that isn't an extension name", bytes: cronch.encodeCbor({ limits: { calls: 1n } }) },
   {
-    name: "a timeout not in its shortest form",
-    bytes: Uint8Array.of(0xa1, 0x6a, ...new TextEncoder().encode("timeout_ms"), 0x19, 0x00, 0x10),
+    // {"limits": {"budget/v1:calls": 16}}, with 16 in two bytes.
+    name: "a limit not in its shortest form",
+    bytes: Uint8Array.of(0xa1, 0x66, ...new TextEncoder().encode("limits"), ...sixteenInTwoBytes("budget/v1:calls")),
   },
 ];
 
@@ -235,30 +285,54 @@ export const checks: Check[] = [
     },
   },
   {
-    // deadline-v1.md, Section 2: discarded, answered 400 (http.md, Section 3.1).
+    // deadline-v1.md, Section 2.
     name: "deadline data that doesn't conform",
     extension: "deadline/v1",
-    run: async (_key, peer) => {
-      for (const { name, bytes } of badDeadlines) {
-        const call = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) }, { "deadline/v1": bytes });
-        const status = await post(peer.url, cronch.encodeEnvelope(call));
-        if (status !== 400) throw new Error(`answered a deadline with ${name} with HTTP ${status}, not 400`);
-      }
+    run: (_key, peer) => discardsBad(peer, "deadline/v1", badDeadlines),
+  },
+  {
+    // deadline-v1.md, Section 3.
+    name: "a deadline on a message that isn't a call",
+    extension: "deadline/v1",
+    run: (_key, peer) => ignoresOnObject(peer, "deadline/v1", deadline(60_000n), badDeadlines[0]),
+  },
+
+  // budget/v1.
+  {
+    // budget-v1.md, Section 5, and core.md, Section 5.2: a node that implements it understands it.
+    name: "a call requiring a budget",
+    extension: "budget/v1",
+    run: async (key, peer) => {
+      const fetch = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) });
+      const required = cronch.withBudget(fetch, { limits: { "budget/v1:calls": 10n } }, true, []);
+      const result = resultOf(await send(key, peer, cronch.signEnvelope(required, key.secret, peer.key, false)));
+      if (result.type !== "not_found") throw new Error(`answered ${describe(result)}, not not_found`);
     },
   },
   {
-    // deadline-v1.md, Section 3: ignored on a message that isn't a call, after its data is checked.
-    name: "a deadline on a message that isn't a call",
-    extension: "deadline/v1",
-    run: async (_key, peer) => {
-      const object = (data: Uint8Array) =>
-        cronch.encodeEnvelope(envelope(freshGoal(), { "deadline/v1": data }));
-      const ignored = await post(peer.url, object(deadline(60_000n)));
-      if (ignored !== 202) throw new Error(`answered an object with a deadline with HTTP ${ignored}, not 202`);
-      const discarded = await post(peer.url, object(deadline(0n)));
-      if (discarded !== 400)
-        throw new Error(`answered an object with a timeout of zero with HTTP ${discarded}, not 400`);
+    // budget-v1.md, Section 5: a required unit it doesn't count is a requirement it doesn't
+    // understand. No node counts the probe's unit: its namespace is the probe's.
+    name: "a budget requiring a unit it doesn't count",
+    extension: "budget/v1",
+    run: async (key, peer) => {
+      const fetch = envelope({ type: "fetch", hash: cronch.contentHash(freshGoal()) });
+      const required = cronch.withBudget(fetch, { limits: { [probeUnit]: 1n } }, false, [probeUnit]);
+      const result = resultOf(await send(key, peer, cronch.signEnvelope(required, key.secret, peer.key, false)));
+      const named = unsupportedOf(result);
+      if (!same(named, [probeUnit])) throw new Error(`answered ${describe(result)}, not unsupported [${probeUnit}]`);
     },
+  },
+  {
+    // budget-v1.md, Section 2.
+    name: "budget data that doesn't conform",
+    extension: "budget/v1",
+    run: (_key, peer) => discardsBad(peer, "budget/v1", badBudgets),
+  },
+  {
+    // budget-v1.md, Section 4.
+    name: "a budget on a message that isn't a call",
+    extension: "budget/v1",
+    run: (_key, peer) => ignoresOnObject(peer, "budget/v1", budget(10n), badBudgets[0]),
   },
 ];
 

@@ -24,7 +24,14 @@ cronch.initSync({
 });
 
 /** The extensions this node implements (core.md, Section 5.2). */
-export const implemented = ["deadline/v1", "signed/v1"];
+export const implemented = ["budget/v1", "deadline/v1", "signed/v1"];
+
+/**
+ * The extension names this node understands as requirements: the `budget/v1` units it counts
+ * (budget-v1.md, Section 5). It sends no calls of its own, so it counts `budget/v1:calls` exactly:
+ * it consumes none, and never exceeds a limit.
+ */
+export const understood = ["budget/v1:calls"];
 
 /** A `signed/v1` key: its private seeds and its public text form. */
 export interface Key {
@@ -123,7 +130,7 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
   } catch {
     return { status: 400 };
   }
-  const unsupported = cronch.unsupportedRequirements(envelope, implemented, []);
+  const unsupported = cronch.unsupportedRequirements(envelope, implemented, understood);
   const payload = envelope.payload;
   if (!isCall(payload)) return { status: unsupported ? 400 : 202 };
   const response: Envelope = {

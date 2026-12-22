@@ -144,7 +144,7 @@ test("B serves its descriptor: its endpoint, its extensions, its key and 16 MiB"
     assert.deepEqual(cronch.decodeDescriptor(new Uint8Array(await answered.arrayBuffer())), {
       endpoint: served.url,
       versions: [1n],
-      extensions: ["deadline/v1", "signed/v1"],
+      extensions: ["budget/v1", "deadline/v1", "signed/v1"],
       languages: [],
       keys: [b.key.public],
       max_message_bytes: 16777216n,
