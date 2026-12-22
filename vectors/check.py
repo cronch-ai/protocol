@@ -4668,6 +4668,11 @@ class LeanLibrary:
             raise not_program
         return uses
 
+    def step_construction(self, a):
+        """`@Eq.refl.{1} Action ⌜a⌝`, the construction of a step goal."""
+        refl = self.app(self.c("Eq.refl", [1]), self.c("Action"), self.action(a))
+        return {"type": "construction", "term": lean_effects_table(refl)}
+
     def machine(self, construction):
         """The machine of the program `construction`: `m`, if its term is
         `@Subtype.mk.{u} T P m h`. Raises Invalid for any other construction."""
@@ -4709,6 +4714,7 @@ def run_lean4_programs(file, refs_of):
     table = {n: ref for n, _, ref in lean_table(Link(language))}
     refs = {lean_text_of(n): r for n, r in refs_of["lean4/programs.ndjson"].items()}
     library = LeanLibrary(language, {n: refs.get(n, table.get(n)) for n in programs["library"]})
+    compositions = {c["name"]: c for c in file["compositions"]}
     if {n: lean_ref_text(r) for n, r in library.refs.items()} != programs["library"]:
         failures.append("lean4.json: the library's references")
     for v in programs["goals"]:
@@ -4732,6 +4738,8 @@ def run_lean4_programs(file, refs_of):
                                  [decode(bytes.fromhex(r)) for r in v["responses"]], a)
         if encode(goal).hex() != v["goal"]:
             failures.append(name)
+        if encode(library.step_construction(a)).hex() != compositions[v["name"]]["construction"]:
+            failures.append(f"{name}: its construction")
     for v in programs["machines"]:
         name = f"lean4.json: the machine of {v['name']}"
         try:

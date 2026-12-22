@@ -563,6 +563,19 @@ pub fn program_uses(
     Ok(to_js(&uses))
 }
 
+/// The construction `@Eq.refl.{1} Action ⌜action⌝` (spec/languages/lean4.md, Section 10.4), which
+/// a lean4 checker accepts against `lean4StepGoal(machine, input, responses, action, library)`
+/// exactly when `action` is the machine's next action.
+#[wasm_bindgen(js_name = lean4StepConstruction, unchecked_return_type = "CronchObject")]
+pub fn step_construction(
+    #[wasm_bindgen(unchecked_param_type = "Lean4Action")] action: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let c = programs::step_construction(&self::action(&action)?, &self::library(&library)?)
+        .map_err(rejection)?;
+    Ok(to_js(&Object::Construction(c)))
+}
+
 /// The machine of the program `program` (spec/languages/lean4.md, Section 10.4): `m`, if its term
 /// is `@Subtype.mk.{u} T P m h`, as a `lean4/expr` in the form that a construction's `term` has.
 /// Throws a `CronchError` for any other construction, which a runner refuses.
