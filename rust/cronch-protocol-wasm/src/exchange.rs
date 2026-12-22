@@ -3,8 +3,9 @@
 
 use super::{rejection, set, to_js, type_error, Result};
 use crate::extensions::valid_envelope;
-use cronch_protocol::exchange::{self, Commit, Entry, Head, Item, LogError, Payout, Reveal, Rule};
-use cronch_protocol::{Call, Hash, Key, Object, Payload};
+use cronch_protocol::exchange::{self, Commit, Discard, Entries, Entry, Head, Item, LogError};
+use cronch_protocol::exchange::{Payout, Read, Reveal, Rule};
+use cronch_protocol::{Call, Error, Hash, Key, Object, Outcome, Payload};
 use js_sys::{Array, Uint8Array};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
@@ -31,6 +32,19 @@ export type LogItemData =
   | { kind: "commit"; digest: Hash }
   | { kind: "reveal"; digest: Hash; party: string; goal: Hash; construction: CronchObject }
   | { kind: "head"; size: bigint; entry: Hash; witness: string };
+
+/** A read of the log named `log`, from the position `from` (Section 9.4). */
+export interface LogReadData {
+  log: Hash;
+  from: bigint;
+}
+
+/** A host's answer to a read: the encodings of the log's entries at positions `from` on. */
+export interface LogEntriesData {
+  log: Hash;
+  from: bigint;
+  entries: Uint8Array[];
+}
 
 /** A log that a reader accepts: one item, with its entry's time, per entry. */
 export interface LogData {
@@ -173,6 +187,129 @@ pub fn exchange_call_of(
     let data = js_sys::Object::new();
     set(&data, "kind", &kind.into());
     set(&data, "log", &hash_js(&log));
+    Ok(data.into())
+}
+
+fn hash_arg(text: &str) -> Result<Hash> {
+    text.parse().map_err(|e| type_error(&format!("{e}")))
+}
+
+/// The call that commits to an answer whose digest is `digest`, on the log named `log`
+/// (Section 10).
+#[wasm_bindgen(js_name = logCommit, unchecked_return_type = "Call")]
+pub fn log_commit(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] log: &str,
+    #[wasm_bindgen(unchecked_param_type = "Hash")] digest: &str,
+) -> Result<JsValue> {
+    let commit = Commit {
+        log: hash_arg(log)?,
+        digest: hash_arg(digest)?,
+    };
+    Ok(to_js(&commit.to_call()))
+}
+
+/// The call that reads the log named `log` from the position `from` (Section 9.4).
+#[wasm_bindgen(js_name = logRead, unchecked_return_type = "Call")]
+pub fn log_read(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] log: &str,
+    from: u64,
+) -> Result<JsValue> {
+    let read = Read {
+        log: hash_arg(log)?,
+        from,
+    };
+    Ok(to_js(&read.to_call()))
+}
+
+/// The read that `envelope` carries, if any. Throws a `CronchError` for an envelope that the
+/// receiver discards.
+#[wasm_bindgen(js_name = logReadOf, unchecked_return_type = "LogReadData | undefined")]
+pub fn log_read_of(
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
+) -> Result<JsValue> {
+    let e = valid_envelope(&envelope)?;
+    exchange::check(&e).map_err(rejection)?;
+    let Payload::Call(call) = &e.payload else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    let Some(read) = Read::of(call).map_err(rejection)? else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    let data = js_sys::Object::new();
+    set(&data, "log", &hash_js(&read.log));
+    set(&data, "from", &read.from.into());
+    Ok(data.into())
+}
+
+/// The result that answers a read of the log named `log` from `from` with `entries`, the
+/// encodings of the entries at positions `from` on. Its envelope must be signed by the host,
+/// with `signed/v1` required (Section 9.4).
+#[wasm_bindgen(js_name = logEntries, unchecked_return_type = "Outcome")]
+pub fn log_entries(
+    #[wasm_bindgen(unchecked_param_type = "Hash")] log: &str,
+    from: u64,
+    #[wasm_bindgen(unchecked_param_type = "Uint8Array[]")] entries: Vec<JsValue>,
+) -> Result<JsValue> {
+    let entries = Entries {
+        log: hash_arg(log)?,
+        from,
+        entries: bytes_of(entries)?,
+    };
+    Ok(to_js(&entries.to_outcome()))
+}
+
+/// The entries that `response` answers the read `read` with, or undefined for a failure. `host`
+/// is the key of the log's host. Throws a `CronchError` for a response that a reader discards
+/// (Section 9.4): one that doesn't answer this read, whose result is neither entries nor a
+/// failure, whose `log` or `from` isn't the read's, whose
+/// first entry from 0 isn't the one named `log`, or that isn't signed by `host`.
+#[wasm_bindgen(js_name = acceptLogEntries, unchecked_return_type = "LogEntriesData | undefined")]
+pub fn accept_log_entries(
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] read: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Envelope")] response: JsValue,
+    host: &str,
+) -> Result<JsValue> {
+    let read = valid_envelope(&read)?;
+    exchange::check(&read).map_err(rejection)?;
+    let response = valid_envelope(&response)?;
+    exchange::check(&response).map_err(rejection)?;
+    let host: Key = host
+        .parse()
+        .map_err(|_| type_error("a key is its encoding as lowercase hexadecimal digits"))?;
+    let entries = match exchange::accept_entries(&read, &response, &host) {
+        Ok(Some(entries)) => entries,
+        Ok(None) => {
+            let Payload::Response(r) = &response.payload else {
+                unreachable!("accept_entries discards anything but a response")
+            };
+            if matches!(r.result, Outcome::Failure(_)) {
+                return Ok(JsValue::UNDEFINED);
+            }
+            return Err(rejection(Error::Invalid(
+                "a result that a read doesn't permit",
+            )));
+        }
+        Err(Discard::Invalid(e)) => return Err(rejection(e)),
+        Err(Discard::BadSignature) => {
+            return Err(rejection(Error::Invalid(
+                "entries not signed by the log's host",
+            )))
+        }
+        Err(_) => {
+            return Err(rejection(Error::Invalid(
+                "entries that don't answer this read",
+            )))
+        }
+    };
+    let data = js_sys::Object::new();
+    set(&data, "log", &hash_js(&entries.log));
+    set(&data, "from", &entries.from.into());
+    let list: Array = entries
+        .entries
+        .iter()
+        .map(|e| JsValue::from(Uint8Array::from(&e[..])))
+        .collect();
+    set(&data, "entries", &list);
     Ok(data.into())
 }
 

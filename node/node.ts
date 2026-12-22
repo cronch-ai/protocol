@@ -25,8 +25,16 @@ cronch.initSync({
   module: fs.readFileSync(new URL(import.meta.resolve("cronch-protocol/cronch_protocol.wasm"))),
 });
 
-/** The extensions this node implements (core.md, Section 5.2). */
+/**
+ * The extensions this node implements (core.md, Section 5.2). A node that hosts a log implements
+ * `exchange/v1` as well (`implementedBy`).
+ */
 export const implemented = ["budget/v1", "deadline/v1", "jobs/v1", "signed/v1"];
+
+/** The extensions `node` implements: `implemented`, and `exchange/v1` if it hosts a log. */
+export function implementedBy(node: Node): string[] {
+  return node.log ? [...implemented, "exchange/v1"].sort() : implemented;
+}
 
 /**
  * The extension names this node understands as requirements: the `budget/v1` units it counts
@@ -72,6 +80,85 @@ export interface Node {
     goal: Goal,
     signer: string | undefined,
   ) => Construction | Failure | undefined | Promise<Construction | Failure | undefined>;
+  /** The log it hosts, if any (`hostLog`). */
+  log?: Log;
+}
+
+/**
+ * An `exchange/v1` log that a node hosts (exchange-v1.md, Section 9): the encodings of its
+ * entries, in order. It answers a read with at most `page` bytes of entries, but always at least
+ * one entry while there are more.
+ */
+export interface Log {
+  entries: Uint8Array[];
+  page: number;
+}
+
+/** The most bytes of entries a node answers one read with, unless its log says otherwise. */
+export const pageBytes = 64 * 1024;
+
+/** The reveal deadline of the logs `hostLog` opens: 60 s, in milliseconds (its clock's quantum). */
+export const revealMs = 60_000n;
+
+/**
+ * A new log that `node` hosts, signed by its key, opened now: from here on it lists the log in its
+ * descriptor, implements `exchange/v1`, and appends each offer of a bounty, commit, reveal and head
+ * that names the log (exchange-v1.md, Section 9.1). Returns the log's name, the hash of its first
+ * entry.
+ */
+export function hostLog(node: Node, page = pageBytes): Hash {
+  const opened = cronch.openLog(node.key.public, revealMs, undefined, BigInt(Date.now()));
+  node.log = { entries: [opened], page };
+  return cronch.hashOf(opened);
+}
+
+const nameOf = (log: Log) => cronch.hashOf(log.entries[0]);
+
+/**
+ * The entries of `log` from the position `from` that answer a read: as many as fit in `log.page`
+ * bytes, but at least one if there are any (exchange-v1.md, Section 9.4).
+ */
+export function page(log: Log, from: bigint): Uint8Array[] {
+  const page: Uint8Array[] = [];
+  let bytes = 0;
+  for (let at = from; at < BigInt(log.entries.length); at++) {
+    const entry = log.entries[Number(at)];
+    if (page.length > 0 && bytes + entry.length > log.page) break;
+    page.push(entry);
+    bytes += entry.length;
+  }
+  return page;
+}
+
+/**
+ * The answer of `node`'s log to a call of `exchange/v1`, or to a `solve` that carries
+ * `exchange/v1` data: the entry it appends, for an offer of a bounty, a commit, a reveal or a
+ * head that names its log; its entries, for a read of it; and `refused` for anything else
+ * (Section 9.1 lets a host refuse any call), including a call it can't append because a reader
+ * would then reject the log. `bytes` is the envelope's encoding as it was received.
+ */
+function logResult(log: Log, envelope: Envelope, bytes: Uint8Array): Outcome {
+  const read = cronch.logReadOf(envelope);
+  if (read) {
+    if (read.log !== nameOf(log)) return failure("refused");
+    return cronch.logEntries(read.log, read.from, page(log, read.from));
+  }
+  const appended = cronch.exchangeCallOf(envelope);
+  if (appended?.log !== nameOf(log)) return failure("refused");
+  const { time: last } = cronch.decodeCbor(log.entries.at(-1)!) as { time: bigint };
+  const now = BigInt(Date.now());
+  try {
+    const entry = cronch.appendEntry(log.entries, now > last ? now : last, bytes);
+    log.entries.push(entry);
+    return cronch.entryResult(entry);
+  } catch {
+    return failure("refused");
+  }
+}
+
+/** Whether `envelope` is a call of `exchange/v1`, or a `solve` that carries its data. */
+function aboutExchange(envelope: Envelope, call: Call): boolean {
+  return call.type.startsWith("exchange/v1:") || (call.type === "solve" && "exchange/v1" in envelope.ext);
 }
 
 /** `object` stored in `node` for `fetch`, by its content hash. */
@@ -122,7 +209,14 @@ async function within(timeout: bigint | undefined, result: Promise<Outcome>): Pr
 }
 
 /** The result of a call whose requirements this node understands, under its deadline. */
-async function resultFor(node: Node, envelope: Envelope, call: Call, signer: string | undefined): Promise<Outcome> {
+async function resultFor(
+  node: Node,
+  envelope: Envelope,
+  bytes: Uint8Array,
+  call: Call,
+  signer: string | undefined,
+): Promise<Outcome> {
+  if (node.log && aboutExchange(envelope, call)) return logResult(node.log, envelope, bytes);
   const jobCall = cronch.jobCallOf(envelope);
   if (jobCall) return aboutJob(node, signer, jobCall);
   const result = within(cronch.deadlineOf(envelope), resultOf(node, call, signer));
@@ -180,10 +274,11 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
     envelope = cronch.decodeEnvelope(bytes);
     cronch.checkExtensions(envelope);
     signer = cronch.verifyEnvelope(envelope, [node.key.public]);
+    if (node.log) cronch.exchangeCallOf(envelope); // throws for exchange/v1 data it must discard
   } catch {
     return { status: 400 };
   }
-  const unsupported = cronch.unsupportedRequirements(envelope, implemented, understood);
+  const unsupported = cronch.unsupportedRequirements(envelope, implementedBy(node), understood);
   const payload = envelope.payload;
   if (!isCall(payload)) return { status: unsupported ? 400 : 202 };
   const response: Envelope = {
@@ -192,12 +287,15 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
     payload: {
       type: "response",
       request: cronch.requestHash(envelope),
-      result: unsupported ?? (await resultFor(node, envelope, payload, signer)),
+      result: unsupported ?? (await resultFor(node, envelope, bytes, payload, signer)),
     },
     ext: {},
     required: [],
   };
-  const signed = cronch.signEnvelope(response, node.key.secret, signer ?? null, false);
+  // An entry, or a read's entries, is sent with `signed/v1` required (exchange-v1.md, 9.1 and 9.4).
+  const { type } = (response.payload as { result: Outcome }).result;
+  const required = type === "exchange/v1:entry" || type === "exchange/v1:entries";
+  const signed = cronch.signEnvelope(response, node.key.secret, signer ?? null, required);
   return { status: 200, body: cronch.encodeEnvelope(signed) };
 }
 
@@ -215,10 +313,11 @@ export function descriptor(node: Node, endpoint: string): Uint8Array {
   return cronch.encodeDescriptor({
     endpoint,
     versions: [1n],
-    extensions: implemented,
+    extensions: implementedBy(node),
     languages: [],
     keys: [node.key.public],
     max_message_bytes: BigInt(maxMessage),
+    ...(node.log ? { logs: [nameOf(node.log)] } : {}),
   });
 }
 
@@ -333,6 +432,35 @@ export async function send(key: Key, peer: Peer, request: Envelope): Promise<Env
   if (!permitted(request, result)) throw new Error(`a ${payload.type} doesn't permit the result ${result.type}`);
   cronch.notUnderstood(result); // throws if an `unsupported` failure's detail isn't a list of requirements
   return response;
+}
+
+/**
+ * The entries of the log named `log` that `peer` hosts, read from 0 a page at a time until a page
+ * is empty (exchange-v1.md, Section 9.4), then read as a log (Section 9.2), whose host must be
+ * `peer.key`. Throws for a failure, a page that a reader discards, or a log that a reader rejects.
+ */
+export async function fetchLog(key: Key, peer: Peer, log: Hash): Promise<Uint8Array[]> {
+  const entries: Uint8Array[] = [];
+  for (;;) {
+    const read = cronch.logRead(log, BigInt(entries.length));
+    const request = cronch.signEnvelope(
+      { type: "envelope", nonce: randomBytes(16), payload: read, ext: {}, required: [] },
+      key.secret,
+      peer.key,
+      false,
+    );
+    const response = await send(key, peer, request);
+    const page = cronch.acceptLogEntries(request, response, peer.key);
+    if (!page) {
+      const result = resultIn(response);
+      const what = result.type === "failure" ? `failure ${result.reason}` : result.type;
+      throw new Error(`answered a read of ${log} from ${entries.length} with ${what}`);
+    }
+    if (page.entries.length === 0) break;
+    entries.push(...page.entries);
+  }
+  if (cronch.readLog(entries).host !== peer.key) throw new Error("the log's host isn't the peer");
+  return entries;
 }
 
 const resultIn = (response: Envelope) => (response.payload as { result: Outcome }).result;

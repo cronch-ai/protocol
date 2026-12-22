@@ -18,10 +18,23 @@ gives its status and, once solved, its head, which `fetch` serves. It answers `p
 only to the key that signed the `solve`; to any other the job is unknown. A job cancelled before
 its result is done with the failure `unsolved`.
 
+A node that calls `hostLog` hosts an `exchange/v1` log (`spec/exchange-v1.md`, Section 9), opened
+with its key as host: its descriptor then lists `exchange/v1` and the log's name under `logs`. It
+appends each offer of a bounty, commit, reveal and head that names the log, and answers it with
+the entry, signed with `signed/v1` required. It answers `exchange/v1:read` (Section 9.4) with the
+entries from `from` that fit in its page (64 KiB unless `hostLog` is given another), but always at
+least one while there are any. It refuses (`refused`) a read or a call of a log it doesn't host,
+a call it can't append because a reader would then reject the log, and every other
+`exchange/v1` call.
+
 As a requester, `call` signs a call for a peer, sends it, and throws unless the response is signed
 by the peer's key, answers that call, has a result the call permits, and, for `fetch`, hashes to
 the hash asked for. It does not check a construction against its goal: that is the requester's
 next step (`spec/core.md`, Section 6.3).
+
+As a reader, `fetchLog` reads a peer's log from 0, a page at a time, until a read gets no
+entries, discards any page that isn't signed by the peer or doesn't answer its read, and throws
+unless the entries are a log that a reader accepts, hosted by the peer (Section 9.2).
 
 As an `effects/v1` principal, `run` sends a run to a runner and returns its outcome, or the failure
 it answered with. It throws unless the outcome is of that run and program, its signatures verify,
