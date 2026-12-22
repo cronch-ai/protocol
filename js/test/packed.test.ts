@@ -18,7 +18,7 @@ const user = `
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { call, newKey, put, serve } from "cronch-protocol/node";
+import { call, hostLog, newKey, put, serve } from "cronch-protocol/node";
 import { conformance } from "cronch-protocol/conformance";
 import type { Key, Node } from "cronch-protocol/node";
 import type { CronchObject } from "cronch-protocol";
@@ -29,6 +29,7 @@ const object: CronchObject = {
   term: { type: "lean4/source", release: "4.35.0", text: "rfl", links: [] },
 };
 const hash = put(b, object);
+hostLog(b); // so the suite's exchange/v1 checks run, rather than skip
 const served = await serve(b);
 try {
   const a: Key = newKey();
