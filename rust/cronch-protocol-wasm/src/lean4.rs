@@ -616,3 +616,41 @@ pub fn step_goal(
     .map_err(rejection)?;
     Ok(to_js(&Object::Goal(g)))
 }
+
+/// The obligation (spec/languages/lean4.md, Section 10.5) of the machine `machine`, a `lean4/expr`
+/// in the form that a construction's `term` has, against the program goal `goal`:
+/// `∀ input t, Machine.Trace machine input t → And (Allowed U t) (P input t)`. Throws a
+/// `CronchError` if `goal` is no program goal.
+#[wasm_bindgen(js_name = lean4ProgramObligation, unchecked_return_type = "CronchObject")]
+pub fn program_obligation(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "unknown")] machine: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let o = programs::obligation(
+        &self::goal(&goal)?,
+        &expr(&machine)?,
+        &self::library(&library)?,
+    )
+    .map_err(rejection)?;
+    Ok(to_js(&Object::Goal(o)))
+}
+
+/// The sketch (spec/languages/lean4.md, Section 10.5) of the machine `machine` against the program
+/// goal `goal`: the program `⟨machine, h⟩` whose one hole `h` cites
+/// `lean4ProgramObligation(goal, machine, library)`. Throws a `CronchError` if `goal` is no
+/// program goal.
+#[wasm_bindgen(js_name = lean4ProgramSketch, unchecked_return_type = "CronchObject")]
+pub fn program_sketch(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "unknown")] machine: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let c = programs::sketch(
+        &self::goal(&goal)?,
+        &expr(&machine)?,
+        &self::library(&library)?,
+    )
+    .map_err(rejection)?;
+    Ok(to_js(&Object::Construction(c)))
+}

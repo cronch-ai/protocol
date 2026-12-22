@@ -171,7 +171,7 @@ test("lean4.json", () => {
   }
 });
 
-test("lean4.json programs: uses, program goals, machines and step goals", () => {
+test("lean4.json programs: uses, program goals, machines, step goals and splits", () => {
   const file = vectorFile("lean4.json");
   const { languages, programs } = file;
   const library = { language: languages["4.35.0"], refs: programs.library };
@@ -204,6 +204,21 @@ test("lean4.json programs: uses, program goals, machines and step goals", () => 
     const program = decode(v.program);
     if (v.machine === null) rejection(() => cronch.lean4ProgramMachine(program, library));
     else assert.deepEqual(cronch.lean4ProgramMachine(program, library), unchecked(decode(v.machine)).term, v.name);
+  }
+  for (const v of programs.splits) {
+    const goal = decode(v.goal);
+    const machine = unchecked(decode(v.machine)).term;
+    if (v.obligation === null) {
+      rejection(() => cronch.lean4ProgramObligation(goal, machine, library));
+      rejection(() => cronch.lean4ProgramSketch(goal, machine, library));
+      continue;
+    }
+    const obligation = cronch.lean4ProgramObligation(goal, machine, library);
+    const sketch = cronch.lean4ProgramSketch(goal, machine, library);
+    assert.equal(hex(cronch.encodeObject(obligation)), v.obligation, v.name);
+    assert.equal(cronch.contentHash(obligation), v.obligation_hash, v.name);
+    assert.equal(hex(cronch.encodeObject(sketch)), v.sketch, v.name);
+    assert.equal(cronch.contentHash(sketch), v.sketch_hash, v.name);
   }
 });
 
