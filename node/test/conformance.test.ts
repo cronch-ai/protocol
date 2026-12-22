@@ -10,7 +10,7 @@ import { test } from "node:test";
 import { promisify } from "node:util";
 import * as cronch from "cronch-protocol";
 import type { Envelope, Outcome } from "cronch-protocol";
-import { answer, descriptor, maxMessage, newKey, put, serve, wellKnown } from "../node.ts";
+import { answer, descriptor, hostLog, maxMessage, newKey, put, serve, wellKnown } from "../node.ts";
 import type { Answer, Construction, Node } from "../node.ts";
 import { checks, conformance, probe, probeUnit } from "../conformance.ts";
 
@@ -19,7 +19,11 @@ const proof: Construction = {
   term: { type: "lean4/source", release: "4.35.0", text: "by decide", links: [] },
 };
 
-/** A reference node that answers every goal with `proof`, and keeps it for `fetch`. */
+/**
+ * A reference node that answers every goal with `proof`, and keeps it for `fetch`. It hosts a log,
+ * answering reads with at most 1,000 bytes of entries: its terms entry (2,070 bytes) alone, then
+ * a few commits at a time.
+ */
 function solver(): Node {
   const node: Node = {
     key: newKey(),
@@ -29,6 +33,7 @@ function solver(): Node {
       return proof;
     },
   };
+  hostLog(node, 1000);
   return node;
 }
 
@@ -41,12 +46,17 @@ interface Quirks {
   limit?: number;
   /** The keys its descriptor lists, if not its own. */
   keys?: string[];
-  /** The extensions its descriptor lists, if not the ones it implements. */
+  /**
+   * The extensions its descriptor lists, if not the ones it implements. Without `exchange/v1`, it
+   * lists no logs.
+   */
   extensions?: string[];
+  /** The logs its descriptor lists, if not the one it hosts. */
+  logs?: string[];
 }
 
 /** `handler` served on 127.0.0.1 for `node`, as `serve` serves a node, but for `quirks`. */
-async function serving(node: Node, handler: Handler, { limit = maxMessage, keys, extensions }: Quirks = {}) {
+async function serving(node: Node, handler: Handler, { limit = maxMessage, keys, extensions, logs }: Quirks = {}) {
   let described: Uint8Array = new Uint8Array();
   const server = http.createServer(async (request, response) => {
     if (request.method === "GET" && request.url === wellKnown) {
@@ -59,7 +69,9 @@ async function serving(node: Node, handler: Handler, { limit = maxMessage, keys,
       if (size > limit) return response.writeHead(413).end();
       parts.push(part);
     }
-    const answered = await handler(new Uint8Array(Buffer.concat(parts)), request.headers["content-type"]);
+    const answered = await handler(new Uint8Array(Buffer.concat(parts)), request.headers["content-type"]).catch(
+      (e) => (console.error(e), { status: 500 as const }),
+    );
     if (answered.status !== 200) return response.writeHead(answered.status).end();
     response.writeHead(200, { "content-type": "application/cbor" }).end(answered.body);
   });
@@ -67,10 +79,13 @@ async function serving(node: Node, handler: Handler, { limit = maxMessage, keys,
   const { port } = server.address() as { port: number };
   const url = `http://127.0.0.1:${port}/`;
   const own = cronch.decodeDescriptor(descriptor(node, url));
+  const listed = extensions ?? own.extensions;
+  const { logs: _, ...rest } = own;
   described = cronch.encodeDescriptor({
-    ...own,
+    ...rest,
     keys: keys ?? own.keys,
-    extensions: extensions ?? own.extensions,
+    extensions: listed,
+    ...(listed.includes("exchange/v1") && own.logs ? { logs: logs ?? own.logs } : {}),
   });
   return { url, close: () => server.close() };
 }
@@ -81,12 +96,15 @@ const reference =
   async (bytes, contentType) =>
     contentType === "application/cbor" ? answer(node, bytes) : { status: 415 };
 
-/** A response to `request` with `result`, signed by `node` unless `signed` is false. */
+/**
+ * A response to `request` with `result`, signed by `node` unless `signed` is false, with
+ * `signed/v1` required if `required`.
+ */
 function respond(
   node: Node,
   request: Envelope,
   result: Outcome,
-  { signed = true, hash = cronch.requestHash(request) } = {},
+  { signed = true, hash = cronch.requestHash(request), required = false } = {},
 ): Answer {
   const response: Envelope = {
     type: "envelope",
@@ -95,7 +113,7 @@ function respond(
     ext: {},
     required: [],
   };
-  const sent = signed ? cronch.signEnvelope(response, node.key.secret, null, false) : response;
+  const sent = signed ? cronch.signEnvelope(response, node.key.secret, null, required) : response;
   return { status: 200, body: cronch.encodeEnvelope(sent) };
 }
 
@@ -118,6 +136,13 @@ function except(
 }
 
 const payloadType = (call: Envelope) => call.payload.type;
+/** The read `call` carries, if it is a read that the node would answer. */
+const readIn = (call: Envelope) => {
+  try {
+    return cronch.logReadOf(call);
+  } catch {}
+};
+const logName = (node: Node) => cronch.hashOf(node.log!.entries[0]);
 const isSigned = (call: Envelope) => cronch.signedOf(call) !== undefined;
 const fetchedHeld = (node: Node, call: Envelope) =>
   call.payload.type === "fetch" && node.objects.has((call.payload as { hash: string }).hash);
@@ -342,6 +367,42 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
         (c) => respond(node, c, { type: "failure", reason: "jobs/v1:unknown_job" }),
       ),
   ],
+  // lists a log it doesn't host
+  ["its logs", reference, { logs: [cronch.contentHash(proof)] }],
+  [
+    "a commit to its log",
+    // answers a commit with the entry it would append, but doesn't append it
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "exchange/v1:commit",
+        (c) => {
+          const { time } = cronch.decodeCbor(node.log!.entries.at(-1)!) as { time: bigint };
+          const entry = cronch.appendEntry(node.log!.entries, time, cronch.encodeEnvelope(c));
+          return respond(node, c, cronch.entryResult(entry), { required: true });
+        },
+      ),
+  ],
+  [
+    "a commit to its log",
+    // answers a commit with the log's last entry
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "exchange/v1:commit",
+        (c) => respond(node, c, cronch.entryResult(node.log!.entries.at(-1)!), { required: true }),
+      ),
+  ],
+  [
+    "a read of a log it doesn't host",
+    // answers a read of a log it doesn't host with no entries
+    (node) =>
+      except(
+        node,
+        (c) => readIn(c) !== undefined && readIn(c)?.log !== logName(node),
+        (c) => respond(node, c, cronch.logEntries(readIn(c)!.log, 0n, []), { required: true }),
+      ),
+  ],
 ];
 
 function unsupported(namespace: string): Outcome {
@@ -423,7 +484,7 @@ test("the wrong key fails every check that reads a response", async () => {
     const found = failed(await conformance({ url: served.url, key: newKey().public }));
     assert.deepEqual(
       found.map((f) => f.check),
-      [0, 1, 2, 3, 4, 7, 8, 10, 13, 14, 17, 18].map((i) => checks[i].name),
+      [0, 1, 2, 3, 4, 7, 8, 10, 13, 14, 17, 18, 22, 23, 24].map((i) => checks[i].name),
     );
     // The node discards a call signed for another key, and signs its answer to an unsigned one with its own.
     for (const f of found.slice(0, 4))

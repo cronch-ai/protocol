@@ -9,7 +9,7 @@ import fs from "node:fs";
 import { randomBytes } from "node:crypto";
 import * as cronch from "cronch-protocol";
 import type { Call, CronchObject, DescriptorData, Envelope, JobResultData, Outcome } from "cronch-protocol";
-import { call, newKey, send, wellKnown } from "./node.ts";
+import { call, fetchLog, newKey, send, wellKnown } from "./node.ts";
 import type { Goal, Key, Peer } from "./node.ts";
 
 /** A namespace no node implements: the suite's probe for `unsupported`. */
@@ -406,7 +406,60 @@ export const checks: Check[] = [
       }
     },
   },
+
+  // exchange/v1.
+  {
+    // exchange-v1.md, Sections 9.2 and 9.4, and http.md, Section 4: each log its descriptor lists
+    // is read from 0, page by page, until a page is empty; each page answers its read, is signed
+    // by the node with signed/v1 required, and the first is the log's first entry; the entries
+    // are a log a reader accepts, whose host is the node's key. A node that lists no log passes.
+    name: "its logs",
+    extension: "exchange/v1",
+    run: async (key, peer) => {
+      for (const log of await logsOf(peer)) await fetchLog(key, peer, log);
+    },
+  },
+  {
+    // exchange-v1.md, Section 9.1: a commit to its first log is refused, or answered with the
+    // entry it appended, whose body is the commit's envelope as sent; read from 0, the log has
+    // that entry, byte for byte.
+    name: "a commit to its log",
+    extension: "exchange/v1",
+    run: async (key, peer) => {
+      const [log] = await logsOf(peer);
+      if (log === undefined) return;
+      const commit = cronch.logCommit(log, cronch.contentHash(freshGoal()));
+      const request = cronch.signEnvelope(envelope(commit), key.secret, peer.key, false);
+      const result = resultOf(await send(key, peer, request));
+      if (result.type === "failure" && result.reason === "refused") return;
+      if (result.type !== "exchange/v1:entry") throw new Error(`answered a commit with ${describe(result)}, not an entry`);
+      const entry = cronch.encodeCbor(result as never);
+      const { body } = cronch.decodeCbor(entry) as { body: Uint8Array };
+      if (!sameBytes(body, cronch.encodeEnvelope(request))) {
+        throw new Error("answered a commit with an entry whose body isn't the commit's envelope");
+      }
+      const after = await fetchLog(key, peer, log);
+      if (!after.some((e) => sameBytes(e, entry))) {
+        throw new Error(`answered a commit with an entry, but its log of ${after.length} entries doesn't have it`);
+      }
+    },
+  },
+  {
+    // exchange-v1.md, Section 9.4: a node that doesn't host the log answers `refused`.
+    name: "a read of a log it doesn't host",
+    extension: "exchange/v1",
+    run: async (key, peer) => {
+      const result = await call(key, peer, cronch.logRead(cronch.contentHash(freshGoal()), 0n));
+      if (result.type !== "failure" || result.reason !== "refused")
+        throw new Error(`answered a read of a log it doesn't host with ${describe(result)}, not refused`);
+    },
+  },
 ];
+
+/** The logs `peer`'s descriptor lists (http.md, Section 4): none if it lists no `logs`. */
+const logsOf = async (peer: Peer) => (await descriptorOf(peer)).logs ?? [];
+
+const sameBytes = (a: Uint8Array, b: Uint8Array) => Buffer.compare(a, b) === 0;
 
 function describe(result: Outcome): string {
   return result.type === "failure" ? `failure ${result.reason}` : result.type;
