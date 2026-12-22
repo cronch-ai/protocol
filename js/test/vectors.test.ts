@@ -172,7 +172,8 @@ test("lean4.json", () => {
 });
 
 test("lean4.json programs: uses, program goals, machines and step goals", () => {
-  const { languages, programs } = vectorFile("lean4.json");
+  const file = vectorFile("lean4.json");
+  const { languages, programs } = file;
   const library = { language: languages["4.35.0"], refs: programs.library };
   const decode = (h: string) => cronch.decodeObject(unhex(h));
   for (const v of programs.goals) {
@@ -189,6 +190,8 @@ test("lean4.json programs: uses, program goals, machines and step goals", () => 
       : { request: [v.action.request[0], v.action.request[1], data(v.action.request[2])] };
     const goal = cronch.lean4StepGoal(machine, data(v.input), v.responses.map(data), action, library);
     assert.equal(hex(cronch.encodeObject(goal)), v.goal, v.name);
+    const composition = file.compositions.find((c: { name: string }) => c.name === v.name);
+    assert.equal(hex(cronch.encodeObject(cronch.lean4StepConstruction(action, library))), composition.construction, v.name);
     // The uses that a program goal is formed from are the uses read back from it.
     const http = "bafyreiav5smc3oioriryid4p4sj5u3vhmtlvgwjddv47z4h2npgn4haj44";
     for (const uses of [[], [[http, ["get", "post"]]]] as Lean4Use[][]) {

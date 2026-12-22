@@ -14,7 +14,7 @@ use alloc::vec;
 use alloc::vec::Vec;
 
 /// The constants that the library's expressions name, by their Lean names.
-pub const NAMES: [&str; 26] = [
+pub const NAMES: [&str; 27] = [
     "Goal",
     "Machine.State",
     "Machine.start",
@@ -40,6 +40,7 @@ pub const NAMES: [&str; 26] = [
     "Prod.snd",
     "Nat",
     "Eq",
+    "Eq.refl",
     "Subtype.mk",
 ];
 
@@ -221,6 +222,18 @@ pub fn step_goal(
     Ok(Goal {
         language: library.language,
         spec: kernel(&eq, Some(&machine.table))?.to_value(),
+    })
+}
+
+/// The construction `@Eq.refl.{1} Action ⌜action⌝`, which a checker accepts against a step goal
+/// (Section 10.4) exactly when `action` is the machine's next action.
+pub fn step_construction(action: &Action, library: &Library) -> Result<Construction, Error> {
+    let refl = app(
+        T::Const(library.refs["Eq.refl"], vec![L::One]),
+        vec![library.c("Action"), library.action(action)?],
+    );
+    Ok(Construction {
+        term: kernel(&refl, None)?.to_value(),
     })
 }
 

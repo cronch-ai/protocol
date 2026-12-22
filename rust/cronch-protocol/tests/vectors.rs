@@ -1702,6 +1702,18 @@ fn lean4_programs(file: &serde_json::Value) {
             .collect();
         let g = programs::step_goal(&m, &data(&v["input"]), &responses, &action, &library).unwrap();
         assert_eq!(g, goal(&v["goal"]), "{}", v["name"]);
+        let composition = file["compositions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["name"] == v["name"])
+            .unwrap();
+        assert_eq!(
+            Object::Construction(programs::step_construction(&action, &library).unwrap()).encode(),
+            unhex(composition["construction"].as_str().unwrap()),
+            "{}",
+            v["name"]
+        );
     }
     for v in programs["machines"].as_array().unwrap() {
         let Object::Construction(c) =
