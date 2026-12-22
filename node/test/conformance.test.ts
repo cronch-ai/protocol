@@ -128,6 +128,7 @@ const fetchedUnknown = (node: Node, call: Envelope) =>
   !(probe in call.ext) &&
   !("deadline/v1" in call.ext) &&
   !("budget/v1" in call.ext) &&
+  !("jobs/v1" in call.ext) &&
   !fetchedHeld(node, call);
 
 /** Each broken node, and the one check it must fail. */
@@ -168,7 +169,7 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
     (node) =>
       except(
         node,
-        (c) => payloadType(c).includes(":"),
+        (c) => payloadType(c).startsWith(`${probe}:`),
         (c) => respond(node, c, failure(), { hash: cronch.contentHash(proof) }),
       ),
   ],
@@ -291,6 +292,56 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
         () => ({ status: 400 }),
       ),
   ],
+  [
+    "a poll or a cancel of an unknown job",
+    // answers every poll and cancel `running`, whatever the job
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c).startsWith("jobs/v1:") && isSigned(c),
+        (c) => respond(node, c, cronch.jobResult({ kind: "running" })),
+      ),
+  ],
+  [
+    "a solve that offers jobs",
+    // answers with a job, then forgets it
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c).startsWith("jobs/v1:") && isSigned(c),
+        (c) => respond(node, c, { type: "failure", reason: "jobs/v1:unknown_job" }),
+      ),
+  ],
+  [
+    "jobs data that doesn't conform",
+    // answers an unsigned call whatever its jobs data, as if it had none
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "fetch" && !isSigned(c) && "jobs/v1" in c.ext,
+        (c) => respond(node, c, { type: "not_found" }),
+      ),
+  ],
+  [
+    "jobs data on a message that isn't a call",
+    // discards an unsolicited object that carries jobs data
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "goal" && "jobs/v1" in c.ext,
+        () => ({ status: 400 }),
+      ),
+  ],
+  [
+    "a job call that doesn't conform",
+    // answers an unsigned job call without checking it
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c).startsWith("jobs/v1:") && !isSigned(c),
+        (c) => respond(node, c, { type: "failure", reason: "jobs/v1:unknown_job" }),
+      ),
+  ],
 ];
 
 function unsupported(namespace: string): Outcome {
@@ -372,7 +423,7 @@ test("the wrong key fails every check that reads a response", async () => {
     const found = failed(await conformance({ url: served.url, key: newKey().public }));
     assert.deepEqual(
       found.map((f) => f.check),
-      [...checks.slice(0, 5), checks[7], checks[8], checks[10], checks[13], checks[14]].map((c) => c.name),
+      [0, 1, 2, 3, 4, 7, 8, 10, 13, 14, 17, 18].map((i) => checks[i].name),
     );
     // The node discards a call signed for another key, and signs its answer to an unsigned one with its own.
     for (const f of found.slice(0, 4))

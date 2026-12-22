@@ -7,7 +7,7 @@ import { randomBytes } from "node:crypto";
 import { test } from "node:test";
 import * as cronch from "cronch-protocol";
 import type { CronchObject, Envelope, Outcome } from "cronch-protocol";
-import { answer, call, newKey, put, serve, signatureRequired, wellKnown } from "../node.ts";
+import { answer, call, newKey, put, send, serve, signatureRequired, wellKnown } from "../node.ts";
 import type { Construction, Goal, Key, Node } from "../node.ts";
 
 // Any language will do: the node relays goals and constructions, it doesn't read them.
@@ -144,7 +144,7 @@ test("B serves its descriptor: its endpoint, its extensions, its key and 16 MiB"
     assert.deepEqual(cronch.decodeDescriptor(new Uint8Array(await answered.arrayBuffer())), {
       endpoint: served.url,
       versions: [1n],
-      extensions: ["budget/v1", "deadline/v1", "signed/v1"],
+      extensions: ["budget/v1", "deadline/v1", "jobs/v1", "signed/v1"],
       languages: [],
       keys: [b.key.public],
       max_message_bytes: 16777216n,
@@ -184,6 +184,45 @@ test("B answers `deadline/v1:expired` once a call's deadline elapses, and the re
   const started = Date.now();
   assert.deepEqual(await resultFor(50n), { type: "failure", reason: "deadline/v1:expired" });
   assert.ok(Date.now() - started < 500);
+});
+
+test("B answers a solve that offers jobs with a job, whose poll gives the head, only to its signer", async () => {
+  const b = solver();
+  const { peer, close } = await started(b);
+  try {
+    const a = newKey();
+    const solve = cronch.offerJobs(envelope({ type: "solve", goal }));
+    const response = await send(a, peer, cronch.signEnvelope(solve, a.secret, peer.key, false));
+    const job = cronch.jobResultOf((response.payload as { result: Outcome }).result);
+    assert.equal(job?.kind, "job");
+    const id = (job as { id: Uint8Array }).id;
+    const polled = cronch.jobResultOf(await call(a, peer, cronch.jobCall({ kind: "poll", job: id })));
+    assert.deepEqual(polled, { kind: "finished", head: cronch.contentHash(proof) });
+    assert.deepEqual(await call(a, peer, { type: "fetch", hash: cronch.contentHash(proof) }), proof);
+    // Another key's poll finds no such job.
+    const other = await call(newKey(), peer, cronch.jobCall({ kind: "poll", job: id }));
+    assert.deepEqual(other, { type: "failure", reason: "jobs/v1:unknown_job" });
+  } finally {
+    close();
+  }
+});
+
+test("B's cancelled job is done, with the failure `unsolved` if it had no result", async () => {
+  const b: Node = { key: newKey(), objects: new Map(), solve: () => new Promise(() => {}) };
+  const { peer, close } = await started(b);
+  try {
+    const a = newKey();
+    const solve = cronch.offerJobs(envelope({ type: "solve", goal }));
+    const response = await send(a, peer, cronch.signEnvelope(solve, a.secret, peer.key, false));
+    const id = (cronch.jobResultOf((response.payload as { result: Outcome }).result) as { id: Uint8Array }).id;
+    const poll = async (kind: "poll" | "cancel") => cronch.jobResultOf(await call(a, peer, cronch.jobCall({ kind, job: id })));
+    assert.deepEqual(await poll("poll"), { kind: "running" });
+    const done = { kind: "failed", failure: { type: "failure", reason: "unsolved" } };
+    assert.deepEqual(await poll("cancel"), done);
+    assert.deepEqual(await poll("poll"), done);
+  } finally {
+    close();
+  }
 });
 
 /** A server that answers every call with `respond(call)`, signed by `key`. */

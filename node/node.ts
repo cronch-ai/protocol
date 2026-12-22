@@ -14,6 +14,8 @@ import type {
   EffectsOutcomeData,
   EffectsRunData,
   Envelope,
+  JobCallData,
+  JobResultData,
   Hash,
   Outcome,
   SecretKeyData,
@@ -24,7 +26,7 @@ cronch.initSync({
 });
 
 /** The extensions this node implements (core.md, Section 5.2). */
-export const implemented = ["budget/v1", "deadline/v1", "signed/v1"];
+export const implemented = ["budget/v1", "deadline/v1", "jobs/v1", "signed/v1"];
 
 /**
  * The extension names this node understands as requirements: the `budget/v1` units it counts
@@ -98,7 +100,7 @@ async function resultOf(node: Node, call: Call, signer: string | undefined): Pro
   if (call.type === "fetch") {
     return node.objects.get(call.hash) ?? { type: "not_found" };
   }
-  throw new Error(`${call.type}: unsupportedRequirements answers every extension call`);
+  throw new Error(`${call.type}: unsupportedRequirements answers every extension call but jobs/v1's`);
 }
 
 /**
@@ -117,6 +119,57 @@ async function within(timeout: bigint | undefined, result: Promise<Outcome>): Pr
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** The result of a call whose requirements this node understands, under its deadline. */
+async function resultFor(node: Node, envelope: Envelope, call: Call, signer: string | undefined): Promise<Outcome> {
+  const jobCall = cronch.jobCallOf(envelope);
+  if (jobCall) return aboutJob(node, signer, jobCall);
+  const result = within(cronch.deadlineOf(envelope), resultOf(node, call, signer));
+  if (call.type === "solve" && cronch.jobsOffered(envelope)) return startJob(node, signer, result);
+  return result;
+}
+
+/** A job (jobs-v1.md): who may ask about it, and its status once it is done. */
+interface Job {
+  signer: string | undefined;
+  done?: Extract<JobResultData, { kind: "finished" | "failed" }>;
+}
+
+/** Each node's jobs, by the hex of their identifiers. */
+const jobsOf = new WeakMap<Node, Map<string, Job>>();
+
+/**
+ * A job working on `result`, the `solve`'s result, answered at once with its identifier. A
+ * construction is kept for `fetch`, as the job's head.
+ */
+function startJob(node: Node, signer: string | undefined, result: Promise<Outcome>): Outcome {
+  const id = randomBytes(16);
+  const job: Job = { signer };
+  if (!jobsOf.has(node)) jobsOf.set(node, new Map());
+  jobsOf.get(node)!.set(id.toString("hex"), job);
+  result.then((outcome) => {
+    if (job.done) return; // cancelled
+    job.done =
+      outcome.type === "failure"
+        ? { kind: "failed", failure: outcome as Failure }
+        : { kind: "finished", head: put(node, outcome as CronchObject) };
+  }, () => {
+    job.done ??= { kind: "failed", failure: failure("unsolved") as Failure };
+  });
+  return cronch.jobResult({ kind: "job", id });
+}
+
+/**
+ * The answer to a `poll` or a `cancel` (jobs-v1.md, Sections 4 to 6.1). A job is answered only to
+ * the key that signed its `solve`, or to anyone if it was unsigned; to any other caller it is
+ * unknown. A cancelled job that has no result is done with the failure `unsolved`.
+ */
+function aboutJob(node: Node, signer: string | undefined, call: JobCallData): Outcome {
+  const job = jobsOf.get(node)?.get(Buffer.from(call.job).toString("hex"));
+  if (!job || (job.signer !== undefined && job.signer !== signer)) return failure("jobs/v1:unknown_job");
+  if (call.kind === "cancel" && !job.done) job.done = { kind: "failed", failure: failure("unsolved") as Failure };
+  return cronch.jobResult(job.done ?? { kind: "running" });
 }
 
 /** How `node` answers the bytes of one message: core.md, Section 8, in order. */
@@ -139,7 +192,7 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
     payload: {
       type: "response",
       request: cronch.requestHash(envelope),
-      result: unsupported ?? (await within(cronch.deadlineOf(envelope), resultOf(node, payload, signer))),
+      result: unsupported ?? (await resultFor(node, envelope, payload, signer)),
     },
     ext: {},
     required: [],
@@ -215,10 +268,16 @@ export interface Peer {
   key: string;
 }
 
-/** Whether `result` is permitted for `call` (core.md, Sections 6.3 and 6.5). */
-function permitted(call: Call, result: Outcome): boolean {
+/**
+ * Whether `result` is permitted for the call `request` carries (core.md, Sections 6.3 and 6.5): a
+ * `solve` that offers jobs also permits `jobs/v1:job` (jobs-v1.md, Section 3).
+ */
+function permitted(request: Envelope, result: Outcome): boolean {
+  const call = request.payload as Call;
   if (result.type === "failure") return true;
-  if (call.type === "solve") return result.type === "construction";
+  if (call.type === "solve") {
+    return result.type === "construction" || (result.type === "jobs/v1:job" && cronch.jobsOffered(request));
+  }
   if (call.type === "fetch") return !result.type.includes(":");
   // An extension call permits a failure and its own extension's results.
   const namespace = (type: string) => type.slice(0, type.indexOf(":"));
@@ -271,7 +330,7 @@ export async function send(key: Key, peer: Peer, request: Envelope): Promise<Env
   }
   const result = response.payload.result;
   const payload = request.payload as Call;
-  if (!permitted(payload, result)) throw new Error(`a ${payload.type} doesn't permit the result ${result.type}`);
+  if (!permitted(request, result)) throw new Error(`a ${payload.type} doesn't permit the result ${result.type}`);
   cronch.notUnderstood(result); // throws if an `unsupported` failure's detail isn't a list of requirements
   return response;
 }
