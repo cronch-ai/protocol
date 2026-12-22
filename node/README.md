@@ -41,7 +41,16 @@ it answered with. It throws unless the outcome is of that run and program, its s
 and its runner is the peer (`spec/effects-v1.md`, Section 5.2). `checkTranscript` then takes the
 run's transcript entries and the program goal's uses, and throws unless the entries hash to the
 head the outcome signs, start that run, request only what the uses and the grant allow, and end as
-the outcome says (Section 6.1). It doesn't replay them (Section 6.2).
+the outcome says (Section 6.1). `replay` then replays them for the program (Section 6.2).
+
+For `lean4` programs (`spec/languages/lean4.md`, Section 10), each step is decided by a checker,
+not by an evaluator: `isNextAction` forms the step goal of a proposed action and its construction
+`@Eq.refl ⌜a⌝`, and asks the `Check` it's given (Lean, or a checker node) whether it's accepted.
+`replay` runs that over a transcript's `requested` and `halted` entries, so a transcript in which
+the HTTP getter GETs a tracker doesn't replay, though `checkTranscript` passes it. As a runner,
+`execute` runs a program on an input: any `Evaluate` proposes each action, `isNextAction` confirms
+it before it's taken, and a request goes to `Perform` only if the goal's uses name it. It doesn't
+answer `effects/v1` run calls yet.
 
 The protocol has no call yet that reads a transcript's entries from a runner (`effects-v1.md`,
 Section 11, "Transcript calls"), so `checkTranscript` takes them from wherever the caller got them.
