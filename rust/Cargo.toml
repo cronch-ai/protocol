@@ -4,7 +4,7 @@ members = ["cronch-protocol", "cronch-protocol-wasm", "cronch-lean4-translate", 
 
 [workspace.package]
 # The release: every crate, `js/package.json` and the WebAssembly `version()` name this one.
-version = "0.16.9"
+version = "0.16.10"
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/cronch-ai/protocol"
