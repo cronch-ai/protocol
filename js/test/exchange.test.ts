@@ -158,3 +158,39 @@ test("a host appends nothing that a reader would reject", () => {
   assert.equal(result.type, "exchange/v1:entry");
   assert.equal((result as { time?: bigint }).time, last + 1n);
 });
+
+// Section 9.4's reads, as `exchange-v1.json` gives them: a read (`request`), its response (`hex`),
+// and the log's host. A reader accepts the valid ones' entries, and discards the others.
+test("exchange-v1.json: a reader accepts a read's entries, or discards them", () => {
+  const reads = cronch.vectors("exchange-v1.json").filter((v) => v.host !== undefined);
+  assert.equal(reads.length, 10);
+  for (const v of reads) {
+    const request = cronch.decodeEnvelope(unhex(v.request));
+    const response = cronch.decodeEnvelope(unhex(v.hex));
+    if (v.valid) {
+      const read = cronch.logReadOf(request)!;
+      const accepted = cronch.acceptLogEntries(request, response, v.host)!;
+      assert.equal(accepted.log, read.log, v.name);
+      assert.equal(accepted.from, read.from, v.name);
+      const result = cronch.unchecked(response.payload).result as { entries: Uint8Array[] };
+      assert.deepEqual(accepted.entries.map(hex), result.entries.map(hex), v.name);
+    } else {
+      assert.equal(thrown(() => cronch.acceptLogEntries(request, response, v.host)).name, "CronchError", v.name);
+    }
+  }
+});
+
+// A host's side of a read, through the package: the call, the read it carries, and the result.
+test("a read and its entries, built and read back", () => {
+  const entries = entriesOf(theExample().hex);
+  const log = cronch.hashOf(entries[0]);
+  const read = cronch.logRead(log, 2n);
+  const envelope = { type: "envelope", nonce: new Uint8Array(16), payload: read, ext: {}, required: [] } as const;
+  assert.deepEqual(cronch.logReadOf(cronch.unchecked(envelope)), { log, from: 2n });
+  assert.equal(cronch.exchangeCallOf(cronch.unchecked(envelope)), undefined);
+  const result = cronch.logEntries(log, 2n, entries.slice(2, 5));
+  assert.equal(result.type, "exchange/v1:entries");
+  // A commit's call, which a host appends.
+  const commit = cronch.logCommit(log, cronch.hashOf(new Uint8Array(1)));
+  assert.deepEqual(cronch.exchangeCallOf(cronch.unchecked({ ...envelope, payload: commit })), { kind: "commit", log });
+});
