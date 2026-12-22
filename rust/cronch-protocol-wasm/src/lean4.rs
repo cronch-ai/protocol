@@ -1,14 +1,16 @@
 //! The Lean 4 language definition (spec/languages/lean4.md): well-formedness, names, source and
 //! kernel composition, identity, and translation of a lean4export export into kernel form.
 
-use super::{composed, from_js, rejection, set, to_js, type_error, valid_object, Result};
-use cronch_protocol::lean4::kernel::Ref;
+use super::{cbor, composed, from_js, rejection, set, to_js, type_error, valid_object, Result};
+use cronch_protocol::lean4::kernel::{Kernel, Ref};
+use cronch_protocol::lean4::programs;
 use cronch_protocol::lean4::translate::{self, Export};
 use cronch_protocol::lean4::{self, Name, NamePart};
 use cronch_protocol::{Construction, Goal, Hash, Object};
 use js_sys::{Array, Uint8Array};
 use std::collections::BTreeMap;
 use wasm_bindgen::prelude::*;
+use wasm_bindgen::JsCast;
 
 #[wasm_bindgen(typescript_custom_section)]
 const TYPES: &'static str = r#"
@@ -32,6 +34,23 @@ export interface Lean4Axioms {
   formed: Hash[];
   open: Hash[];
 }
+
+/**
+ * The library of programs (spec/languages/lean4.md, Section 10.1) in the language `language`: the
+ * reference of each of its names, as `vectors/lean4.json` gives them under `programs`, `library`.
+ */
+export interface Lean4Library {
+  language: Hash;
+  refs: Record<string, Lean4Ref>;
+}
+
+/** A use of a program goal: an effect signature's content hash and the operations it may request. */
+export type Lean4Use = [signature: Hash, operations: string[]];
+
+/** A machine's action: a request of an operation of a signature, or a halt with a result. */
+export type Lean4Action =
+  | { request: [signature: Hash, operation: string, args: CborValue] }
+  | { halt: CborValue };
 
 export interface Lean4Translation {
   language: Hash;
@@ -477,4 +496,96 @@ pub fn identity_of_type(
     let key =
         lean4::identity_key_of(&l, &ty).ok_or_else(|| type_error("a type with no identity key"))?;
     Ok(identity_js(key))
+}
+
+fn library(value: &JsValue) -> Result<programs::Library> {
+    let language = js_sys::Reflect::get(value, &"language".into())
+        .ok()
+        .and_then(|l| l.as_string())
+        .ok_or_else(|| type_error("a library without its language"))?;
+    let refs = fixed_refs(&js_sys::Reflect::get(value, &"refs".into()).unwrap_or_default())?;
+    programs::Library::new(hash(&language)?, |n| refs.get(&name(n)).copied()).map_err(rejection)
+}
+
+/// A `lean4/expr` in the form that a goal's `spec` and a construction's `term` have.
+fn expr(value: &JsValue) -> Result<Kernel> {
+    let wrapped = js_sys::Object::new();
+    set(&wrapped, "type", &"construction".into());
+    set(&wrapped, "term", value);
+    Kernel::from_value(&construction(&wrapped.into())?.term).map_err(rejection)
+}
+
+fn action(value: &JsValue) -> Result<programs::Action> {
+    let get = |k: &str| js_sys::Reflect::get(value, &k.into()).unwrap_or_default();
+    let halt = get("halt");
+    if !halt.is_undefined() {
+        return Ok(programs::Action::Halt(cbor::from_js(&halt, 0)?));
+    }
+    let request: Array = get("request")
+        .dyn_into()
+        .map_err(|_| type_error("an action that is neither a request nor a halt"))?;
+    let text = |i: u32| {
+        request
+            .get(i)
+            .as_string()
+            .ok_or_else(|| type_error("a request without its signature and operation"))
+    };
+    Ok(programs::Action::Request {
+        signature: text(0)?,
+        operation: text(1)?,
+        args: cbor::from_js(&request.get(2), 0)?,
+    })
+}
+
+/// The program goal of `uses` and the property `property` (spec/languages/lean4.md, Section
+/// 10.2), a `lean4/expr` without universe parameters whose type is `Data → List Event → Prop`, in
+/// the form that a goal's `spec` has.
+#[wasm_bindgen(js_name = lean4ProgramGoal, unchecked_return_type = "CronchObject")]
+pub fn program_goal(
+    #[wasm_bindgen(unchecked_param_type = "Lean4Use[]")] uses: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "unknown")] property: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let uses: programs::Uses = from_js(&uses)?;
+    let g =
+        programs::goal(&uses, &expr(&property)?, &self::library(&library)?).map_err(rejection)?;
+    Ok(to_js(&Object::Goal(g)))
+}
+
+/// The uses of `goal` (spec/languages/lean4.md, Section 10.2): what a runner reads from a program
+/// goal. Throws a `CronchError` if `goal` is no program goal, which a runner refuses.
+#[wasm_bindgen(js_name = lean4ProgramUses, unchecked_return_type = "Lean4Use[]")]
+pub fn program_uses(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let uses = programs::uses(&self::goal(&goal)?, &self::library(&library)?).map_err(rejection)?;
+    Ok(to_js(&uses))
+}
+
+/// The step goal (spec/languages/lean4.md, Section 10.4) that the machine `machine`, a
+/// `lean4/expr` in the form that a construction's `term` has, started with `input` and resumed
+/// with each of `responses` in turn, takes the action `action` next. A lean4 checker accepts it,
+/// with `@Eq.refl.{1} Action ⌜action⌝`, exactly when `action` is the machine's next action.
+#[wasm_bindgen(js_name = lean4StepGoal, unchecked_return_type = "CronchObject")]
+pub fn step_goal(
+    #[wasm_bindgen(unchecked_param_type = "unknown")] machine: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CborValue")] input: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "CborValue[]")] responses: Vec<JsValue>,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Action")] action: JsValue,
+    #[wasm_bindgen(unchecked_param_type = "Lean4Library")] library: JsValue,
+) -> Result<JsValue> {
+    let responses = responses
+        .iter()
+        .map(|r| cbor::from_js(r, 0))
+        .collect::<Result<Vec<_>>>()?;
+    let g = programs::step_goal(
+        &expr(&machine)?,
+        &cbor::from_js(&input, 0)?,
+        &responses,
+        &self::action(&action)?,
+        &self::library(&library)?,
+    )
+    .map_err(rejection)?;
+    Ok(to_js(&Object::Goal(g)))
 }
