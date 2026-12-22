@@ -1,0 +1,12 @@
+{
+  "kind": "empty",
+  "changes": {
+    "lean4.json": {
+      "grew": {
+        "fields": [
+          "programs"
+        ]
+      }
+    }
+  }
+}
