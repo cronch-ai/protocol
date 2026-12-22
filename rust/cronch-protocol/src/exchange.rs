@@ -14,8 +14,8 @@ use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce, Tag};
 
 mod bounty;
 #[cfg(feature = "crypto")]
-pub use bounty::{accept_entry, payout, read, sign_head, verify_head};
-pub use bounty::{Commit, Entry, Head, Reveal, Terms};
+pub use bounty::{accept_entries, accept_entry, payout, read, sign_head, verify_head};
+pub use bounty::{Commit, Entries, Entry, Head, Read, Reveal, Terms};
 #[cfg(feature = "crypto")]
 pub use bounty::{Item, Log, LogError, Payment, Payout};
 
@@ -27,6 +27,8 @@ pub const ENTRY: &str = "exchange/v1:entry";
 pub const COMMIT: &str = "exchange/v1:commit";
 pub const REVEAL: &str = "exchange/v1:reveal";
 pub const HEAD: &str = "exchange/v1:head";
+pub const READ: &str = "exchange/v1:read";
+pub const ENTRIES: &str = "exchange/v1:entries";
 
 pub const EVIDENCE: &str = "exchange/v1:evidence";
 
@@ -511,7 +513,7 @@ impl Dispute {
         if e.namespace() != NAMESPACE {
             return Ok(None);
         }
-        if [COMMIT, REVEAL, HEAD].contains(&e.kind()) {
+        if [COMMIT, REVEAL, HEAD, READ].contains(&e.kind()) {
             return Ok(None);
         }
         if e.kind() != DISPUTE {
@@ -618,7 +620,7 @@ pub(crate) fn fields_of(outcome: &Outcome, kind: &str) -> Result<Option<Fields>,
     if e.namespace() != NAMESPACE {
         return Ok(None);
     }
-    if ![SEALED, RULING, ENTRY].contains(&e.kind()) {
+    if ![SEALED, RULING, ENTRY, ENTRIES].contains(&e.kind()) {
         return Err(Error::Invalid("an exchange/v1 result that isn't defined"));
     }
     Ok((e.kind() == kind).then(|| e.reader()))
@@ -647,6 +649,7 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
             Commit::of(call)?;
             Reveal::of(call)?;
             Head::of(call)?;
+            Read::of(call)?;
         }
         Payload::Response(r) => {
             if Sealed::of(&r.result)?.is_some() && !signed_required {
@@ -657,6 +660,9 @@ pub fn check(envelope: &Envelope) -> Result<(), Error> {
             Ruling::of(&r.result)?;
             if Entry::of(&r.result)?.is_some() && !signed_required {
                 return Err(Error::Invalid("an entry without signed/v1 required"));
+            }
+            if Entries::of(&r.result)?.is_some() && !signed_required {
+                return Err(Error::Invalid("entries without signed/v1 required"));
             }
         }
         Payload::Object(_) => {}

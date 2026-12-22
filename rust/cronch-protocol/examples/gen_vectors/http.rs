@@ -1,6 +1,6 @@
 //! The node descriptor vectors of the HTTP transport.
 
-use super::{arr, b, hex, m, t, u, unhex, Json};
+use super::{arr, b, hex, m, mh, t, u, unhex, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::http::Descriptor;
 use cronch_protocol::{Hash, Key};
@@ -27,6 +27,24 @@ fn sized(
     keys: &[Key],
     max_message_bytes: u64,
 ) -> Descriptor {
+    hosting(
+        endpoint,
+        extensions,
+        keys,
+        max_message_bytes,
+        languages,
+        &[],
+    )
+}
+
+fn hosting(
+    endpoint: &str,
+    extensions: &[&str],
+    keys: &[Key],
+    max_message_bytes: u64,
+    languages: &[Hash],
+    logs: &[Hash],
+) -> Descriptor {
     Descriptor::new(
         endpoint.to_string(),
         BTreeSet::from([1]),
@@ -34,8 +52,22 @@ fn sized(
         languages.iter().copied().collect(),
         keys.iter().copied().collect(),
         max_message_bytes,
+        logs.iter().copied().collect(),
     )
     .unwrap()
+}
+
+/// A node that hosts `logs`, signing with the key of their host.
+fn host_of(logs: &[Hash]) -> Descriptor {
+    let host = super::exchange_v1::key_of(super::exchange_log::HOST);
+    hosting(
+        ENDPOINT,
+        &["exchange/v1", "signed/v1"],
+        &[host],
+        1024 * 1024,
+        &[],
+        logs,
+    )
 }
 
 /// A descriptor by hand, with `changes` in place of, or besides, its usual fields.
@@ -63,6 +95,10 @@ pub fn vectors() -> Json {
     let key_b = Key::new(Some([0x22; 32]), None).unwrap();
     let key_c = Key::new(Some([0x11; 32]), Some([0x33; 1952])).unwrap();
     let item = |k: &Key| cbor::decode(&k.encode()).unwrap();
+    let log = super::exchange_log::example_log();
+    let other_log = super::exchange_log::microsecond_log();
+    let (low, high) = (log.min(other_log), log.max(other_log));
+    let exchange = || ("extensions", Some(arr(vec![t("exchange/v1")])));
     let valid = vec![
         (
             "a node that implements nothing beyond the core",
@@ -113,6 +149,14 @@ pub fn vectors() -> Json {
         (
             "an http endpoint on localhost, with a port and a path",
             descriptor("http://localhost:8080/cronch", &[], &[], &[]),
+        ),
+        (
+            "a node that hosts the log of exchange-v1-log.json's first vector",
+            host_of(&[log]),
+        ),
+        (
+            "a node that hosts two logs, in ascending order",
+            host_of(&[log, other_log]),
         ),
     ];
     let version = |n: u64| u(n);
@@ -257,6 +301,36 @@ pub fn vectors() -> Json {
             "max_message_bytes as text",
             by_hand(vec![("max_message_bytes", Some(t("16777216")))]),
         ),
+        (
+            "logs that list no log",
+            by_hand(vec![exchange(), ("logs", Some(arr(vec![])))]),
+        ),
+        (
+            "logs without exchange/v1 among the extensions",
+            by_hand(vec![("logs", Some(arr(vec![mh(&log)])))]),
+        ),
+        (
+            "logs out of order",
+            by_hand(vec![
+                exchange(),
+                ("logs", Some(arr(vec![mh(&high), mh(&low)]))),
+            ]),
+        ),
+        (
+            "a log repeated",
+            by_hand(vec![
+                exchange(),
+                ("logs", Some(arr(vec![mh(&log), mh(&log)]))),
+            ]),
+        ),
+        (
+            "a log by its link, not its hash",
+            by_hand(vec![exchange(), ("logs", Some(arr(vec![log.to_link()])))]),
+        ),
+        (
+            "logs as one hash, not a list",
+            by_hand(vec![exchange(), ("logs", Some(mh(&log)))]),
+        ),
         ("another type", by_hand(vec![("type", Some(t("peer")))])),
         (
             "an undefined key",
@@ -285,6 +359,7 @@ pub fn vectors() -> Json {
             "languages": d.languages().iter().map(Hash::to_string).collect::<Vec<_>>(),
             "keys": keys,
             "max_message_bytes": d.max_message_bytes(),
+            "logs": d.logs().iter().map(Hash::to_string).collect::<Vec<_>>(),
         }));
     }
     for (name, bytes) in invalid {
@@ -292,7 +367,7 @@ pub fn vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": "invalid" }));
     }
     json!({
-        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `languages` (each as the text form of its link), `keys` (each key as hex), the lists as sets, and `max_message_bytes`. A receiver MUST reject an invalid vector; `error` is `invalid`.",
+        "description": "Node descriptors of the HTTP transport (spec/transports/http.md, Section 4). A valid vector decodes, re-encodes to the same bytes, and states `endpoint`, `versions`, `extensions`, `languages` (each as the text form of its link), `keys` (each key as hex), the lists as sets, `max_message_bytes`, and `logs` (each the text form of a log's name), empty if the descriptor has none. A receiver MUST reject an invalid vector; `error` is `invalid`.",
         "vectors": out,
     })
 }

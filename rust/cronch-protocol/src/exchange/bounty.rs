@@ -1,4 +1,5 @@
-use super::{fields_of, is_party, to_uint, COMMIT, ENTRY, HEAD, HEAD_PREFIX, NAMESPACE, REVEAL};
+use super::{fields_of, is_party, to_uint, COMMIT, ENTRIES, ENTRY, HEAD, HEAD_PREFIX, NAMESPACE};
+use super::{READ, REVEAL};
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
@@ -273,8 +274,75 @@ impl Head {
     }
 }
 
+/// A party's request for the entries of the log `log`, from the position `from`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Read {
+    pub log: Hash,
+    pub from: u64,
+}
+
+impl Read {
+    pub fn to_call(&self) -> Call {
+        Call::Extension(Extension::known(
+            READ,
+            vec![
+                ("log", wire::hash(&self.log)),
+                ("from", Value::Uint(self.from)),
+            ],
+        ))
+    }
+
+    pub fn of(call: &Call) -> Result<Option<Read>, Error> {
+        let Some(mut f) = call_fields(call, READ) else {
+            return Ok(None);
+        };
+        let log = wire::to_hash(&f.required("log")?)?;
+        let from = to_uint(f.required("from")?)?;
+        f.finish()?;
+        Ok(Some(Read { log, from }))
+    }
+}
+
+/// A host's answer to a read: the encodings of the entries of `log` at positions `from` on.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entries {
+    pub log: Hash,
+    pub from: u64,
+    pub entries: Vec<Vec<u8>>,
+}
+
+impl Entries {
+    pub fn to_outcome(&self) -> Outcome {
+        Outcome::Extension(Extension::known(
+            ENTRIES,
+            vec![
+                ("log", wire::hash(&self.log)),
+                ("from", Value::Uint(self.from)),
+                (
+                    "entries",
+                    Value::Array(self.entries.iter().map(|e| wire::bytes(e)).collect()),
+                ),
+            ],
+        ))
+    }
+
+    pub fn of(outcome: &Outcome) -> Result<Option<Entries>, Error> {
+        let Some(mut f) = fields_of(outcome, ENTRIES)? else {
+            return Ok(None);
+        };
+        let log = wire::to_hash(&f.required("log")?)?;
+        let from = to_uint(f.required("from")?)?;
+        let entries = wire::to_array(f.required("entries")?)?
+            .into_iter()
+            .map(wire::to_bytes)
+            .collect::<Result<Vec<_>, _>>()?;
+        f.finish()?;
+        Ok(Some(Entries { log, from, entries }))
+    }
+}
+
 #[cfg(feature = "crypto")]
-pub use crypto::{accept_entry, payout, read, sign_head, verify_head};
+pub use crypto::{accept_entries, accept_entry, payout, read, sign_head, verify_head};
 #[cfg(feature = "crypto")]
 pub use crypto::{Item, Log, LogError, Payment, Payout};
 
@@ -282,10 +350,11 @@ pub use crypto::{Item, Log, LogError, Payment, Payout};
 mod crypto {
     use super::super::crypto::signer;
     use super::super::{check, Discard, Offer, Posting};
-    use super::{Commit, Entry, Head, Reveal, Terms};
+    use super::{Commit, Entries, Entry, Head, Read, Reveal, Terms};
     use crate::hash::Hash;
     use crate::message::{self, Call, Envelope, Mismatch, Payload};
     use crate::object::Object;
+    use crate::signed::Key;
     use crate::signed::{self, SecretKey, Signatures};
     use alloc::boxed::Box;
     use alloc::collections::BTreeMap;
@@ -450,6 +519,40 @@ mod crypto {
             return Err(Discard::BadSignature);
         }
         Ok(Some(entry))
+    }
+
+    /// The entries that `response` answers the read `call` with, if a reader of a log whose host
+    /// has the key `host` would not discard them.
+    pub fn accept_entries(
+        call: &Envelope,
+        response: &Envelope,
+        host: &Key,
+    ) -> Result<Option<Entries>, Discard> {
+        let Payload::Response(r) = &response.payload else {
+            return Err(Discard::Mismatch(Mismatch::WrongKind));
+        };
+        let outcome = message::accept(call, r).map_err(Discard::Mismatch)?;
+        let Some(entries) = Entries::of(outcome).map_err(Discard::Invalid)? else {
+            return Ok(None);
+        };
+        let Payload::Call(c) = &call.payload else {
+            return Err(Discard::Mismatch(Mismatch::WrongKind));
+        };
+        let Some(read) = Read::of(c).ok().flatten() else {
+            return Err(Discard::Mismatch(Mismatch::WrongKind));
+        };
+        let first_is_other = read.from == 0
+            && entries
+                .entries
+                .first()
+                .is_some_and(|e| Hash::of(e) != read.log);
+        if entries.log != read.log || entries.from != read.from || first_is_other {
+            return Err(Discard::Mismatch(Mismatch::WrongKind));
+        }
+        if signer(response).as_ref() != Some(host) {
+            return Err(Discard::BadSignature);
+        }
+        Ok(Some(entries))
     }
 
     /// What one paid answer is paid: the position of its commit, its party, its effort, and its

@@ -102,6 +102,19 @@ reveal = {
   "construction": construction,
 }
 
+read = {
+  "type": "exchange/v1:read",
+  "log": hash,
+  "from": uint,
+}
+
+entries = {
+  "type": "exchange/v1:entries",
+  "log": hash,
+  "from": uint,
+  "entries": [* bstr],
+}
+
 key = {
   "Ed25519": bstr .size 32,
   ? "ML-DSA-65": bstr .size 1952,

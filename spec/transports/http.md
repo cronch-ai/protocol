@@ -8,8 +8,9 @@
 This document specifies how nodes of the Cronch federation protocol exchange messages over HTTP
 [RFC9110]. A sender sends each message in a `POST` request of its own, as CBOR [RFC8949], and the
 receiver answers a call with its response in the same exchange. A node describes itself, with its
-endpoint, the protocol versions, extensions and languages it implements, and its keys, in a
-document at a well-known URI [RFC8615], with the size of the largest message it processes.
+endpoint, the protocol versions, extensions and languages it implements, its keys, and the logs
+it hosts, in a document at a well-known URI [RFC8615], with the size of the largest message it
+processes.
 
 ## Status of This Document
 
@@ -34,8 +35,8 @@ scope of this document.
 
 `http.cddl`, which accompanies this document, defines the structure of the node descriptor in CDDL
 [RFC8610]. It is normative, together with the requirements in this document that CDDL cannot
-express. It refers to the rule `namespace` of `core.cddl` and the rule `key` of
-`signed-v1.cddl`.
+express. It refers to the rules `namespace`, `link` and `hash` of `core.cddl` and the rule `key`
+of `signed-v1.cddl`.
 
 ### 1.2. Conventions
 
@@ -167,6 +168,7 @@ descriptor = {
   "languages": [* link],
   "keys": [* key],
   "max_message_bytes": uint,
+  ? "logs": [+ hash],
 }
 ```
 
@@ -197,13 +199,20 @@ the `Content-Type` `application/cbor`.
 `max_message_bytes`
 : The size, in bytes, of the largest message that the node processes (Section 3.1).
 
-The elements of each of `extensions`, `languages` and `keys` MUST appear in strictly ascending
+`logs`
+: Optional. The names of the logs that the node hosts ([EXCHANGE], Section 9), each a hash
+  ([CORE], Section 3.2). It is present only if the node hosts a log, and then `extensions` MUST
+  contain `exchange/v1`. A party reads each log by the call `exchange/v1:read` ([EXCHANGE],
+  Section 9.4).
+
+The elements of each of `extensions`, `languages`, `keys` and `logs` MUST appear in strictly ascending
 order of their encodings, as map keys do, and therefore without repetition. The map is closed, as
 are the maps of the core ([CORE], Section 2.3): it MUST NOT contain any key that this section does
 not define.
 
 A node that receives a descriptor MUST reject it if it violates the encoding profile, does not
-match `http.cddl`, violates the order of its lists, or has an `endpoint` that is neither an
+match `http.cddl`, violates the order of its lists, has `logs` but no `exchange/v1` in `extensions`,
+or has an `endpoint` that is neither an
 absolute URI whose scheme is `https` and whose authority is not empty ([RFC9110], Section 4.2.2)
 nor one whose scheme is `http` and whose authority is a loopback authority (Section 2).
 
@@ -261,6 +270,9 @@ Status
 
 [CORE]
 : "Cronch Federation Protocol: Core", version 1, `spec/core.md`.
+
+[EXCHANGE]
+: "Cronch Federation Protocol: Fair Exchange (`exchange/v1`)", version 1, `spec/exchange-v1.md`.
 
 [SIGNED]
 : "Cronch Federation Protocol: Signed Messages (`signed/v1`)", version 1, `spec/signed-v1.md`.

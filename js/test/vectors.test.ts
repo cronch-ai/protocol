@@ -78,6 +78,7 @@ test("http.json", () => {
     for (const k of ["versions", "extensions", "languages", "keys"] as const) {
       assert.deepEqual(set(d[k]), set(v[k]), `${k}: ${v.name}`);
     }
+    assert.deepEqual(set(d.logs ?? []), set(v.logs), `logs: ${v.name}`);
   }
 });
 
