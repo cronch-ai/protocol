@@ -12,7 +12,7 @@ import * as cronch from "cronch-protocol";
 import type { Envelope, Outcome } from "cronch-protocol";
 import { answer, descriptor, maxMessage, newKey, put, serve, wellKnown } from "../node.ts";
 import type { Answer, Construction, Node } from "../node.ts";
-import { checks, conformance, probe } from "../conformance.ts";
+import { checks, conformance, probe, probeUnit } from "../conformance.ts";
 
 const proof: Construction = {
   type: "construction",
@@ -127,6 +127,7 @@ const fetchedUnknown = (node: Node, call: Envelope) =>
   call.required.length === 0 &&
   !(probe in call.ext) &&
   !("deadline/v1" in call.ext) &&
+  !("budget/v1" in call.ext) &&
   !fetchedHeld(node, call);
 
 /** Each broken node, and the one check it must fail. */
@@ -177,7 +178,7 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
     (node) =>
       except(
         node,
-        (c) => c.required.length > 0,
+        (c) => c.required.includes(probe),
         (c) =>
           respond(node, c, node.objects.get((c.payload as { hash: string }).hash) ?? { type: "not_found" }),
       ),
@@ -250,6 +251,46 @@ const broken: [string, (node: Node) => Handler, Quirks?][] = [
         () => ({ status: 400 }),
       ),
   ],
+  [
+    "a call requiring a budget",
+    // lists budget/v1, but answers a call requiring it `unsupported`
+    (node) =>
+      except(
+        node,
+        (c) => c.required.includes("budget/v1"),
+        (c) => respond(node, c, unsupported("budget/v1")),
+      ),
+  ],
+  [
+    "a budget requiring a unit it doesn't count",
+    // ignores a required unit it doesn't count
+    (node) =>
+      except(
+        node,
+        (c) => c.required.includes(probeUnit),
+        (c) => respond(node, c, { type: "not_found" }),
+      ),
+  ],
+  [
+    "budget data that doesn't conform",
+    // answers an unsigned call whatever its budget data, as if it had none
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "fetch" && !isSigned(c) && "budget/v1" in c.ext,
+        (c) => respond(node, c, { type: "not_found" }),
+      ),
+  ],
+  [
+    "a budget on a message that isn't a call",
+    // discards an unsolicited object that carries a budget
+    (node) =>
+      except(
+        node,
+        (c) => payloadType(c) === "goal" && "budget/v1" in c.ext,
+        () => ({ status: 400 }),
+      ),
+  ],
 ];
 
 function unsupported(namespace: string): Outcome {
@@ -295,7 +336,7 @@ test("a node that doesn't list an extension skips its checks, and passes the res
     assert.deepEqual(failed(found), []);
     assert.deepEqual(
       found.filter((f) => f.skipped !== undefined).map((f) => f.check),
-      checks.filter((c) => c.extension === "deadline/v1").map((c) => c.name),
+      checks.filter((c) => c.extension !== undefined).map((c) => c.name),
     );
   } finally {
     served.close();
@@ -331,7 +372,7 @@ test("the wrong key fails every check that reads a response", async () => {
     const found = failed(await conformance({ url: served.url, key: newKey().public }));
     assert.deepEqual(
       found.map((f) => f.check),
-      [...checks.slice(0, 5), checks[7], checks[8], checks[10]].map((c) => c.name),
+      [...checks.slice(0, 5), checks[7], checks[8], checks[10], checks[13], checks[14]].map((c) => c.name),
     );
     // The node discards a call signed for another key, and signs its answer to an unsigned one with its own.
     for (const f of found.slice(0, 4))
@@ -339,7 +380,7 @@ test("the wrong key fails every check that reads a response", async () => {
     assert.equal(found[4].failure, "the response isn't signed by the peer's key");
     assert.equal(found[5].failure, "its descriptor doesn't list the key given");
     assert.match(found[6].failure!, /^no response: HTTP 400/);
-    assert.match(found[7].failure!, /^no response: HTTP 400: the node discarded the call/);
+    for (const f of found.slice(7)) assert.match(f.failure!, /^no response: HTTP 400: the node discarded the call/);
   } finally {
     served.close();
   }

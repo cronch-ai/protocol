@@ -11,7 +11,8 @@ its own. It answers the core's two calls over the HTTP transport, signed with `s
 - any extension call: `unsupported`, naming the extension.
 
 It implements `deadline/v1`: a call whose deadline elapses before its result is ready is answered
-`deadline/v1:expired` then.
+`deadline/v1:expired` then. It implements `budget/v1`, and counts `budget/v1:calls` exactly: it
+sends no calls of its own, so it consumes none. A call requiring any other unit is `unsupported`.
 
 As a requester, `call` signs a call for a peer, sends it, and throws unless the response is signed
 by the peer's key, answers that call, has a result the call permits, and, for `fetch`, hashes to
@@ -66,6 +67,10 @@ ok    a message over its size limit
 ok    a call requiring a deadline
 ok    deadline data that doesn't conform
 ok    a deadline on a message that isn't a call
+ok    a call requiring a budget
+ok    a budget requiring a unit it doesn't count
+ok    budget data that doesn't conform
+ok    a budget on a message that isn't a call
 ```
 
 | Check | Sends | Passes if |
@@ -83,8 +88,12 @@ ok    a deadline on a message that isn't a call
 | a call requiring a deadline | a `fetch` of a fresh hash, requiring `deadline/v1` with a timeout of 60 s | `not_found`, signed, answering the call |
 | deadline data that doesn't conform | an unsigned `fetch` with each of 5 bad `deadline/v1` data: a timeout of 0, no timeout, an extra key, a text timeout, a timeout not in its shortest form | HTTP 400 (`spec/deadline-v1.md`, Section 2) |
 | a deadline on a message that isn't a call | an unsigned goal with a valid deadline, then with a timeout of 0 | HTTP 202, then HTTP 400 (Section 3) |
+| a call requiring a budget | a `fetch` of a fresh hash, requiring `budget/v1`, limiting `budget/v1:calls` to 10 | `not_found`, signed, answering the call |
+| a budget requiring a unit it doesn't count | a `fetch` limiting and requiring `conformance-probe/v1:units` | `unsupported`, detail `["conformance-probe/v1:units"]` (`spec/budget-v1.md`, Section 5) |
+| budget data that doesn't conform | an unsigned `fetch` with each of 6 bad `budget/v1` data: no limits, no `limits` key, an extra key, a text limit, a unit that isn't an extension name, a limit not in its shortest form | HTTP 400 (Section 2) |
+| a budget on a message that isn't a call | an unsigned goal with a valid budget, then with no limits | HTTP 202, then HTTP 400 (Section 4) |
 
-The checks of an extension, the last three so far, run only if the node's descriptor lists the
+The checks of an extension, the deadline and budget ones so far, run only if the node's descriptor lists the
 extension, and print `skip` otherwise.
 
 The padding is the advisory extension `conformance-probe/v1`, whose data is a byte string of zeros:
