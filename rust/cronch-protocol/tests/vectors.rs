@@ -1703,6 +1703,18 @@ fn lean4_programs(file: &serde_json::Value) {
         let g = programs::step_goal(&m, &data(&v["input"]), &responses, &action, &library).unwrap();
         assert_eq!(g, goal(&v["goal"]), "{}", v["name"]);
     }
+    for v in programs["machines"].as_array().unwrap() {
+        let Object::Construction(c) =
+            Object::decode(&unhex(v["program"].as_str().unwrap())).unwrap()
+        else {
+            panic!("not a construction")
+        };
+        let expected = v["machine"].as_str().map(unhex);
+        let got = programs::machine(&c, &library).ok().map(|m| {
+            Object::Construction(cronch_protocol::Construction { term: m.to_value() }).encode()
+        });
+        assert_eq!(got, expected, "{}", v["name"]);
+    }
 }
 
 #[cfg(feature = "lean4")]

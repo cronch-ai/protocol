@@ -171,7 +171,7 @@ test("lean4.json", () => {
   }
 });
 
-test("lean4.json programs: uses, program goals and step goals", () => {
+test("lean4.json programs: uses, program goals, machines and step goals", () => {
   const { languages, programs } = vectorFile("lean4.json");
   const library = { language: languages["4.35.0"], refs: programs.library };
   const decode = (h: string) => cronch.decodeObject(unhex(h));
@@ -197,6 +197,11 @@ test("lean4.json programs: uses, program goals and step goals", () => {
     }
   }
   rejection(() => cronch.lean4ProgramUses(decode(programs.steps[0].goal), library));
+  for (const v of programs.machines) {
+    const program = decode(v.program);
+    if (v.machine === null) rejection(() => cronch.lean4ProgramMachine(program, library));
+    else assert.deepEqual(cronch.lean4ProgramMachine(program, library), unchecked(decode(v.machine)).term, v.name);
+  }
 });
 
 test("rocq.json", () => {
