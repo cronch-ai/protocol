@@ -461,7 +461,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-compose"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "cronch-protocol",
  "serde_json",
@@ -469,7 +469,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-lean4-translate"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "cronch-protocol",
  "serde_json",
@@ -477,7 +477,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "cddl",
  "chacha20poly1305",
@@ -496,7 +496,7 @@ dependencies = [
 
 [[package]]
 name = "cronch-protocol-wasm"
-version = "0.16.14"
+version = "0.16.15"
 dependencies = [
  "cronch-protocol",
  "js-sys",
