@@ -873,12 +873,8 @@ fn make(
                         None => return Err(bad("a definition without hints").into()),
                     },
                 },
-                ("opaque", Some(value)) => Item::Opaque {
-                    name: name(v)?,
-                    ty,
-                    value,
-                },
-                ("axiom", None) => Item::Axiom { name: name(v)?, ty },
+                ("opaque", Some(value)) => Item::Opaque { ty, value },
+                ("axiom", None) => Item::Axiom { ty },
                 _ => return Err(bad("a declaration without its value").into()),
             };
             let k = Kernel {
@@ -968,9 +964,8 @@ fn make(
             let mut b = TableBuilder::default();
             let (mut lm, mut em) = (BTreeMap::new(), BTreeMap::new());
             let mut out_types = Vec::new();
-            for (t, type_name) in types.iter().zip(&type_names) {
+            for t in types {
                 out_types.push(InductiveType {
-                    name: type_name.clone(),
                     ty: add(&ctx, &mut b, &ups, &mut lm, &mut em, num(t.get("type"))?)?,
                     indices: num(t.get("numIndices"))?,
                     rec: t.get("isRec").and_then(Json::bool).ok_or(bad("isRec"))?,
@@ -984,10 +979,8 @@ fn make(
             }
             for (t, out) in types.iter().zip(out_types.iter_mut()) {
                 for c in list(t, "ctors")? {
-                    let ctor_name = x.name(num(Some(c))?)?;
-                    let c = ctor_of(ctor_name)?;
+                    let c = ctor_of(x.name(num(Some(c))?)?)?;
                     out.ctors.push(Constructor {
-                        name: ctor_name.clone(),
                         ty: add(&ctx, &mut b, &ups, &mut lm, &mut em, num(c.get("type"))?)?,
                         fields: num(c.get("numFields"))?,
                     });

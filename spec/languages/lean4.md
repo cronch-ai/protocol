@@ -369,13 +369,13 @@ lean4-def = {
 lean4-opaque = {
   "type": "lean4/opaque",
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
-  "name": lean4-name, "ty": uint, "value": uint,
+  "ty": uint, "value": uint,
 }
 
 lean4-axiom = {
   "type": "lean4/axiom",
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
-  "name": lean4-name, "ty": uint,
+  "ty": uint,
 }
 
 lean4-inductive = {
@@ -383,9 +383,8 @@ lean4-inductive = {
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
   "params": uint,
   "types": [+ {
-    "name": lean4-name,
     "ty": uint, "indices": uint, "rec": uint, "reflexive": uint, "nested": uint,
-    "ctors": [* { "name": lean4-name, "ty": uint, "fields": uint }],
+    "ctors": [* { "ty": uint, "fields": uint }],
   }],
   "recs": [+ {
     "uparams": uint, "ty": uint, "indices": uint, "motives": uint, "minors": uint, "k": uint,
@@ -398,22 +397,7 @@ lean4-quot = {
   "uparams": 0, "levels": [* level-node], "exprs": [+ expr-node],
   "consts": [4*4 { "uparams": uint, "ty": uint }],
 }
-
-lean4-name = [+ tstr / uint]
 ```
-
-An opaque, an axiom, and each type and constructor of an inductive block MUST carry its full Lean
-name, in `name`: its components from the root, each a text string or, for a numeric component, an
-unsigned integer. These are the constants that Lean's kernel tells apart by name alone: it never
-unfolds them, so two of them with the same type are two constants. A `lean4/def` and a theorem
-carry no name, since Lean's kernel unfolds a definition to its value. The names of a block's types
-and constructors MUST be distinct.
-
-Note: `class LT (α : Type u) where lt : α → α → Prop` and `class LE (α : Type u) where le : α → α →
-Prop` differ only in their names, `["LT"]` and `["LE"]`, and their constructors', `["LT", "mk"]`
-and `["LE", "mk"]`. So they are two objects, and the goal `@LT = @LE` is not the goal
-`@LT = @LT`. `def one := 1` and `def uno := 1` remain one object, as Lean proves `one = uno` by
-`rfl`.
 
 Every `ty`, `value` and `rhs` is the index of an expression in `exprs`. `hints` is Lean's
 reducibility hint: `"opaque"`, `"abbrev"`, or the height of a regular definition. `rec`,
@@ -449,8 +433,8 @@ A kernel-form object is well-formed if:
 3. for a goal: its `spec` is a `lean4/expr`;
 4. for a construction: its `term` is a `lean4/expr`, with the `uparams` of the goal it is checked
    against if that goal is in kernel form; and
-5. for a definition: Section 4.4, with a `name` exactly where Section 4.4 requires one, no `goal`
-   reference, and `self` references only to positions the definition has.
+5. for a definition: Section 4.4, no `goal` reference, and `self` references only to positions
+   the definition has.
 
 A `def` reference names a `lean4/def`, `lean4/opaque` or `lean4/axiom` definition; a `member`
 reference a `lean4/inductive` or `lean4/quot` definition; a `goal` reference a goal; and a `value`
@@ -485,10 +469,10 @@ prelude of `lean4`.
 
 The roles are `kernel` for a constant that Lean's kernel recognizes, `axiom` for an axiom,
 `identity` for a constant that identity unfolds, and `block` for another constant of a built-in's
-inductive block. Two entries may have the same reference only if both are `lean4/def`
-definitions, whose declarations carry no name (Section 4.4), as those of `outParam` and
-`semiOutParam` are. Composition names such a reference by the first entry that has it, which is as
-sound as either, since Lean's kernel unfolds both to the same value.
+inductive block. Two entries may have the same reference: their declarations are the same once
+names are left out, as those of `outParam` and `semiOutParam` are. Composition names such a
+reference by the first entry that has it, which is as sound as either, since Lean's kernel treats
+them alike.
 
 Note: The table's references are links, so a language links to the built-ins' objects, and they
 link to the base language. A node that fetches a language fetches every built-in it names.
@@ -558,26 +542,19 @@ Each constant is given a **name**:
   construction of two goals is two constants;
 - a cited goal, the name of its link, whether the filling assigns it a construction or leaves it
   open;
-- the constant that a `def` declares, the name of its link;
-- the constant that an `opaque` or `axiom` whose link has the name `<n>` declares, `<n>.<name>`:
-  `<n>` followed by the components of its `name`;
+- the constant that a `def`, `opaque` or `axiom` declares, the name of its link;
 - a member of a `lean4/inductive` or `lean4/quot` whose link has the name `<n>`, a name
-  whose first component is `<n>`:
+  whose first component is `<n>`, followed by numeric components and strings:
 
-  | Member                                        | Name                   |
-  | --------------------------------------------- | ---------------------- |
-  | the type at index `t` of `types`              | `<n>.<name>`           |
-  | a constructor of that type                    | `<n>.<name>`           |
-  | the recursor of the type at index `t`         | `<n>.<name of t>.rec`  |
-  | the `k`-th recursor of a nested occurrence    | `<n>.<name of 0>.rec_k` |
-  | the constant at index `i` of a `lean4/quot`   | `<n>.i`                |
+  | Member                                        | Name          |
+  | --------------------------------------------- | ------------- |
+  | the type at index `t` of `types`              | `<n>.t`       |
+  | the constructor at index `j` of that type     | `<n>.t.j`     |
+  | the recursor of the type at index `t`         | `<n>.t.rec`   |
+  | the `k`-th recursor of a nested occurrence    | `<n>.0.rec_k` |
+  | the constant at index `i` of a `lean4/quot`   | `<n>.i`       |
 
-  where `<name>` is the components of the member's `name`, `i` is a numeric component and `k`
-  counts from 1.
-
-Note: The `<n>` in front keeps a name naming one declaration: two revisions of a library may
-declare two different types named `Point`, and their objects' links differ. So the inductive `LT`
-in an export is `<n>.LT`, its constructor `<n>.LT.mk` and its recursor `<n>.LT.rec`.
+  where `t`, `j` and `i` are numeric components and `k` counts from 1.
 
 Note: A construction's declaration is fixed by its term and its goal, and both are in its name.
 With the empty filling, every name therefore names the same declaration in every export, so a
@@ -587,9 +564,9 @@ The universe parameters of a declaration are named `u_0`, `u_1`, and so on, by p
 that a recursor's extra universe parameter (Section 4.4) is named `u`, and those of the `Quot`
 constants are named `u` and `v`.
 
-Note: These are the names that Lean's kernel gives the recursors it generates: a recursor is `rec`
-after its type's name, and the auxiliary recursors of nested occurrences are `rec_1`, `rec_2` and
-so on after the first type's.
+Note: These are the names that Lean's kernel gives the constructors and recursors it generates:
+a constructor's name extends its type's, a recursor is `rec` after its type's, and the auxiliary
+recursors of nested occurrences are `rec_1`, `rec_2` and so on after the first type's.
 
 A block's recursors are written as Lean's kernel derives them under these names. Deriving them,
 Lean's kernel **strips** the type of each variable it binds: while the type is `optParam A d`,
@@ -907,10 +884,8 @@ that a recursor's rule names:
 1. A theorem `c : T := p` becomes a goal whose `spec` is `T` and a construction for it whose
    `term` is `p`.
 2. A safe definition, opaque, axiom or inductive block becomes the definition of its kind, and the
-   `Quot` declarations of the kernel become one `lean4/quot` definition. An opaque, an axiom, and
-   each type and constructor of an inductive block carry their names in the environment. An
-   inductive block's recursors are ordered as Section 4.4 requires, whatever order the
-   environment lists them in.
+   `Quot` declarations of the kernel become one `lean4/quot` definition. An inductive block's
+   recursors are ordered as Section 4.4 requires, whatever order the environment lists them in.
 3. Every expression is written as a canonical table (Section 4.1), its universe parameters by
    position, and every constant `n` as a reference: the reference of `n` in the built-in table, if
    it has one; `["self", i]` within its own block; `["def", d]` or `["member", d, i]` for the
@@ -948,8 +923,8 @@ The language of a translation is computed from the built-ins, in one of two ways
 Note: The built-in table's own references come from translating the release's own declarations
 with these rules: nobody writes them down. A declaration that did not change between two releases
 translates to the same objects, which is what lets a node share them across releases (Section 2).
-For example, the built-ins of `4.35.0` translate in 0.1 s to 583 objects and the language A; those
-of `4.37.0` to 572 objects and the language B, 538 of them the same.
+For example, the built-ins of `4.35.0` translate in 0.1 s to 558 objects and the language A; those
+of `4.37.0` to 547 objects and the language B, 513 of them the same.
 
 ## 10. Programs
 
