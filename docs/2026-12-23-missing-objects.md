@@ -110,12 +110,13 @@ One PR each, in order:
    objects it neither has nor was sent, instead of keeping a goal it can't show.
 3. Tactic: the helper resends once on `missing`, carrying the listed objects and what they reach.
 
-## Open questions
+## Decided (Nolan, 2026-12-23)
 
-1. **Should the reference node and the platform ever `fetch` first?** A node that can fetch a
-   missing object from somewhere (another node, the requester's endpoint) might do that before
-   answering `missing`. Rec: allowed, not required. The text says "could not get them", which
-   leaves it to the node.
-2. **A cap on the list?** A goal over a big library could make a long detail. Rec: no cap in the
-   core. The list is bounded by the goal's links plus what the node holds, and a node can answer
-   `refused` past a size it won't handle, as for any message.
+1. **The shape above:** a core reason `missing`; `detail` always present, `[+ hash]` in ascending
+   order; the responder lists every hash it lacks and can see (rule 2), and the requester sends
+   each listed object with what it reaches (rule 4); `missing` never hides an answer; resending
+   is a SHOULD; a malformed `missing` is discarded.
+2. **A node may `fetch` a missing object elsewhere before answering `missing`.** Allowed, not
+   required: "could not get them" leaves it to the node.
+3. **No cap on the list in the core.** The goal's links plus what the node holds bound it, and a
+   node can answer `refused` past a size it won't handle.
