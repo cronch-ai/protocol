@@ -24,13 +24,13 @@ lean4-def = {
 lean4-opaque = {
   "type": "lean4/opaque",
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
-  "ty": uint, "value": uint,
+  "name": lean4-name, "ty": uint, "value": uint,
 }
 
 lean4-axiom = {
   "type": "lean4/axiom",
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
-  "ty": uint,
+  "name": lean4-name, "ty": uint,
 }
 
 lean4-inductive = {
@@ -38,8 +38,9 @@ lean4-inductive = {
   "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
   "params": uint,
   "types": [+ {
+    "name": lean4-name,
     "ty": uint, "indices": uint, "rec": uint, "reflexive": uint, "nested": uint,
-    "ctors": [* { "ty": uint, "fields": uint }],
+    "ctors": [* { "name": lean4-name, "ty": uint, "fields": uint }],
   }],
   "recs": [+ {
     "uparams": uint, "ty": uint, "indices": uint, "motives": uint, "minors": uint, "k": uint,
@@ -59,6 +60,8 @@ lean4-builtins = {
 }
 
 builtin = [name: tstr, role: "kernel" / "axiom" / "identity" / "block", reference]
+
+lean4-name = [+ tstr / uint]
 
 level-node = ["zero"] / ["succ", uint] / ["max", uint, uint] / ["imax", uint, uint]
   / ["param", uint]
