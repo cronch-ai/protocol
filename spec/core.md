@@ -635,6 +635,9 @@ The core defines the following reasons:
 `refused`
 : The responder declines the request.
 
+`missing`
+: The responder lacks objects that a `solve`'s goal links, and could not get them (Section 6.1).
+
 An extension's reasons are qualified by its namespace, for example `deadline/v1:expired`. A
 receiver MUST treat a reason it does not recognize as `unsolved`. If present, `detail` contains
 data whose format the reason defines, and MUST NOT be empty.
@@ -648,6 +651,14 @@ not understand one or more of the call's requirements, or the namespace of the c
 detail is then a single data item encoded in the profile of Section 2 that matches the rule
 `unsupported-detail`. It lists each such requirement, and each such namespace, once, in strictly
 ascending order of their encodings.
+
+```cddl
+missing-detail = [+ hash]
+```
+
+A failure with the reason `missing` MUST carry a `detail`: a single data item encoded in the
+profile of Section 2 that matches the rule `missing-detail`. It lists content hashes in strictly
+ascending bytewise order, so each appears once.
 
 ## 6. Calls
 
@@ -687,6 +698,19 @@ the goal and the objects, as any object (Section 4), and then answer `fetch` for
 SHOULD leave out an object it knows the responder has, such as one reachable from a language the
 responder declares.
 
+A responder that lacks objects the goal links MAY answer with the failure `missing` (Section 5.3).
+Its `detail` lists every content hash the responder lacks that is a link of the goal, or a link of
+an object it has that is reachable from the goal. A responder MAY fetch such an object elsewhere
+first. A responder that has a construction for the goal MUST return it instead.
+
+A requester that receives `missing` SHOULD send the `solve` again, with each listed object in
+`objects`, and every object reachable from it that the responder is not known to have. A requester
+that has no listed object, or that already sent it, SHOULD treat the failure as `unsolved`.
+
+Note: A responder can't name a link of an object it hasn't seen. If the goal `G` links `quad`,
+which links `double`, a responder that has only `G` lists `quad`, and the requester sends `quad`
+and `double`.
+
 ### 6.2. fetch
 
 `fetch` requests the object with a given content hash. Its result is that object; `not_found`; or a failure. A requester MUST compute the content hash of any object it
@@ -703,8 +727,8 @@ A requester MUST discard a response if:
 - its result is not permitted for that call (a `solve` permits a construction or a failure; a
   `fetch` permits an object, `not_found` or a failure; and any call permits the extension results
   of Section 6.5); or
-- its result is a failure with the reason `unsupported` whose `detail` does not conform to
-  Section 5.3.
+- its result is a failure with the reason `unsupported` or `missing` whose `detail` does not
+  conform to Section 5.3.
 
 Before relying on a construction it accepts, a requester MUST check it against the goal of its
 `solve`, or count a check run of it against that goal (Section 4.5).

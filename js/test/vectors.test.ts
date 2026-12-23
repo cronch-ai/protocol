@@ -53,6 +53,11 @@ test("messages.json", () => {
       assert.equal(hex(cronch.encodeEnvelope(envelope)), v.hex, `re-encoded: ${v.name}`);
       assert.equal(cronch.requestHash(envelope), v.request_hash, `request hash: ${v.name}`);
       assert.equal(cronch.hashOf(bytes), v.request_hash, `request hash: ${v.name}`);
+      const result = envelope.payload.type === "response" ? envelope.payload.result : undefined;
+      if (result?.type === "failure" && result.reason === "missing") {
+        if (v.discard) rejection(() => cronch.lacks(result));
+        else assert.deepEqual(cronch.lacks(result), v.missing, `missing: ${v.name}`);
+      }
     } else {
       const e = rejection(() => cronch.decodeEnvelope(bytes));
       assert.equal(e.kind, v.error, `error: ${v.name}`);

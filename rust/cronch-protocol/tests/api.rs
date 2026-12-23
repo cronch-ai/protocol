@@ -651,3 +651,35 @@ fn combinators_are_one_goal_for_the_same_goals() {
     assert_eq!(combinator(&swapped), None);
     assert_eq!(combinator(&goal("G")), None);
 }
+
+/// `Failure::missing` lists hashes in order, each once, and refuses an empty list; `accept`
+/// discards a `missing` failure with no detail, and reads back what it lists.
+#[test]
+fn missing_lists_hashes_in_order() {
+    use cronch_protocol::{Failure, Reason};
+    let call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("double n % 2 = 0")))),
+    );
+    let (a, b) = (Hash::of(b"double"), Hash::of(b"quad"));
+    let (lo, hi) = if a < b { (a, b) } else { (b, a) };
+    let failure = Failure::missing([hi, lo, hi]).unwrap();
+    assert_eq!(failure.reason, Reason::Missing);
+    assert_eq!(failure.lacks(), Some(Ok(BTreeSet::from([lo, hi]))));
+    assert!(accept(&call, &respond(&call, Outcome::Failure(failure))).is_ok());
+    assert_eq!(Failure::missing([]), None);
+    let bare = Failure {
+        reason: Reason::Missing,
+        detail: None,
+    };
+    assert!(matches!(bare.lacks(), Some(Err(_))));
+    assert_eq!(
+        accept(&call, &respond(&call, Outcome::Failure(bare))),
+        Err(Mismatch::Malformed)
+    );
+    let refused = Failure {
+        reason: Reason::Refused,
+        detail: None,
+    };
+    assert_eq!(refused.lacks(), None);
+}
