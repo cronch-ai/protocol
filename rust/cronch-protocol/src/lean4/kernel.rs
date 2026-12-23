@@ -1,7 +1,6 @@
 //! Kernel form: a declaration or expression of Lean's kernel as a table of levels and
 //! expressions, each listed once, in which every constant is a reference.
 
-use super::{Name, NamePart};
 use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
@@ -90,14 +89,12 @@ pub enum Hints {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Constructor {
-    pub name: Name,
     pub ty: usize,
     pub fields: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InductiveType {
-    pub name: Name,
     pub ty: usize,
     pub indices: u64,
     pub rec: bool,
@@ -141,12 +138,10 @@ pub enum Item {
         hints: Hints,
     },
     Opaque {
-        name: Name,
         ty: usize,
         value: usize,
     },
     Axiom {
-        name: Name,
         ty: usize,
     },
     Inductive {
@@ -206,8 +201,8 @@ impl Kernel {
         };
         match &self.item {
             Item::Expr => one(self.root().into_iter().collect()),
-            Item::Def { ty, value, .. } | Item::Opaque { ty, value, .. } => one(vec![*ty, *value]),
-            Item::Axiom { ty, .. } => one(vec![*ty]),
+            Item::Def { ty, value, .. } | Item::Opaque { ty, value } => one(vec![*ty, *value]),
+            Item::Axiom { ty } => one(vec![*ty]),
             Item::Inductive { types, recs, .. } => {
                 let mut roots: Vec<usize> = types.iter().map(|t| t.ty).collect();
                 roots.extend(types.iter().flat_map(|t| t.ctors.iter().map(|c| c.ty)));
@@ -317,15 +312,11 @@ impl Kernel {
                     },
                 ));
             }
-            Item::Opaque { name, ty, value } => {
-                entries.push(("name", name_value(name)));
+            Item::Opaque { ty, value } => {
                 entries.push(("ty", index(ty)));
                 entries.push(("value", index(value)));
             }
-            Item::Axiom { name, ty } => {
-                entries.push(("name", name_value(name)));
-                entries.push(("ty", index(ty)));
-            }
+            Item::Axiom { ty } => entries.push(("ty", index(ty))),
             Item::Inductive {
                 params,
                 types,
@@ -339,7 +330,6 @@ impl Kernel {
                             .iter()
                             .map(|ty| {
                                 map(vec![
-                                    ("name", name_value(&ty.name)),
                                     ("ty", index(&ty.ty)),
                                     ("indices", Value::Uint(ty.indices)),
                                     ("rec", flag(ty.rec)),
@@ -352,7 +342,6 @@ impl Kernel {
                                                 .iter()
                                                 .map(|c| {
                                                     map(vec![
-                                                        ("name", name_value(&c.name)),
                                                         ("ty", index(&c.ty)),
                                                         ("fields", Value::Uint(c.fields)),
                                                     ])
@@ -450,14 +439,10 @@ impl Kernel {
                 },
             },
             "lean4/opaque" => Item::Opaque {
-                name: f.name()?,
                 ty: f.index("ty")?,
                 value: f.index("value")?,
             },
-            "lean4/axiom" => Item::Axiom {
-                name: f.name()?,
-                ty: f.index("ty")?,
-            },
+            "lean4/axiom" => Item::Axiom { ty: f.index("ty")? },
             "lean4/inductive" => Item::Inductive {
                 params: f.uint("params")?,
                 types: f
@@ -466,7 +451,6 @@ impl Kernel {
                     .map(|v| {
                         let mut f = Fields::new(v)?;
                         let ty = InductiveType {
-                            name: f.name()?,
                             ty: f.index("ty")?,
                             indices: f.uint("indices")?,
                             rec: f.flag("rec")?,
@@ -478,7 +462,6 @@ impl Kernel {
                                 .map(|v| {
                                     let mut f = Fields::new(v)?;
                                     let c = Constructor {
-                                        name: f.name()?,
                                         ty: f.index("ty")?,
                                         fields: f.uint("fields")?,
                                     };
@@ -622,16 +605,6 @@ impl Kernel {
                 if types.is_empty() {
                     return Err(Error::Invalid("an inductive block with no types"));
                 }
-                let mut names = BTreeSet::new();
-                for n in types.iter().flat_map(|ty| {
-                    core::iter::once(&ty.name).chain(ty.ctors.iter().map(|c| &c.name))
-                }) {
-                    if !names.insert(n) {
-                        return Err(Error::Invalid(
-                            "an inductive block that gives two constants one name",
-                        ));
-                    }
-                }
                 let ctors = types.iter().map(|ty| ty.ctors.len()).sum::<usize>() as u64;
                 let types_n = types.len() as u64;
                 for r in recs {
@@ -681,30 +654,6 @@ fn flag(b: bool) -> Value {
 
 pub(crate) fn text(s: &str) -> Value {
     Value::Text(s.as_bytes().to_vec())
-}
-
-fn name_value(n: &Name) -> Value {
-    Value::Array(
-        n.iter()
-            .map(|p| match p {
-                NamePart::Str(s) => text(s),
-                NamePart::Num(k) => Value::Uint(*k),
-            })
-            .collect(),
-    )
-}
-
-fn name_from(v: &Value) -> Result<Name, Error> {
-    match v {
-        Value::Array(parts) if !parts.is_empty() => parts
-            .iter()
-            .map(|p| match p {
-                Value::Uint(k) => Ok(NamePart::Num(*k)),
-                _ => string(p).map(NamePart::Str),
-            })
-            .collect(),
-        _ => Err(Error::Invalid("a name that isn't a list of components")),
-    }
 }
 
 fn hash_value(h: &Hash) -> Value {
@@ -874,10 +823,6 @@ impl<'a> Fields<'a> {
             1 => Ok(true),
             _ => Err(Error::Invalid("a flag that is neither 0 nor 1")),
         }
-    }
-
-    fn name(&mut self) -> Result<Name, Error> {
-        name_from(self.take("name")?)
     }
 
     fn text(&mut self, key: &'static str) -> Result<String, Error> {
