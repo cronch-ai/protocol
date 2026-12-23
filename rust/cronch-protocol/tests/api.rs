@@ -1,6 +1,6 @@
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::{
-    accept, Call, Construction, Envelope, Goal, Hash, Language, Mismatch, Object,
+    accept, Call, Construction, Definition, Envelope, Goal, Hash, Language, Mismatch, Object, Solve,
 };
 use cronch_protocol::{Outcome, Payload, Response};
 use std::collections::BTreeSet;
@@ -88,7 +88,10 @@ fn hash_text_form() {
 #[test]
 fn accepts_a_construction_in_answer_to_solve() {
     let g = goal("1 = 1");
-    let request = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(g.clone())));
+    let request = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(g.clone()))),
+    );
     let ok = respond(
         &request,
         Outcome::Object(Object::Construction(construction("rfl"))),
@@ -104,6 +107,54 @@ fn accepts_a_construction_in_answer_to_solve() {
     let mut stale = ok.clone();
     stale.request = Hash::of(b"another request");
     assert_eq!(accept(&request, &stale), Err(Mismatch::OtherRequest));
+}
+
+fn definition(body: &str, links: &[Hash]) -> Object {
+    Object::Definition(Definition {
+        language: test_language().content_hash(),
+        body: form(body, links),
+    })
+}
+
+#[test]
+fn a_solve_carries_what_its_goal_reaches_in_hash_order_each_once() {
+    let sorted = definition("Sorted", &[]);
+    let sort = definition("sort", &[sorted.content_hash()]);
+    let g = Goal {
+        language: test_language().content_hash(),
+        spec: form("sort (sort l) = sort l", &[sort.content_hash()]),
+    };
+    let solve =
+        Solve::carrying(g.clone(), vec![sort.clone(), sorted.clone(), sort.clone()]).unwrap();
+    let mut want = vec![sort.clone(), sorted.clone()];
+    want.sort_by_key(Object::content_hash);
+    assert_eq!(solve.objects(), want.as_slice());
+    assert_eq!(solve.goal(), &g);
+
+    let envelope = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(solve)));
+    assert_eq!(Envelope::decode(&envelope.encode()).unwrap(), envelope);
+
+    let elsewhere = definition("elsewhere", &[]);
+    assert!(Solve::carrying(g.clone(), vec![elsewhere]).is_err());
+    assert!(Solve::carrying(g.clone(), vec![Object::Goal(g.clone())]).is_err());
+    assert_eq!(Solve::carrying(g.clone(), vec![]).unwrap(), Solve::new(g));
+}
+
+#[cfg(feature = "serde")]
+#[test]
+fn a_solve_s_objects_round_trip_through_json() {
+    let sorted = definition("Sorted", &[]);
+    let g = Goal {
+        language: test_language().content_hash(),
+        spec: form("Sorted (sort l)", &[sorted.content_hash()]),
+    };
+    let carrying = Call::Solve(Solve::carrying(g.clone(), vec![sorted]).unwrap());
+    let json = serde_json::to_value(&carrying).unwrap();
+    assert_eq!(json["objects"][0]["type"], "definition");
+    assert_eq!(serde_json::from_value::<Call>(json).unwrap(), carrying);
+
+    let bare = serde_json::to_value(Call::Solve(Solve::new(g))).unwrap();
+    assert!(bare.get("objects").is_none());
 }
 
 #[test]
@@ -321,7 +372,10 @@ fn accepts_extension_results_only_from_the_call_s_extensions() {
         Err(Mismatch::WrongKind)
     );
 
-    let mut solve = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    let mut solve = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("1 = 1")))),
+    );
     let handle = Outcome::Extension(extension("b/v1:answer"));
     assert_eq!(
         accept(&solve, &respond(&solve, handle.clone())),
@@ -361,7 +415,10 @@ fn budgets() {
     assert_eq!(Budget::decode(&b.encode()), Ok(b.clone()));
     assert_eq!(b.limits().get(budget::CALLS), Some(&3));
 
-    let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    let mut call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("1 = 1")))),
+    );
     b.attach(&mut call, false, &["x/v1:credits"]);
     assert!(!call.is_required(budget::NAMESPACE));
     assert_eq!(b.required_units(&call), vec!["x/v1:credits"]);
@@ -382,7 +439,10 @@ fn budgets() {
 #[test]
 fn requirements() {
     use cronch_protocol::{Failure, Reason};
-    let mut call = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    let mut call = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("1 = 1")))),
+    );
     call.insert_extension("deadline/v1".into(), vec![0xa0], true);
     for r in ["ab/v1:long_name", "b/v1:x", "b/v1:x"] {
         call.require(r);
@@ -413,7 +473,10 @@ fn requirements() {
     assert!(!call.is_required("deadline/v1"));
 
     // A required namespace must be carried.
-    let mut bare = Envelope::new(vec![7; 16], Payload::Call(Call::Solve(goal("1 = 1"))));
+    let mut bare = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("1 = 1")))),
+    );
     bare.require("deadline/v1");
     assert!(Envelope::decode(&bare.encode()).is_err());
 }

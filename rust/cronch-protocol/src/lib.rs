@@ -72,7 +72,7 @@ pub use deadline::Deadline;
 pub use error::Error;
 pub use hash::Hash;
 pub use message::{
-    accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response,
+    accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response, Solve,
 };
 #[cfg(any(
     feature = "dafny",

@@ -163,6 +163,16 @@ function aboutExchange(envelope: Envelope, call: Call): boolean {
   return call.type.startsWith("exchange/v1:") || (call.type === "solve" && "exchange/v1" in envelope.ext);
 }
 
+/**
+ * A `solve`'s goal and the objects it carries, stored in `node` for `fetch` (core.md, Section 6.1).
+ * The package has already refused a `solve` whose objects aren't in order or reachable from its goal.
+ */
+function keepCarried(node: Node, solve: Extract<Call, { type: "solve" }>) {
+  if (!solve.objects) return;
+  put(node, solve.goal);
+  for (const object of solve.objects) put(node, object);
+}
+
 /** `object` stored in `node` for `fetch`, by its content hash. */
 export function put(node: Node, object: CronchObject): Hash {
   const hash = cronch.contentHash(object);
@@ -184,6 +194,7 @@ function failure(reason: string, detail?: Uint8Array): Outcome {
 /** The result of a call whose requirements this node understands (core.md, Sections 6.1, 6.2 and 6.5). */
 async function resultOf(node: Node, call: Call, signer: string | undefined): Promise<Outcome> {
   if (call.type === "solve") {
+    keepCarried(node, call);
     return (await node.solve(call.goal, signer)) ?? failure("unsolved");
   }
   if (call.type === "fetch") {

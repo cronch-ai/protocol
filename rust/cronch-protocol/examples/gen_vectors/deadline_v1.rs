@@ -2,7 +2,7 @@
 
 use super::{carrying, example_goal, hex, m, nonce, t, u, unhex, Json};
 use cronch_protocol::cbor;
-use cronch_protocol::{deadline, Call, Deadline, Envelope, Payload};
+use cronch_protocol::{deadline, Call, Deadline, Envelope, Payload, Solve};
 use serde_json::json;
 
 pub fn vectors() -> Json {
@@ -43,7 +43,10 @@ pub fn vectors() -> Json {
     ];
     let mut out = Vec::new();
     for (name, deadline, required) in valid {
-        let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
+        let mut envelope = Envelope::new(
+            nonce(),
+            Payload::Call(Call::Solve(Solve::new(example_goal()))),
+        );
         deadline.attach(&mut envelope, required);
         let bytes = envelope.encode();
         let decoded = Envelope::decode(&bytes).unwrap();

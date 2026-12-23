@@ -5,7 +5,7 @@ use super::{checker, example_check_run, secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
 use cronch_protocol::{
-    role, Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Tool, Verdict,
+    role, Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Solve, Tool, Verdict,
 };
 use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
@@ -116,7 +116,12 @@ fn replaced(mut envelope: Envelope, data: Signed) -> Envelope {
 
 pub fn vectors() -> Json {
     let goal = example_goal();
-    let call = || Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
+    let call = || {
+        Envelope::new(
+            nonce(),
+            Payload::Call(Call::Solve(Solve::new(goal.clone()))),
+        )
+    };
     let sign = |mut envelope: Envelope, secret: &SecretKey, audience, required| {
         signed::sign(&mut envelope, secret, audience, required).unwrap();
         envelope

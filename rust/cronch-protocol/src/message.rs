@@ -43,7 +43,7 @@ use crate::wire::{
     lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted, spec_requirement,
     text_sv, utf8,
 };
-use alloc::collections::BTreeMap;
+use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
 use alloc::vec::Vec;
 use vstd::prelude::*;
@@ -112,15 +112,18 @@ pub enum Payload {
 #[cfg_attr(
     feature = "tsify",
     tsify(
-        type = "{ type: \"solve\", goal: { type: \"goal\" } & Goal } | { type: \"fetch\", hash: Hash } | Extension"
+        type = "{ type: \"solve\", goal: { type: \"goal\" } & Goal, objects?: CronchObject[] } | { type: \"fetch\", hash: Hash } | Extension"
     )
 )]
 pub enum Call {
     /// Work on a goal: a construction, complete or partial, or a failure.
     Solve(
-        #[cfg_attr(feature = "serde", serde(with = "crate::serialization::goal_field"))]
-        #[cfg_attr(feature = "tsify", tsify(type = "{ goal: { type: \"goal\" } & Goal }"))]
-        Goal,
+        #[cfg_attr(feature = "serde", serde(with = "crate::serialization::solve_fields"))]
+        #[cfg_attr(
+            feature = "tsify",
+            tsify(type = "{ goal: { type: \"goal\" } & Goal, objects?: CronchObject[] }")
+        )]
+        Solve,
     ),
     /// The object with this content hash, `NotFound`, or a failure.
     Fetch(
@@ -130,6 +133,39 @@ pub enum Call {
     ),
     #[cfg_attr(feature = "serde", serde(untagged))]
     Extension(Extension),
+}
+
+/// A goal, and the objects it links that the requester supplies: each reachable from the goal,
+/// strictly ascending by content hash. `Solve::carrying` keeps them so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Solve {
+    goal: Goal,
+    objects: Vec<Object>,
+}
+
+impl Solve {
+    /// A `solve` for `goal` that carries no objects.
+    pub fn new(goal: Goal) -> (s: Solve)
+        ensures
+            s@ == (SSolve { goal: goal@, objects: Seq::empty() }),
+    {
+        let s = Solve { goal, objects: Vec::new() };
+        proof {
+            assert(s@.objects =~= Seq::<SObject>::empty());
+        }
+        s
+    }
+
+    pub fn goal(&self) -> (g: &Goal)
+        ensures
+            g@ == self@.goal,
+    {
+        &self.goal
+    }
+
+    pub fn objects(&self) -> &[Object] {
+        self.objects.as_slice()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -484,6 +520,108 @@ fn requirements(items: Vec<Value>, ext: &BTreeMap<String, Vec<u8>>) -> (r: Resul
     Ok(out)
 }
 
+/// One decoded object matches `x` at every depth at which `x` is well formed.
+pub open spec fn decodes_to(x: SValue, o: SObject) -> bool {
+    forall|d: nat| #[trigger] wf(x, d) ==> x == object_sv(o)
+}
+
+/// The objects of a `solve`'s `objects`, in the order given.
+fn objects_from_value(value: Value) -> (r: Result<Vec<Object>, Error>)
+    ensures
+        r matches Ok(os) ==> forall|d: nat| #[trigger]
+            wf(view_value(value), d) ==> view_value(value) == objects_sv(view_objects(os@)),
+{
+    let ghost v = view_value(value);
+    let items = wire::to_array(value)?;
+    let ghost all = view_items(items@);
+    let ghost orig = items@;
+    let ghost n = items@.len() as int;
+    proof {
+        lemma_view_items_index(items@);
+    }
+    let mut items = wire::reversed(items);
+    let mut out: Vec<Object> = Vec::new();
+    let ghost mut k: int = 0;
+    loop
+        invariant
+            0 <= k <= n,
+            all.len() == n,
+            orig.len() == n,
+            v == SValue::Array(all),
+            forall|j: int| 0 <= j < n ==> #[trigger] all[j] == view_value(orig[j]),
+            items@ == orig.subrange(k, n).reverse(),
+            out@.len() == k,
+            forall|j: int| 0 <= j < k ==> #[trigger] decodes_to(all[j], out@[j]@),
+        ensures
+            k == n,
+        decreases n - k,
+    {
+        let item = match items.pop() {
+            Some(x) => x,
+            None => {
+                proof {
+                    assert(orig.subrange(k, n).len() == 0);
+                }
+                break;
+            },
+        };
+        proof {
+            assert(orig.subrange(k, n).reverse().last() == orig[k]);
+            assert(items@ =~= orig.subrange(k + 1, n).reverse());
+        }
+        let o = Object::from_value(item)?;
+        proof {
+            assert(decodes_to(all[k], o@));
+        }
+        out.push(o);
+        proof {
+            k = k + 1;
+        }
+    }
+    proof {
+        assert forall|d: nat| #[trigger] wf(v, d) implies v == objects_sv(view_objects(out@)) by {
+            lemma_wf_items_index(all, (d - 1) as nat);
+            assert forall|j: int| 0 <= j < n implies all[j] == object_sv(view_objects(out@)[j]) by {
+                assert(decodes_to(all[j], out@[j]@));
+                assert(wf(all[j], (d - 1) as nat));
+            }
+            assert(all =~= view_objects(out@).map_values(|o: SObject| object_sv(o)));
+        }
+    }
+    Ok(out)
+}
+
+/// `objects` as a value.
+fn objects_to_value(os: &[Object]) -> (v: Value)
+    ensures
+        view_value(v) == objects_sv(view_objects(os@)),
+{
+    let mut items: Vec<Value> = Vec::new();
+    let mut i: usize = 0;
+    while i < os.len()
+        invariant
+            i <= os.len(),
+            items@.len() == i,
+            forall|j: int| 0 <= j < i ==> view_value(#[trigger] items@[j]) == object_sv(os@[j]@),
+        decreases os.len() - i,
+    {
+        items.push(os[i].to_value());
+        i = i + 1;
+    }
+    proof {
+        lemma_view_items_index(items@);
+        assert(view_items(items@) =~= view_objects(os@).map_values(|o: SObject| object_sv(o)));
+    }
+    Value::Array(items)
+}
+
+/// Whether `objects` ascend strictly by content hash, and each is reachable from `goal`.
+#[verifier::external_body]
+fn carried(goal: &Goal, objects: &[Object]) -> bool {
+    let hashes: Vec<Hash> = objects.iter().map(Object::content_hash).collect();
+    hashes.windows(2).all(|w| w[0] < w[1]) && unreached(goal, objects, &hashes).is_none()
+}
+
 impl Payload {
     fn from_value(value: Value) -> (r: Result<Payload, Error>)
         ensures
@@ -521,6 +659,7 @@ impl Payload {
         }
     }
 
+    #[verifier::spinoff_prover]
     fn solve(mut f: Fields, Ghost(v): Ghost<SValue>) -> (r: Result<Payload, Error>)
         requires
             f.inv(),
@@ -531,20 +670,40 @@ impl Payload {
             r matches Ok(p) ==> forall|d: nat| #[trigger] wf(v, d) ==> v == payload_sv(p@),
     {
         let ghost orig = f.orig@;
-        proof {
-            lemma_message_keys();
-        }
         let gv = f.required("goal")?;
         let ghost goal_v = view_value(gv);
         let goal = Goal::from_value(gv)?;
+        let ov = f.optional("objects");
+        let ghost carries = ov is Some;
+        let ghost objects_v = if carries {
+            view_value(ov->Some_0)
+        } else {
+            SValue::Array(seq![])
+        };
+        let objects = match ov {
+            Some(x) => {
+                let os = objects_from_value(x)?;
+                if os.is_empty() {
+                    return Err(Error::Invalid("`objects` is empty"));
+                }
+                os
+            },
+            None => Vec::new(),
+        };
         f.finish()?;
-        let p = Payload::Call(Call::Solve(goal));
+        if !carried(&goal, objects.as_slice()) {
+            return Err(
+                Error::Invalid(
+                    "a carried object out of order, repeated, or not reachable from the goal",
+                ),
+            );
+        }
+        let s = Solve { goal, objects };
+        let p = Payload::Call(Call::Solve(s));
         proof {
-            let c = seq![(utf8("goal"), goal_sv(goal@)), (utf8("type"), text_sv("solve"@))];
             reveal(payload_sv);
             assert forall|d: nat| #[trigger] wf(v, d) implies v == payload_sv(p@) by {
-                lemma_entry_wf(orig, utf8("goal"), goal_v, d);
-                lemma_map_is(orig, c, d);
+                lemma_solve_value(orig, s@, goal_v, objects_v, carries, d);
             }
         }
         Ok(p)
@@ -698,6 +857,55 @@ fn namespace(value: Value) -> (r: Result<String, Error>)
 
 // ---------------------------------------------------------------------------------------
 // Decoding gives back the value
+
+proof fn lemma_solve_keys()
+    ensures
+        key_lt(utf8("goal"), utf8("type")),
+        key_lt(utf8("type"), utf8("objects")),
+{
+    broadcast use vstd::string::group_string_axioms;
+
+    reveal_strlit("goal");
+    reveal_strlit("type");
+    reveal_strlit("objects");
+    assert(is_ascii("goal"));
+    assert(is_ascii("type"));
+    assert(is_ascii("objects"));
+    assert(utf8("goal") =~= seq![103u8, 111, 97, 108]);
+    assert(utf8("type") =~= seq![116u8, 121, 112, 101]);
+    assert(utf8("objects") =~= seq![111u8, 98, 106, 101, 99, 116, 115]);
+    lemma_short_key_lt(utf8("goal"), utf8("type"));
+    lemma_short_key_lt(utf8("type"), utf8("objects"));
+}
+
+/// A well-formed `solve` map with a goal, and objects if it carries any, is that `solve`.
+proof fn lemma_solve_value(
+    orig: Seq<(Seq<u8>, SValue)>,
+    s: SSolve,
+    goal_v: SValue,
+    objects_v: SValue,
+    carries: bool,
+    d: nat,
+)
+    requires
+        wf(SValue::Map(orig), d),
+        orig.contains((utf8("goal"), goal_v)),
+        orig.contains((utf8("type"), text_sv("solve"@))),
+        forall|e: nat| #[trigger] wf(goal_v, e) ==> goal_v == goal_sv(s.goal),
+        carries ==> orig.contains((utf8("objects"), objects_v)),
+        carries ==> forall|e: nat| #[trigger] wf(objects_v, e) ==> objects_v == objects_sv(s.objects),
+        carries <==> s.objects.len() > 0,
+        orig.len() == if carries { 3int } else { 2int },
+    ensures
+        orig == solve_entries(s),
+{
+    lemma_solve_keys();
+    lemma_entry_wf(orig, utf8("goal"), goal_v, d);
+    if carries {
+        lemma_entry_wf(orig, utf8("objects"), objects_v, d);
+    }
+    lemma_map_is(orig, solve_entries(s), d);
+}
 
 proof fn lemma_failure_keys()
     ensures
@@ -970,9 +1178,14 @@ pub ghost enum SPayload {
 }
 
 pub ghost enum SCall {
-    Solve(SGoal),
+    Solve(SSolve),
     Fetch(Hash),
     Extension(SExtension),
+}
+
+pub ghost struct SSolve {
+    pub goal: SGoal,
+    pub objects: Seq<SObject>,
 }
 
 pub ghost struct SResponse {
@@ -1046,12 +1259,25 @@ impl View for Outcome {
     }
 }
 
+impl View for Solve {
+    type V = SSolve;
+
+    closed spec fn view(&self) -> SSolve {
+        SSolve { goal: self.goal@, objects: view_objects(self.objects@) }
+    }
+}
+
+/// Each object as a value.
+pub open spec fn view_objects(os: Seq<Object>) -> Seq<SObject> {
+    os.map_values(|o: Object| o@)
+}
+
 impl View for Call {
     type V = SCall;
 
     open spec fn view(&self) -> SCall {
         match self {
-            Call::Solve(g) => SCall::Solve(g@),
+            Call::Solve(s) => SCall::Solve(s@),
             Call::Fetch(h) => SCall::Fetch(*h),
             Call::Extension(e) => SCall::Extension(e@),
         }
@@ -1136,14 +1362,30 @@ pub open spec fn payload_sv(p: SPayload) -> SValue {
                 (utf8("request"), hash_sv(r.request)),
             ],
         ),
-        SPayload::Call(SCall::Solve(g)) => SValue::Map(
-            seq![(utf8("goal"), goal_sv(g)), (utf8("type"), text_sv("solve"@))],
-        ),
+        SPayload::Call(SCall::Solve(s)) => SValue::Map(solve_entries(s)),
         SPayload::Call(SCall::Fetch(h)) => SValue::Map(
             seq![(utf8("hash"), hash_sv(h)), (utf8("type"), text_sv("fetch"@))],
         ),
         SPayload::Call(SCall::Extension(e)) => extension_sv(e),
         SPayload::Object(x) => object_sv(x),
+    }
+}
+
+/// `objects`: an array of the objects, in the order given.
+pub open spec fn objects_sv(os: Seq<SObject>) -> SValue {
+    SValue::Array(os.map_values(|o: SObject| object_sv(o)))
+}
+
+/// A `solve`'s entries: `objects` only if it carries any.
+pub open spec fn solve_entries(s: SSolve) -> Seq<(Seq<u8>, SValue)> {
+    if s.objects.len() == 0 {
+        seq![(utf8("goal"), goal_sv(s.goal)), (utf8("type"), text_sv("solve"@))]
+    } else {
+        seq![
+            (utf8("goal"), goal_sv(s.goal)),
+            (utf8("type"), text_sv("solve"@)),
+            (utf8("objects"), objects_sv(s.objects)),
+        ]
     }
 }
 
@@ -1304,16 +1546,16 @@ impl Payload {
         reveal(payload_sv);
         match self {
             Payload::Object(o) => o.to_value(),
-            Payload::Call(Call::Solve(goal)) => {
+            Payload::Call(Call::Solve(s)) => {
                 let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
-                es.push(entry("goal", goal.to_value()));
+                es.push(entry("goal", s.goal.to_value()));
                 es.push(entry("type", wire::text("solve")));
+                if !s.objects.is_empty() {
+                    es.push(entry("objects", objects_to_value(s.objects.as_slice())));
+                }
                 proof {
                     lemma_view_entries_index(es@);
-                    assert(view_entries(es@) =~= seq![
-                        (utf8("goal"), goal_sv(goal@)),
-                        (utf8("type"), text_sv("solve"@)),
-                    ]);
+                    assert(view_entries(es@) =~= solve_entries(s@));
                 }
                 Value::Map(es)
             },
@@ -2104,6 +2346,41 @@ impl Failure {
         Failure {
             reason: Reason::Unsupported,
             detail,
+        }
+    }
+}
+
+impl Solve {
+    /// A `solve` for `goal` carrying `objects`, put in order of content hash, each once. An
+    /// object not reachable from the goal is an error: a receiver would discard the message.
+    pub fn carrying(goal: Goal, objects: Vec<Object>) -> Result<Solve, Error> {
+        let mut keyed: Vec<(Hash, Object)> =
+            objects.into_iter().map(|o| (o.content_hash(), o)).collect();
+        keyed.sort_by_key(|a| a.0);
+        keyed.dedup_by(|a, b| a.0 == b.0);
+        let (hashes, objects): (Vec<Hash>, Vec<Object>) = keyed.into_iter().unzip();
+        match unreached(&goal, &objects, &hashes) {
+            Some(_) => Err(Error::Invalid(
+                "a carried object not reachable from the goal",
+            )),
+            None => Ok(Solve { goal, objects }),
+        }
+    }
+}
+
+/// The first of `objects` (whose content hashes are `hashes`) that is not reachable from `goal`
+/// through links of the goal and of the others.
+fn unreached(goal: &Goal, objects: &[Object], hashes: &[Hash]) -> Option<usize> {
+    let mut reached: BTreeSet<Hash> = Object::Goal(goal.clone()).links().into_iter().collect();
+    let mut done = alloc::vec![false; objects.len()];
+    loop {
+        let next = (0..objects.len()).find(|&i| !done[i] && reached.contains(&hashes[i]));
+        match next {
+            Some(i) => {
+                done[i] = true;
+                reached.extend(objects[i].links());
+            }
+            None => return done.iter().position(|d| !d),
         }
     }
 }
