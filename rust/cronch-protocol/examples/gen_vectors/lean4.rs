@@ -429,6 +429,10 @@ fn dotted(n: &Name) -> String {
         .join(".")
 }
 
+fn dotted_name(s: &str) -> Name {
+    s.split('.').map(|p| NamePart::Str(p.into())).collect()
+}
+
 pub fn ref_json(r: &Ref) -> Json {
     match r {
         Ref::Def(h) => json!(["def", h.to_string()]),
@@ -559,6 +563,7 @@ pub fn vectors(dir: &Path) -> Json {
         "lean4/annotations.ndjson",
         translation(dir, "lean4/annotations.ndjson"),
     );
+    pool.insert("lean4/names.ndjson", translation(dir, "lean4/names.ndjson"));
     for file in RELEASE_2_EXPORTS {
         pool.insert(file, translation(dir, file));
     }
@@ -1072,7 +1077,11 @@ pub fn vectors(dir: &Path) -> Json {
                 );
                 b.finish(0)
             },
-            item: Item::Opaque { ty: 0, value: 1 },
+            item: Item::Opaque {
+                name: dotted_name("cites"),
+                ty: 0,
+                value: 1,
+            },
         }),
     ));
     let quot = definition_of(builtins, "Quot");
@@ -1312,12 +1321,18 @@ pub fn vectors(dir: &Path) -> Json {
     );
     let cheat = Kernel {
         table: expr(&eq_nat(nat("2"), nat("3")), 0).table,
-        item: Item::Axiom { ty: 0 },
+        item: Item::Axiom {
+            name: dotted_name("cheat"),
+            ty: 0,
+        },
     };
     let cheat = {
         let ty = cheat.table.exprs.len() - 1;
         Kernel {
-            item: Item::Axiom { ty },
+            item: Item::Axiom {
+                name: dotted_name("cheat"),
+                ty,
+            },
             ..cheat
         }
     };
@@ -1353,7 +1368,10 @@ pub fn vectors(dir: &Path) -> Json {
                 term(&mut b, &c("Nat"));
                 b.finish(0)
             },
-            item: Item::Axiom { ty: 0 },
+            item: Item::Axiom {
+                name: dotted_name("illTyped"),
+                ty: 0,
+            },
         };
         let ty = k
             .table
@@ -1559,6 +1577,74 @@ pub fn vectors(dir: &Path) -> Json {
             Some(true),
         ));
     }
+
+    // Names.lean: types, constructors and opaques carry their names, so `LT` and `LE` are two
+    // objects, and the `rfl` proof of `@LT = @LT` doesn't prove `@LT = @LE`. Definitions don't:
+    // `one` and `uno` are one object.
+    let names = &pool["lean4/names.ndjson"];
+    for (a, b) in [
+        ("LT", "LE"),
+        ("LT.mk", "LE.mk"),
+        ("Point", "Pair"),
+        ("secretA", "secretB"),
+    ] {
+        assert_ne!(named(names, a), named(names, b), "{a} {b}");
+    }
+    assert_eq!(named(names, "one"), named(names, "uno"));
+    assert_ne!(
+        construction_of(names, "point_comm").1,
+        construction_of(names, "pair_comm").1
+    );
+    for (proof, goal, accepted) in [
+        ("lt_is_lt", "lt_is_lt", true),
+        ("lt_is_lt", "lt_is_le", false),
+        ("a_is_a", "a_is_a", true),
+        ("a_is_a", "a_is_b", false),
+        ("point_comm", "point_comm", true),
+        ("point_comm", "pair_comm", false),
+        ("one_is_uno", "one_is_uno", true),
+    ] {
+        let (c, _) = construction_of(names, proof);
+        let (_, g) = construction_of(names, goal);
+        compositions.push(composition_vector(
+            &format!("the proof of {proof} of Names.lean, checked against the goal of {goal}"),
+            Composition {
+                goal: g,
+                construction: c,
+                objects: vec![],
+                translations: vec!["lean4/names.ndjson"],
+                filling: vec![],
+            },
+            &pool,
+            Some(accepted),
+        ));
+    }
+    let secret = definition_of(names, "secretA");
+    out.push(definition_vector(
+        "an opaque without its name",
+        &Definition {
+            body: {
+                let mut v = secret.body.clone();
+                entries(&mut v).retain(|(k, _)| k != b"name");
+                v
+            },
+            ..secret.clone()
+        },
+    ));
+    let point = definition_of(names, "Point");
+    out.push(definition_vector(
+        "an inductive block whose constructor has its type's name",
+        &Definition {
+            body: {
+                let mut k = kernel_of(&point.body);
+                if let Item::Inductive { types, .. } = &mut k.item {
+                    types[0].ctors[0].name = types[0].name.clone();
+                }
+                k.to_value()
+            },
+            ..point.clone()
+        },
+    ));
 
     // A theorem whose export only 4.37.0-rc1's kernel accepts (EtaPartial.lean); 4.35.0's kernel
     // rejects the same export. The two kernels are two checkers that disagree.

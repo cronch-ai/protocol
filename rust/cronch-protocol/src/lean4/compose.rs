@@ -329,14 +329,18 @@ pub fn export(
             return Ok(key_name(&(*h, None)));
         }
         let mut n = key_name(&(*h, None));
-        if let Some(i) = position {
-            let (k, _) = forms
-                .get(&(*h, None))
-                .ok_or(Error::Invalid("an object that is missing"))?;
-            n.extend(
+        let (k, _) = forms
+            .get(&(*h, None))
+            .ok_or(Error::Invalid("an object that is missing"))?;
+        match (position, &k.item) {
+            (Some(i), _) => n.extend(
                 member_suffix(k, i)
                     .ok_or(Error::Invalid("a position its definition doesn't have"))?,
-            );
+            ),
+            (None, Item::Opaque { name, .. } | Item::Axiom { name, .. }) => {
+                n.extend(name.iter().cloned())
+            }
+            _ => {}
         }
         Ok(n)
     };
@@ -475,31 +479,32 @@ fn check_kind_refs(k: &Kernel, forms: &Forms, modes: &BTreeMap<Key, Mode>) -> Re
     Ok(())
 }
 
-/// The components after the object's own name of the member at `position`.
+/// The components after the object's own name of the member at `position`: a type's or
+/// constructor's own name, and a recursor's type's name followed by `rec` or `rec_k`.
 fn member_suffix(k: &Kernel, position: u64) -> Option<Vec<NamePart>> {
     match &k.item {
         Item::Inductive { types, recs, .. } => {
             let mut i = usize::try_from(position).ok()?;
-            if i < types.len() {
-                return Some(vec![NamePart::Num(i as u64)]);
+            if let Some(ty) = types.get(i) {
+                return Some(ty.name.clone());
             }
             i -= types.len();
-            for (t, ty) in types.iter().enumerate() {
-                if i < ty.ctors.len() {
-                    return Some(vec![NamePart::Num(t as u64), NamePart::Num(i as u64)]);
+            for ty in types {
+                if let Some(c) = ty.ctors.get(i) {
+                    return Some(c.name.clone());
                 }
                 i -= ty.ctors.len();
             }
-            if i < types.len().min(recs.len()) {
-                Some(vec![NamePart::Num(i as u64), NamePart::Str("rec".into())])
+            let (ty, rec) = if i < types.len().min(recs.len()) {
+                (types.get(i)?, String::from("rec"))
             } else if i < recs.len() {
-                Some(vec![
-                    NamePart::Num(0),
-                    NamePart::Str(format!("rec_{}", i - types.len() + 1)),
-                ])
+                (types.first()?, format!("rec_{}", i - types.len() + 1))
             } else {
-                None
-            }
+                return None;
+            };
+            let mut n = ty.name.clone();
+            n.push(NamePart::Str(rec));
+            Some(n)
         }
         Item::Quot { consts } => {
             (position < consts.len() as u64).then(|| vec![NamePart::Num(position)])
@@ -791,12 +796,12 @@ impl Writer {
                 };
                 format!("{{\"def\":{{\"all\":[{c}],\"hints\":{h},\"levelParams\":{lp},\"name\":{c},\"safety\":\"safe\",\"type\":{},\"value\":{}}}}}", ex[*ty], ex[*value])
             }
-            Item::Opaque { ty, value } => {
+            Item::Opaque { ty, value, .. } => {
                 let ex = self.part(first, &[*ty, *value], &ups, ref_name)?;
                 let lp = lps(self, &ups);
                 format!("{{\"opaque\":{{\"all\":[{c}],\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{c},\"type\":{},\"value\":{}}}}}", ex[*ty], ex[*value])
             }
-            Item::Axiom { ty } => {
+            Item::Axiom { ty, .. } => {
                 let ex = self.part(first, &[*ty], &ups, ref_name)?;
                 let lp = lps(self, &ups);
                 format!("{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{c},\"type\":{}}}}}", ex[*ty])
