@@ -1,0 +1,85 @@
+{
+  "kind": "reencode",
+  "families": [
+    "lean4"
+  ],
+  "hand_written": [],
+  "changes": {
+    "http.json[vectors]": {
+      "changed": {
+        "hex": 38,
+        "hex,languages": 2
+      }
+    },
+    "lean4-identity.json[sources]": {
+      "changed": {
+        "fixed,identity,identity_key": 1,
+        "identity,identity_key": 1
+      }
+    },
+    "lean4-identity.json[vectors]": {
+      "changed": {
+        "goal,identity,identity_key": 15
+      }
+    },
+    "lean4.json": {
+      "changed": {
+        "fields": [
+          "base",
+          "base_hash",
+          "family",
+          "family_hash",
+          "languages",
+          "programs"
+        ]
+      }
+    },
+    "lean4.json[compositions]": {
+      "added": 7,
+      "changed": {
+        "axioms,construction,export_sha256,goal,language,objects": 1,
+        "construction,export_sha256,filling,goal,language": 8,
+        "construction,export_sha256,filling,goal,language,objects": 2,
+        "construction,export_sha256,goal,language": 14,
+        "construction,export_sha256,goal,language,objects": 3,
+        "construction,export_sha256,goal,language,objects,open": 1,
+        "construction,export_sha256,goal,language,open": 10,
+        "construction,filling,goal,language,objects": 1,
+        "construction,filling,goal,module,objects": 1,
+        "construction,filling,goal,objects": 2,
+        "construction,goal": 1,
+        "construction,goal,language": 2,
+        "construction,goal,language,objects": 3,
+        "construction,goal,module,objects": 1,
+        "construction,goal,module,objects,open": 1,
+        "construction,goal,objects": 2,
+        "goal": 2,
+        "goal,objects": 1
+      }
+    },
+    "lean4.json[definitions]": {
+      "changed": {
+        "axioms,definition,export_sha256,language,objects": 1,
+        "definition,export_sha256,language": 2,
+        "definition,export_sha256,language,objects": 2,
+        "definition,export_sha256,language,open": 1,
+        "definition,language": 2,
+        "definition,language,objects": 1
+      }
+    },
+    "lean4.json[translations]": {
+      "added": 1,
+      "changed": {
+        "language,objects,refs": 7
+      }
+    },
+    "lean4.json[vectors]": {
+      "added": 2,
+      "changed": {
+        "construction,goal": 9,
+        "definition": 13,
+        "goal": 33
+      }
+    }
+  }
+}
