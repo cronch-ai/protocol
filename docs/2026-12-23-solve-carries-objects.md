@@ -118,16 +118,12 @@ One PR each, in order:
    "Start a private task" buttons stay disabled for now (Nolan, 12-23).
 3. Tactic: the helper's free lookup sends the goal's objects outside the node's languages.
 
-## Open questions
+## Decided (Nolan, 2026-12-23)
 
-1. **Should a node keep the goal of an unsigned `solve`?** The protocol leaves it to the node
-   (rule 5). For the platform, I recommend yes: it is what gives the goal a page, and rule 1
-   bounds what it keeps to one goal and what that goal links. A node can still refuse to keep
-   anything, for example past a size.
-2. **Should a node say which objects it lacks?** For example a failure `missing` that lists
-   them, so a requester can send only those. I recommend not now. Rule 6 already gets
-   `double_even` down to one object, and a requester that can't tell sends a little more. It can
-   be added later without breaking anyone.
-3. **A carried object that isn't reachable: discard the message, or ignore the object?** I
-   recommend discard (rule 1). It is the same as every other malformed message, and a sender
-   learns at once that it built the request wrong.
+1. **A node keeps the goal of an unsigned `solve`.** For the platform, yes: that is what gives the
+   goal a page. Rule 1 bounds what it keeps to one goal and what that goal links. A node can still
+   refuse to keep anything, for example past a size.
+2. **No `missing` failure for now.** Rule 6 gets `double_even` down to one object. Nolan expects
+   we may need it, so it is tracked in issue 195.
+3. **A carried object that isn't reachable: the message is discarded** (rule 1), like every other
+   malformed message.
