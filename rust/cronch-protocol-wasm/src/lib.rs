@@ -420,6 +420,18 @@ pub fn content_hash(
     Ok(valid_object(&object)?.content_hash().to_string())
 }
 
+/// The content hashes `object` links to, in the order its links appear.
+#[wasm_bindgen(js_name = linksOf, unchecked_return_type = "Hash[]")]
+pub fn links_of(
+    #[wasm_bindgen(unchecked_param_type = "CronchObject")] object: JsValue,
+) -> Result<Vec<String>> {
+    Ok(valid_object(&object)?
+        .links()
+        .iter()
+        .map(Hash::to_string)
+        .collect())
+}
+
 #[wasm_bindgen(js_name = decodeEnvelope, unchecked_return_type = "Envelope")]
 pub fn decode_envelope(bytes: &[u8]) -> Result<JsValue> {
     Ok(to_js(&Envelope::decode(bytes).map_err(rejection)?))
@@ -486,6 +498,39 @@ pub fn not_understood(
     match f.not_understood() {
         None => Ok(JsValue::UNDEFINED),
         Some(r) => Ok(to_js(&r.map_err(rejection)?)),
+    }
+}
+
+/// The `missing` failure listing `hashes`, put in order, each once. Throws a `TypeError` if
+/// there are none, or one is not a hash.
+#[wasm_bindgen(js_name = missingObjects, unchecked_return_type = "Outcome")]
+pub fn missing_objects(
+    #[wasm_bindgen(unchecked_param_type = "Hash[]")] hashes: Vec<String>,
+) -> Result<JsValue> {
+    let hashes = hashes
+        .iter()
+        .map(|h| h.parse::<Hash>().map_err(|e| type_error(&format!("{e}"))))
+        .collect::<Result<Vec<Hash>>>()?;
+    let failure = Failure::missing(hashes).ok_or_else(|| type_error("no hashes"))?;
+    Ok(to_js(&Outcome::Failure(failure)))
+}
+
+/// The content hashes a `missing` failure lists, ascending. `undefined` for a result that is not
+/// a `missing` failure. Throws a `CronchError` if it has no detail or the detail is not a list of
+/// hashes in order, so that the requester discards the response.
+#[wasm_bindgen(js_name = lacks, unchecked_return_type = "Hash[] | undefined")]
+pub fn lacks(
+    #[wasm_bindgen(unchecked_param_type = "Outcome")] outcome: JsValue,
+) -> Result<JsValue> {
+    let Outcome::Failure(f) = from_js::<Outcome>(&outcome)? else {
+        return Ok(JsValue::UNDEFINED);
+    };
+    match f.lacks() {
+        None => Ok(JsValue::UNDEFINED),
+        Some(r) => {
+            let hashes: Vec<String> = r.map_err(rejection)?.iter().map(Hash::to_string).collect();
+            Ok(to_js(&hashes))
+        }
     }
 }
 

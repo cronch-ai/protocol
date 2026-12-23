@@ -1,5 +1,5 @@
 {
-  "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise. A valid response whose result is an `unsupported` failure gives in `not_understood` the requirements its detail lists (none if it has no detail), or has `discard` true if its detail does not conform to Section 5.3, so that a requester MUST discard it (Section 6.3).",
+  "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise. A valid response whose result is an `unsupported` failure gives in `not_understood` the requirements its detail lists (none if it has no detail), or has `discard` true if its detail does not conform to Section 5.3, so that a requester MUST discard it (Section 6.3). A valid response whose result is a `missing` failure gives in `missing` the content hashes its detail lists, or has `discard` true if it has no detail or its detail does not conform to Section 5.3.",
   "vectors": [
     {
       "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550000102030405060708090a0b0c0d0e0f677061796c6f6164a264676f616ca36473706563a264746578747819666f72616c6c206120622c2061202b2062203d2062202b206164747970656c6578616d706c652f74657874647479706564676f616c686c616e6775616765d82a58250001711220f7303df18f2fdc6f9d2bc2c92454f8c908d8be414925e1f0d1db6cd32133648e647479706565736f6c76656776657273696f6e0168726571756972656480",
@@ -99,6 +99,73 @@
       "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c4b81696578616d706c652d6266726561736f6e6b756e737570706f72746564677265717565737458221220a26cff1062a477c6fcefca5355824de1d1b22b77104eb5c02d3d6cb78e3fe68c6776657273696f6e0168726571756972656480",
       "name": "response: unsupported, a detail that isn't a requirement, to discard",
       "request_hash": "bafyreicuyk7kfx5lzkqexpcuaz4jmx53addfuohxiklcxrenge6zcoqvly",
+      "valid": true
+    },
+    {
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550000102030405060708090a0b0c0d0e0f677061796c6f6164a264676f616ca36473706563a3647265667381d82a58250001711220167e6a85133ff3773936d6bcaa87b385917dcf9fd694bd645e9f2491c60ba4aa64746578747819666f72616c6c206c2c20536f727465642028736f7274206c2964747970656c6578616d706c652f65787072647479706564676f616c686c616e6775616765d82a58250001711220f7303df18f2fdc6f9d2bc2c92454f8c908d8be414925e1f0d1db6cd32133648e647479706565736f6c76656776657273696f6e0168726571756972656480",
+      "name": "solve of a goal, carrying nothing",
+      "request_hash": "bafyreifzr3d7ig7554f7k3lm36wm6vnua3pz7oxlvkfizpjfk4zskdwr4y",
+      "valid": true
+    },
+    {
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c58258158221220167e6a85133ff3773936d6bcaa87b385917dcf9fd694bd645e9f2491c60ba4aa66726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "missing": [
+        "bafyreiawpzvikez76n3tsnwwxsvipm4fsf647h6wss6wixu7esi4mc5evi"
+      ],
+      "name": "response: missing, listing the definition the goal links",
+      "request_hash": "bafyreig3t4mxnsbxjflia3ay73xknooqaojvaqyztc43wkrksyux2my3wi",
+      "valid": true
+    },
+    {
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c58498258221220167e6a85133ff3773936d6bcaa87b385917dcf9fd694bd645e9f2491c60ba4aa58221220e06e2d5ee9ef02736e21e8fb157b32ba05da10508ecaaa2a062d00e43e3b8edf66726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "missing": [
+        "bafyreiawpzvikez76n3tsnwwxsvipm4fsf647h6wss6wixu7esi4mc5evi",
+        "bafyreihanywv52ppajzw4ipi7mkxwmv2axnbaueozkvcubrnadsd4o4o34"
+      ],
+      "name": "response: missing, listing two hashes in ascending order",
+      "request_hash": "bafyreicwarqylyvl7mxdzsdcv3xmsnjl7eoghuyfiiulupmeue4tjlwjea",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a26474797065676661696c75726566726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, without a detail, to discard",
+      "request_hash": "bafyreica7nc66mbv4aeticupyjafrjl2ja4mvlsjfph6pm6pzop76fjph4",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c418066726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, an empty list, to discard",
+      "request_hash": "bafyreidumpfddwswd5irnl2c3lqky6ssayjxbrp37j52hbyzjgw76xeeli",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c58498258221220e06e2d5ee9ef02736e21e8fb157b32ba05da10508ecaaa2a062d00e43e3b8edf58221220167e6a85133ff3773936d6bcaa87b385917dcf9fd694bd645e9f2491c60ba4aa66726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, hashes out of order, to discard",
+      "request_hash": "bafyreia35l32jwp35wptfbivpqmx4uhspoyc7zkx3qsnvsfuhwxsywkrp4",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c58498258221220e06e2d5ee9ef02736e21e8fb157b32ba05da10508ecaaa2a062d00e43e3b8edf58221220e06e2d5ee9ef02736e21e8fb157b32ba05da10508ecaaa2a062d00e43e3b8edf66726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, a hash repeated, to discard",
+      "request_hash": "bafyreiawihsyvh6js43abuhnms4uos4pay2kjxtuzomxzfxbwhght3u7p4",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c582458221220e06e2d5ee9ef02736e21e8fb157b32ba05da10508ecaaa2a062d00e43e3b8edf66726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, a detail that isn't a list, to discard",
+      "request_hash": "bafyreidkayqjvcq2zuqaxlis2mpo46gwyhjyirt2vki4fn7z7um63iay74",
+      "valid": true
+    },
+    {
+      "discard": true,
+      "hex": "a663657874a0647479706568656e76656c6f7065656e6f6e636550101112131415161718191a1b1c1d1e1f677061796c6f6164a3647479706568726573706f6e736566726573756c74a36474797065676661696c7572656664657461696c488166536f7274656466726561736f6e676d697373696e67677265717565737458221220b98ec7f41bfdef0bf56d6cdfaccf55b406df9fbaebaa8a8cbd255733250ed1e66776657273696f6e0168726571756972656480",
+      "name": "response: missing, a detail that isn't a list of hashes, to discard",
+      "request_hash": "bafyreighmwkfn6bi6e4qzwequmplwph5me3fzmgqir43sq5l6rlvgyd7ni",
       "valid": true
     },
     {

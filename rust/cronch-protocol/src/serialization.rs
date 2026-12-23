@@ -44,6 +44,7 @@ impl<'de> Deserialize<'de> for Reason {
             "unsolved" => Reason::Unsolved,
             "unsupported" => Reason::Unsupported,
             "refused" => Reason::Refused,
+            "missing" => Reason::Missing,
             _ => Reason::Extension(reason),
         })
     }

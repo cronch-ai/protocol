@@ -41,6 +41,7 @@ struct Vector {
     request_hash: Option<String>,
     error: Option<String>,
     not_understood: Option<Vec<String>>,
+    missing: Option<Vec<String>>,
     discard: Option<bool>,
     #[cfg_attr(not(feature = "deadline"), allow(dead_code))]
     timeout_ms: Option<u64>,
@@ -348,8 +349,26 @@ fn messages() {
                         assert_eq!(v.discard, Some(true), "{}", v.name);
                         assert_eq!(v.not_understood, None, "{}", v.name);
                     }
-                    None => assert!(v.not_understood.is_none() && v.discard.is_none()),
+                    None => assert!(v.not_understood.is_none()),
                 }
+                match failure.and_then(|f| f.lacks()) {
+                    Some(Ok(hashes)) => {
+                        let hashes: Vec<String> = hashes.iter().map(|h| h.to_string()).collect();
+                        assert_eq!(v.missing, Some(hashes), "{}", v.name);
+                        assert_eq!(v.discard, None, "{}", v.name);
+                        let d = failure.unwrap().detail.as_ref().unwrap();
+                        assert!(conforms("missing-detail", d), "CDDL: {}", v.name);
+                    }
+                    Some(Err(_)) => {
+                        assert_eq!(v.discard, Some(true), "{}", v.name);
+                        assert_eq!(v.missing, None, "{}", v.name);
+                    }
+                    None => assert!(v.missing.is_none()),
+                }
+                let malformed = failure.is_some_and(|f| {
+                    matches!(f.not_understood(), Some(Err(_))) || matches!(f.lacks(), Some(Err(_)))
+                });
+                assert_eq!(v.discard.is_some(), malformed, "{}", v.name);
             }
             Err(e) => {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);

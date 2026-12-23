@@ -839,6 +839,13 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
         ))),
     );
     let extension_request = extension_call.request_hash();
+    let figure_request =
+        Envelope::new(nonce(), Payload::Call(Call::Solve(Solve::new(figure().1)))).request_hash();
+    let (sorted_def, sort_def, _) = sort_and_its_goal();
+    let (sorted_hash, sort_hash) = (sorted_def.content_hash(), sort_def.content_hash());
+    let mut descending_hashes = vec![sort_hash, sorted_hash];
+    descending_hashes.sort();
+    descending_hashes.reverse();
     let long_nonce = Envelope::new(
         vec![0xab; 64],
         Payload::Call(Call::Fetch(goal.content_hash())),
@@ -912,6 +919,48 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
         (
             "response: unsupported, a detail that isn't a requirement, to discard",
             unsupported_with(request, arr(vec![t("example-b")])),
+        ),
+        (
+            "solve of a goal, carrying nothing",
+            Envelope::new(nonce(), Payload::Call(Call::Solve(Solve::new(figure().1)))),
+        ),
+        (
+            "response: missing, listing the definition the goal links",
+            respond(figure_request, missing(vec![figure().0.content_hash()])),
+        ),
+        (
+            "response: missing, listing two hashes in ascending order",
+            respond(figure_request, missing(vec![sort_hash, sorted_hash])),
+        ),
+        (
+            "response: missing, without a detail, to discard",
+            respond(
+                figure_request,
+                Outcome::Failure(Failure {
+                    reason: Reason::Missing,
+                    detail: None,
+                }),
+            ),
+        ),
+        (
+            "response: missing, an empty list, to discard",
+            missing_with(figure_request, arr(vec![])),
+        ),
+        (
+            "response: missing, hashes out of order, to discard",
+            missing_with(figure_request, hashes_value(descending_hashes)),
+        ),
+        (
+            "response: missing, a hash repeated, to discard",
+            missing_with(figure_request, hashes_value(vec![sort_hash, sort_hash])),
+        ),
+        (
+            "response: missing, a detail that isn't a list, to discard",
+            missing_with(figure_request, mh(&sort_hash)),
+        ),
+        (
+            "response: missing, a detail that isn't a list of hashes, to discard",
+            missing_with(figure_request, arr(vec![t("Sorted")])),
         ),
         ("an extension call", extension_call),
         (
@@ -1049,6 +1098,27 @@ fn invalid_solves() -> Vec<(&'static str, &'static str, Value)> {
             solve_carrying(goal, vec![]),
         ),
     ]
+}
+
+/// A `missing` failure listing `hashes`.
+fn missing(hashes: Vec<Hash>) -> Outcome {
+    Outcome::Failure(Failure::missing(hashes).unwrap())
+}
+
+/// `hashes` as an array of byte strings, in the order given.
+fn hashes_value(hashes: Vec<Hash>) -> Value {
+    arr(hashes.iter().map(mh).collect())
+}
+
+/// A `missing` failure whose detail is `detail`, whether or not it is a valid one.
+fn missing_with(request: Hash, detail: Value) -> Envelope {
+    respond(
+        request,
+        Outcome::Failure(Failure {
+            reason: Reason::Missing,
+            detail: Some(cbor::encode(&detail)),
+        }),
+    )
 }
 
 /// An `unsupported` failure whose detail is `detail`, whether or not it is a valid one.
@@ -1346,6 +1416,14 @@ fn message_vectors() -> Json {
                 Some(Err(_)) => vector["discard"] = json!(true),
                 None => {}
             }
+            match f.lacks() {
+                Some(Ok(hashes)) => {
+                    let hashes: Vec<String> = hashes.iter().map(|h| h.to_string()).collect();
+                    vector["missing"] = json!(hashes)
+                }
+                Some(Err(_)) => vector["discard"] = json!(true),
+                None => {}
+            }
         }
         out.push(vector);
     }
@@ -1359,7 +1437,7 @@ fn message_vectors() -> Json {
         out.push(json!({ "name": name, "hex": hex(&bytes), "valid": false, "error": error }));
     }
     json!({
-        "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise. A valid response whose result is an `unsupported` failure gives in `not_understood` the requirements its detail lists (none if it has no detail), or has `discard` true if its detail does not conform to Section 5.3, so that a requester MUST discard it (Section 6.3).",
+        "description": "Messages (spec/core.md, Sections 5 and 6). A valid vector decodes as an envelope and re-encodes to the same bytes, and `request_hash` is the SHA-256 digest of its bytes. An invalid vector is well-formed in the encoding profile but is not a valid envelope, and MUST be rejected; `error` is `unsupported_version` if the only defect is the protocol version, and `invalid` otherwise. A valid response whose result is an `unsupported` failure gives in `not_understood` the requirements its detail lists (none if it has no detail), or has `discard` true if its detail does not conform to Section 5.3, so that a requester MUST discard it (Section 6.3). A valid response whose result is a `missing` failure gives in `missing` the content hashes its detail lists, or has `discard` true if it has no detail or its detail does not conform to Section 5.3.",
         "vectors": out,
     })
 }

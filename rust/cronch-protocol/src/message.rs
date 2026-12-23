@@ -39,9 +39,9 @@ use crate::trusted::{string_map_entries, string_map_get, string_map_insert};
 use crate::wire::{self, Fields};
 #[cfg(verus_only)]
 use crate::wire::{
-    entry_lt, first, hash_sv, key_before, lemma_entries_determined, lemma_entry_lt_strict,
-    lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted, spec_requirement,
-    text_sv, utf8,
+    entry_lt, first, hash_set_sv, hash_sv, key_before, lemma_entries_determined,
+    lemma_entry_lt_strict, lemma_key_before_strict, lemma_short_key_lt, lemma_wf_entries_sorted,
+    spec_requirement, text_sv, utf8,
 };
 use alloc::collections::{BTreeMap, BTreeSet};
 use alloc::string::String;
@@ -242,6 +242,8 @@ pub enum Reason {
     Unsupported,
     /// The node declines.
     Refused,
+    /// The node lacks objects the goal links. The detail lists their content hashes.
+    Missing,
     /// An extension's reason, in its namespace, such as `deadline/v1:expired`. A receiver that
     /// does not recognize one treats it as `Unsolved`.
     Extension(String),
@@ -259,6 +261,8 @@ impl Reason {
             Ok(Reason::Unsupported)
         } else if wire::str_eq(s.as_str(), "refused") {
             Ok(Reason::Refused)
+        } else if wire::str_eq(s.as_str(), "missing") {
+            Ok(Reason::Missing)
         } else if wire::is_extension_name(s.as_str().as_bytes()) {
             Ok(Reason::Extension(s))
         } else {
@@ -1227,6 +1231,7 @@ impl View for Reason {
             Reason::Unsolved => "unsolved"@,
             Reason::Unsupported => "unsupported"@,
             Reason::Refused => "refused"@,
+            Reason::Missing => "missing"@,
             Reason::Extension(s) => s@,
         }
     }
@@ -1496,6 +1501,7 @@ fn reason_text(reason: &Reason) -> (v: Value)
         Reason::Unsolved => wire::text("unsolved"),
         Reason::Unsupported => wire::text("unsupported"),
         Reason::Refused => wire::text("refused"),
+        Reason::Missing => wire::text("missing"),
         Reason::Extension(s) => wire::text(s.as_str()),
     }
 }
@@ -1716,7 +1722,8 @@ pub enum Mismatch {
     WrongKind,
     /// A fetched object whose content hash is not the one asked for.
     OtherObject,
-    /// An `unsupported` failure whose detail is not a list of requirements in key order.
+    /// An `unsupported` failure whose detail is not a list of requirements in key order, or a
+    /// `missing` failure whose detail is absent or not a list of hashes in order.
     Malformed,
 }
 
@@ -1843,8 +1850,10 @@ impl Reason {
             reveal_strlit("unsupported");
             reveal_strlit("unsolved");
             reveal_strlit("refused");
+            reveal_strlit("missing");
             assert("unsolved"@.len() != "unsupported"@.len());
             assert("refused"@.len() != "unsupported"@.len());
+            assert("missing"@.len() != "unsupported"@.len());
         }
         match self {
             Reason::Unsupported => true,
@@ -1852,6 +1861,40 @@ impl Reason {
             _ => false,
         }
     }
+}
+
+impl Reason {
+    fn is_missing(&self) -> (r: bool)
+        ensures
+            r == (self@ == "missing"@),
+    {
+        proof {
+            reveal_strlit("unsupported");
+            reveal_strlit("unsolved");
+            reveal_strlit("refused");
+            reveal_strlit("missing");
+            assert("unsolved"@.len() != "missing"@.len());
+            assert("unsupported"@.len() != "missing"@.len());
+            assert("refused"@[0] != "missing"@[0]);
+        }
+        match self {
+            Reason::Missing => true,
+            Reason::Extension(s) => wire::str_eq(s.as_str(), "missing"),
+            _ => false,
+        }
+    }
+}
+
+/// `detail` is the `missing-detail` that lists `s`: at least one hash, strictly ascending, as a
+/// single data item in the core's profile.
+pub open spec fn detail_lacks(detail: Seq<u8>, s: Set<Hash>) -> bool {
+    &&& listing(s).len() > 0
+    &&& wf(hash_set_sv(s), MAX_DEPTH as nat)
+    &&& enc(hash_set_sv(s)) == detail
+}
+
+pub open spec fn spec_missing_detail(detail: Seq<u8>) -> bool {
+    exists|s: Set<Hash>| #[trigger] detail_lacks(detail, s)
 }
 
 /// The requirements an `unsupported` failure lists: at least one, each a namespace or an
@@ -1875,6 +1918,30 @@ pub open spec fn spec_unsupported_detail(detail: Seq<u8>) -> bool {
 }
 
 impl Failure {
+    /// The content hashes a `missing` failure lists, ascending: an error if it has no detail or
+    /// its detail is not a non-empty list of hashes in strictly ascending order. `None` for any
+    /// other reason.
+    pub fn lacks(&self) -> (r: Option<Result<BTreeSet<Hash>, Error>>)
+        ensures
+            self@.reason != "missing"@ ==> r is None,
+            self@.reason == "missing"@ ==> match self@.detail {
+                None => r matches Some(Err(_)),
+                Some(d) => {
+                    &&& r matches Some(x)
+                    &&& (x is Ok <==> spec_missing_detail(d))
+                    &&& (x matches Ok(s) ==> detail_lacks(d, s@))
+                },
+            },
+    {
+        if !self.reason.is_missing() {
+            return None;
+        }
+        match &self.detail {
+            None => Some(Err(Error::Invalid("a `missing` failure without a detail"))),
+            Some(detail) => Some(missing_detail(detail.as_slice())),
+        }
+    }
+
     /// The requirements an `unsupported` failure lists: none if it has no detail, and an error if
     /// its detail is not a list of requirements in key order. `None` for any other reason.
     pub fn not_understood(&self) -> (r: Option<Result<Vec<String>, Error>>)
@@ -1897,6 +1964,52 @@ impl Failure {
             Some(detail) => Some(unsupported_detail(detail.as_slice())),
         }
     }
+}
+
+fn missing_detail(detail: &[u8]) -> (r: Result<BTreeSet<Hash>, Error>)
+    ensures
+        r is Ok <==> spec_missing_detail(detail@),
+        r matches Ok(s) ==> detail_lacks(detail@, s@),
+{
+    let ghost conforming = spec_missing_detail(detail@);
+    let ghost s0 = choose|s: Set<Hash>| #[trigger] detail_lacks(detail@, s);
+    let value = match decode_value(detail) {
+        Ok(v) => v,
+        Err(err) => {
+            proof {
+                if conforming {
+                    assert(detail_lacks(detail@, s0));
+                }
+            }
+            return Err(err);
+        },
+    };
+    let ghost v = view_value(value);
+    proof {
+        if conforming {
+            assert(detail_lacks(detail@, s0));
+            theorem_injective(v, hash_set_sv(s0));
+        }
+    }
+    let empty = match &value {
+        Value::Array(items) => items.is_empty(),
+        _ => false,
+    };
+    if empty {
+        proof {
+            if conforming {
+                lemma_view_items_index(value->Array_0@);
+                assert(v == hash_set_sv(s0));
+            }
+        }
+        return Err(Error::Invalid("an empty `missing` detail"));
+    }
+    let set = wire::to_hash_set(value)?;
+    proof {
+        assert(v == hash_set_sv(set@));
+        assert(detail_lacks(detail@, set@));
+    }
+    Ok(set)
 }
 
 fn unsupported_detail(detail: &[u8]) -> (r: Result<Vec<String>, Error>)
@@ -2036,7 +2149,7 @@ pub open spec fn object_digest(o: SObject) -> Seq<u8> {
 
 /// Why a requester discards `response` to `request`, if it does, as the core specifies: a
 /// response to something other than the call, a result the call does not permit, an object
-/// other than the one fetched, or a malformed `unsupported` failure. An extension result is permitted if its namespace qualifies the call's `type` or is
+/// other than the one fetched, or a malformed `unsupported` or `missing` failure. An extension result is permitted if its namespace qualifies the call's `type` or is
 /// one of the call's extensions.
 pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<Mismatch> {
     match request.payload {
@@ -2047,10 +2160,16 @@ pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<
                 SOutcome::Failure(f) => match f.detail {
                     Some(d) => if f.reason == "unsupported"@ && !spec_unsupported_detail(d) {
                         Some(Mismatch::Malformed)
+                    } else if f.reason == "missing"@ && !spec_missing_detail(d) {
+                        Some(Mismatch::Malformed)
                     } else {
                         None
                     },
-                    None => None,
+                    None => if f.reason == "missing"@ {
+                        Some(Mismatch::Malformed)
+                    } else {
+                        None
+                    },
                 },
                 SOutcome::Extension(x) => {
                     let ns = qualifier(encode_utf8(x.kind));
@@ -2102,6 +2221,9 @@ pub fn accept<'a>(request: &Envelope, response: &'a Response) -> (r: Result<&'a 
     match &response.result {
         Outcome::Failure(f) => {
             if let Some(Err(_)) = f.not_understood() {
+                return Err(Mismatch::Malformed);
+            }
+            if let Some(Err(_)) = f.lacks() {
                 return Err(Mismatch::Malformed);
             }
         },
@@ -2227,6 +2349,7 @@ impl Reason {
             Reason::Unsolved => "unsolved",
             Reason::Unsupported => "unsupported",
             Reason::Refused => "refused",
+            Reason::Missing => "missing",
             Reason::Extension(s) => s,
         }
     }
@@ -2347,6 +2470,23 @@ impl Failure {
             reason: Reason::Unsupported,
             detail,
         }
+    }
+}
+
+impl Failure {
+    /// `missing`, listing `hashes` in order, each once. `None` if there are none: a `missing`
+    /// failure lists at least one.
+    pub fn missing(hashes: impl IntoIterator<Item = Hash>) -> Option<Failure> {
+        let hashes: BTreeSet<Hash> = hashes.into_iter().collect();
+        (!hashes.is_empty()).then(|| Failure {
+            reason: Reason::Missing,
+            detail: Some(cbor::encode(&Value::Array(
+                hashes
+                    .iter()
+                    .map(|h| Value::Bytes(h.to_multihash().to_vec()))
+                    .collect(),
+            ))),
+        })
     }
 }
 

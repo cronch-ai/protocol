@@ -319,7 +319,7 @@ def check_result(m):
     elif kind == "failure":
         fields(m, "failure", ("reason",), ("detail",))
         reason = m["reason"]
-        core = reason in ("unsolved", "unsupported", "refused")
+        core = reason in ("unsolved", "unsupported", "refused", "missing")
         if not (core or is_extension_name(reason)):
             raise Invalid("not a failure reason")
         if "detail" in m:
@@ -413,6 +413,21 @@ def not_understood(failure):
     if not items:
         raise Invalid("an empty unsupported detail")
     return items
+
+
+def lacks(failure):
+    """The content hashes a `missing` failure lists: at least one, strictly ascending (core,
+    Failure)."""
+    if "detail" not in failure:
+        raise Invalid("a missing failure without a detail")
+    items = decode(failure["detail"])
+    if not isinstance(items, list) or not items:
+        raise Invalid("a missing detail that isn't a non-empty array")
+    for h in items:
+        check_hash(h)
+    if any(a >= b for a, b in zip(items, items[1:])):
+        raise Invalid("missing hashes not in strictly ascending order")
+    return [text_form(h) for h in items]
 
 
 def extension_data(envelope, namespace):
@@ -2607,6 +2622,13 @@ def run(directory):
                 except Invalid:
                     names, discard = None, True
                 expect(v.get("not_understood") == names, name, "not_understood differs")
+                expect(v.get("discard") == discard, name, "discard differs")
+            if result.get("type") == "failure" and result.get("reason") == "missing":
+                try:
+                    hashes, discard = lacks(result), None
+                except Invalid:
+                    hashes, discard = None, True
+                expect(v.get("missing") == hashes, name, "missing differs")
                 expect(v.get("discard") == discard, name, "discard differs")
     for file, namespace, check in (
         ("deadline-v1.json", "deadline/v1", lambda e: check_deadline_data(extension_data(e, "deadline/v1"))),

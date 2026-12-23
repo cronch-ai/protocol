@@ -134,7 +134,7 @@ link = #6.42(bstr .size 37)
 namespace = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*"
 
 reason = core-reason / extension-reason
-core-reason = "unsolved" / "unsupported" / "refused"
+core-reason = "unsolved" / "unsupported" / "refused" / "missing"
 ; A name qualified by the namespace of the extension that defines it: a failure reason, for
 ; example "deadline/v1:expired", or the type of a call or result, for example "reuse/v1:lookup".
 extension-name = tstr .regexp "[a-z0-9]+(-[a-z0-9]+)*/v[1-9][0-9]*:[a-z0-9]+(_[a-z0-9]+)*"
@@ -143,3 +143,7 @@ extension-reason = extension-name
 ; The `detail` of an `unsupported` failure: the requirements the responder does not understand
 ; (core.md, Section 5.3).
 unsupported-detail = [+ requirement]
+
+; The `detail` of a `missing` failure: the content hashes the responder lacks (core.md,
+; Section 5.3).
+missing-detail = [+ hash]

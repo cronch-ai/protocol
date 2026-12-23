@@ -84,6 +84,11 @@ export interface Node {
   ) => Construction | Failure | undefined | Promise<Construction | Failure | undefined>;
   /** The log it hosts, if any (`hostLog`). */
   log?: Log;
+  /**
+   * The languages it declares in its descriptor, by content hash. A `solve` need not carry them, or
+   * what they link (core.md, Section 6.1).
+   */
+  languages?: Hash[];
 }
 
 /**
@@ -191,11 +196,38 @@ function failure(reason: string, detail?: Uint8Array): Outcome {
   return detail ? { type: "failure", reason, detail } : { type: "failure", reason };
 }
 
-/** The result of a call whose requirements this node understands (core.md, Sections 6.1, 6.2 and 6.5). */
+/**
+ * The content hashes `node` lacks that it can name from `goal`: links of the goal, and links of
+ * objects it has that the goal reaches, each once (core.md, Section 6.1). It counts as had
+ * its languages, and the goal's own language, which is its to support or not (`unsupported`), not
+ * an object to carry.
+ */
+export function lacking(node: Node, goal: Goal): Hash[] {
+  const had = new Set<Hash>([...(node.languages ?? []), goal.language]);
+  const seen = new Set<Hash>();
+  const lacks: Hash[] = [];
+  const next = cronch.linksOf(goal);
+  for (let hash = next.pop(); hash !== undefined; hash = next.pop()) {
+    if (seen.has(hash) || had.has(hash)) continue;
+    seen.add(hash);
+    const object = node.objects.get(hash);
+    if (object) next.push(...cronch.linksOf(object));
+    else lacks.push(hash);
+  }
+  return lacks;
+}
+
+/**
+ * The result of a call whose requirements this node understands (core.md, Sections 6.1, 6.2 and
+ * 6.5). A `solve` it has no answer for, whose goal links objects it lacks, is answered `missing`.
+ */
 async function resultOf(node: Node, call: Call, signer: string | undefined): Promise<Outcome> {
   if (call.type === "solve") {
     keepCarried(node, call);
-    return (await node.solve(call.goal, signer)) ?? failure("unsolved");
+    const result = await node.solve(call.goal, signer);
+    if (result) return result;
+    const lacks = lacking(node, call.goal);
+    return lacks.length > 0 ? cronch.missingObjects(lacks) : failure("unsolved");
   }
   if (call.type === "fetch") {
     return node.objects.get(call.hash) ?? { type: "not_found" };
@@ -327,7 +359,7 @@ export function descriptor(node: Node, endpoint: string): Uint8Array {
     endpoint,
     versions: [1n],
     extensions: implementedBy(node),
-    languages: [],
+    languages: node.languages ?? [],
     keys: [node.key.public],
     max_message_bytes: BigInt(maxMessage),
     ...(node.log ? { logs: [nameOf(node.log)] } : {}),
@@ -444,6 +476,7 @@ export async function send(key: Key, peer: Peer, request: Envelope): Promise<Env
   const payload = request.payload as Call;
   if (!permitted(request, result)) throw new Error(`a ${payload.type} doesn't permit the result ${result.type}`);
   cronch.notUnderstood(result); // throws if an `unsupported` failure's detail isn't a list of requirements
+  cronch.lacks(result); // throws if a `missing` failure has no detail, or one that isn't a list of hashes
   return response;
 }
 

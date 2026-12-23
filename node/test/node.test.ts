@@ -305,6 +305,66 @@ test("B keeps what a solve carries, and A fetches it from B by its hash", async 
   }
 });
 
+test("B answers `missing` with the definition a goal links, and A resends it", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  try {
+    const bare = await call(a, b.peer, { type: "solve", goal: sortedGoal });
+    assert.equal(bare.type === "failure" && bare.reason, "missing");
+    assert.deepEqual(cronch.lacks(bare), [cronch.contentHash(sorted)]);
+    const carrying = { type: "solve" as const, goal: sortedGoal, objects: [sorted] };
+    assert.deepEqual(await call(a, b.peer, carrying), { type: "failure", reason: "unsolved" });
+  } finally {
+    b.close();
+  }
+});
+
+test("B names only links it can see: G links sort, which links Sorted", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  const sort = {
+    type: "definition" as const,
+    language,
+    body: { ...source("def sort ..."), links: [{ "/": cronch.contentHash(sorted) }] },
+  };
+  const g: Goal = { type: "goal", language, spec: { ...source("sort (sort l) = sort l"), links: [{ "/": cronch.contentHash(sort) }] } };
+  const lacks = async (objects: CronchObject[]) =>
+    cronch.lacks(await call(a, b.peer, objects.length ? { type: "solve", goal: g, objects } : { type: "solve", goal: g }));
+  try {
+    assert.deepEqual(await lacks([]), [cronch.contentHash(sort)]);
+    assert.deepEqual(await lacks([sort]), [cronch.contentHash(sorted)]);
+    const both = [sort, sorted].sort((x, y) =>
+      Buffer.compare(cronch.parseHash(cronch.contentHash(x)), cronch.parseHash(cronch.contentHash(y))),
+    );
+    assert.deepEqual(await lacks(both), undefined);
+  } finally {
+    b.close();
+  }
+});
+
+test("B never hides an answer behind `missing`", async () => {
+  const a = newKey();
+  const node = solver();
+  node.solve = () => proof;
+  const b = await started(node);
+  try {
+    assert.deepEqual(await call(a, b.peer, { type: "solve", goal: sortedGoal }), proof);
+  } finally {
+    b.close();
+  }
+});
+
+test("A rejects a `missing` failure without a detail", async () => {
+  const a = newKey();
+  const b = newKey();
+  const server = await hostile(b, (r) => answering(r, { type: "failure", reason: "missing" }));
+  try {
+    await assert.rejects(call(a, { url: server.url, key: b.public }, { type: "solve", goal }), /without a detail/);
+  } finally {
+    server.close();
+  }
+});
+
 test("B discards a solve carrying an object its goal doesn't reach, and keeps nothing", async () => {
   const b = solver();
   const vectors = JSON.parse(fs.readFileSync(new URL("../../vectors/messages.json", import.meta.url), "utf8"));
