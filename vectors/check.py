@@ -2846,8 +2846,8 @@ def lean_read(value, version):
 LEAN_KEYS = {
     "lean4/expr": (),
     "lean4/def": ("ty", "value", "hints"),
-    "lean4/opaque": ("ty", "value"),
-    "lean4/axiom": ("ty",),
+    "lean4/opaque": ("name", "ty", "value"),
+    "lean4/axiom": ("name", "ty"),
     "lean4/inductive": ("params", "types", "recs"),
     "lean4/quot": ("consts",),
 }
@@ -2857,9 +2857,17 @@ def lean_exact(m, keys):
     if not isinstance(m, dict) or set(m) != set(keys):
         raise Invalid("a map without exactly the keys of its kind")
     for k in keys:
-        if k not in ("type", "levels", "exprs", "types", "recs", "consts", "ctors", "rules", "ctor", "hints"):
+        if k == "name":
+            lean_name(m[k])
+        elif k not in ("type", "levels", "exprs", "types", "recs", "consts", "ctors", "rules", "ctor", "hints"):
             if not isinstance(m[k], int):
                 raise Invalid(f"{k} that is not an unsigned integer")
+
+
+def lean_name(n):
+    """A Lean name: its components, each a text string or an unsigned integer."""
+    if not (isinstance(n, list) and n and all(isinstance(p, str) or (type(p) is int and p >= 0) for p in n)):
+        raise Invalid("a name that is not a list of components")
 
 
 def lean_ref(r):
@@ -3174,11 +3182,14 @@ def lean_kernel(k):
         if not isinstance(k["types"], list) or not k["types"] or not isinstance(k["recs"], list):
             raise Invalid("an inductive block without types")
         for t in k["types"]:
-            lean_exact(t, ("ty", "indices", "rec", "reflexive", "nested", "ctors"))
+            lean_exact(t, ("name", "ty", "indices", "rec", "reflexive", "nested", "ctors"))
             if t["rec"] not in (0, 1) or t["reflexive"] not in (0, 1) or not isinstance(t["ctors"], list):
                 raise Invalid("a flag that is neither 0 nor 1")
             for c in t["ctors"]:
-                lean_exact(c, ("ty", "fields"))
+                lean_exact(c, ("name", "ty", "fields"))
+        names = [t["name"] for t in k["types"]] + [c["name"] for t in k["types"] for c in t["ctors"]]
+        if len({tuple(n) for n in names}) != len(names):
+            raise Invalid("an inductive block that gives two constants one name")
         ntypes = len(k["types"])
         nctors = sum(len(t["ctors"]) for t in k["types"])
         for r in k["recs"]:
@@ -3793,6 +3804,8 @@ def lean_translate(ex, language, fixed=None, roots=None):
                 t = LeanTable(ex, resolver({}, True))
                 t.part(v["levelParams"])
                 rest = {"ty": t.expr(v["type"])}
+                if kind != "def":
+                    rest["name"] = list(names[v["name"]])
                 if kind != "axiom":
                     rest["value"] = t.expr(v["value"])
                 if kind == "def":
@@ -3822,12 +3835,13 @@ def lean_translate(ex, language, fixed=None, roots=None):
                 own = {names[m]: i for i, m in enumerate(members)}
                 t = LeanTable(ex, resolver(own, True))
                 t.part(types[0]["levelParams"])
-                out_types = [{"ty": t.expr(ty["type"]), "indices": ty["numIndices"],
+                out_types = [{"name": list(names[ty["name"]]), "ty": t.expr(ty["type"]), "indices": ty["numIndices"],
                               "rec": int(ty["isRec"]), "reflexive": int(ty["isReflexive"]),
                               "nested": ty["numNested"], "ctors": []} for ty in types]
                 for ty, out in zip(types, out_types):
                     for c in ty["ctors"]:
-                        out["ctors"].append({"ty": t.expr(ctor_of[c]["type"]), "fields": ctor_of[c]["numFields"]})
+                        out["ctors"].append({"name": list(names[c]), "ty": t.expr(ctor_of[c]["type"]),
+                                             "fields": ctor_of[c]["numFields"]})
                 out_recs = []
                 for r in recs:
                     t.part(r["levelParams"])
@@ -4107,13 +4121,15 @@ def lean_member_suffix(k, i):
         return (i,)
     types = k["types"]
     if i < len(types):
-        return (i,)
+        return tuple(types[i]["name"])
     i -= len(types)
-    for t, ty in enumerate(types):
+    for ty in types:
         if i < len(ty["ctors"]):
-            return (t, i)
+            return tuple(ty["ctors"][i]["name"])
         i -= len(ty["ctors"])
-    return (i, "rec") if i < len(types) else (0, "rec_%d" % (i - len(types) + 1))
+    if i < len(types):
+        return tuple(types[i]["name"]) + ("rec",)
+    return tuple(types[0]["name"]) + ("rec_%d" % (i - len(types) + 1),)
 
 
 def lean_text_of(name):
@@ -4146,7 +4162,9 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
         if mode[0] in ("filled", "open"):
             return (text_form(h),)
         base = (text_form(h),)
-        return base if i is None else base + lean_member_suffix(forms[0], i)
+        if i is not None:
+            return base + lean_member_suffix(forms[0], i)
+        return base + tuple(forms[0].get("name", ()))
 
     def ref_name(r, own):
         if r[0] == "self":
