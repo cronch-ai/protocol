@@ -42,6 +42,26 @@ Definitions are different. `def one := 1` and `def uno := 1` also share an ID, b
 `one = uno` by `rfl` itself, since it unfolds both. So sharing an ID for definitions changes
 nothing Lean can prove.
 
+**What Lean's own documents say.**
+
+- The Lean Language Reference, [The Type System](https://lean-lang.org/doc/reference/latest/The-Type-System/):
+  "Constructors, type constructors, recursors, and opaque constants are not subject to
+  substitution, while defined constants may be replaced with their definitions." Its list of
+  reductions has δ as "Replacing occurrences of defined constants by the definition's value", and
+  nothing that equates two different constants.
+- The same reference, [Inductive Types](https://lean-lang.org/doc/reference/latest/The-Type-System/Inductive-Types/):
+  "New inductive types extend Lean's core logic—they are not encoded or represented by some other
+  already-present data."
+- Mario Carneiro, [The Type Theory of Lean](https://github.com/digama0/lean-type-theory/releases/download/v1.0/main.pdf)
+  (2019). Section 2.5: a constant is definitionally equal only to itself (at equal levels), and δ
+  is added "for definitions" only. Section 2.7.2: "in Lean you can write exactly the same
+  inductive definition twice and get two possibly distinct (but isomorphic) types", and the
+  theory leaves "equality of types in a universe almost completely unspecified, so that most of
+  these statements are left undecided."
+
+So in Lean, `LT` and `LE` are two constants that never unfold into each other, and `@LT = @LE`
+is one of the type equalities Lean leaves undecided. Cronch's shape-only IDs decide it as true.
+
 **2. It makes answers slow to use.** `by cronch` checks an answer inside the user's file. The
 file has `LT` and `LE`; the answer has one ID for both. The checker can't tell which one the
 answer means, so it adds a copy of that ID and re-checks every lemma that mentions it. For a
