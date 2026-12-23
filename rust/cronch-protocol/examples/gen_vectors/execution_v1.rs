@@ -4,7 +4,7 @@ use super::{
 };
 use cronch_protocol::cbor::Value;
 use cronch_protocol::execution::{self, Perform, Receipt};
-use cronch_protocol::{signed, Call, Envelope, Extension, Failure};
+use cronch_protocol::{signed, Call, Envelope, Extension, Failure, Solve};
 use cronch_protocol::{Key, Object, Outcome, Payload, Reason, SecretKey};
 use serde_json::json;
 
@@ -325,7 +325,10 @@ pub fn vectors() -> Json {
         fields = replace(fields, "response", Some(b(b"sent: message 9999")));
         receipt_with(fields)
     };
-    let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
+    let solve = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(example_goal()))),
+    );
     let other = receipt(&solve, None);
     let construction = Object::Construction(super::complete());
     let exchanges: Vec<(&str, &Envelope, Envelope, Vec<_>, Option<&str>)> = vec![

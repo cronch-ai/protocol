@@ -709,7 +709,7 @@ pub ghost enum Checked {
 /// The subject of a message: a `solve`'s goal, a response's object, or a delivered object.
 pub open spec fn spec_subject(p: SPayload) -> Option<Hash> {
     match p {
-        SPayload::Call(SCall::Solve(g)) => Some(hash_of(SObject::Goal(g))),
+        SPayload::Call(SCall::Solve(s)) => Some(hash_of(SObject::Goal(s.goal))),
         SPayload::Response(r) => match r.result {
             SOutcome::Object(o) => Some(hash_of(o)),
             _ => None,
@@ -777,7 +777,7 @@ pub fn subject(envelope: &Envelope) -> (r: Option<Hash>)
         r == spec_subject(envelope@.payload),
 {
     match &envelope.payload {
-        Payload::Call(Call::Solve(goal)) => Some(goal.content_hash()),
+        Payload::Call(Call::Solve(s)) => Some(s.goal().content_hash()),
         Payload::Call(Call::Fetch(_)) => None,
         Payload::Call(Call::Extension(_)) => None,
         Payload::Response(r) => match &r.result {

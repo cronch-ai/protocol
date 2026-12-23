@@ -2,7 +2,7 @@ use crate::cbor::{self, Value};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::message::{self, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload};
-use crate::message::{Reason, Response};
+use crate::message::{Reason, Response, Solve};
 use crate::object::{decode_value, Goal};
 use crate::wire;
 use alloc::string::ToString;
@@ -39,7 +39,7 @@ impl JobId {
 }
 
 pub fn solve_accepting_job(nonce: Vec<u8>, goal: Goal) -> Envelope {
-    let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(goal)));
+    let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(Solve::new(goal))));
     envelope.insert_extension(
         NAMESPACE.to_string(),
         cbor::encode(&Value::Map(vec![])),

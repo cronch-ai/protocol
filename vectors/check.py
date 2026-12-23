@@ -333,8 +333,10 @@ def check_result(m):
 def check_payload(m):
     kind = m.get("type") if isinstance(m, dict) else None
     if kind == "solve":
-        fields(m, "solve", ("goal",))
+        fields(m, "solve", ("goal",), ("objects",))
         check_goal(m["goal"])
+        if "objects" in m:
+            check_carried(m["goal"], m["objects"])
     elif kind == "fetch":
         fields(m, "fetch", ("hash",))
         check_hash(m["hash"])
@@ -344,6 +346,27 @@ def check_payload(m):
         check_result(m["result"])
     elif not is_extension_name(kind):
         check_object(m)
+
+
+def check_carried(goal, objects):
+    """A solve's objects: some, in strictly ascending order of content hash, each reachable from
+    the goal through links of the goal and of the others (Section 6.1)."""
+    if not isinstance(objects, list) or not objects:
+        raise Invalid("objects is not a non-empty array")
+    for o in objects:
+        check_object(o)
+    hashes = [content_hash(o) for o in objects]
+    if any(a >= b for a, b in zip(hashes, hashes[1:])):
+        raise Invalid("objects not in strictly ascending order of content hash")
+    reached, left = set(links(goal)), dict(zip(hashes, objects))
+    while True:
+        found = [h for h in left if h in reached]
+        if not found:
+            break
+        for h in found:
+            reached.update(links(left.pop(h)))
+    if left:
+        raise Invalid("an object not reachable from the goal")
 
 
 def check_envelope(m):

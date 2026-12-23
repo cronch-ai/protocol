@@ -680,7 +680,7 @@ pub(crate) mod crypto {
     use super::{check, open, Dispute, Offer, OpenError, Ruling, Sealed, Verdict};
     use crate::error::Error;
     use crate::hash::Hash;
-    use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload, Response};
+    use crate::message::{self, Call, Envelope, Mismatch, Outcome, Payload, Response, Solve};
     use crate::object::{Construction, Goal};
     use crate::signed::{self, Key, SecretKey, Signatures, Signed};
     use alloc::vec::Vec;
@@ -716,7 +716,7 @@ pub(crate) mod crypto {
             requester_key: &SecretKey,
             audience: Option<Key>,
         ) -> Option<Envelope> {
-            let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(goal)));
+            let mut envelope = Envelope::new(nonce, Payload::Call(Call::Solve(Solve::new(goal))));
             envelope.insert_extension(super::NAMESPACE.into(), self.encode(), true);
             signed::sign(&mut envelope, requester_key, audience, true)?;
             Some(envelope)

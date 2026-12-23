@@ -353,7 +353,6 @@ mod crypto {
     use super::{Commit, Entries, Entry, Head, Read, Reveal, Terms};
     use crate::hash::Hash;
     use crate::message::{self, Call, Envelope, Mismatch, Payload};
-    use crate::object::Object;
     use crate::signed::Key;
     use crate::signed::{self, SecretKey, Signatures};
     use alloc::boxed::Box;
@@ -431,13 +430,13 @@ mod crypto {
             return None;
         };
         let (item, log) = if let Some(offer) = Offer::of(&envelope).ok()? {
-            let (Call::Solve(goal), Some(posting)) = (call, offer.posting()) else {
+            let (Call::Solve(solve), Some(posting)) = (call, offer.posting()) else {
                 return None;
             };
             signer(&envelope)?;
             let (unit, amount) = offer.price().first_key_value()?;
             let item = Item::Bounty {
-                goal: Object::Goal(goal.clone()).content_hash(),
+                goal: solve.goal().content_hash(),
                 unit: unit.clone(),
                 amount: *amount,
                 posting: posting.clone(),

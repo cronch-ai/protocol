@@ -654,7 +654,7 @@ ascending order of their encodings.
 ```cddl
 call = solve / fetch / extension-call
 
-solve = { "type": "solve", "goal": goal }
+solve = { "type": "solve", "goal": goal, ? "objects": [+ object] }
 fetch = { "type": "fetch", "hash": hash }
 
 response = {
@@ -674,6 +674,18 @@ is a `response` whose `request` is the request hash of the call it answers.
 
 `solve` requests work on a goal. Its result is a construction for that goal, complete or partial,
 or a failure.
+
+`objects` carries objects that the goal links to, at any depth, for a responder that could not
+otherwise fetch them, for example because the requester has no endpoint. An object is
+**reachable** if it is a link of the goal, or a link of a reachable object in `objects`. Every
+object in `objects` MUST be reachable, and `objects` MUST be in strictly ascending bytewise order
+of the objects' content hashes, so that none appears twice and the goal itself cannot appear.
+
+The goal is the same goal, with the same content hash, whether or not objects come with it. A
+responder computes each object's content hash itself, as for `fetch` (Section 6.2). It MAY store
+the goal and the objects, as any object (Section 4), and then answer `fetch` for them. A requester
+SHOULD leave out an object it knows the responder has, such as one reachable from a language the
+responder declares.
 
 ### 6.2. fetch
 
@@ -838,8 +850,8 @@ a construction for B relative to its hole A (Section 7).
 A receiver MUST discard, without responding, any message that does not conform to this document:
 a message that violates the encoding profile (Section 2), that does not match `core.cddl`, or that
 violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
-length of a hash, the order of `required`, or a namespace in `required` that is not a key of
-`ext`.
+length of a hash, the order of `required`, a namespace in `required` that is not a key of `ext`,
+or an object in a `solve`'s `objects` that is out of order or not reachable (Section 6.1).
 
 A receiver then applies the rules for requirements (Section 5.2) and for extension calls
 (Section 6.5), and processes the payload: a call according to Sections 6.1, 6.2 and 6.5, a

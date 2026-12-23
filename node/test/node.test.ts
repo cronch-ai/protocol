@@ -2,6 +2,7 @@
 // catch. Run with `npm test` in node/.
 
 import assert from "node:assert/strict";
+import fs from "node:fs";
 import http from "node:http";
 import { randomBytes } from "node:crypto";
 import { test } from "node:test";
@@ -280,4 +281,36 @@ test("A rejects a fetched object whose hash isn't the one it asked for", async (
   } finally {
     server.close();
   }
+});
+
+const sorted = { type: "definition" as const, language, body: source("def Sorted ...") };
+const sortedGoal: Goal = {
+  type: "goal",
+  language,
+  spec: { ...source("Sorted (sort l)"), links: [{ "/": cronch.contentHash(sorted) }] },
+};
+
+test("B keeps what a solve carries, and A fetches it from B by its hash", async () => {
+  const a = newKey();
+  const b = await started(solver());
+  try {
+    const carrying = { type: "solve" as const, goal: sortedGoal, objects: [sorted] };
+    assert.deepEqual(await call(a, b.peer, carrying), { type: "failure", reason: "unsolved" });
+    for (const object of [sorted, sortedGoal]) {
+      const hash = cronch.contentHash(object);
+      assert.deepEqual(await call(a, b.peer, { type: "fetch", hash }), object);
+    }
+  } finally {
+    b.close();
+  }
+});
+
+test("B discards a solve carrying an object its goal doesn't reach, and keeps nothing", async () => {
+  const b = solver();
+  const vectors = JSON.parse(fs.readFileSync(new URL("../../vectors/messages.json", import.meta.url), "utf8"));
+  const unreached = vectors.vectors.find((v: { name: string }) => v.name === "solve carrying an object its goal doesn't reach");
+  assert.equal((await answer(b, Buffer.from(unreached.hex, "hex"))).status, 400);
+  assert.equal(b.objects.size, 0);
+  const carrying = envelope({ type: "solve", goal: sortedGoal, objects: [proof] });
+  assert.throws(() => cronch.encodeEnvelope(carrying));
 });

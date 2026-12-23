@@ -5,7 +5,9 @@ use super::{
 use cronch_protocol::cbor::Value;
 use cronch_protocol::effects::{self, End, Entry, Grant, Outcome, Permission, Run, TreeHead};
 use cronch_protocol::execution;
-use cronch_protocol::{signed, Call, Envelope, Extension, Failure, Hash, Key, Object, Payload};
+use cronch_protocol::{
+    signed, Call, Envelope, Extension, Failure, Hash, Key, Object, Payload, Solve,
+};
 use cronch_protocol::{Outcome as Result_, Reason, SecretKey};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -469,7 +471,10 @@ pub fn vectors() -> Json {
         "end",
         Some(m(vec![("result", t("<p>Forged</p>"))])),
     ));
-    let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
+    let solve = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(example_goal()))),
+    );
     let exchanges: Vec<(&str, &Envelope, Envelope, Option<&str>)> = vec![
         (
             "an outcome",

@@ -233,11 +233,10 @@ pub fn offer_jobs(
     #[wasm_bindgen(unchecked_param_type = "Envelope")] envelope: JsValue,
 ) -> Result<JsValue> {
     let mut e = valid_envelope(&envelope)?;
-    let cronch_protocol::Payload::Call(cronch_protocol::Call::Solve(goal)) = e.payload.clone()
-    else {
+    let cronch_protocol::Payload::Call(cronch_protocol::Call::Solve(solve)) = &e.payload else {
         return Err(type_error("only a solve offers jobs"));
     };
-    let offered = jobs::solve_accepting_job(e.nonce.clone(), goal);
+    let offered = jobs::solve_accepting_job(e.nonce.clone(), solve.goal().clone());
     for (namespace, data) in offered.ext {
         e.replace_data(namespace, data);
     }

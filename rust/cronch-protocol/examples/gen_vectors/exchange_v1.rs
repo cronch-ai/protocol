@@ -6,7 +6,7 @@ use chacha20poly1305::{AeadInOut, ChaCha20Poly1305, KeyInit, Nonce};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::exchange::{self, Discard, Dispute, Offer, OpenError, Sealed, ValidityProof};
 use cronch_protocol::exchange::{Ruling, Verdict};
-use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure, Hash};
+use cronch_protocol::{signed, Call, Construction, Envelope, Extension, Failure, Hash, Solve};
 use cronch_protocol::{Key, Object, Outcome, Payload, Reason, Response, SecretKey, Signatures};
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -159,7 +159,7 @@ pub(super) fn offer_with(
 }
 
 pub(super) fn solve() -> Payload {
-    Payload::Call(Call::Solve(example_goal()))
+    Payload::Call(Call::Solve(Solve::new(example_goal())))
 }
 
 fn offer_value(price: Value) -> Vec<u8> {

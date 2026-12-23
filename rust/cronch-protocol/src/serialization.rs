@@ -1,7 +1,8 @@
 use crate::cbor::Value;
 use crate::hash::Hash;
-use crate::message::{Extension, Reason};
+use crate::message::{Extension, Reason, Solve};
 use crate::object::Goal;
+use crate::object::Object;
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec;
@@ -292,30 +293,36 @@ pub mod byte_map {
     }
 }
 
-pub mod goal_field {
+pub mod solve_fields {
     use super::*;
 
     #[derive(Serialize)]
     struct Out<'a> {
         goal: Tagged<&'a Goal>,
+        #[serde(skip_serializing_if = "<[Object]>::is_empty")]
+        objects: &'a [Object],
     }
 
     #[derive(Deserialize)]
     #[serde(deny_unknown_fields)]
     struct In {
         goal: Tagged<Goal>,
+        #[serde(default)]
+        objects: Vec<Object>,
     }
 
-    pub fn serialize<S: Serializer>(goal: &Goal, s: S) -> Result<S::Ok, S::Error> {
+    pub fn serialize<S: Serializer>(solve: &Solve, s: S) -> Result<S::Ok, S::Error> {
         Out {
-            goal: Tagged::Goal(goal),
+            goal: Tagged::Goal(solve.goal()),
+            objects: solve.objects(),
         }
         .serialize(s)
     }
 
-    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Goal, D::Error> {
-        let Tagged::Goal(goal) = In::deserialize(d)?.goal;
-        Ok(goal)
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Solve, D::Error> {
+        let In { goal, objects } = In::deserialize(d)?;
+        let Tagged::Goal(goal) = goal;
+        Solve::carrying(goal, objects).map_err(D::Error::custom)
     }
 }
 

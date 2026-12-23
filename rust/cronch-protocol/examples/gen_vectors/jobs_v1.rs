@@ -5,7 +5,7 @@ use super::{
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::jobs::{self, JobCall, JobId, JobResult, Status};
 use cronch_protocol::Reason;
-use cronch_protocol::{Call, Envelope, Failure, Object, Outcome, Payload};
+use cronch_protocol::{Call, Envelope, Failure, Object, Outcome, Payload, Solve};
 use serde_json::json;
 
 fn failure(reason: Reason, detail: Option<&[u8]>) -> Failure {
@@ -18,7 +18,10 @@ fn failure(reason: Reason, detail: Option<&[u8]>) -> Failure {
 pub fn vectors() -> Json {
     let id = JobId::new((0xa0u8..0xb0).collect()).unwrap();
     let solve = jobs::solve_accepting_job(nonce(), example_goal());
-    let plain_solve = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
+    let plain_solve = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(example_goal()))),
+    );
     let call = |c: JobCall| Envelope::new(nonce(), Payload::Call(c.to_call()));
     let poll = call(JobCall::Poll(id.clone()));
     let cancel = call(JobCall::Cancel(id.clone()));

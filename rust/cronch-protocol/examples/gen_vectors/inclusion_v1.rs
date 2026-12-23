@@ -3,7 +3,7 @@
 use super::{arr, b, example_language, form, hex, m, mh, nonce, stated, t, with, without, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::inclusion::{self, Carried, Discard, Proof, Rejection, Request, NAMESPACE};
-use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash};
+use cronch_protocol::{Call, Construction, Definition, Envelope, Goal, Hash, Solve};
 use cronch_protocol::{Object, Outcome, Payload};
 use serde_json::json;
 
@@ -353,7 +353,7 @@ fn inclusion_message_vectors(tree: &Tree) -> Vec<Json> {
         (
             "solve carrying a proof that its goal is a hole",
             carrying(
-                Payload::Call(Call::Solve(hole_goal.clone())),
+                Payload::Call(Call::Solve(Solve::new(hole_goal.clone()))),
                 proof(&[partial, hole]).encode(),
             ),
             Some(partial),
@@ -379,7 +379,7 @@ fn inclusion_message_vectors(tree: &Tree) -> Vec<Json> {
         ),
         (
             "solve carrying a request",
-            carrying(Payload::Call(Call::Solve(hole_goal)), request),
+            carrying(Payload::Call(Call::Solve(Solve::new(hole_goal))), request),
             None,
             Some("invalid"),
         ),

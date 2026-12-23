@@ -24,7 +24,9 @@ mod verus;
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::hash::MULTIHASH_LEN;
 use cronch_protocol::language;
-use cronch_protocol::{Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash};
+use cronch_protocol::{
+    Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash, Solve,
+};
 use cronch_protocol::{
     CheckRun, Language, LanguageFamily, Object, Outcome, Payload, Reason, Response, Verdict,
 };
@@ -787,10 +789,16 @@ fn object_vectors() -> Json {
 
 fn envelopes() -> Vec<(&'static str, Envelope)> {
     let goal = example_goal();
-    let solve = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
+    let solve = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(goal.clone()))),
+    );
     let request = solve.request_hash();
     let complete = complete();
-    let mut with_ext = Envelope::new(nonce(), Payload::Call(Call::Solve(goal.clone())));
+    let mut with_ext = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(goal.clone()))),
+    );
     // Namespaces `example-*` that no specification defines, so that their data is opaque to
     // every implementation.
     with_ext.ext = BTreeMap::from([
@@ -929,6 +937,116 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
                 nonce(),
                 Payload::Object(Object::Definition(effect_signature())),
             ),
+        ),
+        (
+            "solve carrying the definition its goal links",
+            Envelope::new(nonce(), Payload::Call(Call::Solve(sorted_solve()))),
+        ),
+        (
+            "solve carrying a definition reached through another",
+            Envelope::new(nonce(), Payload::Call(Call::Solve(sort_solve()))),
+        ),
+    ]
+}
+
+/// The figure's goal, carrying the one object it links outside its language: `Sorted`.
+fn sorted_solve() -> Solve {
+    let (d, g, _, _) = figure();
+    Solve::carrying(g, vec![Object::Definition(d)]).unwrap()
+}
+
+/// `sort`, a definition that links `Sorted`, and a goal that links only `sort`.
+fn sort_and_its_goal() -> (Definition, Definition, Goal) {
+    let (sorted, _, _, _) = figure();
+    let sort = Definition {
+        language: example(),
+        body: form(
+            "expr",
+            vec![
+                (
+                    "text",
+                    t("sort : List Nat -> List Nat, with Sorted (sort l)"),
+                ),
+                ("refs", arr(vec![sorted.content_hash().to_link()])),
+            ],
+        ),
+    };
+    let goal = Goal {
+        language: example(),
+        spec: form(
+            "expr",
+            vec![
+                ("text", t("forall l, sort (sort l) = sort l")),
+                ("refs", arr(vec![sort.content_hash().to_link()])),
+            ],
+        ),
+    };
+    (sorted, sort, goal)
+}
+
+/// A goal that links `sort`, carrying `sort` and `Sorted`, which only `sort` links.
+fn sort_solve() -> Solve {
+    let (sorted, sort, goal) = sort_and_its_goal();
+    Solve::carrying(
+        goal,
+        vec![Object::Definition(sort), Object::Definition(sorted)],
+    )
+    .unwrap()
+}
+
+/// A `solve` of `goal` whose `objects` are `objects`, in the order given.
+fn solve_carrying(goal: Goal, objects: Vec<Object>) -> Value {
+    let value = |o: Object| cbor::decode(&o.encode()).unwrap();
+    m(vec![
+        ("type", t("solve")),
+        ("goal", value(Object::Goal(goal))),
+        ("objects", arr(objects.into_iter().map(value).collect())),
+    ])
+}
+
+/// Two objects in descending order of content hash.
+fn descending(a: Object, b: Object) -> Vec<Object> {
+    if a.content_hash() > b.content_hash() {
+        vec![a, b]
+    } else {
+        vec![b, a]
+    }
+}
+
+fn invalid_solves() -> Vec<(&'static str, &'static str, Value)> {
+    let (sorted, goal, _, _) = figure();
+    let (sorted_again, sort, sort_goal) = sort_and_its_goal();
+    let d = || Object::Definition(sorted.clone());
+    let mut with_goal = vec![d(), Object::Goal(goal.clone())];
+    with_goal.sort_by_key(|o| o.content_hash());
+    vec![
+        (
+            "solve carrying an object its goal doesn't reach",
+            "invalid",
+            solve_carrying(goal.clone(), vec![Object::Definition(effect_signature())]),
+        ),
+        (
+            "solve carrying its own goal",
+            "invalid",
+            solve_carrying(goal.clone(), with_goal),
+        ),
+        (
+            "solve carrying an object twice",
+            "invalid",
+            solve_carrying(goal.clone(), vec![d(), d()]),
+        ),
+        (
+            "solve carrying two objects out of order",
+            "invalid",
+            solve_carrying(
+                sort_goal,
+                descending(Object::Definition(sort), Object::Definition(sorted_again)),
+            ),
+        ),
+        (
+            "solve with an empty objects",
+            "invalid",
+            solve_carrying(goal, vec![]),
         ),
     ]
 }
@@ -1231,7 +1349,10 @@ fn message_vectors() -> Json {
         }
         out.push(vector);
     }
-    for (name, error, value) in invalid_envelopes() {
+    let solves = invalid_solves()
+        .into_iter()
+        .map(|(name, error, payload)| (name, error, m(envelope_fields(payload))));
+    for (name, error, value) in invalid_envelopes().into_iter().chain(solves) {
         let bytes = cbor::encode(&value);
         let got = Envelope::decode(&bytes);
         assert!(got.is_err(), "invalid envelope accepted: {name}");
@@ -1247,7 +1368,10 @@ fn message_vectors() -> Json {
 
 /// A call carrying `data` under `namespace`.
 fn carrying(namespace: &str, data: Vec<u8>) -> Envelope {
-    let mut envelope = Envelope::new(nonce(), Payload::Call(Call::Solve(example_goal())));
+    let mut envelope = Envelope::new(
+        nonce(),
+        Payload::Call(Call::Solve(Solve::new(example_goal()))),
+    );
     envelope.ext.insert(namespace.to_string(), data);
     envelope
 }

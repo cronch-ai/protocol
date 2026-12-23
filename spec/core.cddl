@@ -89,6 +89,7 @@ call = solve / fetch / extension-call
 solve = {
   "type": "solve",
   "goal": goal,
+  ? "objects": [+ object],
 }
 
 fetch = {
