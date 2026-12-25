@@ -90,6 +90,15 @@ Check run
 Signer
 : The node that signed a check run or a tool, identified by its key (Sections 4.5 and 4.6).
 
+Count
+: A node counts a check run when it relies on the check run's verdict in place of running the
+  checker (Section 4.5).
+
+Solves
+: A construction solves a goal, for a node, when the node counts a check run of that construction
+  against that goal whose verdict is `passed` (Section 4.5). Whether a construction solves a goal
+  depends on the node asking: each node chooses the check runs it counts.
+
 Tool
 : An object stating that a program has a role, such as checker, for a language,
   signed by the node that built it (Section 4.6).
