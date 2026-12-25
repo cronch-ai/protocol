@@ -121,6 +121,60 @@ The spec is normative, and the code conforms to it, never the other way round.
   in `vectors/<language>.json`. A transport is in `spec/transports/<transport>.md`, with its
   vectors in `vectors/<transport>.json`.
 
+## Types first
+
+From Edwin Brady's *Type-Driven Development with Idris*: the type is the plan, and the program is
+found by refining it. Here the types are the spec's CDDL, the crate's Rust types and the
+reference node's TypeScript types, and the vectors are the cases each one must answer.
+
+**Type, define, refine.** A change is written shape first. In the spec: the CDDL shape, then one
+MUST per branch of it, then a vector per branch. In code: the signature, then the `match` (or
+`switch`) with one arm per variant, then each arm's body. `todo!()` panics, so a hole never
+merges into the crate ("No panics on any input"); a hole that waits is a design doc or an open
+question, not code. "Specify first" under "Verified code" is the same rule for Verus.
+
+**One shape per case.** The CDDL gives each case its own choice, holding only that case's
+fields, rather than one map with optional fields that are present "when" another field says so.
+The decoder then has one branch per choice, and a vector per branch.
+
+```cddl
+; Bad: "reason" is set only when "found" is false.
+result = { "found": bool, ? "object": object, ? "reason": reason }
+
+; Good (core.cddl).
+result = object / not-found / failure / extension-result
+```
+
+**A checked fact is a value of its own type.** A Rust newtype with a private field, built only
+by the function that checks it, carries the check with it: code that holds the value never
+checks again.
+
+```rust
+pub struct JobId(Vec<u8>);
+
+impl JobId {
+    // The only way to build one: 16 to 64 bytes, or nothing.
+    pub fn new(bytes: Vec<u8>) -> Option<JobId> { ... }
+}
+```
+
+**Every function answers every input, and stops.** "No panics on any input" is the first half.
+For the second, recursion and loops go down a measure the input gives (a length, a nesting
+depth): Verus checks it with `decreases` (`src/cbor/decode.rs`), and outside verified code
+reviews check it. In TypeScript, a `switch` over a union ends with an exhaustiveness check, so a
+new variant fails to compile until every switch handles it.
+
+```ts
+function describe(answer: Answer): string {
+  switch (answer.status) {
+    case 200: return "answered";
+    case 202: return "accepted, answer later";
+    case 400: return "refused";
+    default: return answer satisfies never;
+  }
+}
+```
+
 ## Terms
 
 Use the spec's terms: node, goal, construction, definition, hole, envelope, call, response,
