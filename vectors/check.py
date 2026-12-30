@@ -3523,8 +3523,8 @@ def lean_definition_object(body, language):
 
 class LeanHoles:
     """The holes of a theorem's value (spec/languages/lean4.md, Translation): each `sorryAx T s`
-    applied to further arguments becomes the goal `forall xs, T` applied to `xs`, the enclosing
-    binders that `T` uses (and those their types use), outermost first. A labeled `sorry`,
+    applied to further arguments becomes the goal `forall xs, T` applied to `xs`, every enclosing
+    binder, outermost first, a `let` kept with its value and not applied. A labeled `sorry`,
     `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`."""
 
     def __init__(self, ex):
@@ -3636,25 +3636,16 @@ class LeanHoles:
         return None
 
     def hole(self, t, binders):
-        d = len(binders)
-        used, work = set(), [d - 1 - i for i in self.loose(t)]
-        while work:
-            p = work.pop()
-            if p not in used:
-                used.add(p)
-                work += [p - 1 - i for i in self.loose(binders[p])]
-        xs = sorted(used)
-        at = {p: l for l, p in enumerate(xs)}
-        m = len(xs)
-        spec = self.remap(t, 0, lambda i: m - 1 - at[d - 1 - i])
-        for k in reversed(range(m)):
-            p = xs[k]
-            ty = self.remap(binders[p], 0, lambda i, k=k, p=p: k - 1 - at[p - 1 - i])
-            spec = self.mk("forallE", {"type": ty, "body": spec})
+        spec = t
+        for ty, value in reversed(binders):
+            spec = (self.mk("letE", {"type": ty, "value": value, "body": spec}) if value is not None
+                    else self.mk("forallE", {"type": ty, "body": spec}))
         self.made.append((spec, self.params(spec)))
         out = self.mk("hole", len(self.made) - 1)
-        for p in xs:
-            out = self.mk("app", {"fn": out, "arg": self.mk("bvar", d - 1 - p)})
+        d = len(binders)
+        for p, (_, value) in enumerate(binders):
+            if value is None:
+                out = self.mk("app", {"fn": out, "arg": self.mk("bvar", d - 1 - p)})
         return out
 
     def rewrite(self, e, binders):
@@ -3679,11 +3670,11 @@ class LeanHoles:
             return self.mk("app", {"fn": self.rewrite(v["fn"], binders), "arg": self.rewrite(v["arg"], binders)})
         if kind in ("lam", "forallE"):
             t2 = self.rewrite(v["type"], binders)
-            b2 = self.rewrite(v["body"], binders + [v["type"]])
+            b2 = self.rewrite(v["body"], binders + [(v["type"], None)])
             return self.mk(kind, {"type": t2, "body": b2})
         if kind == "letE":
             return self.mk("letE", {"type": self.rewrite(v["type"], binders), "value": self.rewrite(v["value"], binders),
-                                    "body": self.rewrite(v["body"], binders + [v["type"]])})
+                                    "body": self.rewrite(v["body"], binders + [(v["type"], v["value"])])})
         if kind == "proj":
             return self.mk("proj", {**v, "struct": self.rewrite(v["struct"], binders)})
         if kind == "mdata":

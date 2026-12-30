@@ -1533,6 +1533,14 @@ pub fn vectors(dir: &Path) -> Json {
         let (c, g) = construction_of(holes, own);
         assert!(needs(&c, &g), "{own}");
     }
+    // Every enclosing binder is kept: `split_hyp`'s hole keeps `hp`, which its conclusion doesn't
+    // use, and `split_let`'s keeps the `let` with its value. Each is the goal of a theorem that
+    // states it on its own.
+    for (split, own) in [("split_hyp", "keep_hyp"), ("split_let", "keep_let")] {
+        let (c, _) = construction_of(holes, split);
+        let (_, g) = construction_of(holes, own);
+        assert!(needs(&c, &g), "{split}");
+    }
     for n in [
         "double_two",
         "double_even",
@@ -1542,6 +1550,10 @@ pub fn vectors(dir: &Path) -> Json {
         "double_even_split",
         "two_mul_step",
         "double_program",
+        "split_hyp",
+        "keep_hyp",
+        "split_let",
+        "keep_let",
     ] {
         let (c, g) = construction_of(holes, n);
         compositions.push(composition_vector(
