@@ -3,6 +3,7 @@
 //! checks this crate against them, and they're meant for checking any other implementation.
 //! Regenerate them only when the spec changes, and review the diff.
 
+mod bend2;
 mod budget_v1;
 mod dafny;
 mod deadline_v1;
@@ -1569,5 +1570,6 @@ fn main() {
     write(&dir, "rocq.json", rocq::vectors());
     write(&dir, "verus.json", verus::vectors());
     write(&dir, "dafny.json", dafny::vectors());
+    write(&dir, "bend2.json", bend2::vectors());
     write(&dir, "signatures.json", signatures::vectors());
 }

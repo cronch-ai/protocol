@@ -5534,6 +5534,136 @@ def run_dafny(directory):
     return DAFNY.run(directory)
 
 
+# --- The Bend 2 language definition (spec/languages/bend2.md)
+
+
+BEND2_EXCLUDED = {"import", "unsafe"}
+
+
+def bend2_text(b):
+    try:
+        text = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise Invalid("Bend text that is not UTF-8")
+    if text == "":
+        raise Invalid("empty Bend text")
+    if any((ord(c) < 0x20 or ord(c) == 0x7F) and c != "\n" for c in text):
+        raise Invalid("a control character in Bend text")
+    if text[0] in " \n" or text[-1] in " \n":
+        raise Invalid("Bend text that begins or ends with a blank")
+    if "#" in text:
+        raise Invalid("Bend text with a comment")
+    if "?" in text:
+        raise Invalid("Bend text with ?")
+    if BEND2_EXCLUDED & set(re.findall(r"[A-Za-z0-9_]+", text)):
+        raise Invalid("Bend text with an excluded word")
+    return text
+
+
+class Bend2Language(TextLanguage):
+    """`bend2`: a spec is a law's text and a term or a body is a parameter list, a line feed and
+    a body; composition writes a law and a def for each, indented, with `self` replaced by the
+    declaration's name."""
+
+    def __init__(self):
+        super().__init__(
+            "bend2",
+            # The language of Bend 2.0.41: the SHA-256 of its base.bend (bend2, Section 2).
+            {"base": "bf00428ba6320fc92de5db11d2c2efd59ebbea8716b0ff8406b19e6f0a97676a"},
+            bend2_text, (), (), None, "import Base\n\n",
+        )
+
+    @staticmethod
+    def split(text):
+        head, line_feed, body = text.partition("\n")
+        if not head.startswith("(") or body == "":
+            raise Invalid("a text whose first line is not a parameter list followed by a body")
+        return head, body
+
+    @staticmethod
+    def indent(text):
+        return "\n".join("  " + line if line else "" for line in text.split("\n"))
+
+    def law(self, name, spec):
+        return f"law {name}:\n{self.indent(spec)}\n\n"
+
+    def defined(self, name, text):
+        text = re.sub(r"[A-Za-z0-9_]+", lambda w: name if w.group(0) == "self" else w.group(0), text)
+        head, body = self.split(text)
+        return f"def {name}{head}:\n{self.indent(body)}\n\n"
+
+    def goal(self, m):
+        self.check_language(m)
+        text, refs = self.source(m["spec"])
+        if any(r[0] == "goal" for r in refs):
+            raise Invalid("a spec that cites a goal")
+        if "self" in re.findall(r"[A-Za-z0-9_]+", text):
+            raise Invalid("a spec with self")
+        return text, refs
+
+    def definition(self, m):
+        self.check_language(m)
+        text, refs = self.source(m["body"])
+        self.split(text)
+        if any(r[0] == "goal" for r in refs):
+            raise Invalid("a body that cites a goal")
+        return text, refs
+
+    def construction(self, c):
+        text, refs = self.source(c["term"])
+        if not self.split(text)[0].endswith(")"):
+            raise Invalid("a term whose first line is not a parameter list")
+        return text, refs
+
+    def compose(self, objects, filling, roots):
+        declarations, open_goals = {}, set()
+
+        def at(h, kind):
+            o = objects.get(h)
+            if o is None or o["type"] != kind:
+                raise Invalid(f"a {kind} that is missing")
+            return o
+
+        todo = list(roots)
+        while todo:
+            item = todo.pop()
+            if item[0] == "def":
+                name = text_form(item[1])
+                if name in declarations:
+                    continue
+                body = self.definition(at(item[1], "definition"))
+                declarations[name] = (self.needs(body), self.defined(name, body[0]))
+                todo += [(r[0], r[1].hash) for r in body[1]]
+            elif item[0] == "construction":
+                _, name, c, g = item
+                if name in declarations:
+                    continue
+                spec, term = self.goal(g), self.construction(c)
+                declarations[name] = (self.needs(spec, term), self.law(name, spec[0]) + self.defined(name, term[0]))
+                todo += [(r[0], r[1].hash) for r in spec[1] + term[1]]
+            else:
+                h = item[1]
+                g = at(h, "goal")
+                name = text_form(h)
+                if g["language"] != Link(self.hash):
+                    raise Invalid("a cited goal in another language")
+                if h in filling:
+                    todo.append(("construction", name, at(filling[h], "construction"), g))
+                elif name not in declarations:
+                    spec = self.goal(g)
+                    open_goals.add(h)
+                    declarations[name] = (self.needs(spec), self.law(name, spec[0]) + f"def {name}():\n  ?TODO\n\n")
+                    todo += [(r[0], r[1].hash) for r in spec[1]]
+        return declarations, open_goals
+
+
+BEND2 = Bend2Language()
+
+
+def run_bend2(directory):
+    return BEND2.run(directory)
+
+
 # --- common effect signatures (spec/signatures.md)
 
 
@@ -5682,6 +5812,7 @@ def main():
     total, failures = run(directory)
     for run_extension in (
         run_budget,
+        run_bend2,
         run_check_runs,
         run_tools,
         run_dafny,

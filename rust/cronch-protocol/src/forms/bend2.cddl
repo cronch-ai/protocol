@@ -1,0 +1,16 @@
+; The forms of the bend2 language family (bend2.md).
+
+bend2-source = {
+  "type": "bend2/source",
+  "text": tstr,
+  "links": [* reference],
+}
+
+bend2-prelude = {
+  "type": "bend2/prelude",
+  "base": tstr,
+}
+
+reference = ["goal", link] / ["def", link]
+
+link = #6.42(bstr .size 37)

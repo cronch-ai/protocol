@@ -136,6 +136,22 @@ jobs:
       - name: Verify the extensions
         run: cargo verus verify -p cronch-protocol --features all
 
+  bend2:
+    runs-on: ubuntu-latest
+    env:
+      BEND_NO_TELEMETRY: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Bend
+        # A runner that keeps ~/.cache between jobs reuses the install.
+        run: scripts/install-bend2.sh "$HOME/.cache/cronch-protocol/bend2" >> "$GITHUB_PATH"
+      - name: Install Lean 4.34.0, which `bend --verdict` needs
+        run: echo "$(scripts/install-lean.sh 4.34.0 "$HOME/.cache/cronch-protocol/lean")/bin" >> "$GITHUB_PATH"
+      - name: Bend accepts exactly the modules the vectors say it accepts
+        run: python3 tools/bend2/check_vectors.py
+
   dafny:
     runs-on: ubuntu-latest
     env:

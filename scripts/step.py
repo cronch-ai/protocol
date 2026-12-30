@@ -33,7 +33,7 @@ import check  # noqa: E402
 STORED = {
     "cbor.json", "objects.json", "signatures.json", "signed-v1.json",
     "signed-v1-check-runs.json", "signed-v1-tools.json",
-    "lean4.json", "lean4-identity.json", "verus.json", "rocq.json", "dafny.json",
+    "lean4.json", "lean4-identity.json", "verus.json", "rocq.json", "dafny.json", "bend2.json",
 }
 # Fields that are the composer's output, not a stored object.
 COMPOSED = {"export", "export_sha256", "module"}

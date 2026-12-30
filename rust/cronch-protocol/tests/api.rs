@@ -650,6 +650,7 @@ fn each_familys_forms_are_its_spec_cddl() {
         ("verus", VERUS_FORMS),
         ("rocq", ROCQ_FORMS),
         ("dafny", DAFNY_FORMS),
+        ("bend2", BEND2_FORMS),
         ("effects", EFFECTS_FORMS),
         ("combinators", COMBINATORS_FORMS),
     ] {

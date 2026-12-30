@@ -14,6 +14,7 @@ pub const LEAN4_FORMS: &str = include_str!("forms/lean4.cddl");
 pub const VERUS_FORMS: &str = include_str!("forms/verus.cddl");
 pub const ROCQ_FORMS: &str = include_str!("forms/rocq.cddl");
 pub const DAFNY_FORMS: &str = include_str!("forms/dafny.cddl");
+pub const BEND2_FORMS: &str = include_str!("forms/bend2.cddl");
 pub const EFFECTS_FORMS: &str = include_str!("forms/effects.cddl");
 pub const COMBINATORS_FORMS: &str = include_str!("forms/combinators.cddl");
 
@@ -54,6 +55,10 @@ pub fn rocq() -> LanguageFamily {
 
 pub fn dafny() -> LanguageFamily {
     family("dafny", DAFNY_FORMS)
+}
+
+pub fn bend2() -> LanguageFamily {
+    family("bend2", BEND2_FORMS)
 }
 
 pub fn effects() -> LanguageFamily {
