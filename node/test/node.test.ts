@@ -387,8 +387,9 @@ test("B's answer carries what its construction reaches, but nothing the goal rea
   const b = { ...solver(), solve: () => answered };
   for (const object of [lemma, helper, sorted]) put(b, object);
   const request = envelope({ type: "solve", goal: sortedGoal });
-  const { body } = await answer(b, cronch.encodeEnvelope(request));
-  const payload = cronch.decodeEnvelope(body!).payload as { objects?: CronchObject[] };
+  const reply = await answer(b, cronch.encodeEnvelope(request));
+  assert(reply.status === 200);
+  const payload = cronch.decodeEnvelope(reply.body).payload as { objects?: CronchObject[] };
   const hashes = (objects: CronchObject[]) => objects.map((o) => cronch.contentHash(o)).sort();
   assert.deepEqual(hashes(payload.objects!), hashes([lemma, helper]));
 });
