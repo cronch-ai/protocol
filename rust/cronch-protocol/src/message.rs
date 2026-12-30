@@ -169,13 +169,44 @@ impl Solve {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
-#[cfg_attr(feature = "serde", serde(deny_unknown_fields))]
 #[cfg_attr(feature = "tsify", derive(tsify::Tsify))]
+#[cfg_attr(
+    feature = "tsify",
+    tsify(type = "{ request: Hash, result: Outcome, objects?: CronchObject[] }")
+)]
+/// An answer, and the objects its result links that the responder supplies: each reachable from
+/// the result, strictly ascending by content hash. `Response::carrying` keeps them so.
 pub struct Response {
     /// The content hash of the request envelope this answers.
     pub request: Hash,
     pub result: Outcome,
+    objects: Vec<Object>,
+}
+
+impl Response {
+    /// The answer `result` to `request`, carrying no objects.
+    pub fn new(request: Hash, result: Outcome) -> (r: Response)
+        ensures
+            r@ == (SResponse { request, result: result@, objects: Seq::empty() }),
+    {
+        let r = Response { request, result, objects: Vec::new() };
+        proof {
+            assert(r@.objects =~= Seq::<SObject>::empty());
+        }
+        r
+    }
+
+    /// `result`, for proofs outside this module, to which Verus keeps the fields opaque.
+    pub(crate) fn outcome(&self) -> (o: &Outcome)
+        ensures
+            o@ == self@.result,
+    {
+        &self.result
+    }
+
+    pub fn objects(&self) -> &[Object] {
+        self.objects.as_slice()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -622,8 +653,35 @@ fn objects_to_value(os: &[Object]) -> (v: Value)
 /// Whether `objects` ascend strictly by content hash, and each is reachable from `goal`.
 #[verifier::external_body]
 fn carried(goal: &Goal, objects: &[Object]) -> bool {
-    let hashes: Vec<Hash> = objects.iter().map(Object::content_hash).collect();
-    hashes.windows(2).all(|w| w[0] < w[1]) && unreached(goal, objects, &hashes).is_none()
+    ascending_and_reached(Object::Goal(goal.clone()).links(), objects)
+}
+
+/// Whether `objects` ascend strictly by content hash, and each is reachable from `result`, which
+/// is then an object if there are any.
+#[verifier::external_body]
+fn carried_by(result: &Outcome, objects: &[Object]) -> bool {
+    ascending_and_reached(result_links(result), objects)
+}
+
+/// The objects carried under `ov`, the value of `objects`, if any: never an empty array.
+fn carried_from(ov: Option<Value>) -> (r: Result<Vec<Object>, Error>)
+    ensures
+        r matches Ok(os) ==> {
+            &&& ov is Some <==> os@.len() > 0
+            &&& ov matches Some(x) ==> forall|d: nat| #[trigger]
+                wf(view_value(x), d) ==> view_value(x) == objects_sv(view_objects(os@))
+        },
+{
+    match ov {
+        Some(x) => {
+            let os = objects_from_value(x)?;
+            if os.is_empty() {
+                return Err(Error::Invalid("`objects` is empty"));
+            }
+            Ok(os)
+        },
+        None => Ok(Vec::new()),
+    }
 }
 
 impl Payload {
@@ -684,16 +742,7 @@ impl Payload {
         } else {
             SValue::Array(seq![])
         };
-        let objects = match ov {
-            Some(x) => {
-                let os = objects_from_value(x)?;
-                if os.is_empty() {
-                    return Err(Error::Invalid("`objects` is empty"));
-                }
-                os
-            },
-            None => Vec::new(),
-        };
+        let objects = carried_from(ov)?;
         f.finish()?;
         if !carried(&goal, objects.as_slice()) {
             return Err(
@@ -756,18 +805,28 @@ impl Payload {
         let ov = f.required("result")?;
         let ghost result_v = view_value(ov);
         let result = Outcome::from_value(ov)?;
+        let xv = f.optional("objects");
+        let ghost carries = xv is Some;
+        let ghost objects_v = if carries {
+            view_value(xv->Some_0)
+        } else {
+            SValue::Array(seq![])
+        };
+        let objects = carried_from(xv)?;
         f.finish()?;
-        let p = Payload::Response(Response { request, result });
+        if !carried_by(&result, objects.as_slice()) {
+            return Err(
+                Error::Invalid(
+                    "a carried object out of order, repeated, or not reachable from the result",
+                ),
+            );
+        }
+        let answer = Response { request, result, objects };
+        let p = Payload::Response(answer);
         proof {
-            let c = seq![
-                (utf8("type"), text_sv("response"@)),
-                (utf8("result"), outcome_sv(result@)),
-                (utf8("request"), hash_sv(request)),
-            ];
             reveal(payload_sv);
             assert forall|d: nat| #[trigger] wf(v, d) implies v == payload_sv(p@) by {
-                lemma_entry_wf(orig, utf8("result"), result_v, d);
-                lemma_map_is(orig, c, d);
+                lemma_response_value(orig, answer@, result_v, objects_v, carries, d);
             }
         }
         Ok(p)
@@ -909,6 +968,63 @@ proof fn lemma_solve_value(
         lemma_entry_wf(orig, utf8("objects"), objects_v, d);
     }
     lemma_map_is(orig, solve_entries(s), d);
+}
+
+/// `lemma_solve_value` for a `response`.
+proof fn lemma_response_value(
+    orig: Seq<(Seq<u8>, SValue)>,
+    r: SResponse,
+    result_v: SValue,
+    objects_v: SValue,
+    carries: bool,
+    d: nat,
+)
+    requires
+        wf(SValue::Map(orig), d),
+        orig.contains((utf8("request"), hash_sv(r.request))),
+        orig.contains((utf8("result"), result_v)),
+        orig.contains((utf8("type"), text_sv("response"@))),
+        forall|e: nat| #[trigger] wf(result_v, e) ==> result_v == outcome_sv(r.result),
+        carries ==> orig.contains((utf8("objects"), objects_v)),
+        carries ==> forall|e: nat| #[trigger] wf(objects_v, e) ==> objects_v == objects_sv(r.objects),
+        carries <==> r.objects.len() > 0,
+        orig.len() == if carries { 4int } else { 3int },
+    ensures
+        orig == response_entries(r),
+{
+    lemma_message_keys();
+    lemma_response_keys();
+    lemma_entry_wf(orig, utf8("result"), result_v, d);
+    if carries {
+        lemma_entry_wf(orig, utf8("objects"), objects_v, d);
+    }
+    lemma_map_is(orig, response_entries(r), d);
+}
+
+proof fn lemma_response_keys()
+    ensures
+        key_lt(utf8("type"), utf8("objects")),
+        key_lt(utf8("result"), utf8("objects")),
+        key_lt(utf8("objects"), utf8("request")),
+{
+    broadcast use vstd::string::group_string_axioms;
+
+    reveal_strlit("type");
+    reveal_strlit("result");
+    reveal_strlit("objects");
+    reveal_strlit("request");
+    assert(is_ascii("type"));
+    assert(is_ascii("result"));
+    assert(is_ascii("objects"));
+    assert(is_ascii("request"));
+    assert(utf8("type") =~= seq![116u8, 121, 112, 101]);
+    assert(utf8("result") =~= seq![114u8, 101, 115, 117, 108, 116]);
+    assert(utf8("objects") =~= seq![111u8, 98, 106, 101, 99, 116, 115]);
+    assert(utf8("request") =~= seq![114u8, 101, 113, 117, 101, 115, 116]);
+    lemma_short_key_lt(utf8("type"), utf8("objects"));
+    lemma_short_key_lt(utf8("result"), utf8("objects"));
+    lemma_short_key_lt(utf8("objects"), utf8("request"));
+    assert(seq_lt(utf8("objects"), utf8("request")));
 }
 
 proof fn lemma_failure_keys()
@@ -1195,6 +1311,7 @@ pub ghost struct SSolve {
 pub ghost struct SResponse {
     pub request: Hash,
     pub result: SOutcome,
+    pub objects: Seq<SObject>,
 }
 
 pub ghost enum SOutcome {
@@ -1289,14 +1406,24 @@ impl View for Call {
     }
 }
 
+impl View for Response {
+    type V = SResponse;
+
+    closed spec fn view(&self) -> SResponse {
+        SResponse {
+            request: self.request,
+            result: self.result@,
+            objects: view_objects(self.objects@),
+        }
+    }
+}
+
 impl View for Payload {
     type V = SPayload;
 
     open spec fn view(&self) -> SPayload {
         match self {
-            Payload::Response(r) => SPayload::Response(
-                SResponse { request: r.request, result: r.result@ },
-            ),
+            Payload::Response(r) => SPayload::Response(r@),
             Payload::Call(c) => SPayload::Call(c@),
             Payload::Object(o) => SPayload::Object(o@),
         }
@@ -1360,13 +1487,7 @@ pub open spec fn outcome_sv(o: SOutcome) -> SValue {
 #[verifier::opaque]
 pub open spec fn payload_sv(p: SPayload) -> SValue {
     match p {
-        SPayload::Response(r) => SValue::Map(
-            seq![
-                (utf8("type"), text_sv("response"@)),
-                (utf8("result"), outcome_sv(r.result)),
-                (utf8("request"), hash_sv(r.request)),
-            ],
-        ),
+        SPayload::Response(r) => SValue::Map(response_entries(r)),
         SPayload::Call(SCall::Solve(s)) => SValue::Map(solve_entries(s)),
         SPayload::Call(SCall::Fetch(h)) => SValue::Map(
             seq![(utf8("hash"), hash_sv(h)), (utf8("type"), text_sv("fetch"@))],
@@ -1390,6 +1511,24 @@ pub open spec fn solve_entries(s: SSolve) -> Seq<(Seq<u8>, SValue)> {
             (utf8("goal"), goal_sv(s.goal)),
             (utf8("type"), text_sv("solve"@)),
             (utf8("objects"), objects_sv(s.objects)),
+        ]
+    }
+}
+
+/// A `response`'s entries: `objects` only if it carries any.
+pub open spec fn response_entries(r: SResponse) -> Seq<(Seq<u8>, SValue)> {
+    if r.objects.len() == 0 {
+        seq![
+            (utf8("type"), text_sv("response"@)),
+            (utf8("result"), outcome_sv(r.result)),
+            (utf8("request"), hash_sv(r.request)),
+        ]
+    } else {
+        seq![
+            (utf8("type"), text_sv("response"@)),
+            (utf8("result"), outcome_sv(r.result)),
+            (utf8("objects"), objects_sv(r.objects)),
+            (utf8("request"), hash_sv(r.request)),
         ]
     }
 }
@@ -1583,14 +1722,13 @@ impl Payload {
                 let mut es: Vec<(Vec<u8>, Value)> = Vec::new();
                 es.push(entry("type", wire::text("response")));
                 es.push(entry("result", r.result.to_value()));
+                if !r.objects.is_empty() {
+                    es.push(entry("objects", objects_to_value(r.objects.as_slice())));
+                }
                 es.push(entry("request", wire::hash(&r.request)));
                 proof {
                     lemma_view_entries_index(es@);
-                    assert(view_entries(es@) =~= seq![
-                        (utf8("type"), text_sv("response"@)),
-                        (utf8("result"), outcome_sv(r.result@)),
-                        (utf8("request"), hash_sv(r.request)),
-                    ]);
+                    assert(view_entries(es@) =~= response_entries(r@));
                 }
                 Value::Map(es)
             },
@@ -2206,8 +2344,8 @@ pub open spec fn spec_accept(request: SEnvelope, response: SResponse) -> Option<
 /// result for that call.
 pub fn accept<'a>(request: &Envelope, response: &'a Response) -> (r: Result<&'a Outcome, Mismatch>)
     ensures
-        match spec_accept(request@, SResponse { request: response.request, result: response.result@ }) {
-            None => r matches Ok(o) && o == &response.result,
+        match spec_accept(request@, response@) {
+            None => r matches Ok(o) && o@ == response@.result,
             Some(m) => r == Err::<&Outcome, Mismatch>(m),
         },
 {
@@ -2494,33 +2632,74 @@ impl Solve {
     /// A `solve` for `goal` carrying `objects`, put in order of content hash, each once. An
     /// object not reachable from the goal is an error: a receiver would discard the message.
     pub fn carrying(goal: Goal, objects: Vec<Object>) -> Result<Solve, Error> {
-        let mut keyed: Vec<(Hash, Object)> =
-            objects.into_iter().map(|o| (o.content_hash(), o)).collect();
-        keyed.sort_by_key(|a| a.0);
-        keyed.dedup_by(|a, b| a.0 == b.0);
-        let (hashes, objects): (Vec<Hash>, Vec<Object>) = keyed.into_iter().unzip();
-        match unreached(&goal, &objects, &hashes) {
-            Some(_) => Err(Error::Invalid(
+        let (hashes, objects) = in_order(objects);
+        if !reached(Object::Goal(goal.clone()).links(), &objects, &hashes) {
+            return Err(Error::Invalid(
                 "a carried object not reachable from the goal",
-            )),
-            None => Ok(Solve { goal, objects }),
+            ));
         }
+        Ok(Solve { goal, objects })
     }
 }
 
-/// The first of `objects` (whose content hashes are `hashes`) that is not reachable from `goal`
-/// through links of the goal and of the others.
-fn unreached(goal: &Goal, objects: &[Object], hashes: &[Hash]) -> Option<usize> {
-    let mut reached: BTreeSet<Hash> = Object::Goal(goal.clone()).links().into_iter().collect();
+impl Response {
+    /// The answer `result` to `request`, carrying `objects`, put in order of content hash, each
+    /// once. An object not reachable from the result is an error: a receiver would discard the
+    /// message.
+    pub fn carrying(
+        request: Hash,
+        result: Outcome,
+        objects: Vec<Object>,
+    ) -> Result<Response, Error> {
+        let (hashes, objects) = in_order(objects);
+        if !reached(result_links(&result), &objects, &hashes) {
+            return Err(Error::Invalid(
+                "a carried object not reachable from the result",
+            ));
+        }
+        Ok(Response {
+            request,
+            result,
+            objects,
+        })
+    }
+}
+
+/// `objects` in order of content hash, each once, after their hashes.
+fn in_order(objects: Vec<Object>) -> (Vec<Hash>, Vec<Object>) {
+    let mut keyed: Vec<(Hash, Object)> =
+        objects.into_iter().map(|o| (o.content_hash(), o)).collect();
+    keyed.sort_by_key(|a| a.0);
+    keyed.dedup_by(|a, b| a.0 == b.0);
+    keyed.into_iter().unzip()
+}
+
+/// What `result` links, if it is an object. Anything else reaches nothing, so carries nothing.
+fn result_links(result: &Outcome) -> Vec<Hash> {
+    match result {
+        Outcome::Object(o) => o.links(),
+        _ => Vec::new(),
+    }
+}
+
+fn ascending_and_reached(links: Vec<Hash>, objects: &[Object]) -> bool {
+    let hashes: Vec<Hash> = objects.iter().map(Object::content_hash).collect();
+    hashes.windows(2).all(|w| w[0] < w[1]) && reached(links, objects, &hashes)
+}
+
+/// Whether each of `objects` (whose content hashes are `hashes`) is reachable: one of `links`, or a
+/// link of a reachable one.
+fn reached(links: Vec<Hash>, objects: &[Object], hashes: &[Hash]) -> bool {
+    let at: BTreeMap<Hash, usize> = hashes.iter().copied().zip(0..).collect();
     let mut done = alloc::vec![false; objects.len()];
-    loop {
-        let next = (0..objects.len()).find(|&i| !done[i] && reached.contains(&hashes[i]));
-        match next {
-            Some(i) => {
+    let mut todo = links;
+    while let Some(h) = todo.pop() {
+        if let Some(&i) = at.get(&h) {
+            if !done[i] {
                 done[i] = true;
-                reached.extend(objects[i].links());
+                todo.extend(objects[i].links());
             }
-            None => return done.iter().position(|d| !d),
         }
     }
+    done.iter().all(|d| *d)
 }

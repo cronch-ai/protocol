@@ -217,6 +217,30 @@ export function lacking(node: Node, goal: Goal): Hash[] {
   return lacks;
 }
 
+/** The objects of `node` that `from` reaches, `from` included, but nothing in `known`. */
+function reach(node: Node, from: Hash[], known = new Set<Hash>()): Set<Hash> {
+  const reached = new Set<Hash>();
+  const next = [...from];
+  for (let hash = next.pop(); hash !== undefined; hash = next.pop()) {
+    const object = known.has(hash) || reached.has(hash) ? undefined : node.objects.get(hash);
+    if (!object) continue;
+    reached.add(hash);
+    next.push(...cronch.linksOf(object));
+  }
+  return reached;
+}
+
+/**
+ * What the answer `construction` to a `solve` of `goal` carries: every object of `node` it reaches,
+ * but those the requester has, which `goal`, its language and the node's languages reach (core.md,
+ * Section 6).
+ */
+export function carriedWith(node: Node, goal: Goal, construction: Construction): CronchObject[] {
+  const known = reach(node, [...(node.languages ?? []), goal.language, ...cronch.linksOf(goal)]);
+  known.add(cronch.contentHash(goal));
+  return [...reach(node, cronch.linksOf(construction), known)].map((hash) => node.objects.get(hash)!);
+}
+
 /**
  * The result of a call whose requirements this node understands (core.md, Sections 6.1, 6.2 and
  * 6.5). A `solve` it has no answer for, whose goal links objects it lacks, is answered `missing`.
@@ -326,19 +350,20 @@ export async function answer(node: Node, bytes: Uint8Array): Promise<Answer> {
   const unsupported = cronch.unsupportedRequirements(envelope, implementedBy(node), understood);
   const payload = envelope.payload;
   if (!isCall(payload)) return { status: unsupported ? 400 : 202 };
+  const result = unsupported ?? (await resultFor(node, envelope, bytes, payload, signer));
+  const objects =
+    payload.type === "solve" && result.type === "construction"
+      ? carriedWith(node, payload.goal, result as Construction)
+      : [];
   const response: Envelope = {
     type: "envelope",
     nonce: randomBytes(16),
-    payload: {
-      type: "response",
-      request: cronch.requestHash(envelope),
-      result: unsupported ?? (await resultFor(node, envelope, bytes, payload, signer)),
-    },
+    payload: { type: "response", request: cronch.requestHash(envelope), result, ...(objects.length > 0 && { objects }) },
     ext: {},
     required: [],
   };
   // An entry, or a read's entries, is sent with `signed/v1` required (exchange-v1.md, 9.1 and 9.4).
-  const { type } = (response.payload as { result: Outcome }).result;
+  const { type } = result;
   const required = type === "exchange/v1:entry" || type === "exchange/v1:entries";
   const signed = cronch.signEnvelope(response, node.key.secret, signer ?? null, required);
   return { status: 200, body: cronch.encodeEnvelope(signed) };

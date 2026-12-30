@@ -52,10 +52,7 @@ fn construction(term: &str) -> Construction {
 }
 
 fn respond(request: &Envelope, result: Outcome) -> Response {
-    Response {
-        request: request.request_hash(),
-        result,
-    }
+    Response::new(request.request_hash(), result)
 }
 
 #[test]
@@ -138,6 +135,45 @@ fn a_solve_carries_what_its_goal_reaches_in_hash_order_each_once() {
     assert!(Solve::carrying(g.clone(), vec![elsewhere]).is_err());
     assert!(Solve::carrying(g.clone(), vec![Object::Goal(g.clone())]).is_err());
     assert_eq!(Solve::carrying(g.clone(), vec![]).unwrap(), Solve::new(g));
+}
+
+#[test]
+fn a_response_carries_what_its_construction_reaches() {
+    let lemma = definition("lemma", &[]);
+    let helper = definition("helper", &[lemma.content_hash()]);
+    let proof = Outcome::Object(Object::Construction(Construction {
+        term: form("helper", &[helper.content_hash()]),
+    }));
+    let request = Envelope::new(
+        vec![7; 16],
+        Payload::Call(Call::Solve(Solve::new(goal("1 = 1")))),
+    );
+    let of = |result: &Outcome, objects| {
+        Response::carrying(request.request_hash(), result.clone(), objects)
+    };
+    let response = of(&proof, vec![helper.clone(), lemma.clone(), helper.clone()]).unwrap();
+    let mut want = vec![helper.clone(), lemma.clone()];
+    want.sort_by_key(Object::content_hash);
+    assert_eq!(response.objects(), want.as_slice());
+    assert_eq!(accept(&request, &response), Ok(&proof));
+
+    let envelope = Envelope::new(vec![8; 16], Payload::Response(response));
+    assert_eq!(Envelope::decode(&envelope.encode()).unwrap(), envelope);
+    #[cfg(feature = "serde")]
+    {
+        let json = serde_json::to_value(&envelope.payload).unwrap();
+        assert_eq!(json["objects"].as_array().unwrap().len(), 2);
+        let back: Payload = serde_json::from_value(json).unwrap();
+        assert_eq!(back, envelope.payload);
+    }
+
+    // `lemma` is reached only through `helper`, and a failure reaches nothing.
+    assert!(of(&proof, vec![lemma]).is_err());
+    assert!(of(&Outcome::NotFound, vec![helper]).is_err());
+    assert_eq!(
+        of(&proof, vec![]).unwrap(),
+        Response::new(request.request_hash(), proof)
+    );
 }
 
 #[cfg(feature = "serde")]

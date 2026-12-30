@@ -732,10 +732,7 @@ pub(crate) mod crypto {
             solver_key: &SecretKey,
         ) -> Option<Envelope> {
             let audience = Signed::of(offer).ok().flatten().map(|s| *s.key());
-            let response = Response {
-                request: offer.request_hash(),
-                result: self.to_outcome(),
-            };
+            let response = Response::new(offer.request_hash(), self.to_outcome());
             let mut envelope = Envelope::new(nonce, Payload::Response(response));
             signed::sign(&mut envelope, solver_key, audience, true)?;
             Some(envelope)

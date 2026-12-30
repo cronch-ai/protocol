@@ -101,6 +101,7 @@ response = {
   "type": "response",
   "request": hash,
   "result": result,
+  ? "objects": [+ object],
 }
 
 result = object / not-found / failure / extension-result

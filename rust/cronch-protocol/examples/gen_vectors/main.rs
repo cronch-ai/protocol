@@ -118,7 +118,7 @@ fn nonce() -> Vec<u8> {
 fn respond(request: Hash, result: Outcome) -> Envelope {
     Envelope::new(
         (16u8..32).collect(),
-        Payload::Response(Response { request, result }),
+        Payload::Response(Response::new(request, result)),
     )
 }
 
@@ -995,6 +995,10 @@ fn envelopes() -> Vec<(&'static str, Envelope)> {
             "solve carrying a definition reached through another",
             Envelope::new(nonce(), Payload::Call(Call::Solve(sort_solve()))),
         ),
+        (
+            "response carrying the definitions its construction reaches",
+            Envelope::new(nonce(), Payload::Response(sort_answer())),
+        ),
     ]
 }
 
@@ -1043,6 +1047,20 @@ fn sort_solve() -> Solve {
     .unwrap()
 }
 
+/// The answer to `sort_solve`'s goal sent bare: a construction that links `sort`, carrying `sort`
+/// and `Sorted`, which only `sort` links.
+fn sort_answer() -> Response {
+    let (sorted, sort, proof) = sort_proof();
+    let (_, _, goal) = sort_and_its_goal();
+    let call = Envelope::new(nonce(), Payload::Call(Call::Solve(Solve::new(goal))));
+    Response::carrying(
+        call.request_hash(),
+        Outcome::Object(Object::Construction(proof)),
+        vec![Object::Definition(sorted), Object::Definition(sort)],
+    )
+    .unwrap()
+}
+
 /// A `solve` of `goal` whose `objects` are `objects`, in the order given.
 fn solve_carrying(goal: Goal, objects: Vec<Object>) -> Value {
     let value = |o: Object| cbor::decode(&o.encode()).unwrap();
@@ -1051,6 +1069,69 @@ fn solve_carrying(goal: Goal, objects: Vec<Object>) -> Value {
         ("goal", value(Object::Goal(goal))),
         ("objects", arr(objects.into_iter().map(value).collect())),
     ])
+}
+
+/// A response to `request` whose `objects` are `objects`, in the order given.
+fn response_carrying(result: Value, objects: Vec<Object>) -> Value {
+    let value = |o: Object| cbor::decode(&o.encode()).unwrap();
+    m(vec![
+        ("type", t("response")),
+        ("request", mh(&named("a call"))),
+        ("result", result),
+        ("objects", arr(objects.into_iter().map(value).collect())),
+    ])
+}
+
+/// A construction that links `sort`, and so reaches `Sorted` through it.
+fn sort_proof() -> (Definition, Definition, Construction) {
+    let (sorted, sort, _) = sort_and_its_goal();
+    let proof = Construction {
+        term: form(
+            "expr",
+            vec![
+                ("text", t("fun l => sort_sorted (sort l)")),
+                ("refs", arr(vec![sort.content_hash().to_link()])),
+            ],
+        ),
+    };
+    (sorted, sort, proof)
+}
+
+fn invalid_responses() -> Vec<(&'static str, &'static str, Value)> {
+    let (sorted, sort, proof) = sort_proof();
+    let result = || cbor::decode(&Object::Construction(proof.clone()).encode()).unwrap();
+    let sorted = || Object::Definition(sorted.clone());
+    let sort = || Object::Definition(sort.clone());
+    vec![
+        (
+            "response carrying an object its result doesn't reach",
+            "invalid",
+            response_carrying(result(), vec![sorted()]),
+        ),
+        (
+            "response carrying an object twice",
+            "invalid",
+            response_carrying(result(), vec![sort(), sort()]),
+        ),
+        (
+            "response carrying two objects out of order",
+            "invalid",
+            response_carrying(result(), descending(sort(), sorted())),
+        ),
+        (
+            "response with an empty objects",
+            "invalid",
+            response_carrying(result(), vec![]),
+        ),
+        (
+            "failure carrying an object",
+            "invalid",
+            response_carrying(
+                m(vec![("type", t("failure")), ("reason", t("unsolved"))]),
+                vec![sort()],
+            ),
+        ),
+    ]
 }
 
 /// Two objects in descending order of content hash.
@@ -1429,6 +1510,7 @@ fn message_vectors() -> Json {
     }
     let solves = invalid_solves()
         .into_iter()
+        .chain(invalid_responses())
         .map(|(name, error, payload)| (name, error, m(envelope_fields(payload))));
     for (name, error, value) in invalid_envelopes().into_iter().chain(solves) {
         let bytes = cbor::encode(&value);

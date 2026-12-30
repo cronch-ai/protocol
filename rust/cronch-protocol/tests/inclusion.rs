@@ -97,10 +97,10 @@ fn a_response_proves_inclusion_in_the_requested_root() {
     let respond = |ext: Option<Vec<u8>>| {
         let mut e = Envelope::new(
             vec![2; 16],
-            Payload::Response(Response {
-                request: request.request_hash(),
-                result: Outcome::Object(Object::Goal(hole.clone())),
-            }),
+            Payload::Response(Response::new(
+                request.request_hash(),
+                Outcome::Object(Object::Goal(hole.clone())),
+            )),
         );
         if let Some(data) = ext {
             e.ext.insert(NAMESPACE.into(), data);

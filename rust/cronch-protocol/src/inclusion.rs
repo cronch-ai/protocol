@@ -780,7 +780,7 @@ pub fn subject(envelope: &Envelope) -> (r: Option<Hash>)
         Payload::Call(Call::Solve(s)) => Some(s.goal().content_hash()),
         Payload::Call(Call::Fetch(_)) => None,
         Payload::Call(Call::Extension(_)) => None,
-        Payload::Response(r) => match &r.result {
+        Payload::Response(r) => match r.outcome() {
             Outcome::Object(o) => Some(o.content_hash()),
             Outcome::NotFound => None,
             Outcome::Failure(_) => None,

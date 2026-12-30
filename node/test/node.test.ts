@@ -374,3 +374,21 @@ test("B discards a solve carrying an object its goal doesn't reach, and keeps no
   const carrying = envelope({ type: "solve", goal: sortedGoal, objects: [proof] });
   assert.throws(() => cronch.encodeEnvelope(carrying));
 });
+
+test("B's answer carries what its construction reaches, but nothing the goal reaches", async () => {
+  const lemma = { type: "definition" as const, language, body: source("def lemma ...") };
+  const helper = {
+    type: "definition" as const,
+    language,
+    body: { ...source("def helper ... lemma"), links: [{ "/": cronch.contentHash(lemma) }] },
+  };
+  const links = [helper, sorted].map((o) => ({ "/": cronch.contentHash(o) }));
+  const answered: Construction = { type: "construction", term: { ...source("helper sorted"), links } };
+  const b = { ...solver(), solve: () => answered };
+  for (const object of [lemma, helper, sorted]) put(b, object);
+  const request = envelope({ type: "solve", goal: sortedGoal });
+  const { body } = await answer(b, cronch.encodeEnvelope(request));
+  const payload = cronch.decodeEnvelope(body!).payload as { objects?: CronchObject[] };
+  const hashes = (objects: CronchObject[]) => objects.map((o) => cronch.contentHash(o)).sort();
+  assert.deepEqual(hashes(payload.objects!), hashes([lemma, helper]));
+});
