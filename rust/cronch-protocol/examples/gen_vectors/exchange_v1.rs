@@ -121,10 +121,10 @@ fn signed_result(
     fields: Vec<(&str, Value)>,
     required: bool,
 ) -> Envelope {
-    let response = Response {
-        request: offer.request_hash(),
-        result: Outcome::Extension(extension(kind, fields)),
-    };
+    let response = Response::new(
+        offer.request_hash(),
+        Outcome::Extension(extension(kind, fields)),
+    );
     let mut envelope = Envelope::new((16u8..32).collect(), Payload::Response(response));
     signed::sign(
         &mut envelope,

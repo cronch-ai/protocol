@@ -336,21 +336,25 @@ def check_payload(m):
         fields(m, "solve", ("goal",), ("objects",))
         check_goal(m["goal"])
         if "objects" in m:
-            check_carried(m["goal"], m["objects"])
+            check_carried(links(m["goal"]), m["objects"])
     elif kind == "fetch":
         fields(m, "fetch", ("hash",))
         check_hash(m["hash"])
     elif kind == "response":
-        fields(m, "response", ("request", "result"))
+        fields(m, "response", ("request", "result"), ("objects",))
         check_hash(m["request"])
         check_result(m["result"])
+        if "objects" in m:
+            is_object = m["result"]["type"] in OBJECTS
+            check_carried(links(m["result"]) if is_object else [], m["objects"])
     elif not is_extension_name(kind):
         check_object(m)
 
 
-def check_carried(goal, objects):
-    """A solve's objects: some, in strictly ascending order of content hash, each reachable from
-    the goal through links of the goal and of the others (Section 6.1)."""
+def check_carried(roots, objects):
+    """What a solve or a response carries: some objects, in strictly ascending order of content
+    hash, each reachable from `roots`, the links of the goal or the result, through links of the
+    others (Section 6)."""
     if not isinstance(objects, list) or not objects:
         raise Invalid("objects is not a non-empty array")
     for o in objects:
@@ -358,7 +362,7 @@ def check_carried(goal, objects):
     hashes = [content_hash(o) for o in objects]
     if any(a >= b for a, b in zip(hashes, hashes[1:])):
         raise Invalid("objects not in strictly ascending order of content hash")
-    reached, left = set(links(goal)), dict(zip(hashes, objects))
+    reached, left = set(roots), dict(zip(hashes, objects))
     while True:
         found = [h for h in left if h in reached]
         if not found:
@@ -366,7 +370,7 @@ def check_carried(goal, objects):
         for h in found:
             reached.update(links(left.pop(h)))
     if left:
-        raise Invalid("an object not reachable from the goal")
+        raise Invalid("a carried object not reachable")
 
 
 def check_envelope(m):

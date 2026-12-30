@@ -1,6 +1,6 @@
 use crate::cbor::Value;
 use crate::hash::Hash;
-use crate::message::{Extension, Reason, Solve};
+use crate::message::{Extension, Outcome, Reason, Response, Solve};
 use crate::object::Goal;
 use crate::object::Object;
 use alloc::collections::BTreeMap;
@@ -324,6 +324,45 @@ pub mod solve_fields {
         let In { goal, objects } = In::deserialize(d)?;
         let Tagged::Goal(goal) = goal;
         Solve::carrying(goal, objects).map_err(D::Error::custom)
+    }
+}
+
+#[derive(Serialize)]
+struct ResponseOut<'a> {
+    request: &'a Hash,
+    result: &'a Outcome,
+    #[serde(skip_serializing_if = "<[Object]>::is_empty")]
+    objects: &'a [Object],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResponseIn {
+    request: Hash,
+    result: Outcome,
+    #[serde(default)]
+    objects: Vec<Object>,
+}
+
+impl Serialize for Response {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        ResponseOut {
+            request: &self.request,
+            result: &self.result,
+            objects: self.objects(),
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> Deserialize<'de> for Response {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Response, D::Error> {
+        let ResponseIn {
+            request,
+            result,
+            objects,
+        } = ResponseIn::deserialize(d)?;
+        Response::carrying(request, result, objects).map_err(D::Error::custom)
     }
 }
 

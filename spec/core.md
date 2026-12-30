@@ -681,6 +681,7 @@ response = {
   "type": "response",
   "request": hash,
   "result": result,
+  ? "objects": [+ object],
 }
 ```
 
@@ -689,6 +690,15 @@ A call is an envelope whose payload is `solve`, `fetch`, or a call defined by an
 SHA-256 digest of the envelope's encoding. An envelope is not an object; its
 hash serves only to correlate a response with its request. A response is an envelope whose payload
 is a `response` whose `request` is the request hash of the call it answers.
+
+A response's `objects` carries objects that its result links to, at any depth, so that the
+requester need not fetch each one. An object is **reachable** from the result if it is a link of
+the result, when the result is an object, or a link of a reachable object in `objects`. Every
+object in `objects` MUST be reachable, and `objects` MUST be in strictly ascending bytewise order
+of the objects' content hashes. A responder MAY leave out any object, and SHOULD leave out one it
+knows the requester has, such as one reachable from the goal of the `solve` it answers, or from
+that goal's language. A requester computes each object's content hash itself, and fetches what it
+still lacks (Section 6.2).
 
 ### 6.1. solve
 
@@ -884,7 +894,8 @@ A receiver MUST discard, without responding, any message that does not conform t
 a message that violates the encoding profile (Section 2), that does not match `core.cddl`, or that
 violates a requirement `core.cddl` does not express, such as an ordering, the algorithm code or
 length of a hash, the order of `required`, a namespace in `required` that is not a key of `ext`,
-or an object in a `solve`'s `objects` that is out of order or not reachable (Section 6.1).
+or an object in the `objects` of a `solve` (Section 6.1) or a response (Section 6) that is out of
+order or not reachable.
 
 A receiver then applies the rules for requirements (Section 5.2) and for extension calls
 (Section 6.5), and processes the payload: a call according to Sections 6.1, 6.2 and 6.5, a

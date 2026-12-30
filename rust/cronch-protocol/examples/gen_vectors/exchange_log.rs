@@ -236,10 +236,7 @@ pub fn microsecond_log() -> Hash {
 
 /// A response to `call` whose result is `entries`, signed by `signer`.
 fn entries_for(call: &Envelope, entries: &Entries, signer: &str, required: bool) -> Envelope {
-    let response = Response {
-        request: call.request_hash(),
-        result: entries.to_outcome(),
-    };
+    let response = Response::new(call.request_hash(), entries.to_outcome());
     let mut envelope = Envelope::new(vec![0x57; 16], Payload::Response(response));
     signed::sign(&mut envelope, &secret(signer), None, required).unwrap();
     envelope
@@ -252,10 +249,7 @@ pub fn entry_response(call: &Envelope) -> Envelope {
 
 fn entry_for(call: &Envelope, body: &Envelope, required: bool) -> Envelope {
     let entry = Book::new(10, 3).entries[0].next(4, body.encode());
-    let response = Response {
-        request: call.request_hash(),
-        result: entry.to_outcome(),
-    };
+    let response = Response::new(call.request_hash(), entry.to_outcome());
     let mut envelope = Envelope::new(vec![0x44; 16], Payload::Response(response));
     signed::sign(&mut envelope, &secret(HOST), None, required).unwrap();
     envelope
@@ -408,16 +402,18 @@ pub fn messages() -> Messages {
         signed::sign(&mut envelope, &secret(HOST), None, required).unwrap();
         envelope
     };
-    let entries_result = |fields: Vec<(&str, Value)>| Response {
-        request: read_2.request_hash(),
-        result: cronch_protocol::Outcome::Extension(extension(exchange::ENTRIES, fields)),
+    let entries_result = |fields: Vec<(&str, Value)>| {
+        Response::new(
+            read_2.request_hash(),
+            cronch_protocol::Outcome::Extension(extension(exchange::ENTRIES, fields)),
+        )
     };
     let unsigned_entries = Envelope::new(
         vec![0x57; 16],
-        Payload::Response(Response {
-            request: read_2.request_hash(),
-            result: page(named, 2, 2..5).to_outcome(),
-        }),
+        Payload::Response(Response::new(
+            read_2.request_hash(),
+            page(named, 2, 2..5).to_outcome(),
+        )),
     );
     let unsigned_entry = {
         let Payload::Response(r) = entry_response(&commit).payload else {
