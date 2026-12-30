@@ -49,6 +49,8 @@ pub struct Export {
     names: BTreeMap<u64, Name>,
     levels: BTreeMap<u64, XLevel>,
     exprs: BTreeMap<u64, XExpr>,
+    /// The `let`s that Lean marks `nondep`, its `have`s (kept only by `--export-mdata`).
+    haves: BTreeSet<u64>,
     decls: Vec<Json>,
 }
 
@@ -131,6 +133,9 @@ impl Export {
                     "mdata" => XExpr::MData(f("expr")?),
                     _ => return Err(bad("an expression of a kind lean4export doesn't write")),
                 };
+                if kind == "letE" && v.get("nondep").and_then(Json::bool) == Some(true) {
+                    x.haves.insert(num(Some(k))?);
+                }
                 x.exprs.insert(num(Some(k))?, e);
             } else if j.get("meta").is_none() {
                 x.decls.push(j);
@@ -1057,8 +1062,8 @@ fn rec_rank(n: &Name, types: &[Name]) -> Result<(u8, u64), Error> {
 
 /// Makes the holes of a theorem's value (spec/languages/lean4.md, "Translation"): each
 /// `sorryAx T s` applied to further arguments becomes the goal `forall xs, T` applied to `xs`,
-/// every enclosing binder, outermost first, a `let` kept with its value and not applied. A
-/// labeled `sorry`, `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`.
+/// every enclosing binder, outermost first, a `let` kept with its value and not applied (a `have`
+/// is kept as a hypothesis, as a `fun` is). A labeled `sorry`, `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`.
 struct Holes<'a> {
     x: &'a Export,
     /// The expressions that rewriting adds, with ids past the export's.
@@ -1262,7 +1267,8 @@ impl<'a> Holes<'a> {
             }
             XExpr::Let(t, v, b) => {
                 let (t2, v2) = (self.rewrite(t, binders)?, self.rewrite(v, binders)?);
-                binders.push((t, Some(v)));
+                // A `have` is a hypothesis: its value is a proof, which the goal doesn't need.
+                binders.push((t, (!self.x.haves.contains(&e)).then_some(v)));
                 let b2 = self.rewrite(b, binders);
                 binders.pop();
                 XExpr::Let(t2, v2, b2?)

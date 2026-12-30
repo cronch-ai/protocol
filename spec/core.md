@@ -402,6 +402,13 @@ construction that satisfies it, the goal is satisfied.
 A hole is identified by its goal alone. Where a term requires the same goal at more than one
 point, it has a single hole, and any construction for that goal fills every such point.
 
+A language that makes a hole from a point of a term (a `sorry`, say) makes its goal the whole
+context at that point: every enclosing variable and assumption is kept, whether or not the
+point's own type uses it. A local step that proves a proposition becomes an assumption, since a
+proof's value doesn't change what the goal means; a local definition of data keeps its value,
+since it does. Dropping either can make a true goal false. Each language says how it tells
+the two apart.
+
 A goal may have any number of valid constructions, each with its own content hash.
 
 ### 4.4. Definition

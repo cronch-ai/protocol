@@ -3524,7 +3524,8 @@ def lean_definition_object(body, language):
 class LeanHoles:
     """The holes of a theorem's value (spec/languages/lean4.md, Translation): each `sorryAx T s`
     applied to further arguments becomes the goal `forall xs, T` applied to `xs`, every enclosing
-    binder, outermost first, a `let` kept with its value and not applied. A labeled `sorry`,
+    binder, outermost first, a `let` kept with its value and not applied (a `have`, a `let` that
+    Lean marks `nondep`, is kept as a hypothesis, as a `fun` is). A labeled `sorry`,
     `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`."""
 
     def __init__(self, ex):
@@ -3674,7 +3675,7 @@ class LeanHoles:
             return self.mk(kind, {"type": t2, "body": b2})
         if kind == "letE":
             return self.mk("letE", {"type": self.rewrite(v["type"], binders), "value": self.rewrite(v["value"], binders),
-                                    "body": self.rewrite(v["body"], binders + [(v["type"], v["value"])])})
+                                    "body": self.rewrite(v["body"], binders + [(v["type"], None if v.get("nondep") else v["value"])])})
         if kind == "proj":
             return self.mk("proj", {**v, "struct": self.rewrite(v["struct"], binders)})
         if kind == "mdata":
