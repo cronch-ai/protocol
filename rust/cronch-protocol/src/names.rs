@@ -1,4 +1,4 @@
-//! What `dafny`, `lean4`, `rocq` and `verus` share: the names by which a text refers to the
+//! What `bend2`, `dafny`, `lean4`, `rocq` and `verus` share: the names by which a text refers to the
 //! objects it links to, from their content hashes; the references found in a text's bytes; the
 //! `links` table of a form, which lists those references as links; and the text form itself.
 
@@ -182,7 +182,12 @@ pub fn links_of(
 /// A text form: `{"type": kind, "text": text, "links": links}`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(
-    not(any(feature = "dafny", feature = "rocq", feature = "verus")),
+    not(any(
+        feature = "bend2",
+        feature = "dafny",
+        feature = "rocq",
+        feature = "verus"
+    )),
     allow(dead_code)
 )]
 pub struct Source {
@@ -191,7 +196,12 @@ pub struct Source {
 }
 
 #[cfg_attr(
-    not(any(feature = "dafny", feature = "rocq", feature = "verus")),
+    not(any(
+        feature = "bend2",
+        feature = "dafny",
+        feature = "rocq",
+        feature = "verus"
+    )),
     allow(dead_code)
 )]
 impl Source {

@@ -1596,6 +1596,117 @@ fn dafny() {
     }
 }
 
+#[cfg(feature = "bend2")]
+#[test]
+fn bend2() {
+    use cronch_protocol::bend2;
+    use cronch_protocol::Hash;
+    use std::collections::BTreeMap;
+
+    #[derive(Deserialize)]
+    struct Bend2File {
+        language: String,
+        language_hash: String,
+        vectors: Vec<Bend2Vector>,
+    }
+
+    #[derive(Deserialize)]
+    struct Bend2Vector {
+        name: String,
+        goal: Option<String>,
+        definition: Option<String>,
+        construction: Option<String>,
+        valid: bool,
+        objects: Option<Vec<String>>,
+        filling: Option<BTreeMap<String, String>>,
+        module: Option<String>,
+        open: Option<Vec<String>>,
+    }
+
+    let object = |hex: &str| {
+        let bytes = unhex(hex);
+        assert!(conforms("object", &bytes), "core CDDL: {hex}");
+        Object::decode(&bytes).unwrap()
+    };
+    let text = std::fs::read_to_string(root().join("vectors/bend2.json")).unwrap();
+    let file = serde_json::from_str::<Bend2File>(&text).unwrap();
+    let Object::Language(language) = object(&file.language) else {
+        panic!("not a language")
+    };
+    assert_eq!(language, bend2::language());
+    assert_eq!(language.content_hash().to_string(), file.language_hash);
+    assert_eq!(bend2::language_hash(), language.content_hash());
+    let vectors = file.vectors;
+    assert!(vectors.iter().any(|v| v.module.is_some()));
+    for v in vectors {
+        if let Some(d) = &v.definition {
+            let Object::Definition(d) = object(d) else {
+                panic!("not a definition: {}", v.name)
+            };
+            assert_eq!(bend2::check_definition(&d).is_ok(), v.valid, "{}", v.name);
+            if let Some(cited) = &v.objects {
+                let objects: BTreeMap<Hash, Object> = cited
+                    .iter()
+                    .map(|hex| object(hex))
+                    .map(|o| (o.content_hash(), o))
+                    .collect();
+                assert_eq!(
+                    bend2::definition_module(&d, &objects).ok(),
+                    v.module,
+                    "module: {}",
+                    v.name
+                );
+            }
+            continue;
+        }
+        let Object::Goal(goal) = object(v.goal.as_deref().unwrap()) else {
+            panic!("not a goal: {}", v.name)
+        };
+        let Some(c) = &v.construction else {
+            assert_eq!(bend2::check_goal(&goal).is_ok(), v.valid, "{}", v.name);
+            continue;
+        };
+        let Object::Construction(c) = object(c) else {
+            panic!("not a construction: {}", v.name)
+        };
+        assert_eq!(bend2::check_construction(&c).is_ok(), v.valid, "{}", v.name);
+        if !v.valid {
+            continue;
+        }
+        let objects: BTreeMap<Hash, Object> = v
+            .objects
+            .unwrap()
+            .iter()
+            .map(|hex| object(hex))
+            .map(|o| (o.content_hash(), o))
+            .collect();
+        let filling = v
+            .filling
+            .unwrap()
+            .iter()
+            .map(|(g, c)| (g.parse().unwrap(), c.parse().unwrap()))
+            .collect();
+        let composed = bend2::module_with_open_goals(&c, &goal, &objects, &filling).ok();
+        assert_eq!(
+            composed.as_ref().map(|m| m.formed.clone()),
+            v.module,
+            "module: {}",
+            v.name
+        );
+        let open = composed
+            .as_ref()
+            .map(|m| m.open.iter().map(|h| h.to_string()).collect::<Vec<_>>());
+        assert_eq!(open, v.open, "open: {}", v.name);
+        let complete = composed.and_then(|m| m.complete().ok());
+        assert_eq!(
+            bend2::module(&c, &goal, &objects, &filling).ok(),
+            complete,
+            "{}",
+            v.name
+        );
+    }
+}
+
 #[cfg(feature = "http")]
 #[derive(Deserialize)]
 struct DescriptorFile {

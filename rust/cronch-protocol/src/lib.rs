@@ -18,6 +18,8 @@
 #![cfg_attr(verus_only, verifier::allow(autoderive_clone_without_spec))]
 extern crate alloc;
 
+#[cfg(feature = "bend2")]
+pub mod bend2;
 #[cfg(feature = "budget")]
 pub mod budget;
 pub mod cbor;
@@ -45,6 +47,7 @@ pub mod lean4;
 mod lemmas;
 pub mod message;
 #[cfg(any(
+    feature = "bend2",
     feature = "dafny",
     feature = "lean4",
     feature = "rocq",
@@ -75,6 +78,7 @@ pub use message::{
     accept, Call, Envelope, Extension, Failure, Mismatch, Outcome, Payload, Reason, Response, Solve,
 };
 #[cfg(any(
+    feature = "bend2",
     feature = "dafny",
     feature = "lean4",
     feature = "rocq",

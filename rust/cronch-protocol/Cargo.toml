@@ -19,7 +19,8 @@ tsify = { version = "0.5.8", default-features = false, features = ["js"], option
 wasm-bindgen = { version = "0.2.130", optional = true }
 
 [features]
-all = ["budget", "dafny", "deadline", "effects", "exchange", "execution", "http", "inclusion", "jobs", "lean4", "reuse", "rocq", "signed", "verus"]
+all = ["bend2", "budget", "dafny", "deadline", "effects", "exchange", "execution", "http", "inclusion", "jobs", "lean4", "reuse", "rocq", "signed", "verus"]
+bend2 = []
 budget = []
 dafny = []
 deadline = []
