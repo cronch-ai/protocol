@@ -924,10 +924,11 @@ that a recursor's rule names:
    `tag`, and `k` is at least 1, as for a `sorry` that Lean labels, `T` is `U` and the
    arguments are `a2 ... ak`. Let `xs` be every binder enclosing the application, outermost
    first. The hole is a goal whose `spec` is `T` under `xs`: a `λ` or `∀` binder becomes `∀`
-   with its type, and a `let` stays a `let` with its type and value. It has the universe
+   with its type, a `let` whose `nondep` is true (a `have`) becomes `∀` with its type too, and
+   any other `let` stays a `let` with its type and value. It has the universe
    parameters of the theorem that it uses, in the theorem's order. The application becomes
-   `["goal", g]` of that goal, at those parameters, applied to the binders of `xs` that are not
-   `let`s and then to the further arguments.
+   `["goal", g]` of that goal, at those parameters, applied to the binders of `xs` that became
+   `∀` and then to the further arguments.
 
 Note: Rule 5 makes a `sorry` an open cited goal, so a proof with `sorry` in it is a construction
 with holes, and two nodes that translate it make the same hole. In `vectors/lean4/Holes.lean`,
@@ -941,6 +942,17 @@ the `sorry` for `p` under `hp : p` is the goal of `∀ p q : Prop, p → q → p
 states on its own. Without `hp` it would be `∀ p q : Prop, p`, which is false. In `split_let`, a
 `let` keeps its value, so the hole is `keep_let`'s statement and not `∀ n m : Nat, m = n + 1`.
 The hole is the goal that `revert`ing every hypothesis would leave.
+
+Note: Rule 5 is the core's rule for holes ([CORE], Section 4.3): a proof step becomes a
+hypothesis and a definition of data keeps its value. Lean marks most proof steps:
+`have` is a `let` with `nondep` set, so in `two_steps` the second `sorry`'s hole is
+`keep_two_steps`'s statement, `∀ p q : Prop, p ∧ q → p → q`, and doesn't carry the first `sorry`
+as `hp`'s value. `lean4export` keeps `nondep` only with `--export-mdata`; without it every `have`
+is a `let`, whose hole is still true but carries the step's proof. A proof written as
+`let h : P := …` keeps its value the same way: a known gap, since telling it apart would need the
+translator to infer that `P` is a proposition. A hypothesis that `clear` or `subst` removed still
+encloses the `sorry` in the finished term, so its hole keeps it, where `revert` would not; the
+extra hypothesis can't make a true goal false.
 
 The language of a translation is computed from the built-ins, in one of two ways:
 
