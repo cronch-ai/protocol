@@ -1056,9 +1056,9 @@ fn rec_rank(n: &Name, types: &[Name]) -> Result<(u8, u64), Error> {
 }
 
 /// Makes the holes of a theorem's value (spec/languages/lean4.md, "Translation"): each
-/// `sorryAx T s` applied to further arguments becomes the goal `forall xs, T` applied to `xs`, the
-/// enclosing binders that `T` uses (and those their types use), outermost first. A labeled
-/// `sorry`, `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`.
+/// `sorryAx T s` applied to further arguments becomes the goal `forall xs, T` applied to `xs`,
+/// every enclosing binder, outermost first, a `let` kept with its value and not applied. A
+/// labeled `sorry`, `sorryAx (forall tag : Lean.Name, T) s tag`, is `sorryAx T s`.
 struct Holes<'a> {
     x: &'a Export,
     /// The expressions that rewriting adds, with ids past the export's.
@@ -1221,9 +1221,9 @@ impl<'a> Holes<'a> {
         Ok(out)
     }
 
-    /// `e`, under the binders whose types are `binders` (outermost first), with each `sorry` a
-    /// hole.
-    fn rewrite(&mut self, e: u64, binders: &mut Vec<u64>) -> Result<u64, Error> {
+    /// `e`, under `binders` (outermost first: each one's type, and a `let`'s value), with each
+    /// `sorry` a hole.
+    fn rewrite(&mut self, e: u64, binders: &mut Vec<(u64, Option<u64>)>) -> Result<u64, Error> {
         if !self.has_sorry(e)? {
             return Ok(e);
         }
@@ -1252,7 +1252,7 @@ impl<'a> Holes<'a> {
             }
             XExpr::Lam(t, b) | XExpr::Forall(t, b) => {
                 let t2 = self.rewrite(t, binders)?;
-                binders.push(t);
+                binders.push((t, None));
                 let b2 = self.rewrite(b, binders);
                 binders.pop();
                 match self.get(e)? {
@@ -1262,7 +1262,7 @@ impl<'a> Holes<'a> {
             }
             XExpr::Let(t, v, b) => {
                 let (t2, v2) = (self.rewrite(t, binders)?, self.rewrite(v, binders)?);
-                binders.push(t);
+                binders.push((t, Some(v)));
                 let b2 = self.rewrite(b, binders);
                 binders.pop();
                 XExpr::Let(t2, v2, b2?)
@@ -1287,42 +1287,25 @@ impl<'a> Holes<'a> {
         }
     }
 
-    /// The hole for `T` under `binders`: its goal applied to the binders it uses.
-    fn hole(&mut self, t: u64, binders: &[u64]) -> Result<u64, Error> {
-        let d = binders.len() as u64;
-        let mut used = BTreeSet::new();
-        let mut work: Vec<u64> = Vec::new();
-        for i in self.loose(t)? {
-            work.push(
-                d.checked_sub(i + 1)
-                    .ok_or(bad("a sorry outside its declaration"))?,
-            );
-        }
-        while let Some(p) = work.pop() {
-            if used.insert(p) {
-                for i in self.loose(binders[p as usize])? {
-                    work.push(
-                        p.checked_sub(i + 1)
-                            .ok_or(bad("a binder outside its declaration"))?,
-                    );
-                }
-            }
-        }
-        let xs: Vec<u64> = used.into_iter().collect();
-        let at: BTreeMap<u64, u64> = xs.iter().enumerate().map(|(l, p)| (*p, l as u64)).collect();
-        let m = xs.len() as u64;
-        let mut spec = self.remap(t, 0, &|i| m - 1 - at[&(d - 1 - i)])?;
-        for (k, p) in xs.iter().enumerate().rev() {
-            let (k, p) = (k as u64, *p);
-            let ty = self.remap(binders[p as usize], 0, &|i| k - 1 - at[&(p - 1 - i)])?;
-            spec = self.mk(XExpr::Forall(ty, spec));
+    /// The hole for `T` under `binders`: its goal, every binder kept, applied to the binders that
+    /// aren't `let`s.
+    fn hole(&mut self, t: u64, binders: &[(u64, Option<u64>)]) -> Result<u64, Error> {
+        let mut spec = t;
+        for (ty, value) in binders.iter().rev() {
+            spec = self.mk(match value {
+                Some(v) => XExpr::Let(*ty, *v, spec),
+                None => XExpr::Forall(*ty, spec),
+            });
         }
         let params = self.params(spec)?;
         self.made.push((spec, params));
         let mut out = self.mk(XExpr::Hole(self.made.len() - 1));
-        for p in xs {
-            let var = self.mk(XExpr::BVar(d - 1 - p));
-            out = self.mk(XExpr::App(out, var));
+        let d = binders.len() as u64;
+        for (p, (_, value)) in binders.iter().enumerate() {
+            if value.is_none() {
+                let var = self.mk(XExpr::BVar(d - 1 - p as u64));
+                out = self.mk(XExpr::App(out, var));
+            }
         }
         Ok(out)
     }

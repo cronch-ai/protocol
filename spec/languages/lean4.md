@@ -922,11 +922,12 @@ that a recursor's rule names:
 5. In the value of a theorem, each application of `sorryAx` to a type `T`, a flag `s` and
    further arguments `a1 ... ak` is a hole. When `T` is `∀ tag : Lean.Name, U`, `U` does not use
    `tag`, and `k` is at least 1, as for a `sorry` that Lean labels, `T` is `U` and the
-   arguments are `a2 ... ak`. Let `xs` be the binders enclosing the application that `T` uses,
-   with the binders their types use, outermost first. The hole is a goal whose `spec` is
-   `∀ xs, T`, with the universe parameters of the theorem that it uses, in the theorem's order;
-   the application becomes `["goal", g]` of that goal, at those parameters, applied to `xs` and
-   then to the further arguments.
+   arguments are `a2 ... ak`. Let `xs` be every binder enclosing the application, outermost
+   first. The hole is a goal whose `spec` is `T` under `xs`: a `λ` or `∀` binder becomes `∀`
+   with its type, and a `let` stays a `let` with its type and value. It has the universe
+   parameters of the theorem that it uses, in the theorem's order. The application becomes
+   `["goal", g]` of that goal, at those parameters, applied to the binders of `xs` that are not
+   `let`s and then to the further arguments.
 
 Note: Rule 5 makes a `sorry` an open cited goal, so a proof with `sorry` in it is a construction
 with holes, and two nodes that translate it make the same hole. In `vectors/lean4/Holes.lean`,
@@ -934,6 +935,12 @@ the `sorry` for `n + n = 2 * n` under the binder `n` becomes the goal of
 `∀ n : Nat, n + n = 2 * n`, the goal of `two_mul_step`, which states it on its own. A theorem
 whose value is `sorry` alone cites its own goal, so a filling that assigns that goal its own
 construction is a cycle (Section 6.2).
+
+Note: A hole keeps every hypothesis in scope, including those `T` doesn't use. In `split_hyp`,
+the `sorry` for `p` under `hp : p` is the goal of `∀ p q : Prop, p → q → p`, which `keep_hyp`
+states on its own. Without `hp` it would be `∀ p q : Prop, p`, which is false. In `split_let`, a
+`let` keeps its value, so the hole is `keep_let`'s statement and not `∀ n m : Nat, m = n + 1`.
+The hole is the goal that `revert`ing every hypothesis would leave.
 
 The language of a translation is computed from the built-ins, in one of two ways:
 
