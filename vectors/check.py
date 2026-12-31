@@ -5652,7 +5652,7 @@ class Bend2Language(TextLanguage):
                 elif name not in declarations:
                     spec = self.goal(g)
                     open_goals.add(h)
-                    declarations[name] = (self.needs(spec), self.law(name, spec[0]) + f"def {name}():\n  ?TODO\n\n")
+                    declarations[name] = (self.needs(spec), self.law(name, spec[0]) + f"@unsafe def {name}():\n  {name}()\n\n")
                     todo += [(r[0], r[1].hash) for r in spec[1]]
         return declarations, open_goals
 

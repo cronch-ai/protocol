@@ -228,12 +228,15 @@ fn proved(
     })
 }
 
-/// The declaration of an open cited goal: its law, and a def whose body is the hole `?TODO`.
+/// The declaration of an open cited goal: its law, and an `@unsafe` def that calls itself, which
+/// Bend takes as given and names, with every declaration that uses it.
 fn assumed(name: String, spec: &(Source, Names)) -> Declaration {
     let mut text = law(&name, &spec.0.text);
-    text.push_str("def ");
+    text.push_str("@unsafe def ");
     text.push_str(&name);
-    text.push_str("():\n  ?TODO\n\n");
+    text.push_str("():\n  ");
+    text.push_str(&name);
+    text.push_str("()\n\n");
     Declaration {
         needs: needs_of(&[&spec.1]),
         name,
@@ -264,7 +267,7 @@ pub fn module(
 
 /// The module that composition forms for `construction` checked against `goal`, and the cited
 /// goals it leaves open: as `module`, but a cited goal that `filling` assigns no construction is
-/// open, and declared as a law whose def is `?TODO`. With an empty filling, this is the module of
+/// open, and declared as a law whose def is `@unsafe`. With an empty filling, this is the module of
 /// acceptance relative to the holes.
 pub fn module_with_open_goals(
     construction: &Construction,
