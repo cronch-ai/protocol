@@ -26,7 +26,7 @@
 use cronch_protocol::lean4;
 use cronch_protocol::{Hash, Object};
 use serde_json::json;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::exit;
 use std::str::FromStr;
@@ -54,7 +54,8 @@ fn main() {
     std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[5]));
     let mut read = Objects {
         dir,
-        cache: BTreeMap::new(),
+        objects: BTreeMap::new(),
+        whole: BTreeSet::new(),
     };
     for (i, line) in pairs.lines().filter(|l| !l.trim().is_empty()).enumerate() {
         let answer = match compose(&mut read, &release, &language, line) {
@@ -72,6 +73,8 @@ fn main() {
         };
         println!("{answer}");
     }
+    // Freeing every object one by one takes longer than it's worth.
+    exit(0);
 }
 
 struct Composed {
@@ -92,27 +95,30 @@ fn compose(
     };
     let c = Hash::from_str(c).map_err(|_| format!("{c} isn't a CID"))?;
     let g = Hash::from_str(g).map_err(|_| format!("{g} isn't a CID"))?;
-    let Object::Goal(goal) = read.get(&g)? else {
+    read.load(&[g])?;
+    if !matches!(read.objects.get(&g), Some(Object::Goal(_))) {
         return Err(format!("{g} isn't a goal"));
-    };
-    let Object::Construction(construction) = read.get(&c)? else {
+    }
+    read.load(&[c])?;
+    read.reach(&[c, g, *language])?;
+    let objects = &read.objects;
+    let (Some(Object::Construction(construction)), Some(Object::Goal(goal))) =
+        (objects.get(&c), objects.get(&g))
+    else {
         return Err(format!("{c} isn't a construction"));
     };
-    let objects = read.reach(&[c, g, *language])?;
-    if lean4::table_in(&objects, language).is_err() {
+    if lean4::table_in(objects, language).is_err() {
         return Err(format!(
             "{language} is a language this tool doesn't compose"
         ));
     }
     let none = BTreeMap::new();
-    let formed =
-        lean4::export_with_open_goals(&construction, &goal, &objects, &none, release, language)
+    let (formed, axioms) =
+        lean4::export_and_axioms(construction, goal, objects, &none, release, language)
             .map_err(|e| format!("{e:?}"))?;
-    let axioms = lean4::axioms_with_open_goals(&construction, &goal, &objects, &none, language)
-        .map_err(|e| format!("{e:?}"))?;
     Ok(Composed {
         formed: formed.formed,
-        axioms: axioms.formed.into_iter().collect(),
+        axioms: axioms.into_iter().collect(),
         open: formed.open.into_iter().collect(),
     })
 }
@@ -120,37 +126,68 @@ fn compose(
 /// Objects read from the dir once each, by CID.
 struct Objects {
     dir: PathBuf,
-    cache: BTreeMap<Hash, Object>,
+    objects: BTreeMap<Hash, Object>,
+    /// Those of `objects` whose every link is there too, and so on.
+    whole: BTreeSet<Hash>,
 }
 
 impl Objects {
-    fn get(&mut self, h: &Hash) -> Result<Object, String> {
-        if let Some(o) = self.cache.get(h) {
-            return Ok(o.clone());
-        }
-        let bytes = std::fs::read(self.dir.join(h.to_string()))
+    fn read(dir: &Path, h: &Hash) -> Result<Object, String> {
+        let bytes = std::fs::read(dir.join(h.to_string()))
             .map_err(|_| format!("{h} isn't among the objects"))?;
         if Hash::of(&bytes) != *h {
             return Err(format!("the file named {h} holds another object"));
         }
-        let o = Object::decode(&bytes).map_err(|e| format!("{h}: {e:?}"))?;
-        self.cache.insert(*h, o.clone());
-        Ok(o)
+        Object::decode(&bytes).map_err(|e| format!("{h}: {e:?}"))
     }
 
-    /// Every object `from` reaches through links.
-    fn reach(&mut self, from: &[Hash]) -> Result<BTreeMap<Hash, Object>, String> {
-        let mut objects = BTreeMap::new();
-        let mut stack = from.to_vec();
-        while let Some(h) = stack.pop() {
-            if objects.contains_key(&h) {
-                continue;
-            }
-            let o = self.get(&h)?;
-            stack.extend(o.links());
-            objects.insert(h, o);
+    /// Reads those of `wanted` that aren't read yet, on several threads when there are many.
+    fn load(&mut self, wanted: &[Hash]) -> Result<(), String> {
+        let new: Vec<Hash> = wanted
+            .iter()
+            .filter(|h| !self.objects.contains_key(h))
+            .copied()
+            .collect();
+        let dir = &self.dir;
+        let read = |part: &[Hash]| -> Result<Vec<(Hash, Object)>, String> {
+            part.iter().map(|h| Ok((*h, Self::read(dir, h)?))).collect()
+        };
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+        let size = new.len().div_ceil(threads).max(16);
+        let parts: Vec<_> = if new.len() <= size {
+            vec![read(&new)]
+        } else {
+            std::thread::scope(|s| {
+                let parts: Vec<_> = new.chunks(size).map(|p| s.spawn(move || read(p))).collect();
+                parts
+                    .into_iter()
+                    .map(|p| {
+                        p.join()
+                            .unwrap_or_else(|_| fail("a thread that reads objects"))
+                    })
+                    .collect()
+            })
+        };
+        for part in parts {
+            self.objects.extend(part?);
         }
-        Ok(objects)
+        Ok(())
+    }
+
+    /// Reads every object `from` reaches through links, a layer of links at a time.
+    fn reach(&mut self, from: &[Hash]) -> Result<(), String> {
+        let mut seen = BTreeSet::new();
+        let mut layer = from.to_vec();
+        loop {
+            layer.retain(|h| !self.whole.contains(h) && seen.insert(*h));
+            if layer.is_empty() {
+                break;
+            }
+            self.load(&layer)?;
+            layer = layer.iter().flat_map(|h| self.objects[h].links()).collect();
+        }
+        self.whole.append(&mut seen);
+        Ok(())
     }
 }
 
