@@ -85,10 +85,10 @@ fn proved(name: &str, spec: &str, term: &str) -> String {
     )
 }
 
-/// The declaration of an open cited goal: the law, and a def that is the hole `?TODO`.
+/// The declaration of an open cited goal: the law, and an `@unsafe` def that calls itself.
 fn assumed(name: &str, spec: &str) -> String {
     format!(
-        "law {name}:\n{}\n\ndef {name}():\n  ?TODO\n\n",
+        "law {name}:\n{}\n\n@unsafe def {name}():\n  {name}()\n\n",
         indent(spec)
     )
 }

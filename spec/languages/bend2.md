@@ -10,9 +10,9 @@ the laws of Bend 2 [BEND], checked with Bend. A goal is a law with no name: the 
 theorem about Bend functions. A construction is the def that proves it. The functions that laws
 mention are core definitions. Each object carries its links beside its text, under names derived
 from them, as in `dafny`. Composition writes every law, def and definition involved in one Bend
-file, and acceptance is Bend's: the file's proofs check, with no open law, no `?TODO` other than
-those that stand for the open cited goals, and no `@unsafe` or foreign code, and, once no cited
-goal is open, Bend's kernel checks them again.
+file, and acceptance is Bend's: the file's proofs check, with no open law, no foreign code, and
+no `@unsafe` def other than those that stand for the open cited goals, and, once no cited goal is
+open, Bend's kernel checks them again.
 
 ## Status of This Document
 
@@ -139,15 +139,15 @@ Bend text is a string of bytes that
 | --- | --- | --- |
 | a tab, CR LF | 3 | Bend's indentation is spaces, and composition indents by spaces (Section 4). |
 | `# ...` | 5 | A comment, so that a name or a word in it would not count (Section 3.6). |
-| `?TODO`, `?goal` | 6 | A hole left open. Composition writes the only `?TODO`s of a module, one for each open cited goal. |
+| `?TODO`, `?goal` | 6 | A hole left open. |
 | `def f?(..)` | 6 | The same as `@unsafe def f(..)`. |
 | `import "./e.c"` | 7 | A foreign function, whose code Bend cannot check, or a module from the checking node's files. |
-| `@unsafe` | 7 | A def whose termination is not checked. |
+| `@unsafe` | 7 | A def whose termination is not checked. Composition writes the only `@unsafe` defs of a module, one for each open cited goal. |
 
 Note: Bend's checker rejects a proof that relies on `@unsafe` or foreign code, and an open law or
-a `?TODO`, so rules 6 and 7 do not stand in for it. They keep a module's every `?TODO` the work of
-composition, so that acceptance can count them (Section 5), and keep a definition from reading the
-checking node's files.
+a `?TODO`, so rules 6 and 7 do not stand in for it. They keep a module's every `@unsafe` def the
+work of composition, so that acceptance can name them (Section 5), and keep a definition from
+reading the checking node's files.
 
 ### 3.2. Goals
 
@@ -249,7 +249,8 @@ The module has one **declaration** for each of the following, where `<name>` is 
 3. for each cited goal to which the filling assigns a construction, the law of the goal's `spec`
    and the def of that construction's term, each with the name of the goal's link; and
 4. for each cited goal that the filling leaves open, the law of the goal's `spec` with the name
-   `<name>` of the goal's link, then `def <name>():`, a line feed, and `  ?TODO`.
+   `<name>` of the goal's link, then `@unsafe def <name>():`, a line feed, and `  <name>()`: a def
+   that calls itself, which Bend takes as a proof of the law without checking it.
 
 A declaration **declares** its name, and **needs** the names of the references of its `spec` or
 `body` and of its term (Section 3.6). The declarations are placed in the following order: of the
@@ -269,8 +270,8 @@ law <H>:
   for +x: Nat
   {Nat.add(x, 0n) == x : Nat}
 
-def <H>():
-  ?TODO
+@unsafe def <H>():
+  <H>()
 
 def <D>(n: Nat) -> Nat:
   match n:
@@ -326,14 +327,18 @@ goals that the filling leaves open:
    and a line feed to standard output, and nothing to standard error; and
 2. if `k` is more than 0, `bend M.bend --check-only` exits with status 1, writes nothing to
    standard output, and writes exactly the following to standard error, each line followed by a
-   line feed, where `<k TODOs>` is `1 TODO` if `k` is 1, and otherwise `k` in decimal followed by
-   ` TODOs`:
+   line feed:
 
    ```text
    SOME PROOFS FAIL
-   Error: <k TODOs> found.
-   The code is incomplete, and not a valid proof yet.
+   Error: <n defs rely> on unsafe or foreign code:
+   defs that depend on @unsafe: <names>
    ```
+
+   where `<names>` are, separated by `, ` and in the order in which the module declares them, the
+   names of the open cited goals and of every declaration that needs one of them, directly or
+   not, `n` is how many there are, and `<n defs rely>` is `1 def relies` if `n` is 1, and
+   otherwise `n` in decimal followed by ` defs rely`.
 
 `C` is **accepted** against `G` if the conditions hold with the empty filling: every goal it
 cites is an assumption. This is satisfaction relative to its holes ([CORE], Section 7), and is
@@ -348,22 +353,24 @@ refuse to store or serve a definition that is not verified.
 | Module (Bend 2.0.41) | Output | Accepted |
 | --- | --- | --- |
 | The module of Section 4, with `<H>` filled by the construction of Section 3.4 | `ALL PROOFS CHECK` | yes |
-| The module of Section 4, `<H>` open | `Error: 1 TODO found.` | yes, relative to `<H>` |
+| The module of Section 4, `<H>` open | `defs that depend on @unsafe: <H>, <C>` | yes, relative to `<H>` |
 | The same, with `<H>` filled by `(y)` / `{==}` | expected `{Nat.add(y, 0n) == y : Nat}` | no |
 | A term `(x)` / `{==}` for `{Nat.add(x, 1n) == x : Nat}` | expected `Nat.add(x, 1n)`, observed `x` | no |
 | A term `()` / `self()` for `{0n == 1n : Nat}` | the recursion does not decrease | no |
 | A definition `(n: Nat) -> Nat` / `self(n)` | the recursion does not decrease | not verified |
 
-Note: Condition 2 asks Bend's everyday checker, `bend.ts`, which reports a type error in
-preference to a `?TODO`: the message holds only when every def checks but the `k` that
-composition wrote. Condition 1 asks Bend's kernel too, which `--verdict` runs after the everyday
+Note: Condition 2 asks Bend's everyday checker, `bend.ts`, which checks every def but the `@unsafe`
+ones, reports a type error in preference to them, and lists them only when nothing else fails.
+The list names, besides the open cited goals, exactly the declarations whose proofs rest on them,
+so a module that leaned on any other `@unsafe` def would name it too. Condition 1 asks Bend's kernel too, which `--verdict` runs after the everyday
 checker passes. So a construction is accepted relative to its holes on the everyday checker's
 word, and satisfies its goal only once the kernel has checked the whole closed module.
 
-Note: A cited goal is declared open as a law whose def is `?TODO`, and not as a parameter of the
+Note: A cited goal is declared open as a law whose def is `@unsafe`, and not as a parameter of the
 law that cites it, because Bend uses a function parameter at most once: a proof that uses its
-hole twice would be rejected. A def with no parameters for a law with some is a `?TODO` Bend
-accepts in 2.0.41.
+hole twice would be rejected. An `@unsafe` def with no parameters for a law with some, whose body
+calls itself, is one Bend 2.0.41 takes for a proof of any law. It is preferred to `?TODO`, which
+Bend reports only as a count of holes, with no names.
 
 Note: `--verdict` needs Lean 4.34.0 exactly on the `PATH`, or `$BENDTT` set to a built kernel, and
 builds the kernel once, in `~/.bend/bendtt`.
