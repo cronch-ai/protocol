@@ -43,14 +43,68 @@ enum XExpr {
     Hole(usize),
 }
 
+/// What an export numbers, by id. lean4export numbers from 0 without gaps, so an id is a position
+/// in `dense`; an id that comes out of that order is in `rest`.
+#[derive(Debug)]
+struct Ids<T> {
+    dense: Vec<T>,
+    rest: BTreeMap<u64, T>,
+}
+
+impl<T> Default for Ids<T> {
+    fn default() -> Ids<T> {
+        Ids {
+            dense: Vec::new(),
+            rest: BTreeMap::new(),
+        }
+    }
+}
+
+impl<T> Ids<T> {
+    fn insert(&mut self, id: u64, v: T) {
+        let i = usize::try_from(id).unwrap_or(usize::MAX);
+        if i < self.dense.len() {
+            self.dense[i] = v;
+        } else if i == self.dense.len() {
+            self.rest.remove(&id);
+            self.dense.push(v);
+        } else {
+            self.rest.insert(id, v);
+        }
+    }
+
+    fn get(&self, id: &u64) -> Option<&T> {
+        usize::try_from(*id)
+            .ok()
+            .and_then(|i| self.dense.get(i))
+            .or_else(|| self.rest.get(id))
+    }
+
+    /// The id after the last.
+    fn next(&self) -> u64 {
+        self.rest
+            .last_key_value()
+            .map_or(0, |(k, _)| k + 1)
+            .max(self.dense.len() as u64)
+    }
+
+    fn iter(&self) -> impl Iterator<Item = (u64, &T)> {
+        let dense = self.dense.iter().enumerate().map(|(i, v)| (i as u64, v));
+        dense.chain(self.rest.iter().map(|(k, v)| (*k, v)))
+    }
+}
+
 /// An export's names, levels, expressions and declarations.
 #[derive(Debug, Default)]
 pub struct Export {
-    names: BTreeMap<u64, Name>,
-    levels: BTreeMap<u64, XLevel>,
-    exprs: BTreeMap<u64, XExpr>,
+    names: Ids<Name>,
+    levels: Ids<XLevel>,
+    exprs: Ids<XExpr>,
     /// The `let`s that Lean marks `nondep`, its `have`s (kept only by `--export-mdata`).
     haves: BTreeSet<u64>,
+    /// By position in `exprs`: whether the expression reaches no `sorryAx`. False also when that
+    /// isn't known: then `Holes` looks.
+    sorry_free: Vec<bool>,
     decls: Vec<Json>,
 }
 
@@ -141,7 +195,33 @@ impl Export {
                 x.decls.push(j);
             }
         }
+        x.sorry_free = x.find_sorry_free();
         Ok(x)
+    }
+
+    /// Each expression comes after the ones it is made of, so one pass finds them all.
+    fn find_sorry_free(&self) -> Vec<bool> {
+        let sorry = [NamePart::Str("sorryAx".into())];
+        let sorry: BTreeSet<u64> = self
+            .names
+            .iter()
+            .filter(|(_, n)| n[..] == sorry)
+            .map(|(i, _)| i)
+            .collect();
+        let mut free: Vec<bool> = Vec::with_capacity(self.exprs.dense.len());
+        for e in &self.exprs.dense {
+            let is = |i: &u64| free.get(*i as usize) == Some(&true);
+            let f = match e {
+                XExpr::Const(n, _) => self.names.get(n).is_some() && !sorry.contains(n),
+                XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => is(a) && is(b),
+                XExpr::Let(a, b, c) => is(a) && is(b) && is(c),
+                XExpr::Proj(_, _, s) | XExpr::MData(s) => is(s),
+                XExpr::BVar(_) | XExpr::Sort(_) | XExpr::Nat(_) | XExpr::Str(_) => true,
+                XExpr::Hole(_) => false,
+            };
+            free.push(f);
+        }
+        free
     }
 
     fn name(&self, id: u64) -> Result<&Name, Error> {
@@ -191,7 +271,7 @@ pub fn translate_with(
     builtins: &[Builtin],
     fixed: &BTreeMap<Name, Ref>,
 ) -> Result<Translation, Error> {
-    translate_only(x, language, builtins, fixed, None)
+    translate_only(x, &Groups::of(x)?, language, builtins, fixed, None)
 }
 
 /// The constants that the export declares.
@@ -250,7 +330,8 @@ pub fn translate_language(
     }
     let base = super::base();
     let base_hash = Object::Language(base.clone()).content_hash();
-    let first = translate_only(x, &base_hash, &[], fixed, Some(&names))?;
+    let groups = Groups::of(x)?;
+    let first = translate_only(x, &groups, &base_hash, &[], fixed, Some(&names))?;
     let table = table_from(&first.refs).ok_or(bad(
         "a built-in that has no translation in the base language",
     ))?;
@@ -258,7 +339,7 @@ pub fn translate_language(
     let h = Object::Language(l.clone()).content_hash();
     let mut both = fixed.clone();
     both.extend(first.refs.iter().map(|(n, r)| (n.clone(), *r)));
-    let mut t = translate_with(x, &h, &table, &both)?;
+    let mut t = translate_only(x, &groups, &h, &table, &both, None)?;
     t.objects.extend(first.objects);
     t.refs.extend(first.refs);
     t.untranslated.extend(first.untranslated);
@@ -273,89 +354,113 @@ fn with_family(t: &mut Translation) {
     t.objects.insert(f.content_hash(), f);
 }
 
-/// `translate_with`, of only the declarations that `roots` need, if given.
+/// An export's declarations in groups that are translated together, and what each group uses.
+struct Groups<'a> {
+    groups: Vec<Group<'a>>,
+    owner: BTreeMap<Name, usize>,
+    uses: Vec<BTreeSet<usize>>,
+    /// Each group after the groups it uses.
+    order: Vec<usize>,
+}
+
+impl<'a> Groups<'a> {
+    fn of(x: &'a Export) -> Result<Groups<'a>, Error> {
+        let mut groups: Vec<Group> = Vec::new();
+        let mut quot = Group {
+            decls: vec![],
+            names: vec![],
+            roots: vec![],
+            extra: vec![],
+        };
+        for d in &x.decls {
+            let (kind, v) = kind_of(d).ok_or(bad("a declaration of no kind"))?;
+            let mut g = Group {
+                decls: vec![d],
+                names: vec![],
+                roots: vec![],
+                extra: vec![],
+            };
+            if kind == "inductive" {
+                for t in list(v, "types")? {
+                    g.names.push(x.name(num(t.get("name"))?)?.clone());
+                    g.roots.push(num(t.get("type"))?);
+                }
+                for c in list(v, "ctors")? {
+                    g.names.push(x.name(num(c.get("name"))?)?.clone());
+                    g.roots.push(num(c.get("type"))?);
+                }
+                for r in list(v, "recs")? {
+                    g.names.push(x.name(num(r.get("name"))?)?.clone());
+                    g.roots.push(num(r.get("type"))?);
+                    for rule in list(r, "rules")? {
+                        g.roots.push(num(rule.get("rhs"))?);
+                        g.extra.push(x.name(num(rule.get("ctor"))?)?.clone());
+                    }
+                }
+            } else {
+                g.names.push(x.name(num(v.get("name"))?)?.clone());
+                g.roots.push(num(v.get("type"))?);
+                if let Some(val) = v.get("value") {
+                    g.roots.push(num(Some(val))?);
+                }
+            }
+            if kind == "quot" {
+                quot.decls.extend(g.decls);
+                quot.names.extend(g.names);
+                quot.roots.extend(g.roots);
+            } else {
+                groups.push(g);
+            }
+        }
+        if !quot.decls.is_empty() {
+            groups.push(quot);
+        }
+
+        // Each group after the groups it uses.
+        let mut owner: BTreeMap<Name, usize> = BTreeMap::new();
+        for (i, g) in groups.iter().enumerate() {
+            for n in &g.names {
+                owner.insert(n.clone(), i);
+            }
+        }
+        let mut constants = Constants::new(x, &owner);
+        let uses: Vec<BTreeSet<usize>> = groups
+            .iter()
+            .enumerate()
+            .map(|(i, g)| {
+                let mut out = constants.groups(i, &g.roots)?;
+                out.extend(g.extra.iter().filter_map(|n| owner.get(n)));
+                out.remove(&i);
+                Ok(out)
+            })
+            .collect::<Result<_, Error>>()?;
+        let order = topological(&uses)?;
+        Ok(Groups {
+            groups,
+            owner,
+            uses,
+            order,
+        })
+    }
+}
+
+/// The translation of `groups`: of only the declarations that `roots` need, if given.
 fn translate_only(
     x: &Export,
+    groups: &Groups,
     language: &Hash,
     builtins: &[Builtin],
     fixed: &BTreeMap<Name, Ref>,
     roots: Option<&[Name]>,
 ) -> Result<Translation, Error> {
     let builtin_refs = builtin_refs(builtins);
-    let mut groups: Vec<Group> = Vec::new();
-    let mut quot = Group {
-        decls: vec![],
-        names: vec![],
-        roots: vec![],
-        extra: vec![],
-    };
-    for d in &x.decls {
-        let (kind, v) = kind_of(d).ok_or(bad("a declaration of no kind"))?;
-        let mut g = Group {
-            decls: vec![d],
-            names: vec![],
-            roots: vec![],
-            extra: vec![],
-        };
-        if kind == "inductive" {
-            for t in list(v, "types")? {
-                g.names.push(x.name(num(t.get("name"))?)?.clone());
-                g.roots.push(num(t.get("type"))?);
-            }
-            for c in list(v, "ctors")? {
-                g.names.push(x.name(num(c.get("name"))?)?.clone());
-                g.roots.push(num(c.get("type"))?);
-            }
-            for r in list(v, "recs")? {
-                g.names.push(x.name(num(r.get("name"))?)?.clone());
-                g.roots.push(num(r.get("type"))?);
-                for rule in list(r, "rules")? {
-                    g.roots.push(num(rule.get("rhs"))?);
-                    g.extra.push(x.name(num(rule.get("ctor"))?)?.clone());
-                }
-            }
-        } else {
-            g.names.push(x.name(num(v.get("name"))?)?.clone());
-            g.roots.push(num(v.get("type"))?);
-            if let Some(val) = v.get("value") {
-                g.roots.push(num(Some(val))?);
-            }
-        }
-        if kind == "quot" {
-            quot.decls.extend(g.decls);
-            quot.names.extend(g.names);
-            quot.roots.extend(g.roots);
-        } else {
-            groups.push(g);
-        }
-    }
-    if !quot.decls.is_empty() {
-        groups.push(quot);
-    }
-
-    // Each group after the groups it uses.
-    let mut owner: BTreeMap<&Name, usize> = BTreeMap::new();
-    for (i, g) in groups.iter().enumerate() {
-        for n in &g.names {
-            owner.insert(n, i);
-        }
-    }
-    let uses: Vec<BTreeSet<usize>> = groups
-        .iter()
-        .enumerate()
-        .map(|(i, g)| {
-            let mut out = BTreeSet::new();
-            for n in constants(x, &g.roots)?.iter().chain(&g.extra) {
-                if let Some(o) = owner.get(n) {
-                    if *o != i {
-                        out.insert(*o);
-                    }
-                }
-            }
-            Ok(out)
-        })
-        .collect::<Result<_, Error>>()?;
-    let mut order = topological(&uses)?;
+    let Groups {
+        groups,
+        owner,
+        uses,
+        order,
+    } = groups;
+    let mut order = order.clone();
     if let Some(roots) = roots {
         let mut needed = BTreeSet::new();
         let mut stack: Vec<usize> = roots.iter().filter_map(|n| owner.get(n).copied()).collect();
@@ -449,41 +554,76 @@ fn builtin_refs(builtins: &[Builtin]) -> BTreeMap<Name, Ref> {
         .collect()
 }
 
-/// The constants that the expressions reachable from `roots` name.
-fn constants(x: &Export, roots: &[u64]) -> Result<BTreeSet<Name>, Error> {
-    let mut seen = BTreeSet::new();
-    let mut stack: Vec<u64> = roots.to_vec();
-    let mut out = BTreeSet::new();
-    while let Some(e) = stack.pop() {
-        if !seen.insert(e) {
-            continue;
-        }
-        match x
-            .exprs
-            .get(&e)
-            .ok_or(bad("a reference to an expression the export doesn't have"))?
-        {
-            XExpr::Const(n, _) => {
-                out.insert(x.name(*n)?.clone());
-            }
-            XExpr::Proj(n, _, s) => {
-                out.insert(x.name(*n)?.clone());
-                stack.push(*s);
-            }
-            XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => stack.extend([*a, *b]),
-            XExpr::Let(a, b, c) => stack.extend([*a, *b, *c]),
-            XExpr::MData(a) => stack.push(*a),
-            XExpr::Nat(_) => {
-                out.insert(builtin_name("Nat"));
-            }
-            XExpr::Str(_) => {
-                out.insert(builtin_name("String.ofList"));
-                out.insert(builtin_name("Char.ofNat"));
-            }
-            _ => {}
+/// Finds the groups that expressions use.
+struct Constants<'a> {
+    x: &'a Export,
+    /// The group that declares each name, by the name's id.
+    by_id: BTreeMap<u64, usize>,
+    nat: Option<usize>,
+    text: Vec<usize>,
+    /// By position in the export's expressions: one more than the group that last reached it.
+    seen: Vec<usize>,
+    rest: BTreeSet<u64>,
+}
+
+impl<'a> Constants<'a> {
+    fn new(x: &'a Export, owner: &BTreeMap<Name, usize>) -> Constants<'a> {
+        let literal = |name: &str| owner.get(&builtin_name(name)).copied();
+        Constants {
+            x,
+            by_id: x
+                .names
+                .iter()
+                .filter_map(|(i, n)| Some((i, *owner.get(n)?)))
+                .collect(),
+            nat: literal("Nat"),
+            text: ["String.ofList", "Char.ofNat"]
+                .into_iter()
+                .filter_map(literal)
+                .collect(),
+            seen: vec![0; x.exprs.dense.len()],
+            rest: BTreeSet::new(),
         }
     }
-    Ok(out)
+
+    /// The groups declaring the constants that the expressions reachable from `roots`, the
+    /// expressions of `group`, name.
+    fn groups(&mut self, group: usize, roots: &[u64]) -> Result<BTreeSet<usize>, Error> {
+        let mut stack: Vec<u64> = roots.to_vec();
+        let mut out = BTreeSet::new();
+        self.rest.clear();
+        while let Some(e) = stack.pop() {
+            match usize::try_from(e).ok().and_then(|i| self.seen.get_mut(i)) {
+                Some(s) if *s == group + 1 => continue,
+                Some(s) => *s = group + 1,
+                None if !self.rest.insert(e) => continue,
+                None => {}
+            }
+            match self
+                .x
+                .exprs
+                .get(&e)
+                .ok_or(bad("a reference to an expression the export doesn't have"))?
+            {
+                XExpr::Const(n, _) => {
+                    self.x.name(*n)?;
+                    out.extend(self.by_id.get(n));
+                }
+                XExpr::Proj(n, _, s) => {
+                    self.x.name(*n)?;
+                    out.extend(self.by_id.get(n));
+                    stack.push(*s);
+                }
+                XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => stack.extend([*a, *b]),
+                XExpr::Let(a, b, c) => stack.extend([*a, *b, *c]),
+                XExpr::MData(a) => stack.push(*a),
+                XExpr::Nat(_) => out.extend(self.nat),
+                XExpr::Str(_) => out.extend(&self.text),
+                _ => {}
+            }
+        }
+        Ok(out)
+    }
 }
 
 /// The name of a built-in that a literal unfolds to.
@@ -747,11 +887,11 @@ fn translate_group(
 }
 
 fn definition(language: &Hash, k: &Kernel) -> (Hash, Object) {
-    let d = Definition {
+    let d = Object::Definition(Definition {
         language: *language,
         body: k.to_value(),
-    };
-    (d.content_hash(), Object::Definition(d))
+    });
+    (d.content_hash(), d)
 }
 
 fn make(
@@ -851,11 +991,12 @@ fn make(
                 holes: &holes,
             };
             let value = expr(&vctx, &ups, root)?;
-            let c = Construction {
+            // Hashed as the object it is stored as: hashing a `Construction` copies it first.
+            let c = Object::Construction(Construction {
                 term: value.to_value(),
-            };
+            });
             let c_hash = c.content_hash();
-            objects.push((c_hash, Object::Construction(c)));
+            objects.push((c_hash, c));
             Ok(Some((objects, vec![(name(v)?, Ref::Value(c_hash, g))])))
         }
         "def" | "opaque" | "axiom" => {
@@ -1080,7 +1221,7 @@ impl<'a> Holes<'a> {
         Holes {
             x,
             extra: BTreeMap::new(),
-            next: x.exprs.last_key_value().map_or(0, |(k, _)| k + 1),
+            next: x.exprs.next(),
             made: Vec::new(),
             sorry: BTreeMap::new(),
             loose: BTreeMap::new(),
@@ -1118,6 +1259,10 @@ impl<'a> Holes<'a> {
 
     /// Whether `root` names `sorryAx`.
     fn has_sorry(&mut self, root: u64) -> Result<bool, Error> {
+        let known = usize::try_from(root).ok();
+        if known.and_then(|i| self.x.sorry_free.get(i)) == Some(&true) {
+            return Ok(false);
+        }
         let mut stack = vec![(root, false)];
         while let Some((e, done)) = stack.pop() {
             if self.sorry.contains_key(&e) {
