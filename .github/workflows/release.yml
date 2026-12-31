@@ -53,10 +53,15 @@ jobs:
       - name: Build the translate and compose tools
         if: steps.version.outputs.exists == 'false'
         working-directory: rust
-        # Linked statically, so it runs on any x86-64 Linux whatever its C library.
+        # Linked statically, so it runs on any x86-64 Linux whatever its C library. With glibc, not
+        # musl, whose allocator makes both tools take far longer.
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --locked -p cronch-lean4-translate -p cronch-compose --target x86_64-unknown-linux-musl
+          cargo build --release --locked -p cronch-lean4-translate -p cronch-compose --target x86_64-unknown-linux-gnu
+          for tool in cronch-lean4-translate cronch-compose; do
+            ldd "target/x86_64-unknown-linux-gnu/release/$tool" 2>&1 | grep -E 'statically linked|not a dynamic executable'
+          done
       - name: Archive the spec, vectors, migration steps and Lean checker
         if: steps.version.outputs.exists == 'false'
         # Check.lean is here so a user takes the kernel driver from the release it pins, not a copy.
@@ -85,8 +90,8 @@ jobs:
           translate="cronch-lean4-translate-$version-x86_64-linux"
           compose="cronch-compose-$version-x86_64-linux"
           cp "rust/target/package/$crate" .
-          cp rust/target/x86_64-unknown-linux-musl/release/cronch-lean4-translate "$translate"
-          cp rust/target/x86_64-unknown-linux-musl/release/cronch-compose "$compose"
+          cp rust/target/x86_64-unknown-linux-gnu/release/cronch-lean4-translate "$translate"
+          cp rust/target/x86_64-unknown-linux-gnu/release/cronch-compose "$compose"
           sha256sum "$crate" "$spec" "$js" "$translate" "$compose" > SHA256SUMS
           gh release create "v$version" "$crate" "$spec" "$js" "$translate" "$compose" SHA256SUMS \
             --target "$GITHUB_SHA" --generate-notes
