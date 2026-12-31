@@ -453,6 +453,83 @@ pub fn translation(dir: &Path, file: &str) -> Translation {
     t
 }
 
+/// The export of `inductive Nope : Prop`, and it with one thing that format version 3.1.0 doesn't
+/// have: each is refused (spec/languages/lean4.md, "Translation").
+fn exports() -> Vec<serde_json::Value> {
+    let nope = [
+        r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"eb6cafb7290e8bd5f2937522d8d804f58f02bafc","version":"4.35.0"}}}"#,
+        r#"{"in":1,"str":{"pre":0,"str":"Nope"}}"#,
+        r#"{"in":2,"str":{"pre":1,"str":"rec"}}"#,
+        r#"{"in":3,"str":{"pre":0,"str":"u"}}"#,
+        r#"{"in":4,"str":{"pre":0,"str":"motive"}}"#,
+        r#"{"in":5,"str":{"pre":0,"str":"t"}}"#,
+        r#"{"il":1,"param":3}"#,
+        r#"{"ie":0,"sort":0}"#,
+        r#"{"const":{"name":1,"us":[]},"ie":1}"#,
+        r#"{"ie":2,"sort":1}"#,
+        r#"{"forallE":{"binderInfo":"default","body":2,"name":5,"type":1},"ie":3}"#,
+        r#"{"bvar":1,"ie":4}"#,
+        r#"{"bvar":0,"ie":5}"#,
+        r#"{"app":{"arg":5,"fn":4},"ie":6}"#,
+        r#"{"forallE":{"binderInfo":"default","body":6,"name":5,"type":1},"ie":7}"#,
+        r#"{"forallE":{"binderInfo":"default","body":7,"name":4,"type":3},"ie":8}"#,
+        r#"{"inductive":{"ctors":[],"recs":[{"all":[1],"isUnsafe":false,"k":false,"levelParams":[3],"name":2,"numIndices":0,"numMinors":0,"numMotives":1,"numParams":0,"rules":[],"type":8}],"types":[{"all":[1],"ctors":[],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[],"name":1,"numIndices":0,"numNested":0,"numParams":0,"type":0}]}}"#,
+    ]
+    .join("\n");
+    let without_meta = nope.split_once('\n').unwrap().1.to_string();
+    let with = |name: &str, old: &str, new: &str| {
+        assert_eq!(nope.matches(old).count(), 1, "{name}");
+        (name.to_string(), nope.replace(old, new), true)
+    };
+    [
+        ("Nope".to_string(), nope.clone(), false),
+        with(
+            "format version 3.2.0",
+            r#""format":{"version":"3.1.0"}"#,
+            r#""format":{"version":"3.2.0"}"#,
+        ),
+        ("no meta line".to_string(), without_meta, true),
+        with(
+            "a type with a field hasEta",
+            r#""ctors":[],"isRec""#,
+            r#""ctors":[],"hasEta":false,"isRec""#,
+        ),
+        with(
+            "a recursor with a field hasEta",
+            r#""isUnsafe":false,"k""#,
+            r#""hasEta":false,"isUnsafe":false,"k""#,
+        ),
+        with(
+            "a block with a field hasEta",
+            r#""ctors":[],"recs""#,
+            r#""ctors":[],"hasEta":false,"recs""#,
+        ),
+        with(
+            "an expression with a field hasEta",
+            r#"{"arg":5,"fn":4}"#,
+            r#"{"arg":5,"fn":4,"hasEta":false}"#,
+        ),
+        with(
+            "a level of two kinds",
+            r#"{"il":1,"param":3}"#,
+            r#"{"il":1,"param":3,"succ":0}"#,
+        ),
+        with(
+            "a declaration of an unknown kind",
+            r#"{"inductive":"#,
+            r#"{"coinductive":"#,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, export, refused)| {
+        let made = Export::parse(&export)
+            .and_then(|x| translate::translate_language(&x, &built(BUILTINS_1).1.refs));
+        assert_eq!(made.is_err(), refused, "{name}");
+        json!({ "name": name, "export": export, "with": BUILTINS_1, "refused": refused })
+    })
+    .collect()
+}
+
 fn named(t: &Translation, n: &str) -> Ref {
     let name: Name = n.split('.').map(|p| NamePart::Str(p.into())).collect();
     *t.refs
@@ -1708,7 +1785,7 @@ pub fn vectors(dir: &Path) -> Json {
     }
 
     json!({
-        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows. For each of `machines`, the machine that a runner reads from the construction `program` (Section 10.4) MUST be the `term` of the construction `machine`, or the construction MUST be refused if `machine` is null. For each of `splits` (Section 10.5), the obligation of the machine `m`, the `term` of the construction `machine`, against the goal `goal` MUST be the goal `obligation`, whose content hash is `obligation_hash`, and its sketch MUST be the construction `sketch`, whose content hash is `sketch_hash`; both MUST be refused if they are null, since `goal` is then no program goal.",
+        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `exports`, translating the export `export` (its text), with the references of the translation of `with`, MUST be refused exactly if `refused` is true. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows. For each of `machines`, the machine that a runner reads from the construction `program` (Section 10.4) MUST be the `term` of the construction `machine`, or the construction MUST be refused if `machine` is null. For each of `splits` (Section 10.5), the obligation of the machine `m`, the `term` of the construction `machine`, against the goal `goal` MUST be the goal `obligation`, whose content hash is `obligation_hash`, and its sketch MUST be the construction `sketch`, whose content hash is `sketch_hash`; both MUST be refused if they are null, since `goal` is then no program goal.",
         "family": encoded(&Object::LanguageFamily(lean4::family())),
         "family_hash": Object::LanguageFamily(lean4::family()).content_hash().to_string(),
         "base": encoded(&Object::Language(lean4::base())),
@@ -1722,6 +1799,7 @@ pub fn vectors(dir: &Path) -> Json {
         "definitions": definitions,
         "programs": programs,
         "translations": translations,
+        "exports": exports(),
     })
 }
 

@@ -3404,12 +3404,65 @@ def lean_module(c, goal, objects, filling):
 # --- lean4 translation (spec/languages/lean4.md, Translation)
 
 
+LEAN_FORMAT = "3.1.0"
+# The fields of each kind of item and declaration in that version of lean4export's format.
+LEAN_ITEMS = {
+    "in": {"str": "pre str", "num": "i pre"},
+    "il": {"succ": None, "max": None, "imax": None, "param": None},
+    "ie": {"bvar": None, "sort": None, "natVal": None, "strVal": None, "const": "name us", "app": "arg fn",
+           "lam": "binderInfo body name type", "forallE": "binderInfo body name type",
+           "letE": "body name nondep type value", "proj": "idx struct typeName", "mdata": "data expr"},
+}
+LEAN_DECLARATIONS = {
+    "axiom": "isUnsafe levelParams name type",
+    "def": "all hints levelParams name safety type value",
+    "opaque": "all isUnsafe levelParams name type value",
+    "quot": "kind levelParams name type",
+    "thm": "all levelParams name type value",
+    "inductive": "ctors recs types",
+}
+LEAN_BLOCK = {
+    "types": "all ctors isRec isReflexive isUnsafe levelParams name numIndices numNested numParams type",
+    "ctors": "cidx induct isUnsafe levelParams name numFields numParams type",
+    "recs": "all isUnsafe k levelParams name numIndices numMinors numMotives numParams rules type",
+}
+
+
+def lean_only(d, fields):
+    if not isinstance(d, dict) or not set(d) <= set(fields.split()):
+        raise Invalid("an export with a field its format version doesn't have")
+
+
+def lean_known_line(d):
+    """Refuses a line that isn't one of LEAN_FORMAT's: a field left unread could tell two declarations apart."""
+    for number, kinds in LEAN_ITEMS.items():
+        if number in d:
+            kind = [k for k in d if k != number]
+            if len(kind) != 1 or kind[0] not in kinds:
+                raise Invalid("an export line that isn't one item and its number")
+            if kinds[kind[0]] is not None:
+                lean_only(d[kind[0]], kinds[kind[0]])
+            return
+    if len(d) != 1 or next(iter(d)) not in LEAN_DECLARATIONS:
+        raise Invalid("a declaration of a kind lean4export doesn't write")
+    ((kind, v),) = d.items()
+    lean_only(v, LEAN_DECLARATIONS[kind])
+    if kind == "inductive":
+        for part, fields in LEAN_BLOCK.items():
+            for member in v[part]:
+                lean_only(member, fields)
+        for rec in v["recs"]:
+            for rule in rec["rules"]:
+                lean_only(rule, "ctor nfields rhs")
+
+
 def lean_parse_export(text):
     names, levels, exprs, decls = {0: ()}, {0: ("zero",)}, {}, []
-    for line in text.splitlines():
-        if not line.strip():
-            continue
-        d = json.loads(line)
+    lines = [json.loads(line) for line in text.splitlines() if line.strip()]
+    if not lines or lines[0].get("meta", {}).get("format", {}).get("version") != LEAN_FORMAT:
+        raise Invalid(f"an export whose format version isn't {LEAN_FORMAT}")
+    for d in lines[1:]:
+        lean_known_line(d)
         if "in" in d:
             if "str" in d:
                 names[d["in"]] = names[d["str"]["pre"]] + (d["str"]["str"],)
@@ -3421,7 +3474,7 @@ def lean_parse_export(text):
         elif "ie" in d:
             kind = next(k for k in d if k != "ie")
             exprs[d["ie"]] = (kind, d[kind])
-        elif "meta" not in d:
+        else:
             decls.append(d)
     return names, levels, exprs, decls
 
@@ -4492,6 +4545,14 @@ def run_lean4(directory):
             failures.append(f"{name}: refs")
         if sorted(lean_text_of(n) for n in untranslated) != sorted(t["untranslated"]):
             failures.append(f"{name}: untranslated")
+    for e in file["exports"]:
+        try:
+            lean_translate_language(lean_parse_export(e["export"]), refs_of[e["with"]])
+            refused = False
+        except Invalid:
+            refused = True
+        if refused != e["refused"]:
+            failures.append(f"lean4.json: the export {e['name']}: refused is {refused}")
     for key, o in (("family", LEAN_FAMILY), ("base", LEAN_BASE)):
         if file[key] != encode(o).hex() or file[f"{key}_hash"] != text_form(content_hash(o)):
             failures.append(f"lean4.json: the {key}")
@@ -4548,7 +4609,8 @@ def run_lean4(directory):
             if [text_form(h) for h in lean_axioms(None, None, objects, {}, d, checker)] != v["axioms"]:
                 failures.append(f"{name}: axioms")
     count, more = run_lean4_programs(file, refs_of)
-    return len(vectors) + len(compositions) + len(translations) + len(definitions) + count, failures + more
+    counted = (vectors, compositions, translations, file["exports"], definitions)
+    return sum(map(len, counted)) + count, failures + more
 
 
 # --- Programs (spec/languages/lean4.md, Programs)

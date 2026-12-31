@@ -1011,6 +1011,15 @@ fn lean4() {
         compositions: Vec<LeanComposition>,
         definitions: Vec<LeanDefinition>,
         translations: Vec<LeanTranslation>,
+        exports: Vec<LeanExport>,
+    }
+
+    #[derive(Deserialize)]
+    struct LeanExport {
+        name: String,
+        export: String,
+        with: String,
+        refused: bool,
     }
 
     #[derive(Deserialize)]
@@ -1117,6 +1126,11 @@ fn lean4() {
         let untranslated: Vec<String> = made.untranslated.iter().map(lean4_dotted).collect();
         assert_eq!(untranslated, t.untranslated, "untranslated: {}", t.export);
         pool.insert(t.export.clone(), made);
+    }
+    for e in &file.exports {
+        let made = lean4::translate::Export::parse(&e.export)
+            .and_then(|x| lean4::translate::translate_language(&x, &pool[&e.with].refs));
+        assert_eq!(made.is_err(), e.refused, "export: {}", e.name);
     }
     // Each release's language has the table of its built-ins' references.
     for t in file.translations.iter().filter(|t| t.with.is_none()) {
