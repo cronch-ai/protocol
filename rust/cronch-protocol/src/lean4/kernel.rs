@@ -68,9 +68,11 @@ pub enum Expr {
     Let(usize, usize, usize),
     /// A natural number literal, in decimal, and the reference of the built-in `Nat`.
     Nat(String, Ref),
-    /// A string literal, and the references of the built-ins `String.ofList` and `Char.ofNat`,
-    /// which Lean's kernel unfolds it to.
-    Str(String, Ref, Ref),
+    /// A string literal, and the references of the built-ins that Lean's kernel unfolds it to:
+    /// `builtins::text_names`.
+    Str(String, Vec<Ref>),
+    /// A byte array literal, and those of `builtins::bytes_names`.
+    Bytes(Vec<u8>, Vec<Ref>),
     Proj(Ref, u64, usize),
 }
 
@@ -95,13 +97,127 @@ pub struct Constructor {
     pub fields: u64,
 }
 
+/// The two facts of a type that `lean4` has a place for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Flags {
+    pub rec: bool,
+    pub reflexive: bool,
+}
+
+/// The value of a field that Lean states of a declaration (spec/languages/lean4-facts.md).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Fact {
+    Bool(bool),
+    Text(String),
+    Nat(u64),
+    Name(Ref),
+    /// The index of the expression `["sort", l]`, where `l` is the level.
+    Level(usize),
+    Expr(usize),
+    List(Vec<Fact>),
+    Map(Facts),
+}
+
+/// The fields that Lean states of one constant and that a form has no other place for, by name.
+pub type Facts = BTreeMap<String, Fact>;
+
+/// The facts of `facts` that hold no others, in the ascending bytewise order of their fields.
+pub fn leaves(facts: &Facts) -> Vec<&Fact> {
+    let mut out = Vec::new();
+    let mut stack: Vec<&Fact> = facts.values().rev().collect();
+    while let Some(f) = stack.pop() {
+        match f {
+            Fact::List(fs) => stack.extend(fs.iter().rev()),
+            Fact::Map(fs) => stack.extend(fs.values().rev()),
+            _ => out.push(f),
+        }
+    }
+    out
+}
+
+/// The expressions of the table that `facts` refer to, in order.
+pub fn fact_roots(facts: &Facts) -> Vec<usize> {
+    leaves(facts)
+        .into_iter()
+        .filter_map(|f| match f {
+            Fact::Level(i) | Fact::Expr(i) => Some(*i),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The references that `facts` make, in order.
+pub fn fact_refs(facts: &Facts) -> Vec<Ref> {
+    leaves(facts)
+        .into_iter()
+        .filter_map(|f| match f {
+            Fact::Name(r) => Some(*r),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The fields of each kind of record in an export that a form has a place for, or that every
+/// form's declaration has the same value of: any other is a fact.
+pub fn shape(record: &str) -> &'static [&'static str] {
+    match record {
+        "axiom" => &["isUnsafe", "levelParams", "name", "type"],
+        "def" => &[
+            "all",
+            "hints",
+            "levelParams",
+            "name",
+            "safety",
+            "type",
+            "value",
+        ],
+        "opaque" => &["all", "isUnsafe", "levelParams", "name", "type", "value"],
+        "quot" => &["kind", "levelParams", "name", "type"],
+        "types" => &[
+            "all",
+            "ctors",
+            "isUnsafe",
+            "levelParams",
+            "name",
+            "numIndices",
+            "numNested",
+            "numParams",
+            "type",
+        ],
+        "ctors" => &[
+            "cidx",
+            "induct",
+            "isUnsafe",
+            "levelParams",
+            "name",
+            "numFields",
+            "numParams",
+            "type",
+        ],
+        "recs" => &[
+            "all",
+            "isUnsafe",
+            "k",
+            "levelParams",
+            "name",
+            "numIndices",
+            "numMinors",
+            "numMotives",
+            "numParams",
+            "rules",
+            "type",
+        ],
+        _ => &[],
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InductiveType {
     pub name: Name,
     pub ty: usize,
     pub indices: u64,
-    pub rec: bool,
-    pub reflexive: bool,
+    /// Exactly when the form has no facts, among which they are otherwise.
+    pub flags: Option<Flags>,
     pub nested: u64,
     pub ctors: Vec<Constructor>,
 }
@@ -166,6 +282,8 @@ pub const QUOT_UPARAMS: [u64; 4] = [1, 1, 2, 1];
 pub struct Kernel {
     pub table: Table,
     pub item: Item,
+    /// In a definition of the family with facts: those of each constant that it declares.
+    pub facts: Option<Vec<Facts>>,
 }
 
 /// A part of a kernel form: roots that share universe parameters.
@@ -195,8 +313,37 @@ impl Kernel {
         }
     }
 
-    /// The parts, in the order that the table's canonical traversal and composition visit them.
+    /// The parts, in the order that the table's canonical traversal and composition visit them:
+    /// those of the item, then each constant's facts.
     pub fn parts(&self) -> Vec<Part> {
+        let mut parts = self.item_parts();
+        for (i, f) in self.facts.iter().flatten().enumerate() {
+            parts.push(Part {
+                uparams: self.member_uparams(i as u64).unwrap_or(self.table.uparams),
+                roots: fact_roots(f),
+            });
+        }
+        parts
+    }
+
+    /// The kind of record in an export that each constant it declares is.
+    pub fn records(&self) -> Vec<&'static str> {
+        match &self.item {
+            Item::Expr => vec![],
+            Item::Def { .. } => vec!["def"],
+            Item::Opaque { .. } => vec!["opaque"],
+            Item::Axiom { .. } => vec!["axiom"],
+            Item::Quot { consts } => vec!["quot"; consts.len()],
+            Item::Inductive { types, recs, .. } => {
+                let mut out = vec!["types"; types.len()];
+                out.extend(types.iter().flat_map(|t| &t.ctors).map(|_| "ctors"));
+                out.extend(recs.iter().map(|_| "recs"));
+                out
+            }
+        }
+    }
+
+    fn item_parts(&self) -> Vec<Part> {
         let block = self.table.uparams;
         let one = |roots: Vec<usize>| {
             vec![Part {
@@ -264,7 +411,7 @@ impl Kernel {
         }
     }
 
-    /// Every reference, in the order of the rules of its recursors, then of its expressions.
+    /// Every reference, in the order of the rules of its recursors, its facts, then its expressions.
     pub fn refs(&self) -> Vec<Ref> {
         let mut out = Vec::new();
         if let Item::Inductive { recs, .. } = &self.item {
@@ -273,10 +420,11 @@ impl Kernel {
                     .flat_map(|r| r.rules.iter().map(|rule| rule.ctor)),
             );
         }
+        out.extend(self.facts.iter().flatten().flat_map(fact_refs));
         for e in &self.table.exprs {
             match e {
                 Expr::Const(r, _) | Expr::Proj(r, _, _) | Expr::Nat(_, r) => out.push(*r),
-                Expr::Str(_, a, b) => out.extend([*a, *b]),
+                Expr::Str(_, rs) | Expr::Bytes(_, rs) => out.extend(rs),
                 _ => {}
             }
         }
@@ -338,12 +486,10 @@ impl Kernel {
                         types
                             .iter()
                             .map(|ty| {
-                                map(vec![
+                                let mut entries = vec![
                                     ("name", name_value(&ty.name)),
                                     ("ty", index(&ty.ty)),
                                     ("indices", Value::Uint(ty.indices)),
-                                    ("rec", flag(ty.rec)),
-                                    ("reflexive", flag(ty.reflexive)),
                                     ("nested", Value::Uint(ty.nested)),
                                     (
                                         "ctors",
@@ -360,7 +506,12 @@ impl Kernel {
                                                 .collect(),
                                         ),
                                     ),
-                                ])
+                                ];
+                                if let Some(f) = ty.flags {
+                                    entries.push(("rec", flag(f.rec)));
+                                    entries.push(("reflexive", flag(f.reflexive)));
+                                }
+                                map(entries)
                             })
                             .collect(),
                     ),
@@ -413,6 +564,12 @@ impl Kernel {
                 ),
             )),
         }
+        if let Some(facts) = &self.facts {
+            entries.push((
+                "facts",
+                Value::Array(facts.iter().map(facts_value).collect()),
+            ));
+        }
         map(entries)
     }
 
@@ -436,6 +593,16 @@ impl Kernel {
                 .iter()
                 .map(expr_from)
                 .collect::<Result<_, _>>()?,
+        };
+        let facts: Option<Vec<Facts>> = if name != "lean4/expr" && f.has("facts") {
+            Some(
+                f.array("facts")?
+                    .iter()
+                    .map(facts_from)
+                    .collect::<Result<_, _>>()?,
+            )
+        } else {
+            None
         };
         let item = match name.as_str() {
             "lean4/expr" => Item::Expr,
@@ -469,8 +636,13 @@ impl Kernel {
                             name: f.name()?,
                             ty: f.index("ty")?,
                             indices: f.uint("indices")?,
-                            rec: f.flag("rec")?,
-                            reflexive: f.flag("reflexive")?,
+                            flags: match facts {
+                                Some(_) => None,
+                                None => Some(Flags {
+                                    rec: f.flag("rec")?,
+                                    reflexive: f.flag("reflexive")?,
+                                }),
+                            },
                             nested: f.uint("nested")?,
                             ctors: f
                                 .array("ctors")?
@@ -536,7 +708,7 @@ impl Kernel {
             _ => return Err(Error::Invalid("a typed form that isn't lean4's")),
         };
         f.done()?;
-        Ok(Kernel { table, item })
+        Ok(Kernel { table, item, facts })
     }
 
     /// Checks everything that the form alone shows: the shape of each node, that each index
@@ -555,6 +727,7 @@ impl Kernel {
             }
         }
         let members = self.members();
+        let fixed = self.facts.is_none() && self.item != Item::Expr;
         for (i, e) in t.exprs.iter().enumerate() {
             let earlier = |j: &usize| *j < i;
             let level = |l: &usize| *l < t.levels.len();
@@ -565,7 +738,11 @@ impl Kernel {
                 Expr::App(a, b) | Expr::Lam(a, b) | Expr::Forall(a, b) => earlier(a) && earlier(b),
                 Expr::Let(a, b, c) => earlier(a) && earlier(b) && earlier(c),
                 Expr::Nat(n, _) => is_decimal(n),
-                Expr::Str(_, _, _) => true,
+                // A definition without facts is in the family whose literals have these. An
+                // expression doesn't say its family, and composition finds a wrong one.
+                Expr::Str(_, rs) if fixed => rs.len() == 2,
+                Expr::Bytes(..) if fixed => false,
+                Expr::Str(_, rs) | Expr::Bytes(_, rs) => rs.len() >= 2,
                 Expr::Proj(_, _, e) => earlier(e),
             };
             if !ok {
@@ -587,7 +764,7 @@ impl Kernel {
             }
             let built_ins: &[Ref] = match e {
                 Expr::Nat(_, r) => core::slice::from_ref(r),
-                Expr::Str(_, a, b) => &[*a, *b],
+                Expr::Str(_, rs) | Expr::Bytes(_, rs) => rs,
                 _ => &[],
             };
             for r in built_ins {
@@ -602,6 +779,7 @@ impl Kernel {
                 }
             }
         }
+        self.check_facts()?;
         let parts = self.parts();
         for part in &parts {
             if part.roots.iter().any(|r| *r >= t.exprs.len()) {
@@ -673,6 +851,99 @@ impl Kernel {
         }
         Ok(())
     }
+
+    /// Checks that there are facts for each constant, that each is of a field with no other place,
+    /// and that a level is one.
+    fn check_facts(&self) -> Result<(), Error> {
+        let flags = match &self.item {
+            Item::Inductive { types, .. } => types.iter().any(|t| t.flags.is_none()),
+            _ => false,
+        };
+        let Some(facts) = &self.facts else {
+            return if flags {
+                Err(Error::Invalid("a type with neither its flags nor facts"))
+            } else {
+                Ok(())
+            };
+        };
+        let records = self.records();
+        if records.is_empty() || records.len() != facts.len() {
+            return Err(Error::Invalid(
+                "facts that aren't one map for each constant",
+            ));
+        }
+        for (record, facts) in records.into_iter().zip(facts) {
+            if facts.keys().any(|k| shape(record).contains(&k.as_str())) {
+                return Err(Error::Invalid("a fact that its form has another place for"));
+            }
+            for f in leaves(facts) {
+                match f {
+                    Fact::Level(i) if !matches!(self.table.exprs.get(*i), Some(Expr::Sort(_))) => {
+                        return Err(Error::Invalid("a level that isn't a sort's"))
+                    }
+                    Fact::Name(Ref::Own(p)) if *p >= self.members() => {
+                        return Err(Error::Invalid("a position its definition doesn't have"))
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
+fn facts_value(facts: &Facts) -> Value {
+    map(facts
+        .iter()
+        .map(|(k, f)| (k.as_str(), fact_value(f)))
+        .collect())
+}
+
+fn fact_value(f: &Fact) -> Value {
+    let tagged = |tag: &str, v: Value| Value::Array(vec![text(tag), v]);
+    match f {
+        Fact::Bool(b) => flag(*b),
+        Fact::Text(s) => text(s),
+        Fact::Nat(n) => tagged("nat", Value::Uint(*n)),
+        Fact::Name(r) => tagged("name", ref_value(r)),
+        Fact::Level(i) => tagged("level", Value::Uint(*i as u64)),
+        Fact::Expr(i) => tagged("expr", Value::Uint(*i as u64)),
+        Fact::List(fs) => tagged("list", Value::Array(fs.iter().map(fact_value).collect())),
+        Fact::Map(fs) => tagged("map", facts_value(fs)),
+    }
+}
+
+fn facts_from(v: &Value) -> Result<Facts, Error> {
+    let Value::Map(entries) = v else {
+        return Err(Error::Invalid("facts that aren't a map"));
+    };
+    entries
+        .iter()
+        .map(|(k, v)| Ok((string(&Value::Text(k.clone()))?, fact_from(v)?)))
+        .collect()
+}
+
+fn fact_from(v: &Value) -> Result<Fact, Error> {
+    Ok(match v {
+        Value::Uint(0) => Fact::Bool(false),
+        Value::Uint(1) => Fact::Bool(true),
+        Value::Text(_) => Fact::Text(string(v)?),
+        Value::Array(items) => match items.as_slice() {
+            [Value::Text(tag), v] => match (tag.as_slice(), v) {
+                (b"nat", Value::Uint(n)) => Fact::Nat(*n),
+                (b"name", r) => Fact::Name(ref_from(r)?),
+                (b"level", i) => Fact::Level(index(i)?),
+                (b"expr", i) => Fact::Expr(index(i)?),
+                (b"list", Value::Array(fs)) => {
+                    Fact::List(fs.iter().map(fact_from).collect::<Result<_, _>>()?)
+                }
+                (b"map", fs) => Fact::Map(facts_from(fs)?),
+                _ => return Err(Error::Invalid("a fact of no kind")),
+            },
+            _ => return Err(Error::Invalid("a fact of no kind")),
+        },
+        _ => return Err(Error::Invalid("a fact of no kind")),
+    })
 }
 
 fn flag(b: bool) -> Value {
@@ -747,9 +1018,21 @@ fn expr_value(e: &Expr) -> Value {
         Expr::Forall(t, b) => vec![text("forall"), i(t), i(b)],
         Expr::Let(t, v, b) => vec![text("let"), i(t), i(v), i(b)],
         Expr::Nat(n, r) => vec![text("nat"), text(n), ref_value(r)],
-        Expr::Str(s, a, b) => vec![text("str"), text(s), ref_value(a), ref_value(b)],
+        Expr::Str(s, rs) => literal("str", text(s), rs),
+        Expr::Bytes(b, rs) => literal("bytes", Value::Bytes(b.clone()), rs),
         Expr::Proj(r, idx, e) => vec![text("proj"), ref_value(r), Value::Uint(*idx), i(e)],
     })
+}
+
+fn literal(kind: &str, value: Value, refs: &[Ref]) -> Vec<Value> {
+    [text(kind), value]
+        .into_iter()
+        .chain(refs.iter().map(ref_value))
+        .collect()
+}
+
+fn refs_from(vs: &[Value]) -> Result<Vec<Ref>, Error> {
+    vs.iter().map(ref_from).collect()
 }
 
 fn bad() -> Error {
@@ -826,7 +1109,8 @@ fn expr_from(v: &Value) -> Result<Expr, Error> {
         (b"forall", [t, b]) => Expr::Forall(index(t)?, index(b)?),
         (b"let", [t, x, b]) => Expr::Let(index(t)?, index(x)?, index(b)?),
         (b"nat", [n, r]) => Expr::Nat(string(n)?, ref_from(r)?),
-        (b"str", [s, a, b]) => Expr::Str(string(s)?, ref_from(a)?, ref_from(b)?),
+        (b"str", [s, rs @ ..]) => Expr::Str(string(s)?, refs_from(rs)?),
+        (b"bytes", [Value::Bytes(b), rs @ ..]) => Expr::Bytes(b.clone(), refs_from(rs)?),
         (b"proj", [r, i, e]) => Expr::Proj(ref_from(r)?, uint(i)?, index(e)?),
         _ => return Err(bad()),
     })
@@ -858,6 +1142,10 @@ impl<'a> Fields<'a> {
             .position(|(k, _)| *k == key.as_bytes())
             .ok_or(Error::Missing(key))?;
         Ok(self.entries.remove(at).1)
+    }
+
+    fn has(&self, key: &str) -> bool {
+        self.entries.iter().any(|(k, _)| *k == key.as_bytes())
     }
 
     fn uint(&mut self, key: &'static str) -> Result<u64, Error> {
@@ -933,7 +1221,7 @@ pub fn reach(t: &Table, roots: &[usize]) -> (Vec<bool>, Vec<bool>) {
             Expr::App(a, b) | Expr::Lam(a, b) | Expr::Forall(a, b) => &[*a, *b],
             Expr::Let(a, b, c) => &[*a, *b, *c],
             Expr::Proj(_, _, e) => core::slice::from_ref(e),
-            Expr::BVar(_) | Expr::Nat(..) | Expr::Str(..) => &[],
+            Expr::BVar(_) | Expr::Nat(..) | Expr::Str(..) | Expr::Bytes(..) => &[],
         };
         for c in children.iter().copied() {
             if let Some(x) = exprs.get_mut(c) {
@@ -1102,7 +1390,7 @@ impl Builder {
                             Expr::Forall(a, b) => Expr::Forall(at(a), at(b)),
                             Expr::Let(a, b, c) => Expr::Let(at(a), at(b), at(c)),
                             Expr::Nat(n, r) => Expr::Nat(n.clone(), *r),
-                            Expr::Str(s, a, b) => Expr::Str(s.clone(), *a, *b),
+                            Expr::Str(..) | Expr::Bytes(..) => t.exprs[i].clone(),
                             Expr::Proj(r, idx, e) => Expr::Proj(*r, *idx, at(e)),
                         },
                     };

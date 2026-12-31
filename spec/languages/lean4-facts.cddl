@@ -1,0 +1,88 @@
+; The forms of the lean4 language family with facts (lean4-facts.md).
+
+lean4-source = {
+  "type": "lean4/source",
+  "release": tstr,
+  "text": tstr,
+  "links": [* reference],
+}
+
+lean4-expr = {
+  "type": "lean4/expr",
+  "uparams": uint,
+  "levels": [* level-node],
+  "exprs": [+ expr-node],
+}
+
+lean4-def = {
+  "type": "lean4/def",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "ty": uint, "value": uint,
+  "hints": "opaque" / "abbrev" / uint,
+  "facts": [+ facts],
+}
+
+lean4-opaque = {
+  "type": "lean4/opaque",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "name": lean4-name, "ty": uint, "value": uint,
+  "facts": [+ facts],
+}
+
+lean4-axiom = {
+  "type": "lean4/axiom",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "name": lean4-name, "ty": uint,
+  "facts": [+ facts],
+}
+
+lean4-inductive = {
+  "type": "lean4/inductive",
+  "uparams": uint, "levels": [* level-node], "exprs": [+ expr-node],
+  "params": uint,
+  "types": [+ {
+    "name": lean4-name,
+    "ty": uint, "indices": uint, "nested": uint,
+    "ctors": [* { "name": lean4-name, "ty": uint, "fields": uint }],
+  }],
+  "recs": [+ {
+    "uparams": uint, "ty": uint, "indices": uint, "motives": uint, "minors": uint, "k": uint,
+    "rules": [* { "ctor": reference, "fields": uint, "rhs": uint }],
+  }],
+  "facts": [+ facts],
+}
+
+lean4-quot = {
+  "type": "lean4/quot",
+  "uparams": 0, "levels": [* level-node], "exprs": [+ expr-node],
+  "consts": [4*4 { "uparams": uint, "ty": uint }],
+  "facts": [+ facts],
+}
+
+facts = { * tstr => fact }
+
+fact = 0 / 1 / tstr / ["nat", uint] / ["name", reference] / ["level", uint] / ["expr", uint]
+  / ["list", [* fact]] / ["map", facts]
+
+lean4-builtins = {
+  "type": "lean4/builtins",
+  "table": [* builtin],
+}
+
+builtin = [name: tstr, role: "kernel" / "axiom" / "identity" / "block", reference]
+
+lean4-name = [+ tstr / uint]
+
+level-node = ["zero"] / ["succ", uint] / ["max", uint, uint] / ["imax", uint, uint]
+  / ["param", uint]
+
+expr-node = ["bvar", uint] / ["sort", uint] / ["const", reference, [* uint]]
+  / ["app", uint, uint] / ["lam", uint, uint] / ["forall", uint, uint]
+  / ["let", uint, uint, uint] / ["nat", tstr, reference] / ["str", tstr, + reference]
+  / ["bytes", bstr, + reference]
+  / ["proj", reference, uint, uint]
+
+reference = ["def", link] / ["member", link, uint] / ["self", uint] / ["goal", link]
+  / ["value", link, link]
+
+link = #6.42(bstr .size 37)

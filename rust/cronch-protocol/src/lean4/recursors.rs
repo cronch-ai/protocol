@@ -6,7 +6,7 @@
 //! `Lean.Order.FlatOrder.rel` over `FlatOrder`, has them dropped here.
 
 use super::builtins::Builtin;
-use super::kernel::{canonical_roots, Expr, Item, Kernel, Recursor, Ref, Rule, Table};
+use super::kernel::{canonical_roots, Expr, Fact, Item, Kernel, Recursor, Ref, Rule, Table};
 use alloc::collections::BTreeMap;
 use alloc::vec::Vec;
 
@@ -53,50 +53,52 @@ pub fn as_derived(k: &Kernel, builtins: &[Builtin]) -> Option<Kernel> {
     let recs: Vec<Recursor> = recs.iter().map(|r| d.recursor(r)).collect();
 
     // The table made canonical again, with the same roots in the same order.
-    let table = Table {
-        exprs: d.exprs,
-        ..k.table.clone()
+    let mut out = Kernel {
+        table: Table {
+            exprs: d.exprs,
+            ..k.table.clone()
+        },
+        item: Item::Inductive {
+            params: *params,
+            types: types.clone(),
+            recs,
+        },
+        facts: k.facts.clone(),
     };
-    let mut roots: Vec<usize> = types.iter().map(|t| t.ty).collect();
-    roots.extend(types.iter().flat_map(|t| t.ctors.iter().map(|c| c.ty)));
-    for r in &recs {
-        roots.push(r.ty);
-        roots.extend(r.rules.iter().map(|rule| rule.rhs));
-    }
-    let (levels, exprs, at) = canonical_roots(&table, &roots);
+    let roots: Vec<usize> = out.parts().into_iter().flat_map(|p| p.roots).collect();
+    let (levels, exprs, at) = canonical_roots(&out.table, &roots);
+    out.table.levels = levels;
+    out.table.exprs = exprs;
     let mut at = at.into_iter();
     let mut next = || at.next().unwrap_or(usize::MAX);
-    let mut types = types.clone();
-    for t in &mut types {
-        t.ty = next();
-    }
-    for t in &mut types {
-        for c in &mut t.ctors {
+    if let Item::Inductive { types, recs, .. } = &mut out.item {
+        for t in types.iter_mut() {
+            t.ty = next();
+        }
+        for c in types.iter_mut().flat_map(|t| &mut t.ctors) {
             c.ty = next();
         }
-    }
-    let recs = recs
-        .into_iter()
-        .map(|mut r| {
+        for r in recs {
             r.ty = next();
             for rule in &mut r.rules {
                 rule.rhs = next();
             }
-            r
-        })
-        .collect();
-    Some(Kernel {
-        table: Table {
-            uparams: k.table.uparams,
-            levels,
-            exprs,
-        },
-        item: Item::Inductive {
-            params: *params,
-            types,
-            recs,
-        },
-    })
+        }
+    }
+    for f in out.facts.iter_mut().flatten().flat_map(|f| f.values_mut()) {
+        move_roots(f, &mut next);
+    }
+    Some(out)
+}
+
+/// Gives each expression that `f` refers to its next index, in order.
+fn move_roots(f: &mut Fact, next: &mut dyn FnMut() -> usize) {
+    match f {
+        Fact::Level(i) | Fact::Expr(i) => *i = next(),
+        Fact::List(fs) => fs.iter_mut().for_each(|f| move_roots(f, next)),
+        Fact::Map(fs) => fs.values_mut().for_each(|f| move_roots(f, next)),
+        _ => {}
+    }
 }
 
 struct Derive<'a> {

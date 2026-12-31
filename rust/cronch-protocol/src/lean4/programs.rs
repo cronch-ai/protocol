@@ -2,7 +2,9 @@
 //! and a property, the uses that a runner reads from one, the expression of each datum and
 //! action, and the split of a program goal by a machine into an obligation and a sketch.
 
+use super::builtins::text_names;
 use super::kernel::{canonical, Expr, Item, Kernel, Level, Ref, Table, TableBuilder};
+use super::Family;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::hash::Hash;
@@ -54,14 +56,18 @@ pub const NAMES: [&str; 32] = [
 pub struct Library {
     pub language: Hash,
     refs: BTreeMap<&'static str, Ref>,
-    string_of_list: Ref,
-    char_of_nat: Ref,
+    /// Those of the built-ins that a string literal names.
+    text: Vec<Ref>,
 }
 
 impl Library {
-    /// The library in `language`, given the reference of each name of `NAMES` and of the
-    /// built-ins `String.ofList` and `Char.ofNat`, as translation gives them.
-    pub fn new(language: Hash, reference: impl Fn(&str) -> Option<Ref>) -> Result<Library, Error> {
+    /// The library in `language`, of `family`, given the reference of each name of `NAMES` and of
+    /// the built-ins that a string literal names, as translation gives them.
+    pub fn new(
+        family: Family,
+        language: Hash,
+        reference: impl Fn(&str) -> Option<Ref>,
+    ) -> Result<Library, Error> {
         let missing = Error::Invalid("a library without a reference for one of its constants");
         let mut refs = BTreeMap::new();
         for n in NAMES {
@@ -70,8 +76,10 @@ impl Library {
         Ok(Library {
             language,
             refs,
-            string_of_list: reference("String.ofList").ok_or(missing)?,
-            char_of_nat: reference("Char.ofNat").ok_or(missing)?,
+            text: text_names(family)
+                .iter()
+                .map(|n| reference(n).ok_or(missing))
+                .collect::<Result<_, _>>()?,
         })
     }
 
@@ -84,7 +92,7 @@ impl Library {
     }
 
     fn str(&self, s: String) -> T {
-        T::Str(s, self.string_of_list, self.char_of_nat)
+        T::Str(s, self.text.clone())
     }
 
     fn nat(&self, n: u64) -> T {
@@ -435,7 +443,7 @@ fn is_const(t: &Table, e: usize, r: Ref) -> bool {
 
 fn text(t: &Table, e: usize) -> Option<String> {
     match t.exprs.get(e) {
-        Some(Expr::Str(s, _, _)) => Some(s.clone()),
+        Some(Expr::Str(s, _)) => Some(s.clone()),
         _ => None,
     }
 }
@@ -466,6 +474,7 @@ fn sub(k: &Kernel, e: usize) -> Kernel {
             exprs,
         },
         item: Item::Expr,
+        facts: None,
     }
 }
 
@@ -494,7 +503,7 @@ enum T {
     Const(Ref, Vec<L>),
     App(Box<T>, Box<T>),
     Nat(u64, Ref),
-    Str(String, Ref, Ref),
+    Str(String, Vec<Ref>),
     BVar(u64),
     Lam(Box<T>, Box<T>),
     Forall(Box<T>, Box<T>),
@@ -522,6 +531,7 @@ fn kernel(t: &T, from: &[&Table]) -> Result<Kernel, Error> {
             exprs,
         },
         item: Item::Expr,
+        facts: None,
     })
 }
 
@@ -553,7 +563,7 @@ fn add(
             Expr::App(f, a)
         }
         T::Nat(n, r) => Expr::Nat(n.to_string(), *r),
-        T::Str(s, o, c) => Expr::Str(s.clone(), *o, *c),
+        T::Str(s, rs) => Expr::Str(s.clone(), rs.clone()),
         T::BVar(i) => Expr::BVar(*i),
         T::Lam(ty, x) => Expr::Lam(add(b, ty, from, copied)?, add(b, x, from, copied)?),
         T::Forall(ty, x) => Expr::Forall(add(b, ty, from, copied)?, add(b, x, from, copied)?),
@@ -600,7 +610,8 @@ fn copy(
             copy(b, from, n, *x, copied)?,
         ),
         Expr::Nat(n, r) => Expr::Nat(n.clone(), *r),
-        Expr::Str(s, o, c) => Expr::Str(s.clone(), *o, *c),
+        Expr::Str(s, rs) => Expr::Str(s.clone(), rs.clone()),
+        Expr::Bytes(b, rs) => Expr::Bytes(b.clone(), rs.clone()),
         Expr::Proj(r, k, x) => Expr::Proj(*r, *k, copy(b, from, n, *x, copied)?),
     };
     let j = b.expr(e);

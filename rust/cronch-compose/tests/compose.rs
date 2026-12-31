@@ -53,6 +53,7 @@ fn objects(dir: &Path) -> (BTreeMap<Hash, Object>, Vec<Pair>, Hash) {
 
 fn release() -> lean4::Release {
     lean4::Release {
+        format: "3.1.0".into(),
         name: "4.35.0".into(),
         commit: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc".into(),
     }

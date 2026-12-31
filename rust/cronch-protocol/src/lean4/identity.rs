@@ -156,7 +156,8 @@ fn keys(builtins: &[Builtin], t: &Table, root: usize) -> Option<Key> {
                 key_value(&at(c)?),
             ]),
             Expr::Nat(n, _) => key_of(vec![text("nat"), text(n)]),
-            Expr::Str(s, _, _) => key_of(vec![text("str"), text(s)]),
+            Expr::Str(s, _) => key_of(vec![text("str"), text(s)]),
+            Expr::Bytes(b, _) => key_of(vec![text("bytes"), Value::Bytes(b.clone())]),
             Expr::Proj(r, idx, e) => key_of(vec![
                 text("proj"),
                 ref_key(r)?,

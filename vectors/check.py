@@ -2764,9 +2764,9 @@ LEAN_NAME = re.compile(rb"bafyrei")
 SPEC = pathlib.Path(__file__).parent / "../spec"
 
 
-def family_object(name):
+def family_object(name, file=None):
     """The family `name` that spec/languages defines: its forms are the bytes of its CDDL."""
-    return {"type": "language_family", "name": name, "forms": (SPEC / f"languages/{name}.cddl").read_text()}
+    return {"type": "language_family", "name": name, "forms": (SPEC / f"languages/{file or name}.cddl").read_text()}
 
 
 def language_object(family, prelude):
@@ -2783,31 +2783,66 @@ def lean_builtin_names():
 LEAN_BUILTINS = lean_builtin_names()
 
 
-def lean_language_object(table):
-    """The language of lean4 whose built-in table is `table`: (name, role, reference) rows."""
+def lean_later_names():
+    """The built-ins that follow in the family with facts: (minor version of the first format that has
+    it, name, role), in order (lean4-facts, Appendix B)."""
+    spec = (SPEC / "languages/lean4-facts.md").read_text()
+    rows = re.findall(r"^\| `([^`]+)` \| (\w+) \| `3\.(\d+)\.0` \|$", spec[spec.index("## Appendix B."):], re.M)
+    return [(int(since), n, role) for n, role, since in rows]
+
+
+LEAN_LATER = lean_later_names()
+# The built-ins that each kind of literal names, in each family.
+LEAN_LITERALS = {
+    "lean4": {"nat": ["Nat"], "str": ["String.ofList", "Char.ofNat"]},
+    "lean4-facts": {"nat": ["Nat"], "str": ["String.ofList", "Char.ofNat", "ByteArray", "UInt8.ofNat"],
+                    "bytes": ["ByteArray", "UInt8.ofNat"]},
+}
+
+
+def lean_names_of(format):
+    """The rows (name, role) of the table of a release whose exports have this format version."""
+    if lean_family_of_format(format) == "lean4":
+        return list(LEAN_BUILTINS)
+    return list(LEAN_BUILTINS) + [(n, role) for since, n, role in LEAN_LATER if since <= int(format.split(".")[1])]
+
+
+# The two families of Lean 4, by the name of their specification: lean4, and lean4-facts, whose
+# definitions carry the facts that Lean states.
+LEAN_FAMILIES = {name: family_object("lean4", name) for name in ("lean4", "lean4-facts")}
+
+
+def lean_language_object(table, family="lean4"):
+    """The language of `family` whose built-in table is `table`: (name, role, reference) rows."""
     rows = [[n, role, ref] for n, role, ref in table]
-    return language_object("lean4", {"type": "lean4/builtins", "table": rows})
+    return {"type": "language", "family": Link(content_hash(LEAN_FAMILIES[family])),
+            "prelude": {"type": "lean4/builtins", "table": rows}}
 
 
-LEAN_BASE = lean_language_object([])
-LEAN_FAMILY = family_object("lean4")
+LEAN_BASES = {family: lean_language_object([], family) for family in LEAN_FAMILIES}
 
-# The languages of lean4 met so far, by content hash: their built-in tables. The base language's
-# is empty; a release's is added when translation computes it (lean4, Translation).
-LEAN_LANGUAGES = {content_hash(LEAN_BASE): []}
+# The languages of lean4 met so far, by content hash: their built-in tables, and their families. A
+# base language's table is empty; a release's is added when translation computes it (lean4,
+# Translation).
+LEAN_LANGUAGES = {content_hash(base): [] for base in LEAN_BASES.values()}
+LEAN_FAMILY_OF = {content_hash(base): family for family, base in LEAN_BASES.items()}
 
 
 def lean_register(language):
     """Adds a language object of lean4 to LEAN_LANGUAGES, and returns its content hash."""
     prelude = language["prelude"]
-    if language["family"] != Link(content_hash(LEAN_FAMILY)) or set(prelude) != {"type", "table"} \
-            or prelude["type"] != "lean4/builtins":
+    family = [f for f, o in LEAN_FAMILIES.items() if language["family"] == Link(content_hash(o))]
+    if not family or set(prelude) != {"type", "table"} or prelude["type"] != "lean4/builtins":
         raise Invalid("a language that isn't one of lean4's")
     rows = prelude["table"]
-    if rows and [(r[0], r[1]) for r in rows] != [(n, role) for n, role in LEAN_BUILTINS]:
+    named = [(r[0], r[1]) for r in rows]
+    more = named[len(LEAN_BUILTINS):] if family[0] == "lean4-facts" else []
+    if any(not n or role not in ("kernel", "block") for n, role in more) or len(set(n for n, _ in named)) != len(named) \
+            or rows and named[:len(named) - len(more)] != [(n, role) for n, role in LEAN_BUILTINS]:
         raise Invalid("a built-in table that doesn't list the built-ins")
     h = content_hash(language)
     LEAN_LANGUAGES[h] = [(r[0], r[1], r[2]) for r in rows]
+    LEAN_FAMILY_OF[h] = family[0]
     return h
 
 
@@ -2822,8 +2857,9 @@ def lean_table(language):
     return lean_version(language)["table"]
 
 
-def lean_is_base(language):
-    return language == Link(content_hash(LEAN_BASE))
+def lean_is_base(language, checker):
+    """Whether `language` is the base language of the family of `checker`."""
+    return language == Link(content_hash(LEAN_BASES[LEAN_FAMILY_OF[checker.hash]]))
 
 
 def lean_text(text):
@@ -2908,7 +2944,7 @@ def lean_exact(m, keys):
     for k in keys:
         if k == "name":
             lean_name(m[k])
-        elif k not in ("type", "levels", "exprs", "types", "recs", "consts", "ctors", "rules", "ctor", "hints"):
+        elif k not in ("type", "levels", "exprs", "types", "recs", "consts", "ctors", "rules", "ctor", "hints", "facts"):
             if not isinstance(m[k], int):
                 raise Invalid(f"{k} that is not an unsigned integer")
 
@@ -2940,8 +2976,67 @@ def lean_literal_ref(r):
     return r[0] not in ("goal", "value")
 
 
+def lean_fact_leaves(facts):
+    """The facts of a map that hold no others, in the ascending bytewise order of their fields."""
+    def go(f):
+        if isinstance(f, list) and f[0] == "list":
+            return [x for g in f[1] for x in go(g)]
+        return lean_fact_leaves(f[1]) if isinstance(f, list) and f[0] == "map" else [f]
+    return [x for k in sorted(facts) for x in go(facts[k])]
+
+
+def lean_fact_roots(facts):
+    return [f[1] for f in lean_fact_leaves(facts) if isinstance(f, list) and f[0] in ("level", "expr")]
+
+
+def lean_fact_refs(facts):
+    return [f[1] for f in lean_fact_leaves(facts) if isinstance(f, list) and f[0] == "name"]
+
+
+def lean_fact_check(f):
+    """The shape of a fact (lean4-facts, Facts)."""
+    if isinstance(f, str) or f in (0, 1):
+        return
+    if not (isinstance(f, list) and len(f) == 2 and f[0] in ("nat", "name", "level", "expr", "list", "map")):
+        raise Invalid("a fact of no kind")
+    tag, v = f
+    if tag == "name":
+        lean_ref(v)
+    elif tag == "list":
+        if not isinstance(v, list):
+            raise Invalid("a fact of no kind")
+        for g in v:
+            lean_fact_check(g)
+    elif tag == "map":
+        lean_facts_check(v)
+    elif not isinstance(v, int):
+        raise Invalid("a fact of no kind")
+
+
+def lean_facts_check(facts):
+    if not isinstance(facts, dict):
+        raise Invalid("facts that aren't a map")
+    for f in facts.values():
+        lean_fact_check(f)
+
+
+def lean_records(k):
+    """The kind of record in an export that each constant a definition declares is."""
+    if k["type"] == "lean4/inductive":
+        return (["types"] * len(k["types"]) + ["ctors" for t in k["types"] for _ in t["ctors"]]
+                + ["recs"] * len(k["recs"]))
+    if k["type"] == "lean4/quot":
+        return ["quot"] * len(k["consts"])
+    return [k["type"].removeprefix("lean4/")]
+
+
 def lean_parts(k):
-    """(universe parameters, roots) of each part, in order."""
+    """(universe parameters, roots) of each part, in order: the item's, then each constant's facts."""
+    uparams = lean_members(k) or [k["uparams"]]
+    return lean_item_parts(k) + [(n, lean_fact_roots(f)) for n, f in zip(uparams, k.get("facts", []))]
+
+
+def lean_item_parts(k):
     t = k["type"]
     if t == "lean4/expr":
         return [(k["uparams"], [len(k["exprs"]) - 1])]
@@ -2968,6 +3063,7 @@ def lean_members(k):
 
 def lean_refs(k):
     out = [rule["ctor"] for r in k.get("recs", []) for rule in r["rules"]]
+    out += [r for f in k.get("facts", []) for r in lean_fact_refs(f)]
     return out + [r for n in k["exprs"] for r in lean_node_refs(n)]
 
 
@@ -2975,8 +3071,8 @@ def lean_node_refs(n):
     """The references of an expression node: a constant's, or the built-ins a literal names."""
     if n[0] in ("const", "proj", "nat"):
         return [n[1] if n[0] != "nat" else n[2]]
-    if n[0] == "str":
-        return [n[2], n[3]]
+    if n[0] in ("str", "bytes"):
+        return n[2:]
     return []
 
 
@@ -3179,6 +3275,17 @@ def lean_derived_recursors(k, language):
         r["ty"] = next(at)
         r["rules"] = [dict(rule, rhs=next(at)) for rule in r["rules"]]
     out["types"] = types
+    if "facts" in k:
+        def move(f):
+            if not isinstance(f, list) or f[0] in ("nat", "name"):
+                return f
+            if f[0] == "list":
+                return ["list", [move(g) for g in f[1]]]
+            return ["map", moved(f[1])] if f[0] == "map" else [f[0], next(at)]
+
+        def moved(facts):
+            return {n: move(facts[n]) for n in sorted(facts)}
+        out["facts"] = [moved(f) for f in k["facts"]]
     return out
 
 
@@ -3188,7 +3295,8 @@ def lean_kernel(k):
     kind = k.get("type")
     if kind not in LEAN_KEYS:
         raise Invalid("a typed form that is not lean4's")
-    lean_exact(k, ("type", "uparams", "levels", "exprs") + LEAN_KEYS[kind])
+    facts = kind != "lean4/expr" and "facts" in k
+    lean_exact(k, ("type", "uparams", "levels", "exprs") + LEAN_KEYS[kind] + (("facts",) if facts else ()))
     if not isinstance(k["levels"], list) or not isinstance(k["exprs"], list):
         raise Invalid("a table that is not two lists")
     for i, n in enumerate(k["levels"]):
@@ -3201,6 +3309,9 @@ def lean_kernel(k):
         if not ok:
             raise Invalid("a level node that is not lean4's")
     nl = len(k["levels"])
+    # A definition without facts is in the family whose literals have fixed references. An expression
+    # doesn't say its family, and composition finds a wrong one.
+    fixed = kind != "lean4/expr" and not facts
     for i, n in enumerate(k["exprs"]):
         if not (isinstance(n, list) and n and isinstance(n[0], str)):
             raise Invalid("an expression node that is not lean4's")
@@ -3216,7 +3327,10 @@ def lean_kernel(k):
             "let": lambda: len(n) == 4 and earlier(n[1:]),
             "nat": lambda: len(n) == 3 and isinstance(n[1], str) and re.fullmatch(r"0|[1-9][0-9]*", n[1]) is not None
             and lean_literal_ref(n[2]),
-            "str": lambda: len(n) == 4 and isinstance(n[1], str) and lean_literal_ref(n[2]) and lean_literal_ref(n[3]),
+            "str": lambda: (len(n) == 4 if fixed else len(n) >= 4) and isinstance(n[1], str)
+            and all(lean_literal_ref(r) for r in n[2:]),
+            "bytes": lambda: not fixed and len(n) >= 4 and isinstance(n[1], bytes)
+            and all(lean_literal_ref(r) for r in n[2:]),
             "proj": lambda: len(n) == 4 and lean_ref(n[1]) is None and isinstance(n[2], int) and earlier(n[3:]),
         }.get(n[0])
         if shape is None or not shape():
@@ -3231,8 +3345,9 @@ def lean_kernel(k):
         if not isinstance(k["types"], list) or not k["types"] or not isinstance(k["recs"], list):
             raise Invalid("an inductive block without types")
         for t in k["types"]:
-            lean_exact(t, ("name", "ty", "indices", "rec", "reflexive", "nested", "ctors"))
-            if t["rec"] not in (0, 1) or t["reflexive"] not in (0, 1) or not isinstance(t["ctors"], list):
+            flags = () if facts else ("rec", "reflexive")
+            lean_exact(t, ("name", "ty", "indices", "nested", "ctors") + flags)
+            if any(t[f] not in (0, 1) for f in flags) or not isinstance(t["ctors"], list):
                 raise Invalid("a flag that is neither 0 nor 1")
             for c in t["ctors"]:
                 lean_exact(c, ("name", "ty", "fields"))
@@ -3259,6 +3374,21 @@ def lean_kernel(k):
             lean_exact(c, ("uparams", "ty"))
         if k["uparams"] != 0 or [c["uparams"] for c in k["consts"]] != [1, 1, 2, 1]:
             raise Invalid("Quot constants that are not Lean's")
+    if facts:
+        records = lean_records(k)
+        if not isinstance(k["facts"], list) or len(k["facts"]) != len(records):
+            raise Invalid("facts that aren't one map for each constant")
+        for record, f in zip(records, k["facts"]):
+            lean_facts_check(f)
+            if set(f) & set(LEAN_SHAPES[record].split()):
+                raise Invalid("a fact that its form has another place for")
+            for g in lean_fact_leaves(f):
+                if isinstance(g, list) and g[0] == "level" and not (g[1] < len(k["exprs"])
+                                                                   and k["exprs"][g[1]][0] == "sort"):
+                    raise Invalid("a level that isn't a sort's")
+        for r in lean_refs(k):
+            if r[0] == "self" and r[1] >= len(lean_members(k)):
+                raise Invalid("a position its definition does not have")
     members = lean_members(k)
     for n in k["exprs"]:
         for r in lean_node_refs(n):
@@ -3404,28 +3534,90 @@ def lean_module(c, goal, objects, filling):
 # --- lean4 translation (spec/languages/lean4.md, Translation)
 
 
-LEAN_FORMAT = "3.1.0"
-# The fields of each kind of item and declaration in that version of lean4export's format.
+def lean_family_of_format(version):
+    """The family of the declarations in an export of this format version of lean4export."""
+    if version == "3.1.0":
+        return "lean4"
+    v = re.fullmatch(r"3\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version if isinstance(version, str) else "")
+    if v is None or int(v.group(1)) < 2:
+        raise Invalid("an export whose format version isn't 3.1.0, 3.2.0 or a later 3.x")
+    return "lean4-facts"
+
+
+# The fields of each kind of item in an export.
 LEAN_ITEMS = {
     "in": {"str": "pre str", "num": "i pre"},
     "il": {"succ": None, "max": None, "imax": None, "param": None},
-    "ie": {"bvar": None, "sort": None, "natVal": None, "strVal": None, "const": "name us", "app": "arg fn",
+    "ie": {"bvar": None, "sort": None, "natVal": None, "strVal": None,
+           "byteArrayVal": None, "const": "name us", "app": "arg fn",
            "lam": "binderInfo body name type", "forallE": "binderInfo body name type",
            "letE": "body name nondep type value", "proj": "idx struct typeName", "mdata": "data expr"},
 }
-LEAN_DECLARATIONS = {
+# The fields of each kind of record that a form has a place for: any other is a fact.
+LEAN_SHAPES = {
     "axiom": "isUnsafe levelParams name type",
     "def": "all hints levelParams name safety type value",
     "opaque": "all isUnsafe levelParams name type value",
     "quot": "kind levelParams name type",
-    "thm": "all levelParams name type value",
-    "inductive": "ctors recs types",
-}
-LEAN_BLOCK = {
-    "types": "all ctors isRec isReflexive isUnsafe levelParams name numIndices numNested numParams type",
+    "types": "all ctors isUnsafe levelParams name numIndices numNested numParams type",
     "ctors": "cidx induct isUnsafe levelParams name numFields numParams type",
     "recs": "all isUnsafe k levelParams name numIndices numMinors numMotives numParams rules type",
 }
+
+
+def lean_fields():
+    """What each field of a declaration holds (lean4-facts, Appendix A)."""
+    spec = (SPEC / "languages/lean4-facts.md").read_text()
+    table = spec[spec.index("## Appendix A."):]
+    return dict(re.findall(r"^\| `([^`]+)` \| (\S+) \|$", table, re.M))
+
+
+LEAN_FIELDS = lean_fields()
+
+
+class LeanExport(tuple):
+    """An export's (names, levels, expressions, declarations), with the family that its declarations
+    are in and what numbers hold in fields that LEAN_FIELDS doesn't have."""
+    format, family, fields = "3.1.0", "lean4", {}
+
+    def like(self, items):
+        """`items` as an export of the same format."""
+        out = LeanExport(items)
+        out.format, out.family, out.fields = self.format, self.family, self.fields
+        return out
+
+    def holds(self, path):
+        kind = LEAN_FIELDS.get(path) or self.fields.get(path)
+        if kind not in ("Nat", "Name", "Level", "Expr"):
+            raise Invalid("a number in a field that the table of fields doesn't have")
+        return kind
+
+    def stated(self, record, v):
+        """The fields of a record that its form has no place for."""
+        if self.family == "lean4":
+            return {}
+        return {f: v[f] for f in sorted(set(v) - set(LEAN_SHAPES[record].split()))}
+
+    def uses(self, path, v):
+        """What a fact refers to: (expressions, names of constants), by number."""
+        if v is None or isinstance(v, float) or isinstance(v, int) and v < 0:
+            raise Invalid("a fact of no kind")
+        if isinstance(v, (bool, str)):
+            return [], []
+        if isinstance(v, int):
+            kind = self.holds(path)
+            return [v] if kind == "Expr" else [], [v] if kind == "Name" else []
+        inner = [(path, x) for x in v] if isinstance(v, list) else [(f"{path}.{f}", x) for f, x in v.items()]
+        found = [self.uses(*x) for x in inner]
+        return [e for es, _ in found for e in es], [n for _, ns in found for n in ns]
+
+
+def lean_declared_records(d):
+    """(kind of record, record) of each constant that a declaration's line declares, except a theorem."""
+    kind, v = next(iter(d.items()))
+    if kind == "inductive":
+        return [(part, m) for part in ("types", "ctors", "recs") for m in v[part]]
+    return [] if kind == "thm" else [(kind, v)]
 
 
 def lean_only(d, fields):
@@ -3433,36 +3625,59 @@ def lean_only(d, fields):
         raise Invalid("an export with a field its format version doesn't have")
 
 
-def lean_known_line(d):
-    """Refuses a line that isn't one of LEAN_FORMAT's: a field left unread could tell two declarations apart."""
+def lean_known_line(d, family):
+    """Refuses a line that isn't one of the format's: a field left unread could tell two declarations
+    apart. In the family with facts, a definition's other fields are facts."""
     for number, kinds in LEAN_ITEMS.items():
         if number in d:
             kind = [k for k in d if k != number]
-            if len(kind) != 1 or kind[0] not in kinds:
+            if len(kind) != 1 or kind[0] not in kinds or kind[0] == "byteArrayVal" and (
+                    family == "lean4" or not isinstance(d["byteArrayVal"], str)
+                    or not re.fullmatch("([0-9a-f]{2})*", d["byteArrayVal"])):
                 raise Invalid("an export line that isn't one item and its number")
             if kinds[kind[0]] is not None:
                 lean_only(d[kind[0]], kinds[kind[0]])
             return
-    if len(d) != 1 or next(iter(d)) not in LEAN_DECLARATIONS:
+    if len(d) != 1 or next(iter(d)) not in ("axiom", "def", "opaque", "quot", "thm", "inductive"):
         raise Invalid("a declaration of a kind lean4export doesn't write")
     ((kind, v),) = d.items()
-    lean_only(v, LEAN_DECLARATIONS[kind])
+    if kind == "thm":
+        lean_only(v, "all levelParams name type value")
     if kind == "inductive":
-        for part, fields in LEAN_BLOCK.items():
-            for member in v[part]:
-                lean_only(member, fields)
+        lean_only(v, "ctors recs types")
         for rec in v["recs"]:
             for rule in rec["rules"]:
                 lean_only(rule, "ctor nfields rhs")
+    if family != "lean4" and lean_twice(d):
+        raise Invalid("a declaration that gives a field twice")
+    if family == "lean4":
+        for record, m in lean_declared_records(d):
+            lean_only(m, LEAN_SHAPES[record] + (" isRec isReflexive" if record == "types" else ""))
 
 
-def lean_parse_export(text):
+class LeanTwice(dict):
+    """A JSON object with a key twice."""
+
+
+def lean_object(pairs):
+    d = dict(pairs)
+    return d if len(d) == len(pairs) else LeanTwice(d)
+
+
+def lean_twice(v):
+    """Whether a value has an object with a key twice."""
+    if isinstance(v, dict):
+        return isinstance(v, LeanTwice) or any(lean_twice(x) for x in v.values())
+    return isinstance(v, list) and any(lean_twice(x) for x in v)
+
+
+def lean_parse_export(text, fields=None):
     names, levels, exprs, decls = {0: ()}, {0: ("zero",)}, {}, []
-    lines = [json.loads(line) for line in text.splitlines() if line.strip()]
-    if not lines or lines[0].get("meta", {}).get("format", {}).get("version") != LEAN_FORMAT:
-        raise Invalid(f"an export whose format version isn't {LEAN_FORMAT}")
+    lines = [json.loads(line, object_pairs_hook=lean_object) for line in text.splitlines() if line.strip()]
+    format = lines[0].get("meta", {}).get("format", {}).get("version") if lines else None
+    family = lean_family_of_format(format)
     for d in lines[1:]:
-        lean_known_line(d)
+        lean_known_line(d, family)
         if "in" in d:
             if "str" in d:
                 names[d["in"]] = names[d["str"]["pre"]] + (d["str"]["str"],)
@@ -3476,7 +3691,9 @@ def lean_parse_export(text):
             exprs[d["ie"]] = (kind, d[kind])
         else:
             decls.append(d)
-    return names, levels, exprs, decls
+    ex = LeanExport((names, levels, exprs, decls))
+    ex.format, ex.family, ex.fields = format, family, fields or {}
+    return ex
 
 
 class LeanMissing(Exception):
@@ -3488,7 +3705,7 @@ class LeanTable:
 
     def __init__(self, ex, resolve, holes=()):
         self.names, self.xlevels, self.xexprs = ex[0], ex[1], ex[2]
-        self.resolve = resolve
+        self.resolve, self.family = resolve, ex.family
         self.holes = holes
         self.levels, self.level_at, self.exprs, self.expr_at = [], {}, [], {}
         self.part([])
@@ -3515,9 +3732,14 @@ class LeanTable:
                 a = self.level(l[1])
                 node = [l[0], a, self.level(l[2])]
             else:
+                if self.names[l[1]] not in self.uparams:
+                    raise Invalid("a level parameter that the declaration does not have")
                 node = ["param", self.uparams.index(self.names[l[1]])]
             self.level_memo[k] = self.add(self.levels, self.level_at, node)
         return self.level_memo[k]
+
+    def built_ins(self, kind):
+        return [self.resolve(tuple(b.split("."))) for b in LEAN_LITERALS[self.family][kind]]
 
     def expr(self, root):
         stack = [(root, False)]
@@ -3554,7 +3776,9 @@ class LeanTable:
             elif kind == "natVal":
                 node = ["nat", v, self.resolve(("Nat",))]
             elif kind == "strVal":
-                node = ["str", v, self.resolve(("String", "ofList")), self.resolve(("Char", "ofNat"))]
+                node = ["str", v] + self.built_ins("str")
+            elif kind == "byteArrayVal":
+                node = ["bytes", bytes.fromhex(v)] + self.built_ins("bytes")
             elif kind == "proj":
                 node = ["proj", self.resolve(self.names[v["typeName"]]), v["idx"], at("struct")]
             elif kind == "hole":
@@ -3565,6 +3789,35 @@ class LeanTable:
                 raise Invalid(f"an expression of kind {kind}")
             self.expr_memo[k] = self.add(self.exprs, self.expr_at, node)
         return self.expr_memo[root]
+
+    def fact(self, ex, path, v):
+        """The field `path` as a fact; its expressions go in this table."""
+        if isinstance(v, bool):
+            return int(v)
+        if isinstance(v, str):
+            return v
+        if isinstance(v, list):
+            return ["list", [self.fact(ex, path, x) for x in v]]
+        if isinstance(v, dict):
+            return ["map", {f: self.fact(ex, f"{path}.{f}", v[f]) for f in sorted(v)}]
+        kind = ex.holds(path)
+        if kind == "Nat":
+            return ["nat", v]
+        if kind == "Name":
+            return ["name", self.resolve(self.names[v])]
+        if kind == "Level":
+            return ["level", self.add(self.exprs, self.expr_at, ["sort", self.level(v)])]
+        return ["expr", self.expr(v)]
+
+    def facts(self, ex, constants):
+        """The `facts` of a definition, if its family has them, given each constant's (kind, record)."""
+        if ex.family == "lean4":
+            return {}
+        out = []
+        for record, v in constants:
+            self.part(v["levelParams"])
+            out.append({f: self.fact(ex, f"{record}.{f}", x) for f, x in ex.stated(record, v).items()})
+        return {"facts": out}
 
     def form(self, kind, uparams, **rest):
         return {"type": kind, "uparams": uparams, "levels": self.levels, "exprs": self.exprs, **rest}
@@ -3585,7 +3838,7 @@ class LeanHoles:
         names, levels, exprs, decls = ex
         self.names, self.levels, self.base = names, levels, exprs
         self.extra = {}
-        self.ex = (names, levels, _Overlay(self.extra, exprs), decls)
+        self.ex = ex.like((names, levels, _Overlay(self.extra, exprs), decls))
         self.next = max(exprs, default=-1) + 1
         self.made, self.sorry_memo, self.loose_memo = [], {}, {}
 
@@ -3809,7 +4062,9 @@ def lean_translate(ex, language, fixed=None, roots=None):
             elif kind == "natVal":
                 out.add(("Nat",))
             elif kind == "strVal":
-                out |= {("String", "ofList"), ("Char", "ofNat")}
+                out |= {tuple(b.split(".")) for b in LEAN_LITERALS[ex.family]["str"]}
+            elif kind == "byteArrayVal":
+                out |= {tuple(b.split(".")) for b in LEAN_LITERALS[ex.family]["bytes"]}
         return out
 
     quots = [d for d in decls if "quot" in d]
@@ -3819,7 +4074,10 @@ def lean_translate(ex, language, fixed=None, roots=None):
     for i, g in enumerate(groups):
         used = set()
         for d in g:
-            used |= uses(decl_roots(d))
+            stated = [ex.uses(f"{record}.{f}", x) for record, m in lean_declared_records(d)
+                      for f, x in ex.stated(record, m).items()]
+            used |= uses(decl_roots(d) + [e for es, _ in stated for e in es])
+            used |= {names[n] for _, ns in stated for n in ns}
             if "inductive" in d:
                 used |= {names[rule["ctor"]] for r in d["inductive"]["recs"] for rule in r["rules"]}
         needs.append({owner[n] for n in used if n in owner and owner[n] != i})
@@ -3905,6 +4163,7 @@ def lean_translate(ex, language, fixed=None, roots=None):
                 if kind == "def":
                     h = v["hints"]
                     rest["hints"] = h["regular"] if isinstance(h, dict) else h
+                rest |= t.facts(ex, [(kind, v)])
                 d = lean_definition_object(t.form("lean4/" + kind, len(v["levelParams"]), **rest), language)
                 made = {content_hash(d): d}
                 new_refs = {names[v["name"]]: ["def", Link(content_hash(d))]}
@@ -3917,7 +4176,8 @@ def lean_translate(ex, language, fixed=None, roots=None):
                 for q in qs:
                     t.part(q["levelParams"])
                     consts.append({"uparams": len(q["levelParams"]), "ty": t.expr(q["type"])})
-                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts), language)
+                facts = t.facts(ex, [("quot", q) for q in qs])
+                d = lean_definition_object(t.form("lean4/quot", 0, consts=consts, **facts), language)
                 made = {content_hash(d): d}
                 new_refs = {n: ["member", Link(content_hash(d)), i] for n, i in own.items()}
             elif kind == "inductive":
@@ -3930,8 +4190,10 @@ def lean_translate(ex, language, fixed=None, roots=None):
                 t = LeanTable(ex, resolver(own, True))
                 t.part(types[0]["levelParams"])
                 out_types = [{"name": list(names[ty["name"]]), "ty": t.expr(ty["type"]), "indices": ty["numIndices"],
-                              "rec": int(ty["isRec"]), "reflexive": int(ty["isReflexive"]),
                               "nested": ty["numNested"], "ctors": []} for ty in types]
+                if ex.family == "lean4":
+                    for ty, out in zip(types, out_types):
+                        out |= {"rec": int(ty["isRec"]), "reflexive": int(ty["isReflexive"])}
                 for ty, out in zip(types, out_types):
                     for c in ty["ctors"]:
                         out["ctors"].append({"name": list(names[c]), "ty": t.expr(ctor_of[c]["type"]),
@@ -3947,8 +4209,12 @@ def lean_translate(ex, language, fixed=None, roots=None):
                     out_recs.append({"uparams": len(r["levelParams"]), "ty": ty, "indices": r["numIndices"],
                                      "motives": r["numMotives"], "minors": r["numMinors"], "k": int(r["k"]),
                                      "rules": rules})
+                facts = t.facts(ex, [("types", ty) for ty in types]
+                                + [("ctors", ctor_of[c]) for ty in types for c in ty["ctors"]]
+                                + [("recs", r) for r in recs])
                 d = lean_definition_object(t.form("lean4/inductive", len(types[0]["levelParams"]),
-                                                  params=types[0]["numParams"], types=out_types, recs=out_recs), language)
+                                                  params=types[0]["numParams"], types=out_types, recs=out_recs, **facts),
+                                           language)
                 made = {content_hash(d): d}
                 new_refs = {n: ["member", Link(content_hash(d)), i] for n, i in own.items()}
             else:
@@ -3980,32 +4246,33 @@ def lean_translate_language(ex, fixed=None):
     `fixed` if it has each, or else from translating them, and what they use, in the base
     language."""
     fixed = dict(fixed or {})
-    keys = [tuple(n.split(".")) for n, _ in LEAN_BUILTINS]
+    built_ins = lean_names_of(ex.format)
+    keys = [tuple(n.split(".")) for n, _ in built_ins]
 
     def table_from(refs):
         if not all(k in refs for k in keys):
             return None
-        return [(n, role, refs[k]) for (n, role), k in zip(LEAN_BUILTINS, keys)]
+        return [(n, role, refs[k]) for (n, role), k in zip(built_ins, keys)]
 
     table = table_from(fixed)
     if table is not None:
-        language = lean_language_object(table)
+        language = lean_language_object(table, ex.family)
         h = lean_register(language)
         objects, refs, untranslated = lean_translate(ex, Link(h), fixed)
         return h, objects, refs, untranslated
     if not all(k in lean_declared(ex) for k in keys):
         raise Invalid("an export that declares not every built-in, without a summary that has them")
-    base = content_hash(LEAN_BASE)
+    base = content_hash(LEAN_BASES[ex.family])
     first, first_refs, first_untranslated = lean_translate(ex, Link(base), fixed, roots=keys)
     table = table_from(first_refs)
     if table is None:
         raise Invalid("a built-in that has no translation in the base language")
-    language = lean_language_object(table)
+    language = lean_language_object(table, ex.family)
     h = lean_register(language)
     objects, refs, untranslated = lean_translate(ex, Link(h), first_refs)
     objects.update(first)
-    objects[base], objects[h] = LEAN_BASE, language
-    objects[content_hash(LEAN_FAMILY)] = LEAN_FAMILY
+    objects[base], objects[h] = LEAN_BASES[ex.family], language
+    objects[content_hash(LEAN_FAMILIES[ex.family])] = LEAN_FAMILIES[ex.family]
     return h, objects, refs, untranslated | first_untranslated
 
 
@@ -4080,7 +4347,7 @@ def lean_involve(c, goal, objects, filling, definition=None, checker=None):
     # Composed for a checker of the language `checker`; the base language's objects are
     # composed with its table (lean4, Kernel Composition).
     checker = checker or language
-    if language != checker and not lean_is_base(language):
+    if language != checker and not lean_is_base(language, checker):
         raise Invalid("an object of another language than the checker's")
     version = lean_version(checker)
 
@@ -4093,7 +4360,7 @@ def lean_involve(c, goal, objects, filling, definition=None, checker=None):
         return o
 
     def form(o, key):
-        if o["language"] != checker and not lean_is_base(o["language"]):
+        if o["language"] != checker and not lean_is_base(o["language"], checker):
             raise Invalid("an object in another language")
         f = lean_read(o[key], version)
         if f[0] != "kernel":
@@ -4124,7 +4391,8 @@ def lean_involve(c, goal, objects, filling, definition=None, checker=None):
         if mode[0] == "def":
             d = at(h, "definition")
             k = form(d, "body")
-            if k["type"] == "lean4/expr" or any(r[0] == "goal" for r in lean_refs(k)):
+            if k["type"] == "lean4/expr" or any(r[0] == "goal" for r in lean_refs(k)) \
+                    or ("facts" in k) != (LEAN_FAMILY_OF[checker.hash] == "lean4-facts"):
                 raise Invalid("a definition that isn't well-formed")
             forms = (k, None)
         elif mode[0] == "open":
@@ -4230,13 +4498,15 @@ def lean_text_of(name):
     return ".".join(str(p) for p in name)
 
 
-def lean_export(c, goal, objects, filling, release, commit, checker, definition=None):
+def lean_export(c, goal, objects, filling, release, commit, checker, definition=None, format="3.1.0"):
     """The export that kernel composition forms and the cited goals it leaves open
     (as `lean_open`), or None if composition fails. It is rooted at the construction `c` checked
     against `goal`, or at the definition with hash `definition` (with no declaration placed last)
     if `c` is None."""
     try:
         involved = lean_involve(c, goal, objects, filling, definition, checker)
+        if lean_family_of_format(format) != LEAN_FAMILY_OF[checker.hash]:
+            return None
     except (Invalid, KeyError):
         return None
     root = None if c is None else (content_hash(c), content_hash(goal))
@@ -4277,9 +4547,9 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
         for n, on in zip(k["exprs"], live):
             if on and n[0] in ("const", "proj"):
                 out.add(ref_name(n[1], own))
-            elif on and n[0] in ("nat", "str"):
+            elif on and n[0] in ("nat", "str", "bytes"):
                 # A literal names the built-ins it unfolds to; the references must be theirs.
-                want = [("Nat",)] if n[0] == "nat" else [("String", "ofList"), ("Char", "ofNat")]
+                want = [tuple(b.split(".")) for b in LEAN_LITERALS[LEAN_FAMILY_OF[checker.hash]].get(n[0], [])]
                 got = [ref_name(r, own) for r in lean_node_refs(n)]
                 if got != want:
                     raise Invalid("a literal whose reference isn't its built-in")
@@ -4293,7 +4563,9 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
         if mode == ("def",) and k["type"] == "lean4/quot":
             for i, q in enumerate(k["consts"]):
                 n = constant(h, i)
-                decls.append((key, [n], needs_of(k, [q["ty"]], h) - {n}, i))
+                facts = k["facts"][i] if "facts" in k else {}
+                needs = needs_of(k, [q["ty"], *lean_fact_roots(facts)], h) | {ref_name(r, h) for r in lean_fact_refs(facts)}
+                decls.append((key, [n], needs - {n}, i))
             continue
         if mode == ("def",) and k["type"] == "lean4/inductive":
             names = [constant(h, i) for i in range(len(lean_members(k)))]
@@ -4344,6 +4616,26 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
             lines.append({**body, key: k})
         return ids[json.dumps(body, sort_keys=True)]
 
+    def stated(k, i, ups, own):
+        """The facts of a definition's constant `i`, as fields of its record."""
+        if "facts" not in k:
+            return {}
+        facts = k["facts"][i]
+        ex = part(k, lean_fact_roots(facts), ups, own)
+
+        def field(f):
+            if not isinstance(f, list):
+                return f if isinstance(f, str) else bool(f)
+            tag, v = f
+            if tag == "list":
+                return [field(g) for g in v]
+            if tag == "map":
+                return {n: field(v[n]) for n in sorted(v)}
+            if tag == "level":
+                return ex["levels"][k["exprs"][v][1]]
+            return {"nat": lambda: v, "name": lambda: name(ref_name(v, own)), "expr": lambda: ex[v]}[tag]()
+        return {n: field(facts[n]) for n in sorted(facts)}
+
     def part(k, roots, uparams, own):
         ups = [name(u) for u in uparams]
         live_levels, live_exprs = lean_reach(k, roots)
@@ -4380,9 +4672,12 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
                 body = {"natVal": n[1]}
             elif n[0] == "str":
                 body = {"strVal": n[1]}
+            elif n[0] == "bytes":
+                body = {"byteArrayVal": n[1].hex()}
             else:
                 body = {"proj": {"idx": n[2], "struct": ex[n[3]], "typeName": name(ref_name(n[1], own))}}
             ex[i] = item(expr_ids, body, 0, "ie")
+        ex["levels"] = lv
         return ex
 
     def u(n):
@@ -4421,12 +4716,14 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
                 hints = {"regular": k["hints"]} if isinstance(k["hints"], int) else k["hints"]
                 line = {"def": {"all": [c], "hints": hints, "levelParams": lp, "name": c, "safety": "safe",
                                 "type": ex[k["ty"]], "value": ex[k["value"]]}}
+            next(iter(line.values())).update(stated(k, 0, ups, h))
         elif k["type"] == "lean4/quot":
             q = k["consts"][quot]
             ups = [("u",), ("v",)][: q["uparams"]]
             ex = part(k, [q["ty"]], ups, h)
             line = {"quot": {"kind": ["type", "ctor", "lift", "ind"][quot],
                              "levelParams": [name(x) for x in ups], "name": c, "type": ex[q["ty"]]}}
+            line["quot"].update(stated(k, quot, ups, h))
         else:
             types, params = k["types"], k["params"]
             roots = [t["ty"] for t in types] + [x["ty"] for t in types for x in t["ctors"]]
@@ -4440,8 +4737,8 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
                     out_ctors.append({"cidx": j, "induct": ids[ti], "isUnsafe": False, "levelParams": lp,
                                       "name": cids[j], "numFields": x["fields"], "numParams": params,
                                       "type": ex[x["ty"]]})
-                out_types.append({"all": all_types, "ctors": cids, "isRec": bool(t["rec"]),
-                                  "isReflexive": bool(t["reflexive"]), "isUnsafe": False, "levelParams": lp,
+                flags = {} if "facts" in k else {"isRec": bool(t["rec"]), "isReflexive": bool(t["reflexive"])}
+                out_types.append({**flags, "all": all_types, "ctors": cids, "isUnsafe": False, "levelParams": lp,
                                   "name": ids[ti], "numIndices": t["indices"], "numNested": t["nested"],
                                   "numParams": params, "type": ex[t["ty"]]})
                 at += len(t["ctors"])
@@ -4455,9 +4752,13 @@ def lean_export(c, goal, objects, filling, release, commit, checker, definition=
                                  "levelParams": [name(x) for x in rups], "name": ids[at + ri],
                                  "numIndices": r["indices"], "numMinors": r["minors"], "numMotives": r["motives"],
                                  "numParams": params, "rules": rules, "type": rex[r["ty"]]})
+            all_ups = [ups] * (len(out_types) + len(out_ctors))
+            all_ups += [([("u",)] if r["uparams"] > k["uparams"] else []) + ups for r in k["recs"]]
+            for i, m in enumerate(out_types + out_ctors + out_recs):
+                m |= stated(k, i, all_ups[i], h)
             line = {"inductive": {"ctors": out_ctors, "recs": out_recs, "types": out_types}}
         decl_lines.append(line)
-    meta = {"meta": {"exporter": {"name": "lean4export", "version": "3.1.0"}, "format": {"version": "3.1.0"},
+    meta = {"meta": {"exporter": {"name": "lean4export", "version": format}, "format": {"version": format},
                      "lean": {"githash": commit, "version": release}}}
     return "".join(lean_json(l) + "\n" for l in [meta] + lines + decl_lines), lean_open(involved)
 
@@ -4496,12 +4797,22 @@ def lean_vector_objects(v, pool):
 def lean_vector_export(v, pool):
     """Kernel composition of a lean4 composition or definition vector that has a release: the
     export and the cited goals it leaves open, or None."""
+    try:
+        return lean_vector_formed(v, pool)
+    except Invalid:
+        return None
+
+
+def lean_vector_formed(v, pool):
     objects, checker = lean_vector_objects(v, pool), Link(from_text(v["language"]))
+    if checker.hash not in LEAN_LANGUAGES and checker.hash in objects:
+        lean_register(objects[checker.hash])
     if "definition" in v:
-        return lean_export(None, None, objects, {}, v["release"], v["commit"], checker, lean_hash(v["definition"]))
+        return lean_export(None, None, objects, {}, v["release"], v["commit"], checker, lean_hash(v["definition"]),
+                           v.get("format", "3.1.0"))
     goal, c = decode(bytes.fromhex(v["goal"])), decode(bytes.fromhex(v["construction"]))
     filling = {lean_hash(g): lean_hash(x) for g, x in v["filling"].items()}
-    return lean_export(c, goal, objects, filling, v["release"], v["commit"], checker)
+    return lean_export(c, goal, objects, filling, v["release"], v["commit"], checker, None, v.get("format", "3.1.0"))
 
 
 def lean_vector_exports(directory):
@@ -4515,7 +4826,7 @@ def lean_vector_exports(directory):
         pool[t["export"]] = translated[1]
     out = []
     for v in file["compositions"] + file["definitions"]:
-        if v.get("export_sha256") is None:
+        if v.get("export_sha256") is None or v["accepted"] is None:
             continue
         formed, _ = composed(lean_vector_export(v, pool))
         if digested((formed, None))[0] != v["export_sha256"]:
@@ -4547,13 +4858,18 @@ def run_lean4(directory):
             failures.append(f"{name}: untranslated")
     for e in file["exports"]:
         try:
-            lean_translate_language(lean_parse_export(e["export"]), refs_of[e["with"]])
+            _, _, refs, untranslated = lean_translate_language(lean_parse_export(e["export"], e.get("fields")),
+                                                               refs_of[e["with"]])
             refused = False
+            if "refs" in e and ({lean_text_of(n): lean_ref_text(r) for n, r in refs.items()} != e["refs"]
+                                or sorted(lean_text_of(n) for n in untranslated) != sorted(e["untranslated"])):
+                failures.append(f"lean4.json: the export {e['name']}: refs")
         except Invalid:
             refused = True
         if refused != e["refused"]:
             failures.append(f"lean4.json: the export {e['name']}: refused is {refused}")
-    for key, o in (("family", LEAN_FAMILY), ("base", LEAN_BASE)):
+    for key, o in (("family", LEAN_FAMILIES["lean4"]), ("base", LEAN_BASES["lean4"]),
+                   ("facts_family", LEAN_FAMILIES["lean4-facts"]), ("facts_base", LEAN_BASES["lean4-facts"])):
         if file[key] != encode(o).hex() or file[f"{key}_hash"] != text_form(content_hash(o)):
             failures.append(f"lean4.json: the {key}")
     for release, h in file["languages"].items():
@@ -4978,7 +5294,7 @@ def lean_identity_key(language, k):
             key = digest([n[0]] + [exprs[j] for j in n[1:]])
         elif n[0] == "proj":
             key = digest(["proj", ref_key(n[1]), n[2], exprs[n[3]]])
-        elif n[0] in ("nat", "str"):
+        elif n[0] in ("nat", "str", "bytes"):
             key = digest(n[:2])
         else:
             key = digest(list(n))

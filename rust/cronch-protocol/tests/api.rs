@@ -556,9 +556,13 @@ fn descriptors() {
 fn lean4_kernel_forms() {
     use cronch_protocol::lean4::kernel::{Expr, Item, Kernel, Level, Table};
     use cronch_protocol::lean4::{self, identity_key_of};
-    let (v1, v2) = (lean4_translated("builtins.ndjson").0, lean4::base());
+    let (v1, v2) = (
+        lean4_translated("builtins.ndjson").0,
+        lean4::base(lean4::Family::Fixed),
+    );
     // `∀ (α : Sort u), α → α`, the identity on `Sort u`, as its canonical table.
     let id = Kernel {
+        facts: None,
         table: Table {
             uparams: 1,
             levels: vec![Level::Param(0)],
@@ -594,6 +598,7 @@ fn lean4_kernel_forms() {
     assert!(unreached.check().is_err());
     // No expression at all.
     let empty = Kernel {
+        facts: None,
         table: Table::default(),
         item: Item::Expr,
     };

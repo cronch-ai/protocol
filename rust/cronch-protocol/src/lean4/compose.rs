@@ -2,10 +2,10 @@
 //! export, in the format of lean4export (<https://github.com/leanprover/lean4export>), of a
 //! kernel-form construction and everything it reaches.
 
-use super::builtins::{Builtin, Role};
-use super::kernel::{reach, Expr, Hints, Item, Kernel, Level, Ref};
+use super::builtins::{bytes_names, text_names, Builtin, Role};
+use super::kernel::{fact_refs, fact_roots, reach, Expr, Fact, Hints, Item, Kernel, Level, Ref};
 use super::recursors;
-use super::{kernel_form, Name, NamePart, Release};
+use super::{kernel_form, Family, Name, NamePart, Release};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::names::Composed;
@@ -88,8 +88,9 @@ struct Objects<'a> {
     root: BTreeMap<Hash, Object>,
     language: Hash,
     /// The base language, in which the built-ins are declared: an object in it may be involved
-    /// in composing an object of any language of `lean4`.
+    /// in composing an object of any language of its family.
     base: Hash,
+    family: Family,
 }
 
 impl Objects<'_> {
@@ -146,6 +147,7 @@ impl Objects<'_> {
             Some(Object::Definition(d)) => {
                 let k = self.form(&d.language, &d.body)?;
                 if matches!(k.item, Item::Expr)
+                    || k.facts.is_some() != (self.family == Family::Facts)
                     || k.refs().iter().any(|r| matches!(r, Ref::Goal(_)))
                 {
                     return Err(Error::Invalid("a definition that isn't well-formed"));
@@ -190,6 +192,7 @@ fn involve(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    family: Family,
 ) -> Result<(BTreeMap<Key, Mode>, Forms), Error> {
     let mut own = BTreeMap::new();
     let (language, start) = match root {
@@ -208,7 +211,8 @@ fn involve(
         objects,
         root: own,
         language,
-        base: Object::Language(super::base()).content_hash(),
+        base: Object::Language(super::base(family)).content_hash(),
+        family,
     };
     let mut modes: BTreeMap<Key, Mode> = BTreeMap::new();
     let mut forms: Forms = BTreeMap::new();
@@ -290,9 +294,10 @@ pub fn axioms(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
+    family: Family,
     builtins: &[Builtin],
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let (modes, forms) = involve(root, objects, filling)?;
+    let (modes, forms) = involve(root, objects, filling, family)?;
     let formed = axioms_of(&modes, &forms, builtins);
     Ok(Composed {
         formed,
@@ -309,9 +314,15 @@ pub fn export(
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &Release,
+    family: Family,
     builtins: &[Builtin],
 ) -> Result<(Composed<String>, BTreeSet<Hash>), Error> {
-    let (modes, mut forms) = involve(root, objects, filling)?;
+    if Family::of_format(&release.format) != Some(family) {
+        return Err(Error::Invalid(
+            "a release whose format version isn't one of its language's family",
+        ));
+    }
+    let (modes, mut forms) = involve(root, objects, filling, family)?;
     let axioms = axioms_of(&modes, &forms, builtins);
     for (first, _) in forms.values_mut() {
         if let Some(k) = recursors::as_derived(first, builtins) {
@@ -400,9 +411,19 @@ pub fn export(
                     Expr::Nat(_, r) => {
                         needs.insert(built_in(r, h, "Nat")?);
                     }
-                    Expr::Str(_, a, b) => {
-                        needs.insert(built_in(a, h, "String.ofList")?);
-                        needs.insert(built_in(b, h, "Char.ofNat")?);
+                    Expr::Str(_, rs) | Expr::Bytes(_, rs) => {
+                        let names = match e {
+                            Expr::Str(..) => text_names(family),
+                            _ => bytes_names(family),
+                        };
+                        if rs.len() != names.len() || names.is_empty() {
+                            return Err(Error::Invalid(
+                                "a literal without the references of its built-ins",
+                            ));
+                        }
+                        for (r, name) in rs.iter().zip(names) {
+                            needs.insert(built_in(r, h, name)?);
+                        }
                     }
                     _ => {}
                 }
@@ -410,8 +431,14 @@ pub fn export(
             Ok(needs)
         };
         if let (Item::Quot { consts }, Mode::Def) = (&first.item, mode) {
-            for (n, q) in names.iter().zip(consts) {
+            for (i, (n, q)) in names.iter().zip(consts).enumerate() {
                 let mut needs = needs_of(first, &[q.ty])?;
+                if let Some(facts) = first.facts.as_ref().and_then(|f| f.get(i)) {
+                    needs.extend(needs_of(first, &fact_roots(facts))?);
+                    for r in fact_refs(facts) {
+                        needs.insert(ref_name(&r, h)?);
+                    }
+                }
                 needs.remove(n);
                 decls.push(Decl {
                     key: *key,
@@ -452,8 +479,9 @@ pub fn export(
         decl_lines
             .push(w.declaration(d, mode, first, second.as_ref(), &|r| ref_name(r, &d.key.0))?);
     }
+    let format = json_string(&release.format);
     let mut out = format!(
-        "{{\"meta\":{{\"exporter\":{{\"name\":\"lean4export\",\"version\":\"3.1.0\"}},\"format\":{{\"version\":\"3.1.0\"}},\"lean\":{{\"githash\":{},\"version\":{}}}}}}}\n",
+        "{{\"meta\":{{\"exporter\":{{\"name\":\"lean4export\",\"version\":{format}}},\"format\":{{\"version\":{format}}},\"lean\":{{\"githash\":{},\"version\":{}}}}}}}\n",
         json_string(&release.commit),
         json_string(&release.name)
     );
@@ -623,6 +651,39 @@ fn list(ids: &[u64]) -> String {
     out
 }
 
+/// A record of a declaration's line: its fields, in the order of their names.
+fn record(shape: Vec<(&str, String)>, facts: Vec<(String, String)>) -> String {
+    let mut fields: Vec<(&str, &str)> = shape
+        .iter()
+        .map(|(k, v)| (*k, v.as_str()))
+        .chain(facts.iter().map(|(k, v)| (k.as_str(), v.as_str())))
+        .collect();
+    fields.sort_by_key(|(k, _)| *k);
+    object(&fields)
+}
+
+fn object(fields: &[(&str, &str)]) -> String {
+    let mut out = String::from("{");
+    for (i, (k, v)) in fields.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str(&json_string(k));
+        out.push(':');
+        out.push_str(v);
+    }
+    out.push('}');
+    out
+}
+
+/// What a constant's facts refer to by number.
+struct Numbers<'a> {
+    k: &'a Kernel,
+    levels: Vec<u64>,
+    exprs: Vec<u64>,
+    ref_name: &'a dyn Fn(&Ref) -> Result<Name, Error>,
+}
+
 #[derive(Default)]
 struct Writer {
     lines: Vec<String>,
@@ -694,6 +755,69 @@ impl Writer {
         uparams: &[Name],
         ref_name: &dyn Fn(&Ref) -> Result<Name, Error>,
     ) -> Result<Vec<u64>, Error> {
+        Ok(self.levels_and_part(k, roots, uparams, ref_name)?.1)
+    }
+
+    /// The facts of the constant at `position`, as fields of its record.
+    fn facts(
+        &mut self,
+        k: &Kernel,
+        position: usize,
+        uparams: &[Name],
+        ref_name: &dyn Fn(&Ref) -> Result<Name, Error>,
+    ) -> Result<Vec<(String, String)>, Error> {
+        let Some(facts) = k.facts.as_ref().and_then(|f| f.get(position)) else {
+            return Ok(vec![]);
+        };
+        let (levels, exprs) = self.levels_and_part(k, &fact_roots(facts), uparams, ref_name)?;
+        let numbers = Numbers {
+            k,
+            levels,
+            exprs,
+            ref_name,
+        };
+        facts
+            .iter()
+            .map(|(field, f)| Ok((field.clone(), self.fact(f, &numbers)?)))
+            .collect()
+    }
+
+    fn fact(&mut self, f: &Fact, numbers: &Numbers) -> Result<String, Error> {
+        Ok(match f {
+            Fact::Bool(b) => b.to_string(),
+            Fact::Text(s) => json_string(s),
+            Fact::Nat(n) => n.to_string(),
+            Fact::Name(r) => self.name(&(numbers.ref_name)(r)?).to_string(),
+            Fact::Level(i) => match numbers.k.table.exprs.get(*i) {
+                Some(Expr::Sort(l)) => numbers.levels[*l].to_string(),
+                _ => return Err(Error::Invalid("a level that isn't a sort's")),
+            },
+            Fact::Expr(i) => numbers.exprs[*i].to_string(),
+            Fact::List(fs) => {
+                let items = fs
+                    .iter()
+                    .map(|f| self.fact(f, numbers))
+                    .collect::<Result<Vec<_>, _>>()?;
+                format!("[{}]", items.join(","))
+            }
+            Fact::Map(fs) => {
+                let fields = fs
+                    .iter()
+                    .map(|(k, f)| Ok((k.as_str(), self.fact(f, numbers)?)))
+                    .collect::<Result<Vec<_>, Error>>()?;
+                record(fields, vec![])
+            }
+        })
+    }
+
+    /// `part`, with the number of each level of the table that the roots reach before it.
+    fn levels_and_part(
+        &mut self,
+        k: &Kernel,
+        roots: &[usize],
+        uparams: &[Name],
+        ref_name: &dyn Fn(&Ref) -> Result<Name, Error>,
+    ) -> Result<(Vec<u64>, Vec<u64>), Error> {
         let t = &k.table;
         let ups: Vec<u64> = uparams.iter().map(|n| self.name(n)).collect();
         let (live_levels, live_exprs) = reach(t, roots);
@@ -748,7 +872,11 @@ impl Writer {
                     (String::new(), format!("\"letE\":{{\"body\":{},\"name\":{x},\"nondep\":false,\"type\":{},\"value\":{}}}", ex[*b], ex[*ty], ex[*v]))
                 }
                 Expr::Nat(n, _) => (String::new(), format!("\"natVal\":{}", json_string(n))),
-                Expr::Str(s, _, _) => (String::new(), format!("\"strVal\":{}", json_string(s))),
+                Expr::Str(s, _) => (String::new(), format!("\"strVal\":{}", json_string(s))),
+                Expr::Bytes(b, _) => {
+                    let hex: String = b.iter().map(|b| format!("{b:02x}")).collect();
+                    (format!("\"byteArrayVal\":\"{hex}\""), String::new())
+                }
                 Expr::Proj(r, idx, s) => {
                     let n = self.name(&ref_name(r)?);
                     (
@@ -762,7 +890,7 @@ impl Writer {
             };
             ex[i] = self.expr(before, after);
         }
-        Ok(ex)
+        Ok((lv, ex))
     }
 
     fn declaration(
@@ -808,17 +936,43 @@ impl Writer {
                     Hints::Abbrev => "\"abbrev\"".to_string(),
                     Hints::Regular(h) => format!("{{\"regular\":{h}}}"),
                 };
-                format!("{{\"def\":{{\"all\":[{c}],\"hints\":{h},\"levelParams\":{lp},\"name\":{c},\"safety\":\"safe\",\"type\":{},\"value\":{}}}}}", ex[*ty], ex[*value])
+                let shape = vec![
+                    ("all", list(&[c])),
+                    ("hints", h),
+                    ("levelParams", lp),
+                    ("name", c.to_string()),
+                    ("safety", json_string("safe")),
+                    ("type", ex[*ty].to_string()),
+                    ("value", ex[*value].to_string()),
+                ];
+                let r = record(shape, self.facts(first, 0, &ups, ref_name)?);
+                object(&[("def", &r)])
             }
             Item::Opaque { ty, value, .. } => {
                 let ex = self.part(first, &[*ty, *value], &ups, ref_name)?;
                 let lp = lps(self, &ups);
-                format!("{{\"opaque\":{{\"all\":[{c}],\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{c},\"type\":{},\"value\":{}}}}}", ex[*ty], ex[*value])
+                let shape = vec![
+                    ("all", list(&[c])),
+                    ("isUnsafe", false.to_string()),
+                    ("levelParams", lp),
+                    ("name", c.to_string()),
+                    ("type", ex[*ty].to_string()),
+                    ("value", ex[*value].to_string()),
+                ];
+                let r = record(shape, self.facts(first, 0, &ups, ref_name)?);
+                object(&[("opaque", &r)])
             }
             Item::Axiom { ty, .. } => {
                 let ex = self.part(first, &[*ty], &ups, ref_name)?;
                 let lp = lps(self, &ups);
-                format!("{{\"axiom\":{{\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{c},\"type\":{}}}}}", ex[*ty])
+                let shape = vec![
+                    ("isUnsafe", false.to_string()),
+                    ("levelParams", lp),
+                    ("name", c.to_string()),
+                    ("type", ex[*ty].to_string()),
+                ];
+                let r = record(shape, self.facts(first, 0, &ups, ref_name)?);
+                object(&[("axiom", &r)])
             }
             Item::Quot { consts } => {
                 let i = names_position(d, first, ref_name)?;
@@ -832,8 +986,17 @@ impl Writer {
                     .collect();
                 let ex = self.part(first, &[q.ty], &ups, ref_name)?;
                 let lp = lps(self, &ups);
-                let kind = ["type", "ctor", "lift", "ind"][i.min(3)];
-                format!("{{\"quot\":{{\"kind\":\"{kind}\",\"levelParams\":{lp},\"name\":{c},\"type\":{}}}}}", ex[q.ty])
+                let shape = vec![
+                    (
+                        "kind",
+                        json_string(["type", "ctor", "lift", "ind"][i.min(3)]),
+                    ),
+                    ("levelParams", lp),
+                    ("name", c.to_string()),
+                    ("type", ex[q.ty].to_string()),
+                ];
+                let r = record(shape, self.facts(first, i, &ups, ref_name)?);
+                object(&[("quot", &r)])
             }
             Item::Inductive {
                 params,
@@ -848,18 +1011,43 @@ impl Writer {
                 let ex = self.part(first, &roots, &ups, ref_name)?;
                 let lp = lps(self, &ups);
                 let all = list(&names[..types.len()]);
-                let mut ctor_lines = Vec::new();
-                let mut type_lines = Vec::new();
+                let mut type_shapes = Vec::new();
+                let mut ctor_shapes = Vec::new();
                 let mut at = types.len();
                 for (ti, ty) in types.iter().enumerate() {
                     let ids = &names[at..at + ty.ctors.len()];
                     for (j, ctor) in ty.ctors.iter().enumerate() {
-                        ctor_lines.push(format!("{{\"cidx\":{j},\"induct\":{},\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{},\"numFields\":{},\"numParams\":{params},\"type\":{}}}", names[ti], ids[j], ctor.fields, ex[ctor.ty]));
+                        ctor_shapes.push(vec![
+                            ("cidx", j.to_string()),
+                            ("induct", names[ti].to_string()),
+                            ("isUnsafe", false.to_string()),
+                            ("levelParams", lp.clone()),
+                            ("name", ids[j].to_string()),
+                            ("numFields", ctor.fields.to_string()),
+                            ("numParams", params.to_string()),
+                            ("type", ex[ctor.ty].to_string()),
+                        ]);
                     }
-                    type_lines.push(format!("{{\"all\":{all},\"ctors\":{},\"isRec\":{},\"isReflexive\":{},\"isUnsafe\":false,\"levelParams\":{lp},\"name\":{},\"numIndices\":{},\"numNested\":{},\"numParams\":{params},\"type\":{}}}", list(ids), ty.rec, ty.reflexive, names[ti], ty.indices, ty.nested, ex[ty.ty]));
+                    let mut shape = vec![
+                        ("all", all.clone()),
+                        ("ctors", list(ids)),
+                        ("isUnsafe", false.to_string()),
+                        ("levelParams", lp.clone()),
+                        ("name", names[ti].to_string()),
+                        ("numIndices", ty.indices.to_string()),
+                        ("numNested", ty.nested.to_string()),
+                        ("numParams", params.to_string()),
+                        ("type", ex[ty.ty].to_string()),
+                    ];
+                    if let Some(f) = ty.flags {
+                        shape.push(("isRec", f.rec.to_string()));
+                        shape.push(("isReflexive", f.reflexive.to_string()));
+                    }
+                    type_shapes.push(shape);
                     at += ty.ctors.len();
                 }
-                let mut rec_lines = Vec::new();
+                let mut rec_shapes = Vec::new();
+                let mut rec_ups = Vec::new();
                 for (ri, r) in recs.iter().enumerate() {
                     let mut rups: Vec<Name> = Vec::new();
                     if r.uparams > first.table.uparams {
@@ -884,14 +1072,36 @@ impl Writer {
                         );
                     }
                     rules.push(']');
-                    rec_lines.push(format!("{{\"all\":{all},\"isUnsafe\":false,\"k\":{},\"levelParams\":{rlp},\"name\":{},\"numIndices\":{},\"numMinors\":{},\"numMotives\":{},\"numParams\":{params},\"rules\":{rules},\"type\":{}}}", r.k, names[at + ri], r.indices, r.minors, r.motives, rex[r.ty]));
+                    rec_shapes.push(vec![
+                        ("all", all.clone()),
+                        ("isUnsafe", false.to_string()),
+                        ("k", r.k.to_string()),
+                        ("levelParams", rlp),
+                        ("name", names[at + ri].to_string()),
+                        ("numIndices", r.indices.to_string()),
+                        ("numMinors", r.minors.to_string()),
+                        ("numMotives", r.motives.to_string()),
+                        ("numParams", params.to_string()),
+                        ("rules", rules),
+                        ("type", rex[r.ty].to_string()),
+                    ]);
+                    rec_ups.push(rups);
                 }
-                format!(
-                    "{{\"inductive\":{{\"ctors\":[{}],\"recs\":[{}],\"types\":[{}]}}}}",
-                    ctor_lines.join(","),
-                    rec_lines.join(","),
-                    type_lines.join(",")
-                )
+                // The facts of each constant, in order, after every part of the block.
+                let mut position = 0;
+                let mut lines = |w: &mut Self, shapes: Vec<_>, ups: &dyn Fn(usize) -> Vec<Name>| {
+                    let mut out = Vec::new();
+                    for (i, shape) in shapes.into_iter().enumerate() {
+                        out.push(record(shape, w.facts(first, position, &ups(i), ref_name)?));
+                        position += 1;
+                    }
+                    Ok::<_, Error>(format!("[{}]", out.join(",")))
+                };
+                let types = lines(self, type_shapes, &|_| ups.clone())?;
+                let ctors = lines(self, ctor_shapes, &|_| ups.clone())?;
+                let recs = lines(self, rec_shapes, &|i| rec_ups[i].clone())?;
+                let block = object(&[("ctors", &ctors), ("recs", &recs), ("types", &types)]);
+                object(&[("inductive", &block)])
             }
             Item::Expr => return Err(Error::Invalid("a definition that isn't well-formed")),
         })

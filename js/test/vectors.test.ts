@@ -129,14 +129,19 @@ test("lean4.json", () => {
     pool[t.export] = made.objects;
   }
   for (const e of file.exports) {
+    // What a number holds in a field that no release has is for the other implementations' tests.
+    if (e.fields !== undefined) continue;
     const translate = () => cronch.lean4Translate(e.export, refs[e.with]);
     if (e.refused) rejection(translate);
-    else translate();
+    else {
+      const made = translate();
+      if (e.refs !== undefined) assert.deepEqual([made.refs, made.untranslated], [e.refs, e.untranslated], e.name);
+    }
   }
   for (const v of file.compositions) {
     const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
     const args = [decode(v.construction), decode(v.goal), objects, v.filling] as const;
-    const checker = [v.release, v.commit, v.language] as const;
+    const checker = [v.release, v.commit, v.language, v.format] as const;
     if (v.release === undefined) {
       if (v.module === null) {
         rejection(() => cronch.lean4ModuleWithOpenGoals(...args));
@@ -171,10 +176,10 @@ test("lean4.json", () => {
   for (const v of file.definitions) {
     const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
     if (v.export_sha256 === null) {
-      rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language));
+      rejection(() => cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language, v.format));
       continue;
     }
-    const composed = cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language);
+    const composed = cronch.lean4ExportDefinition(v.definition, objects, v.release, v.commit, v.language, v.format);
     assert.deepEqual({ ...composed, formed: exportSha256(composed.formed) }, { formed: v.export_sha256, open: v.open }, v.name);
     const axioms = cronch.lean4DefinitionAxioms(v.definition, objects, v.language);
     assert.deepEqual(axioms, { formed: v.axioms, open: v.open }, v.name);
@@ -395,12 +400,15 @@ test("dafny.json", () => {
 });
 
 test("lean4BuiltinNames: the names of every built-in table, which a release's export declares", () => {
-  const names = cronch.lean4BuiltinNames();
-  assert.equal(names.length, 57);
+  assert.equal(cronch.lean4BuiltinNames().length, 57);
+  assert.deepEqual(cronch.lean4BuiltinNames("3.1.0"), cronch.lean4BuiltinNames());
+  assert.deepEqual(cronch.lean4BuiltinNames("4.0.0"), []);
   const file = vectorFile("lean4.json");
   for (const t of file.translations.filter((t: { with: string | null }) => t.with === null)) {
     // The names of its language's table, in order.
-    const made = cronch.lean4Translate(fs.readFileSync(path.join(dir, t.export), "utf8"), {});
+    const ndjson = fs.readFileSync(path.join(dir, t.export), "utf8");
+    const names = cronch.lean4BuiltinNames(JSON.parse(ndjson.slice(0, ndjson.indexOf("\n"))).meta.format.version);
+    const made = cronch.lean4Translate(ndjson, {});
     const language = unchecked(made.objects.find((o) => cronch.contentHash(o) === made.language));
     assert.deepEqual(language.prelude.table.map((b: [string]) => b[0]), names, t.export);
   }

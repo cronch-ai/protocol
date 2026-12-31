@@ -127,6 +127,9 @@ The release is not asked: the language is computed from the release's declaratio
 | `4.37.0-rc1` | `0b77e12952ad39077d80d8bd6b66d601f225c321` | B: 9 of the 57 built-ins differ |
 | `4.37.0`     |                                            | B                          |
 
+A release whose exports have a later format version than 3.1.0 (Section 9), as `4.38.0-rc2` does, has
+its language in another family of Lean 4, `spec/languages/lean4-facts.md`.
+
 The 9 built-ins that differ between A and B are `Nat.gcd`, `Nat.land`, `Nat.lor`, `Nat.xor`,
 `String`, `String.ofList`, `String.ofByteArray`, `String.rec` and `autoParam`: their
 declarations, or ones they use, changed between the releases. `vectors/lean4.json` gives the
@@ -939,7 +942,8 @@ don't have.
 Note: A field that a translator ignored could be one that tells two declarations apart, and they
 would become one object. Lean 4.38 writes version 3.2.0, whose inductive types have five fields
 that version 3.1.0 doesn't, `hasEta` among them: whether its kernel identifies `x` with
-`⟨x.1, x.2⟩`.
+`⟨x.1, x.2⟩`. An export of that version is translated in the family of
+`spec/languages/lean4-facts.md`, whose definitions have a place for every such field.
 
 Note: Rule 5 makes a `sorry` an open cited goal, so a proof with `sorry` in it is a construction
 with holes, and two nodes that translate it make the same hole. In `vectors/lean4/Holes.lean`,

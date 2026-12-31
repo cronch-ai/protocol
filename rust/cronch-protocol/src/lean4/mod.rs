@@ -4,6 +4,7 @@
 
 pub mod builtins;
 mod compose;
+pub mod fields;
 mod identity;
 mod json;
 pub mod kernel;
@@ -24,35 +25,78 @@ use builtins::Builtin;
 use kernel::{Item, Kernel, Ref};
 pub use source::Source;
 
-/// A release of Lean, and the commit it was built from: what an export names in its header.
+/// A release of Lean, the commit it was built from, and the format version of the exports that it
+/// reads and writes: what an export names in its header.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Release {
     pub name: String,
     pub commit: String,
+    pub format: String,
 }
 
-/// The `lean4` family.
-pub fn family() -> LanguageFamily {
-    crate::language::lean4()
+/// `m` of a format version `3.m.p`.
+fn minor(version: &str) -> Option<u32> {
+    let number = |s: &str| {
+        let plain = !s.is_empty()
+            && s.bytes().all(|b| b.is_ascii_digit())
+            && (s.len() == 1 || !s.starts_with('0'));
+        plain.then(|| s.parse::<u32>().ok()).flatten()
+    };
+    let (minor, patch) = version.strip_prefix("3.")?.split_once('.')?;
+    number(patch)?;
+    number(minor)
 }
 
-/// The language of `lean4` with this built-in table: empty, or the built-ins of
-/// `builtins::NAMES`, each with its reference.
-pub fn language(table: &[Builtin]) -> Language {
-    crate::language::language(&family(), builtins::prelude(table))
+/// The two families of Lean 4. An export's format version says which its declarations are in.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Family {
+    /// `spec/languages/lean4.md`: format version 3.1.0.
+    #[default]
+    Fixed,
+    /// `spec/languages/lean4-facts.md`: 3.2.0 and the later versions 3.x.
+    Facts,
 }
 
-/// The base language: the one whose table is empty, in which every built-in is declared.
-pub fn base() -> Language {
-    language(&[])
-}
-
-/// The built-in table of `language`, if it is a language of `lean4`.
-pub fn table_of(language: &Language) -> Result<Vec<Builtin>, Error> {
-    if language.family != Object::LanguageFamily(family()).content_hash() {
-        return Err(Error::Invalid("a language that isn't one of lean4's"));
+impl Family {
+    /// The family of the declarations that an export of this format version has.
+    pub fn of_format(version: &str) -> Option<Family> {
+        if version == "3.1.0" {
+            return Some(Family::Fixed);
+        }
+        (minor(version)? >= 2).then_some(Family::Facts)
     }
-    builtins::table(&language.prelude)
+
+    pub fn object(self) -> LanguageFamily {
+        match self {
+            Family::Fixed => crate::language::lean4(),
+            Family::Facts => crate::language::lean4_facts(),
+        }
+    }
+
+    /// The family of `language`, if it is one of these.
+    pub fn of(language: &Language) -> Result<Family, Error> {
+        [Family::Fixed, Family::Facts]
+            .into_iter()
+            .find(|f| Object::LanguageFamily(f.object()).content_hash() == language.family)
+            .ok_or(Error::Invalid("a language that isn't one of lean4's"))
+    }
+}
+
+/// The language of `family` with this built-in table: empty, or the built-ins of
+/// `builtins::names`, each with its reference.
+pub fn language(family: Family, table: &[Builtin]) -> Language {
+    crate::language::language(&family.object(), builtins::prelude(table))
+}
+
+/// The base language of `family`: the one whose table is empty, in which every built-in is
+/// declared.
+pub fn base(family: Family) -> Language {
+    language(family, &[])
+}
+
+/// The built-in table of `language`, if it is a language of either family.
+pub fn table_of(language: &Language) -> Result<Vec<Builtin>, Error> {
+    builtins::table(Family::of(language)?, &language.prelude)
 }
 
 /// The built-in table of the language with content hash `h`, which `objects` holds.
@@ -225,12 +269,13 @@ pub fn export_and_axioms(
     release: &Release,
     language: &Hash,
 ) -> Result<(Composed<String>, BTreeSet<Hash>), Error> {
-    let table = checked_table(objects, &goal.language, language)?;
+    let (family, table) = checked_table(objects, &goal.language, language)?;
     compose::export(
         compose::Root::Construction(construction, goal),
         objects,
         filling,
         release,
+        family,
         &table,
     )
 }
@@ -245,12 +290,14 @@ pub fn export_definition(
     release: &Release,
     language: &Hash,
 ) -> Result<Composed<String>, Error> {
-    let table = checked_table(objects, definition_language(definition, objects)?, language)?;
+    let (family, table) =
+        checked_table(objects, definition_language(definition, objects)?, language)?;
     let (export, _) = compose::export(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
         release,
+        family,
         &table,
     )?;
     Ok(export)
@@ -264,29 +311,35 @@ pub fn definition_axioms(
     objects: &BTreeMap<Hash, Object>,
     language: &Hash,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let table = checked_table(objects, definition_language(definition, objects)?, language)?;
+    let (family, table) =
+        checked_table(objects, definition_language(definition, objects)?, language)?;
     compose::axioms(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
+        family,
         &table,
     )
 }
 
-/// The table of `language`, the language of the checker that checks an object of language `of`:
-/// `of` must be `language` or the base language, whose objects every language of `lean4` checks
-/// with its own table.
+/// The family and table of `language`, the language of the checker that checks an object of
+/// language `of`: `of` must be `language` or its family's base language, whose objects every
+/// language of the family checks with its own table.
 fn checked_table(
     objects: &BTreeMap<Hash, Object>,
     of: &Hash,
     language: &Hash,
-) -> Result<Vec<Builtin>, Error> {
-    if of != language && *of != Object::Language(base()).content_hash() {
+) -> Result<(Family, Vec<Builtin>), Error> {
+    let Some(Object::Language(l)) = objects.get(language) else {
+        return Err(Error::Invalid("a language that is missing"));
+    };
+    let family = Family::of(l)?;
+    if of != language && *of != Object::Language(base(family)).content_hash() {
         return Err(Error::Invalid(
             "an object of another language than the checker's",
         ));
     }
-    table_in(objects, language)
+    Ok((family, table_of(l)?))
 }
 
 fn definition_language<'a>(
@@ -321,10 +374,12 @@ pub fn axioms_with_open_goals(
     filling: &BTreeMap<Hash, Hash>,
     language: &Hash,
 ) -> Result<Composed<BTreeSet<Hash>>, Error> {
+    let (family, table) = checked_table(objects, &goal.language, language)?;
     compose::axioms(
         compose::Root::Construction(construction, goal),
         objects,
         filling,
-        &checked_table(objects, &goal.language, language)?,
+        family,
+        &table,
     )
 }
