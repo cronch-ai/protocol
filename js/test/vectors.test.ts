@@ -128,6 +128,11 @@ test("lean4.json", () => {
     assert.deepEqual(made.untranslated, t.untranslated, t.export);
     pool[t.export] = made.objects;
   }
+  for (const e of file.exports) {
+    const translate = () => cronch.lean4Translate(e.export, refs[e.with]);
+    if (e.refused) rejection(translate);
+    else translate();
+  }
   for (const v of file.compositions) {
     const objects = [...v.translations.flatMap((t: string) => pool[t]), ...v.objects.map(decode)];
     const args = [decode(v.construction), decode(v.goal), objects, v.filling] as const;

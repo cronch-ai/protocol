@@ -117,18 +117,148 @@ fn num(j: Option<&Json>) -> Result<u64, Error> {
         .ok_or(bad("an export line without a number it needs"))
 }
 
+/// The format version of `lean4export` that is read (spec/languages/lean4.md, "Translation").
+const FORMAT: &str = "3.1.0";
+
+/// Refuses an object with a field that `known` doesn't list: ignoring one could make two
+/// declarations that differ only in it one object.
+fn only(j: &Json, known: &[&str]) -> Result<(), Error> {
+    let fields = j
+        .entries()
+        .ok_or(bad("an export line without the fields it needs"))?;
+    if fields.iter().all(|(k, _)| known.contains(&k.as_str())) {
+        Ok(())
+    } else {
+        Err(bad(
+            "an export with a field its format version doesn't have",
+        ))
+    }
+}
+
+/// A declaration's line has one kind, and only the fields that `lean4export` writes for it.
+fn only_declaration(j: &Json) -> Result<(), Error> {
+    let [(kind, v)] = j.entries().ok_or(bad("a declaration of no kind"))? else {
+        return Err(bad("a declaration of more than one kind"));
+    };
+    match kind.as_str() {
+        "axiom" => only(v, &["isUnsafe", "levelParams", "name", "type"]),
+        "def" => only(
+            v,
+            &[
+                "all",
+                "hints",
+                "levelParams",
+                "name",
+                "safety",
+                "type",
+                "value",
+            ],
+        ),
+        "opaque" => only(
+            v,
+            &["all", "isUnsafe", "levelParams", "name", "type", "value"],
+        ),
+        "quot" => only(v, &["kind", "levelParams", "name", "type"]),
+        "thm" => only(v, &["all", "levelParams", "name", "type", "value"]),
+        "inductive" => {
+            only(v, &["ctors", "recs", "types"])?;
+            for t in list(v, "types")? {
+                only(
+                    t,
+                    &[
+                        "all",
+                        "ctors",
+                        "isRec",
+                        "isReflexive",
+                        "isUnsafe",
+                        "levelParams",
+                        "name",
+                        "numIndices",
+                        "numNested",
+                        "numParams",
+                        "type",
+                    ],
+                )?;
+            }
+            for c in list(v, "ctors")? {
+                only(
+                    c,
+                    &[
+                        "cidx",
+                        "induct",
+                        "isUnsafe",
+                        "levelParams",
+                        "name",
+                        "numFields",
+                        "numParams",
+                        "type",
+                    ],
+                )?;
+            }
+            for r in list(v, "recs")? {
+                only(
+                    r,
+                    &[
+                        "all",
+                        "isUnsafe",
+                        "k",
+                        "levelParams",
+                        "name",
+                        "numIndices",
+                        "numMinors",
+                        "numMotives",
+                        "numParams",
+                        "rules",
+                        "type",
+                    ],
+                )?;
+                for rule in list(r, "rules")? {
+                    only(rule, &["ctor", "nfields", "rhs"])?;
+                }
+            }
+            Ok(())
+        }
+        _ => Err(bad("a declaration of a kind lean4export doesn't write")),
+    }
+}
+
+/// The one entry of a name's, level's or expression's line besides its number, under `id`.
+fn only_item<'a>(j: &'a Json, id: &str) -> Result<(&'a str, &'a Json), Error> {
+    match j.entries() {
+        Some([(a, v), (b, _)]) if b == id => Ok((a, v)),
+        Some([(a, _), (b, v)]) if a == id => Ok((b, v)),
+        _ => Err(bad("an export line that isn't one item and its number")),
+    }
+}
+
 impl Export {
     pub fn parse(ndjson: &str) -> Result<Export, Error> {
         let mut x = Export::default();
         x.names.insert(0, Vec::new());
         x.levels.insert(0, XLevel::Zero);
-        for line in ndjson.lines().filter(|l| !l.trim().is_empty()) {
-            let j = json::parse(line).ok_or(bad("an export line that isn't JSON"))?;
+        let mut lines = ndjson
+            .lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| json::parse(l).ok_or(bad("an export line that isn't JSON")));
+        let meta = lines.next().ok_or(bad("an export of no lines"))??;
+        let version = meta
+            .get("meta")
+            .and_then(|m| m.get("format"))
+            .and_then(|f| f.get("version"))
+            .and_then(Json::str);
+        if version != Some(FORMAT) {
+            return Err(bad("an export whose format version isn't 3.1.0"));
+        }
+        for j in lines {
+            let j = j?;
             if let Some(k) = j.get("in") {
+                only_item(&j, "in")?;
                 let (pre, part) = if let Some(s) = j.get("str") {
+                    only(s, &["pre", "str"])?;
                     let text = s.get("str").and_then(Json::str).ok_or(bad("a name part"))?;
                     (num(s.get("pre"))?, NamePart::Str(text.into()))
                 } else if let Some(n) = j.get("num") {
+                    only(n, &["i", "pre"])?;
                     (num(n.get("pre"))?, NamePart::Num(num(n.get("i"))?))
                 } else {
                     return Err(bad("a name of neither kind"));
@@ -141,6 +271,7 @@ impl Export {
                 name.push(part);
                 x.names.insert(num(Some(k))?, name);
             } else if let Some(k) = j.get("il") {
+                only_item(&j, "il")?;
                 let pair = |v: Option<&Json>| -> Result<(u64, u64), Error> {
                     match v.and_then(Json::arr) {
                         Some([a, b]) => Ok((num(Some(a))?, num(Some(b))?)),
@@ -160,12 +291,18 @@ impl Export {
                 };
                 x.levels.insert(num(Some(k))?, l);
             } else if let Some(k) = j.get("ie") {
-                let (kind, v) = j
-                    .entries()
-                    .and_then(|es| es.iter().find(|(k, _)| k != "ie"))
-                    .ok_or(bad("an expression of no kind"))?;
+                let (kind, v) = only_item(&j, "ie")?;
+                match kind {
+                    "const" => only(v, &["name", "us"])?,
+                    "app" => only(v, &["arg", "fn"])?,
+                    "lam" | "forallE" => only(v, &["binderInfo", "body", "name", "type"])?,
+                    "letE" => only(v, &["body", "name", "nondep", "type", "value"])?,
+                    "proj" => only(v, &["idx", "struct", "typeName"])?,
+                    "mdata" => only(v, &["data", "expr"])?,
+                    _ => {}
+                }
                 let f = |key: &str| num(v.get(key));
-                let e = match kind.as_str() {
+                let e = match kind {
                     "bvar" => XExpr::BVar(num(Some(v))?),
                     "sort" => XExpr::Sort(num(Some(v))?),
                     "const" => XExpr::Const(
@@ -191,7 +328,8 @@ impl Export {
                     x.haves.insert(num(Some(k))?);
                 }
                 x.exprs.insert(num(Some(k))?, e);
-            } else if j.get("meta").is_none() {
+            } else {
+                only_declaration(&j)?;
                 x.decls.push(j);
             }
         }

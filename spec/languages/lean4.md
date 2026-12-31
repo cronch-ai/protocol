@@ -930,6 +930,17 @@ that a recursor's rule names:
    `["goal", g]` of that goal, at those parameters, applied to the binders of `xs` that became
    `∀` and then to the further arguments.
 
+The environment is read from an export in the format version 3.1.0 of [LEAN4EXPORT]: its first
+line is a `meta` line whose `format` has that `version`, and its other lines are those of
+Section 6.3 and `{"ie":k,"mdata":{"data":d,"expr":e}}`, which is the expression `e`. A translator
+MUST refuse an export of another version, and one with a kind of line, or a field, that these
+don't have.
+
+Note: A field that a translator ignored could be one that tells two declarations apart, and they
+would become one object. Lean 4.38 writes version 3.2.0, whose inductive types have five fields
+that version 3.1.0 doesn't, `hasEta` among them: whether its kernel identifies `x` with
+`⟨x.1, x.2⟩`.
+
 Note: Rule 5 makes a `sorry` an open cited goal, so a proof with `sorry` in it is a construction
 with holes, and two nodes that translate it make the same hole. In `vectors/lean4/Holes.lean`,
 the `sorry` for `n + n = 2 * n` under the binder `n` becomes the goal of
