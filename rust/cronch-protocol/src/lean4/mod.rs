@@ -212,6 +212,19 @@ pub fn export_with_open_goals(
     release: &Release,
     language: &Hash,
 ) -> Result<Composed<String>, Error> {
+    Ok(export_and_axioms(construction, goal, objects, filling, release, language)?.0)
+}
+
+/// What `export_with_open_goals` and `axioms_with_open_goals` give, for the work of one: the
+/// export with the cited goals left open, and the axioms.
+pub fn export_and_axioms(
+    construction: &Construction,
+    goal: &Goal,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    release: &Release,
+    language: &Hash,
+) -> Result<(Composed<String>, BTreeSet<Hash>), Error> {
     let table = checked_table(objects, &goal.language, language)?;
     compose::export(
         compose::Root::Construction(construction, goal),
@@ -233,13 +246,14 @@ pub fn export_definition(
     language: &Hash,
 ) -> Result<Composed<String>, Error> {
     let table = checked_table(objects, definition_language(definition, objects)?, language)?;
-    compose::export(
+    let (export, _) = compose::export(
         compose::Root::Definition(*definition),
         objects,
         &BTreeMap::new(),
         release,
         &table,
-    )
+    )?;
+    Ok(export)
 }
 
 /// The axioms among the definitions that an export of `definition` involves, itself included,

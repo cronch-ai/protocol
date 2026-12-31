@@ -84,6 +84,8 @@ fn name_text(n: &Name) -> String {
 
 struct Objects<'a> {
     objects: &'a BTreeMap<Hash, Object>,
+    /// The construction and goal composed, which `objects` needn't hold.
+    root: BTreeMap<Hash, Object>,
     language: Hash,
     /// The base language, in which the built-ins are declared: an object in it may be involved
     /// in composing an object of any language of `lean4`.
@@ -91,8 +93,12 @@ struct Objects<'a> {
 }
 
 impl Objects<'_> {
+    fn get(&self, h: &Hash) -> Option<&Object> {
+        self.root.get(h).or_else(|| self.objects.get(h))
+    }
+
     fn construction(&self, h: &Hash) -> Result<&Construction, Error> {
-        match self.objects.get(h) {
+        match self.get(h) {
             Some(Object::Construction(c)) => Ok(c),
             Some(_) => Err(Error::Invalid("a reference to an object of the wrong kind")),
             None => Err(Error::Invalid("an object that is missing")),
@@ -117,7 +123,7 @@ impl Objects<'_> {
     }
 
     fn goal(&self, h: &Hash) -> Result<Kernel, Error> {
-        match self.objects.get(h) {
+        match self.get(h) {
             Some(Object::Goal(g)) => self.goal_form(g),
             Some(_) => Err(Error::Invalid("a reference to an object of the wrong kind")),
             None => Err(Error::Invalid("an object that is missing")),
@@ -136,7 +142,7 @@ impl Objects<'_> {
     }
 
     fn definition(&self, h: &Hash) -> Result<Kernel, Error> {
-        match self.objects.get(h) {
+        match self.get(h) {
             Some(Object::Definition(d)) => {
                 let k = self.form(&d.language, &d.body)?;
                 if matches!(k.item, Item::Expr)
@@ -185,21 +191,22 @@ fn involve(
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
 ) -> Result<(BTreeMap<Key, Mode>, Forms), Error> {
-    let mut all = objects.clone();
+    let mut own = BTreeMap::new();
     let (language, start) = match root {
         Root::Construction(c, g) => {
             let gh = g.content_hash();
-            all.insert(c.content_hash(), Object::Construction(c.clone()));
-            all.insert(gh, Object::Goal(g.clone()));
+            own.insert(c.content_hash(), Object::Construction(c.clone()));
+            own.insert(gh, Object::Goal(g.clone()));
             (g.language, Mode::Root(gh))
         }
-        Root::Definition(h) => match all.get(&h) {
+        Root::Definition(h) => match objects.get(&h) {
             Some(Object::Definition(d)) => (d.language, Mode::Def),
             _ => return Err(Error::Invalid("a definition that is missing")),
         },
     };
     let store = Objects {
-        objects: &all,
+        objects,
+        root: own,
         language,
         base: Object::Language(super::base()).content_hash(),
     };
@@ -263,16 +270,8 @@ fn open(modes: &BTreeMap<Key, Mode>) -> BTreeSet<Hash> {
         .collect()
 }
 
-/// The axioms involved in composing `root` that aren't the built-in table's. The axioms of the
-/// open holes are not among them, since they aren't `lean4/axiom` definitions.
-pub fn axioms(
-    root: Root,
-    objects: &BTreeMap<Hash, Object>,
-    filling: &BTreeMap<Hash, Hash>,
-    builtins: &[Builtin],
-) -> Result<Composed<BTreeSet<Hash>>, Error> {
-    let (modes, forms) = involve(root, objects, filling)?;
-    let formed = modes
+fn axioms_of(modes: &BTreeMap<Key, Mode>, forms: &Forms, builtins: &[Builtin]) -> BTreeSet<Hash> {
+    modes
         .iter()
         .filter(|(k, m)| {
             **m == Mode::Def
@@ -282,7 +281,19 @@ pub fn axioms(
                     .any(|b| b.role == Role::Axiom && b.reference == Ref::Def(k.0))
         })
         .map(|(k, _)| k.0)
-        .collect();
+        .collect()
+}
+
+/// The axioms involved in composing `root` that aren't the built-in table's. The axioms of the
+/// open holes are not among them, since they aren't `lean4/axiom` definitions.
+pub fn axioms(
+    root: Root,
+    objects: &BTreeMap<Hash, Object>,
+    filling: &BTreeMap<Hash, Hash>,
+    builtins: &[Builtin],
+) -> Result<Composed<BTreeSet<Hash>>, Error> {
+    let (modes, forms) = involve(root, objects, filling)?;
+    let formed = axioms_of(&modes, &forms, builtins);
     Ok(Composed {
         formed,
         open: open(&modes),
@@ -291,15 +302,17 @@ pub fn axioms(
 
 /// The export of `root`, a kernel-form construction or definition, from `objects`, which holds
 /// every object it reaches, and `filling`, which gives the content hash of the construction that
-/// fills each hole, by its goal's content hash. `release` is the release that checks it.
+/// fills each hole, by its goal's content hash. `release` is the release that checks it. With it,
+/// what `axioms` gives.
 pub fn export(
     root: Root,
     objects: &BTreeMap<Hash, Object>,
     filling: &BTreeMap<Hash, Hash>,
     release: &Release,
     builtins: &[Builtin],
-) -> Result<Composed<String>, Error> {
+) -> Result<(Composed<String>, BTreeSet<Hash>), Error> {
     let (modes, mut forms) = involve(root, objects, filling)?;
+    let axioms = axioms_of(&modes, &forms, builtins);
     for (first, _) in forms.values_mut() {
         if let Some(k) = recursors::as_derived(first, builtins) {
             *first = k;
@@ -448,10 +461,11 @@ pub fn export(
         out.push_str(line);
         out.push('\n');
     }
-    Ok(Composed {
+    let export = Composed {
         formed: out,
         open: open(&modes),
-    })
+    };
+    Ok((export, axioms))
 }
 
 /// Checks that each `def` and `member` reference of a definition names a definition of its kind.
