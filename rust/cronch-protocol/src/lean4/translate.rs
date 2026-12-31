@@ -1,17 +1,19 @@
 //! Translation (spec/languages/lean4.md, "Translation"): the declarations of an export that
 //! lean4export (<https://github.com/leanprover/lean4export>) wrote, as kernel-form objects.
 
-use super::builtins::{Builtin, NAMES};
+use super::builtins::{bytes_names, names, text_names, Builtin};
+use super::fields::{Holds, FIELDS};
 use super::json::{self, Json};
 use super::kernel::{
-    Constructor, Expr, Hints, InductiveType, Item, Kernel, Level, QuotConstant, Recursor, Ref,
-    Rule, TableBuilder,
+    shape, Constructor, Expr, Fact, Facts, Flags, Hints, InductiveType, Item, Kernel, Level,
+    QuotConstant, Recursor, Ref, Rule, TableBuilder,
 };
-use super::{Name, NamePart};
+use super::{Family, Name, NamePart};
 use crate::error::Error;
 use crate::hash::Hash;
 use crate::object::{Construction, Definition, Goal, Language, Object};
 use alloc::collections::{BTreeMap, BTreeSet};
+use alloc::format;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -36,6 +38,7 @@ enum XExpr {
     Let(u64, u64, u64),
     Nat(String),
     Str(String),
+    Bytes(Vec<u8>),
     Proj(u64, u64, u64),
     MData(u64),
     /// A `sorry` made a hole: the goal at this position of the holes being made, applied to the
@@ -106,6 +109,11 @@ pub struct Export {
     /// isn't known: then `Holes` looks.
     sorry_free: Vec<bool>,
     decls: Vec<Json>,
+    /// Its format version, and the family that its declarations are in by it.
+    format: String,
+    family: Family,
+    /// What a number holds in a field besides those of `FIELDS`.
+    fields: BTreeMap<String, Holds>,
 }
 
 fn bad(what: &'static str) -> Error {
@@ -117,8 +125,21 @@ fn num(j: Option<&Json>) -> Result<u64, Error> {
         .ok_or(bad("an export line without a number it needs"))
 }
 
-/// The format version of `lean4export` that is read (spec/languages/lean4.md, "Translation").
-const FORMAT: &str = "3.1.0";
+/// The bytes that lowercase hex digits, two for each, give.
+fn unhex(s: &str) -> Option<Vec<u8>> {
+    let digit = |c: u8| match c {
+        b'0'..=b'9' => Some(c - b'0'),
+        b'a'..=b'f' => Some(c - b'a' + 10),
+        _ => None,
+    };
+    s.as_bytes()
+        .chunks(2)
+        .map(|pair| match pair {
+            [a, b] => Some(digit(*a)? * 16 + digit(*b)?),
+            _ => None,
+        })
+        .collect()
+}
 
 /// Refuses an object with a field that `known` doesn't list: ignoring one could make two
 /// declarations that differ only in it one object.
@@ -135,85 +156,35 @@ fn only(j: &Json, known: &[&str]) -> Result<(), Error> {
     }
 }
 
-/// A declaration's line has one kind, and only the fields that `lean4export` writes for it.
-fn only_declaration(j: &Json) -> Result<(), Error> {
+/// A declaration's line has one kind, and only the fields that `lean4export` writes for it or, in
+/// the family with facts, fields that can be facts.
+fn only_declaration(j: &Json, family: Family) -> Result<(), Error> {
     let [(kind, v)] = j.entries().ok_or(bad("a declaration of no kind"))? else {
         return Err(bad("a declaration of more than one kind"));
     };
+    let record = |record: &str, v: &Json| match (family, record) {
+        (Family::Facts, _) => Ok(()),
+        (Family::Fixed, "types") => {
+            let mut known = shape(record).to_vec();
+            known.extend(["isRec", "isReflexive"]);
+            only(v, &known)
+        }
+        (Family::Fixed, _) => only(v, shape(record)),
+    };
     match kind.as_str() {
-        "axiom" => only(v, &["isUnsafe", "levelParams", "name", "type"]),
-        "def" => only(
-            v,
-            &[
-                "all",
-                "hints",
-                "levelParams",
-                "name",
-                "safety",
-                "type",
-                "value",
-            ],
-        ),
-        "opaque" => only(
-            v,
-            &["all", "isUnsafe", "levelParams", "name", "type", "value"],
-        ),
-        "quot" => only(v, &["kind", "levelParams", "name", "type"]),
+        "axiom" | "def" | "opaque" | "quot" => record(kind, v),
+        // A theorem is two objects, a goal and a construction, and neither has facts.
         "thm" => only(v, &["all", "levelParams", "name", "type", "value"]),
         "inductive" => {
             only(v, &["ctors", "recs", "types"])?;
-            for t in list(v, "types")? {
-                only(
-                    t,
-                    &[
-                        "all",
-                        "ctors",
-                        "isRec",
-                        "isReflexive",
-                        "isUnsafe",
-                        "levelParams",
-                        "name",
-                        "numIndices",
-                        "numNested",
-                        "numParams",
-                        "type",
-                    ],
-                )?;
-            }
-            for c in list(v, "ctors")? {
-                only(
-                    c,
-                    &[
-                        "cidx",
-                        "induct",
-                        "isUnsafe",
-                        "levelParams",
-                        "name",
-                        "numFields",
-                        "numParams",
-                        "type",
-                    ],
-                )?;
-            }
-            for r in list(v, "recs")? {
-                only(
-                    r,
-                    &[
-                        "all",
-                        "isUnsafe",
-                        "k",
-                        "levelParams",
-                        "name",
-                        "numIndices",
-                        "numMinors",
-                        "numMotives",
-                        "numParams",
-                        "rules",
-                        "type",
-                    ],
-                )?;
-                for rule in list(r, "rules")? {
-                    only(rule, &["ctor", "nfields", "rhs"])?;
+            for kind in ["types", "ctors", "recs"] {
+                for member in list(v, kind)? {
+                    record(kind, member)?;
+                    if kind == "recs" {
+                        for rule in list(member, "rules")? {
+                            only(rule, &["ctor", "nfields", "rhs"])?;
+                        }
+                    }
                 }
             }
             Ok(())
@@ -233,7 +204,16 @@ fn only_item<'a>(j: &'a Json, id: &str) -> Result<(&'a str, &'a Json), Error> {
 
 impl Export {
     pub fn parse(ndjson: &str) -> Result<Export, Error> {
-        let mut x = Export::default();
+        Export::parse_with(ndjson, BTreeMap::new())
+    }
+
+    /// `parse`, where `fields` says what numbers hold in fields that `FIELDS` doesn't have: as
+    /// a table with a later release's fields would.
+    pub fn parse_with(ndjson: &str, fields: BTreeMap<String, Holds>) -> Result<Export, Error> {
+        let mut x = Export {
+            fields,
+            ..Export::default()
+        };
         x.names.insert(0, Vec::new());
         x.levels.insert(0, XLevel::Zero);
         let mut lines = ndjson
@@ -246,9 +226,10 @@ impl Export {
             .and_then(|m| m.get("format"))
             .and_then(|f| f.get("version"))
             .and_then(Json::str);
-        if version != Some(FORMAT) {
-            return Err(bad("an export whose format version isn't 3.1.0"));
-        }
+        x.format = version.unwrap_or_default().into();
+        x.family = version.and_then(Family::of_format).ok_or(bad(
+            "an export whose format version isn't 3.1.0, 3.2.0 or a later 3.x",
+        ))?;
         for j in lines {
             let j = j?;
             if let Some(k) = j.get("in") {
@@ -320,6 +301,9 @@ impl Export {
                     "letE" => XExpr::Let(f("type")?, f("value")?, f("body")?),
                     "natVal" => XExpr::Nat(v.str().ok_or(bad("a literal"))?.into()),
                     "strVal" => XExpr::Str(v.str().ok_or(bad("a literal"))?.into()),
+                    "byteArrayVal" if x.family == Family::Facts => {
+                        XExpr::Bytes(v.str().and_then(unhex).ok_or(bad("a literal"))?)
+                    }
                     "proj" => XExpr::Proj(f("typeName")?, f("idx")?, f("struct")?),
                     "mdata" => XExpr::MData(f("expr")?),
                     _ => return Err(bad("an expression of a kind lean4export doesn't write")),
@@ -329,7 +313,7 @@ impl Export {
                 }
                 x.exprs.insert(num(Some(k))?, e);
             } else {
-                only_declaration(&j)?;
+                only_declaration(&j, x.family)?;
                 x.decls.push(j);
             }
         }
@@ -354,12 +338,77 @@ impl Export {
                 XExpr::App(a, b) | XExpr::Lam(a, b) | XExpr::Forall(a, b) => is(a) && is(b),
                 XExpr::Let(a, b, c) => is(a) && is(b) && is(c),
                 XExpr::Proj(_, _, s) | XExpr::MData(s) => is(s),
-                XExpr::BVar(_) | XExpr::Sort(_) | XExpr::Nat(_) | XExpr::Str(_) => true,
+                XExpr::BVar(_)
+                | XExpr::Sort(_)
+                | XExpr::Nat(_)
+                | XExpr::Str(_)
+                | XExpr::Bytes(_) => true,
                 XExpr::Hole(_) => false,
             };
             free.push(f);
         }
         free
+    }
+
+    pub fn family(&self) -> Family {
+        self.family
+    }
+
+    /// The fields of a record that its form has no place for, by name.
+    fn stated<'a>(&self, record: &str, v: &'a Json) -> Result<BTreeMap<&'a str, &'a Json>, Error> {
+        let mut out = BTreeMap::new();
+        if self.family == Family::Facts {
+            for (k, v) in v.entries().ok_or(bad("a declaration without fields"))? {
+                if !shape(record).contains(&k.as_str()) && out.insert(k.as_str(), v).is_some() {
+                    return Err(bad("a declaration that gives a field twice"));
+                }
+            }
+        }
+        Ok(out)
+    }
+
+    /// What a number in the field `path` holds. Lean's own structures say, and nothing else: a
+    /// count and the number of a name look the same in an export.
+    fn holds(&self, path: &str) -> Result<Holds, Error> {
+        FIELDS
+            .iter()
+            .find(|(p, _)| *p == path)
+            .map(|(_, h)| *h)
+            .or_else(|| self.fields.get(path).copied())
+            .filter(|h| *h != Holds::Other)
+            .ok_or(bad(
+                "a number in a field that the table of fields doesn't have",
+            ))
+    }
+
+    /// Adds the expressions and the names of the constants that a fact refers to.
+    fn uses(
+        &self,
+        path: &str,
+        v: &Json,
+        roots: &mut Vec<u64>,
+        names: &mut Vec<Name>,
+    ) -> Result<(), Error> {
+        match v {
+            Json::Bool(_) | Json::Str(_) => {}
+            Json::Null => return Err(bad("a fact that is null")),
+            Json::Num(n) => match self.holds(path)? {
+                Holds::Expr => roots.push(*n),
+                Holds::Name => names.push(self.name(*n)?.clone()),
+                _ => {}
+            },
+            Json::Arr(vs) => {
+                for v in vs {
+                    self.uses(path, v, roots, names)?;
+                }
+            }
+            Json::Obj(vs) => {
+                for (k, v) in vs {
+                    self.uses(&format!("{path}.{k}"), v, roots, names)?;
+                }
+            }
+        }
+        Ok(())
     }
 
     fn name(&self, id: u64) -> Result<&Name, Error> {
@@ -383,7 +432,8 @@ struct Group<'a> {
     decls: Vec<&'a Json>,
     names: Vec<Name>,
     roots: Vec<u64>,
-    /// Names that the declarations name besides in expressions: recursor rules' constructors.
+    /// Names that the declarations name besides in expressions: recursor rules' constructors, and
+    /// those that are facts.
     extra: Vec<Name>,
 }
 
@@ -395,6 +445,21 @@ fn list<'a>(v: &'a Json, key: &str) -> Result<&'a [Json], Error> {
     v.get(key)
         .and_then(Json::arr)
         .ok_or(bad("a declaration without a list it needs"))
+}
+
+/// The records of a declaration's line that can state facts, each with its kind.
+fn records<'a>(kind: &'a str, v: &'a Json) -> Result<Vec<(&'a str, &'a Json)>, Error> {
+    match kind {
+        "thm" => Ok(vec![]),
+        "inductive" => {
+            let mut out = Vec::new();
+            for kind in ["types", "ctors", "recs"] {
+                out.extend(list(v, kind)?.iter().map(|m| (kind, m)));
+            }
+            Ok(out)
+        }
+        _ => Ok(vec![(kind, v)]),
+    }
 }
 
 pub fn translate(x: &Export, language: &Hash, builtins: &[Builtin]) -> Result<Translation, Error> {
@@ -440,9 +505,10 @@ pub fn translate_language(
     x: &Export,
     fixed: &BTreeMap<Name, Ref>,
 ) -> Result<(Language, Translation), Error> {
-    let names: Vec<Name> = NAMES.iter().map(|(n, _)| builtin_name(n)).collect();
+    let built_ins = names(&x.format);
+    let names: Vec<Name> = built_ins.iter().map(|(n, _)| builtin_name(n)).collect();
     let table_from = |refs: &BTreeMap<Name, Ref>| -> Option<Vec<Builtin>> {
-        NAMES
+        built_ins
             .iter()
             .zip(&names)
             .map(|((n, role), name)| {
@@ -455,7 +521,7 @@ pub fn translate_language(
             .collect()
     };
     if let Some(table) = table_from(fixed) {
-        let l = super::language(&table);
+        let l = super::language(x.family, &table);
         let h = Object::Language(l.clone()).content_hash();
         // The language and its family are the summary's, as the built-ins are.
         return Ok((l, translate_with(x, &h, &table, fixed)?));
@@ -466,14 +532,14 @@ pub fn translate_language(
             "an export that declares not every built-in, without a summary that has them",
         ));
     }
-    let base = super::base();
+    let base = super::base(x.family);
     let base_hash = Object::Language(base.clone()).content_hash();
     let groups = Groups::of(x)?;
     let first = translate_only(x, &groups, &base_hash, &[], fixed, Some(&names))?;
     let table = table_from(&first.refs).ok_or(bad(
         "a built-in that has no translation in the base language",
     ))?;
-    let l = super::language(&table);
+    let l = super::language(x.family, &table);
     let h = Object::Language(l.clone()).content_hash();
     let mut both = fixed.clone();
     both.extend(first.refs.iter().map(|(n, r)| (n.clone(), *r)));
@@ -483,12 +549,12 @@ pub fn translate_language(
     t.untranslated.extend(first.untranslated);
     t.objects.insert(base_hash, Object::Language(base));
     t.objects.insert(h, Object::Language(l.clone()));
-    with_family(&mut t);
+    with_family(&mut t, x.family);
     Ok((l, t))
 }
 
-fn with_family(t: &mut Translation) {
-    let f = Object::LanguageFamily(super::family());
+fn with_family(t: &mut Translation, family: Family) {
+    let f = Object::LanguageFamily(family.object());
     t.objects.insert(f.content_hash(), f);
 }
 
@@ -542,10 +608,16 @@ impl<'a> Groups<'a> {
                     g.roots.push(num(Some(val))?);
                 }
             }
+            for (record, v) in records(kind, v)? {
+                for (field, v) in x.stated(record, v)? {
+                    x.uses(&format!("{record}.{field}"), v, &mut g.roots, &mut g.extra)?;
+                }
+            }
             if kind == "quot" {
                 quot.decls.extend(g.decls);
                 quot.names.extend(g.names);
                 quot.roots.extend(g.roots);
+                quot.extra.extend(g.extra);
             } else {
                 groups.push(g);
             }
@@ -672,6 +744,7 @@ pub fn declared_type(
             Ok(_) => Ok(Kernel {
                 table: b.finish(ups.len() as u64),
                 item: Item::Expr,
+                facts: None,
             }),
             Err(Fail::Missing) => Err(bad("a type that refers to a constant with no translation")),
             Err(Fail::Bad(e)) => Err(e),
@@ -699,6 +772,7 @@ struct Constants<'a> {
     by_id: BTreeMap<u64, usize>,
     nat: Option<usize>,
     text: Vec<usize>,
+    bytes: Vec<usize>,
     /// By position in the export's expressions: one more than the group that last reached it.
     seen: Vec<usize>,
     rest: BTreeSet<u64>,
@@ -715,9 +789,13 @@ impl<'a> Constants<'a> {
                 .filter_map(|(i, n)| Some((i, *owner.get(n)?)))
                 .collect(),
             nat: literal("Nat"),
-            text: ["String.ofList", "Char.ofNat"]
-                .into_iter()
-                .filter_map(literal)
+            text: text_names(x.family)
+                .iter()
+                .filter_map(|n| literal(n))
+                .collect(),
+            bytes: bytes_names(x.family)
+                .iter()
+                .filter_map(|n| literal(n))
                 .collect(),
             seen: vec![0; x.exprs.dense.len()],
             rest: BTreeSet::new(),
@@ -757,6 +835,7 @@ impl<'a> Constants<'a> {
                 XExpr::MData(a) => stack.push(*a),
                 XExpr::Nat(_) => out.extend(self.nat),
                 XExpr::Str(_) => out.extend(&self.text),
+                XExpr::Bytes(_) => out.extend(&self.bytes),
                 _ => {}
             }
         }
@@ -825,6 +904,13 @@ impl Ctx<'_> {
             .get(&e)
             .or_else(|| self.x.exprs.get(&e))
             .ok_or(bad("an expression the export doesn't have"))
+    }
+
+    fn built_ins(&self, names: &[&str]) -> Result<Vec<Ref>, Missing> {
+        names
+            .iter()
+            .map(|n| self.resolve(&builtin_name(n)))
+            .collect()
     }
 
     fn resolve(&self, n: &Name) -> Result<Ref, Missing> {
@@ -923,11 +1009,10 @@ fn add(
                     XExpr::Forall(t, c) => Expr::Forall(at(memo, t)?, at(memo, c)?),
                     XExpr::Let(t, v, c) => Expr::Let(at(memo, t)?, at(memo, v)?, at(memo, c)?),
                     XExpr::Nat(n) => Expr::Nat(n.clone(), ctx.resolve(&builtin_name("Nat"))?),
-                    XExpr::Str(s) => Expr::Str(
-                        s.clone(),
-                        ctx.resolve(&builtin_name("String.ofList"))?,
-                        ctx.resolve(&builtin_name("Char.ofNat"))?,
-                    ),
+                    XExpr::Str(s) => Expr::Str(s.clone(), ctx.built_ins(text_names(x.family))?),
+                    XExpr::Bytes(b) => {
+                        Expr::Bytes(b.clone(), ctx.built_ins(bytes_names(x.family))?)
+                    }
                     XExpr::Proj(n, i, s) => Expr::Proj(ctx.resolve(x.name(*n)?)?, *i, at(memo, s)?),
                     XExpr::Hole(k) => {
                         let (g, ups) = ctx.holes.get(*k).ok_or(bad("a hole that isn't made"))?;
@@ -1001,6 +1086,95 @@ fn level(
         memo.insert(l, i);
     }
     memo.get(&root).copied().ok_or(bad("a level"))
+}
+
+/// The facts of a definition's constants, given the kind and the record of each, in order; none
+/// in the family without them. Their expressions go in `b`, after every other.
+fn facts(
+    ctx: &Ctx,
+    b: &mut TableBuilder,
+    constants: &[(&str, &Json)],
+) -> Result<Option<Vec<Facts>>, Fail> {
+    if ctx.x.family == Family::Fixed {
+        return Ok(None);
+    }
+    let mut out = Vec::new();
+    for (record, v) in constants {
+        let mut to = FactTable {
+            ctx,
+            b: &mut *b,
+            uparams: &uparams(ctx.x, v)?,
+            levels: BTreeMap::new(),
+            exprs: BTreeMap::new(),
+        };
+        out.push(
+            ctx.x
+                .stated(record, v)?
+                .into_iter()
+                .map(|(field, v)| {
+                    Ok((
+                        String::from(field),
+                        to.fact(&format!("{record}.{field}"), v)?,
+                    ))
+                })
+                .collect::<Result<_, Fail>>()?,
+        );
+    }
+    Ok(Some(out))
+}
+
+/// Where the facts of one constant go.
+struct FactTable<'a, 'b> {
+    ctx: &'a Ctx<'a>,
+    b: &'b mut TableBuilder,
+    uparams: &'a [Name],
+    levels: BTreeMap<u64, usize>,
+    exprs: BTreeMap<u64, usize>,
+}
+
+impl FactTable<'_, '_> {
+    fn fact(&mut self, path: &str, v: &Json) -> Result<Fact, Fail> {
+        let x = self.ctx.x;
+        Ok(match v {
+            Json::Bool(b) => Fact::Bool(*b),
+            Json::Str(s) => Fact::Text(s.clone()),
+            Json::Null => return Err(bad("a fact that is null").into()),
+            Json::Num(n) => match x.holds(path)? {
+                Holds::Nat | Holds::Other => Fact::Nat(*n),
+                Holds::Name => Fact::Name(self.ctx.resolve(x.name(*n)?)?),
+                Holds::Level => {
+                    let l = level(self.ctx, self.b, self.uparams, &mut self.levels, *n)?;
+                    Fact::Level(self.b.expr(Expr::Sort(l)))
+                }
+                Holds::Expr => Fact::Expr(add(
+                    self.ctx,
+                    self.b,
+                    self.uparams,
+                    &mut self.levels,
+                    &mut self.exprs,
+                    *n,
+                )?),
+            },
+            Json::Arr(vs) => Fact::List(
+                vs.iter()
+                    .map(|v| self.fact(path, v))
+                    .collect::<Result<_, _>>()?,
+            ),
+            Json::Obj(vs) => {
+                let sorted: BTreeMap<&str, &Json> =
+                    vs.iter().map(|(k, v)| (k.as_str(), v)).collect();
+                if sorted.len() != vs.len() {
+                    return Err(bad("a declaration that gives a field twice").into());
+                }
+                Fact::Map(
+                    sorted
+                        .into_iter()
+                        .map(|(k, v)| Ok((String::from(k), self.fact(&format!("{path}.{k}"), v)?)))
+                        .collect::<Result<_, Fail>>()?,
+                )
+            }
+        })
+    }
 }
 
 fn uparams(x: &Export, v: &Json) -> Result<Vec<Name>, Error> {
@@ -1078,6 +1252,7 @@ fn make(
                 Ok(Kernel {
                     table: b.finish(ups.len() as u64),
                     item: Item::Expr,
+                    facts: None,
                 })
             };
             let ty = expr(&ctx, &ups, num(v.get("type"))?)?;
@@ -1165,9 +1340,11 @@ fn make(
                 ("axiom", None) => Item::Axiom { name: name(v)?, ty },
                 _ => return Err(bad("a declaration without its value").into()),
             };
+            let facts = facts(&ctx, &mut b, &[(kind, v)])?;
             let k = Kernel {
                 table: b.finish(ups.len() as u64),
                 item,
+                facts,
             };
             let (h, o) = definition(language, &k);
             Ok(Some((vec![(h, o)], vec![(name(v)?, Ref::Def(h))])))
@@ -1204,9 +1381,12 @@ fn make(
                     ty,
                 });
             }
+            let constants: Vec<(&str, &Json)> = consts.iter().map(|c| ("quot", *c)).collect();
+            let facts = facts(&ctx, &mut b, &constants)?;
             let k = Kernel {
                 table: b.finish(0),
                 item: Item::Quot { consts: out },
+                facts,
             };
             let (h, o) = definition(language, &k);
             let refs = ctx
@@ -1257,11 +1437,16 @@ fn make(
                     name: type_name.clone(),
                     ty: add(&ctx, &mut b, &ups, &mut lm, &mut em, num(t.get("type"))?)?,
                     indices: num(t.get("numIndices"))?,
-                    rec: t.get("isRec").and_then(Json::bool).ok_or(bad("isRec"))?,
-                    reflexive: t
-                        .get("isReflexive")
-                        .and_then(Json::bool)
-                        .ok_or(bad("isReflexive"))?,
+                    flags: match x.family {
+                        Family::Facts => None,
+                        Family::Fixed => Some(Flags {
+                            rec: t.get("isRec").and_then(Json::bool).ok_or(bad("isRec"))?,
+                            reflexive: t
+                                .get("isReflexive")
+                                .and_then(Json::bool)
+                                .ok_or(bad("isReflexive"))?,
+                        }),
+                    },
                     nested: num(t.get("numNested"))?,
                     ctors: vec![],
                 });
@@ -1300,6 +1485,14 @@ fn make(
                     rules,
                 });
             }
+            let mut constants: Vec<(&str, &Json)> = types.iter().map(|t| ("types", t)).collect();
+            for t in types {
+                for c in list(t, "ctors")? {
+                    constants.push(("ctors", ctor_of(x.name(num(Some(c))?)?)?));
+                }
+            }
+            constants.extend(recs.iter().map(|r| ("recs", *r)));
+            let facts = facts(&ctx, &mut b, &constants)?;
             let k = Kernel {
                 table: b.finish(ups.len() as u64),
                 item: Item::Inductive {
@@ -1307,6 +1500,7 @@ fn make(
                     types: out_types,
                     recs: out_recs,
                 },
+                facts,
             };
             let (h, o) = definition(language, &k);
             let refs = members

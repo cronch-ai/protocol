@@ -11,6 +11,8 @@ use alloc::vec::Vec;
 
 /// The forms of each family this repository defines: the bytes of `spec/languages/<name>.cddl`.
 pub const LEAN4_FORMS: &str = include_str!("forms/lean4.cddl");
+/// `lean4` with the facts that Lean states (spec/languages/lean4-facts.md).
+pub const LEAN4_FACTS_FORMS: &str = include_str!("forms/lean4-facts.cddl");
 pub const VERUS_FORMS: &str = include_str!("forms/verus.cddl");
 pub const ROCQ_FORMS: &str = include_str!("forms/rocq.cddl");
 pub const DAFNY_FORMS: &str = include_str!("forms/dafny.cddl");
@@ -43,6 +45,10 @@ pub fn language(family: &LanguageFamily, prelude: Value) -> Language {
 
 pub fn lean4() -> LanguageFamily {
     family("lean4", LEAN4_FORMS)
+}
+
+pub fn lean4_facts() -> LanguageFamily {
+    family("lean4", LEAN4_FACTS_FORMS)
 }
 
 pub fn verus() -> LanguageFamily {

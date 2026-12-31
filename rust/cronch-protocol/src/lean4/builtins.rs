@@ -3,9 +3,11 @@
 //! unfolds, and the rest of their inductive blocks. A language's prelude is its table.
 
 use super::kernel::{ref_from, ref_value, Ref};
+use super::Family;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::wire;
+use alloc::collections::BTreeSet;
 use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
@@ -43,7 +45,8 @@ pub struct Builtin {
     pub reference: Ref,
 }
 
-/// The names of the built-ins, with their roles, in the order of every table.
+/// The names of the built-ins, with their roles, in the order of every table: every one of the
+/// family without facts, and the first ones of the family with them.
 pub const NAMES: [(&str, Role); 57] = [
     ("Nat", Role::Kernel),
     ("Nat.zero", Role::Kernel),
@@ -104,6 +107,54 @@ pub const NAMES: [(&str, Role); 57] = [
     ("String.rec", Role::Block),
 ];
 
+/// The built-ins that follow `NAMES` in the family with facts, each with the minor version of the
+/// first export format 3.x whose releases know it (spec/languages/lean4-facts.md, Appendix B).
+pub const LATER: &[(u32, &str, Role)] = &[
+    (2, "Array.mk", Role::Kernel),
+    (2, "ByteArray", Role::Kernel),
+    (2, "ByteArray.size", Role::Kernel),
+    (2, "ByteArray.getAsNat!", Role::Kernel),
+    (2, "UInt8", Role::Kernel),
+    (2, "UInt8.ofNat", Role::Kernel),
+    (2, "Array", Role::Block),
+    (2, "Array.rec", Role::Block),
+    (2, "ByteArray.mk", Role::Block),
+    (2, "ByteArray.rec", Role::Block),
+    (2, "UInt8.ofBitVec", Role::Block),
+    (2, "UInt8.rec", Role::Block),
+];
+
+/// The built-ins of the releases whose exports have this format version, in the order of their
+/// table; none for a version without a family.
+pub fn names(format: &str) -> Vec<(&'static str, Role)> {
+    let minor = match Family::of_format(format) {
+        None => return vec![],
+        Some(Family::Fixed) => 0,
+        Some(Family::Facts) => super::minor(format).unwrap_or(0),
+    };
+    let later = LATER.iter().filter(|(since, ..)| *since <= minor);
+    NAMES
+        .into_iter()
+        .chain(later.map(|(_, name, role)| (*name, *role)))
+        .collect()
+}
+
+/// The built-ins that a string literal's references name, in order.
+pub fn text_names(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Fixed => &["String.ofList", "Char.ofNat"],
+        Family::Facts => &["String.ofList", "Char.ofNat", "ByteArray", "UInt8.ofNat"],
+    }
+}
+
+/// Those of a byte array literal, which only the family with facts has.
+pub fn bytes_names(family: Family) -> &'static [&'static str] {
+    match family {
+        Family::Fixed => &[],
+        Family::Facts => &["ByteArray", "UInt8.ofNat"],
+    }
+}
+
 /// The type of a prelude of `lean4`.
 pub const BUILTINS: &str = "lean4/builtins";
 
@@ -132,8 +183,9 @@ fn text(v: &Value) -> Result<&str, Error> {
     }
 }
 
-/// The table that a `lean4/builtins` prelude holds: empty, or the built-ins of `NAMES` in order.
-pub fn table(prelude: &Value) -> Result<Vec<Builtin>, Error> {
+/// The table that a `lean4/builtins` prelude of `family` holds: empty, or the built-ins of `NAMES`
+/// in order. In the family with facts, others may follow, whichever a release's kernel knows.
+pub fn table(family: Family, prelude: &Value) -> Result<Vec<Builtin>, Error> {
     let bad = Error::Invalid("a prelude that isn't a table of lean4's built-ins");
     let Value::Map(es) = prelude else {
         return Err(bad);
@@ -152,18 +204,27 @@ pub fn table(prelude: &Value) -> Result<Vec<Builtin>, Error> {
     let Some(Value::Array(rows)) = get(b"table") else {
         return Err(bad);
     };
-    if !rows.is_empty() && rows.len() != NAMES.len() {
+    let more = rows.len() > NAMES.len() && family == Family::Facts;
+    if !rows.is_empty() && rows.len() != NAMES.len() && !more {
         return Err(bad);
     }
     let mut out = Vec::new();
-    for (row, (name, role)) in rows.iter().zip(NAMES) {
+    let mut seen = BTreeSet::new();
+    for (i, row) in rows.iter().enumerate() {
         let Value::Array(cells) = row else {
             return Err(bad);
         };
         let [n, r, reference] = cells.as_slice() else {
             return Err(bad);
         };
-        if text(n)? != name || Role::from_str(text(r)?) != Some(role) {
+        let name = text(n)?;
+        let role = Role::from_str(text(r)?).ok_or(bad)?;
+        let known = match NAMES.get(i) {
+            Some(row) => *row == (name, role),
+            // An axiom is one that a construction may rest on: no release adds one.
+            None => !name.is_empty() && matches!(role, Role::Kernel | Role::Block),
+        };
+        if !known || !seen.insert(name) {
             return Err(bad);
         }
         let reference = ref_from(reference)?;

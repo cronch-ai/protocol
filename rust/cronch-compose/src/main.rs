@@ -1,13 +1,14 @@
 //! Composes each (construction, goal) pair into what its goal's language checks, so a checker can
 //! compose where it runs instead of being sent the composition.
 //!
-//! cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir>
+//! cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir> [<format version>]
 //!
 //! `release` and `commit` name the release of Lean that will check the composition, such as
 //! `4.35.0`, and the commit it was built from, and `language` is the CID of its language: a
 //! checker is built from one release, and passes its own. The export names the release in its
 //! header. A goal must be in that language, or in the base language, whose objects a release
-//! checks with its own built-in table.
+//! checks with its own built-in table. `format version` is that of the exports that the release
+//! reads, which its own `leanexport` writes in their first line: 3.1.0 if it isn't given.
 //! Each object is read from `<objects dir>/<its CID>`. Each line of the pairs file is
 //! `<construction> <goal>`. Every object the pair reaches through links must be in the dir, the
 //! checker's language and its family included. A goal the construction cites
@@ -37,15 +38,16 @@ fn main() {
         println!("cronch-compose {}", env!("CARGO_PKG_VERSION"));
         return;
     }
-    if args.len() != 6 {
+    if args.len() != 6 && args.len() != 7 {
         eprintln!(
-            "usage: cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir>"
+            "usage: cronch-compose <release> <commit> <language> <objects dir> <pairs file> <out dir> [<format version>]"
         );
         exit(2);
     }
     let release = lean4::Release {
         name: args[0].clone(),
         commit: args[1].clone(),
+        format: args.get(6).map_or("3.1.0", |f| f.as_str()).into(),
     };
     let language = Hash::from_str(&args[2]).unwrap_or_else(|_| fail(&args[2]));
     let dir = PathBuf::from(&args[3]);

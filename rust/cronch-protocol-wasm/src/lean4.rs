@@ -38,10 +38,12 @@ export interface Lean4Axioms {
 /**
  * The library of programs (spec/languages/lean4.md, Section 10.1) in the language `language`: the
  * reference of each of its names, as `vectors/lean4.json` gives them under `programs`, `library`.
+ * `format` is the format version of the exports of the language's release: 3.1.0 if it isn't given.
  */
 export interface Lean4Library {
   language: Hash;
   refs: Record<string, Lean4Ref>;
+  format?: string;
 }
 
 /** A use of a program goal: an effect signature's content hash and the operations it may request. */
@@ -178,34 +180,46 @@ pub fn check_definition(
     }
 }
 
-/// The base language of `lean4`, whose built-in table is empty: the language the built-ins are
-/// declared in.
+/// The family of the format version `format` of an export: 3.1.0 if it isn't given.
+fn family_of(format: Option<&str>) -> Result<lean4::Family> {
+    lean4::Family::of_format(format.unwrap_or("3.1.0"))
+        .ok_or_else(|| type_error("a format version of lean4export that has a family"))
+}
+
+/// The base language of the family of the export format version `format` (3.1.0 if it isn't
+/// given), whose built-in table is empty: the language the built-ins are declared in.
 #[wasm_bindgen(js_name = lean4BaseLanguage, unchecked_return_type = "CronchObject")]
-pub fn base_language() -> JsValue {
-    to_js(&Object::Language(lean4::base()))
+pub fn base_language(format: Option<String>) -> Result<JsValue> {
+    let family = family_of(format.as_deref())?;
+    Ok(to_js(&Object::Language(lean4::base(family))))
 }
 
 /// The names of the built-ins (spec/languages/lean4.md, Appendix A), in the order of every
-/// built-in table: what a node exports from a release with `lean4export` to compute that
-/// release's language, by translating the export alone.
+/// built-in table of the releases with the export format version `format` (3.1.0 if it isn't
+/// given): what a node exports from a release with `lean4export` to compute that release's
+/// language, by translating the export alone.
 #[wasm_bindgen(js_name = lean4BuiltinNames)]
-pub fn builtin_names() -> Vec<String> {
-    lean4::builtins::NAMES
-        .iter()
-        .map(|(name, _)| (*name).into())
+pub fn builtin_names(format: Option<String>) -> Vec<String> {
+    lean4::builtins::names(format.as_deref().unwrap_or("3.1.0"))
+        .into_iter()
+        .map(|(name, _)| name.into())
         .collect()
 }
 
-/// The `lean4` family.
+/// The family of the declarations in an export of format version `format`: 3.1.0 if it isn't
+/// given, and 3.2.0 or a later 3.x for the family whose definitions carry the facts that Lean
+/// states.
 #[wasm_bindgen(js_name = lean4Family, unchecked_return_type = "CronchObject")]
-pub fn family() -> JsValue {
-    to_js(&Object::LanguageFamily(lean4::family()))
+pub fn family(format: Option<String>) -> Result<JsValue> {
+    let family = family_of(format.as_deref())?;
+    Ok(to_js(&Object::LanguageFamily(family.object())))
 }
 
-fn release(name: &str, commit: &str) -> lean4::Release {
+fn release(name: &str, commit: &str, format: Option<String>) -> lean4::Release {
     lean4::Release {
         name: name.into(),
         commit: commit.into(),
+        format: format.unwrap_or_else(|| "3.1.0".into()),
     }
 }
 
@@ -232,9 +246,11 @@ pub fn module(
 /// The export that kernel composition forms for `construction` checked against `goal`, for
 /// `release` (built from `commit`, whose language has content hash `language`) to check, from
 /// `objects` (every object they reach, and that language) and `filling`. The goal is in that
-/// language or in the base language. Throws a `CronchError` if composition fails or a cited goal
-/// is open.
+/// language or in the base language. `format` is the format version of the exports that the
+/// release reads: 3.1.0 if it isn't given. Throws a `CronchError` if composition fails or a cited
+/// goal is open.
 #[wasm_bindgen(js_name = lean4Export)]
+#[allow(clippy::too_many_arguments)]
 pub fn export(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
@@ -243,13 +259,14 @@ pub fn export(
     release: &str,
     commit: &str,
     #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
+    format: Option<String>,
 ) -> Result<String> {
     lean4::export(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
-        &self::release(release, commit),
+        &self::release(release, commit, format),
         &hash(language)?,
     )
     .map_err(rejection)
@@ -305,6 +322,7 @@ pub fn module_with_open_goals(
 /// cited goals it leaves open: as `lean4Export`, but a cited goal that `filling` assigns no
 /// construction is open, and declared as an axiom. Throws a `CronchError` if composition fails.
 #[wasm_bindgen(js_name = lean4ExportWithOpenGoals, unchecked_return_type = "Composed")]
+#[allow(clippy::too_many_arguments)]
 pub fn export_with_open_goals(
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] construction: JsValue,
     #[wasm_bindgen(unchecked_param_type = "CronchObject")] goal: JsValue,
@@ -313,13 +331,14 @@ pub fn export_with_open_goals(
     release: &str,
     commit: &str,
     #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
+    format: Option<String>,
 ) -> Result<JsValue> {
     lean4::export_with_open_goals(
         &self::construction(&construction)?,
         &self::goal(&goal)?,
         &self::objects(&objects)?,
         &self::filling(&filling)?,
-        &self::release(release, commit),
+        &self::release(release, commit, format),
         &hash(language)?,
     )
     .map(composed)
@@ -363,11 +382,12 @@ pub fn export_definition(
     release: &str,
     commit: &str,
     #[wasm_bindgen(unchecked_param_type = "Hash")] language: &str,
+    format: Option<String>,
 ) -> Result<JsValue> {
     lean4::export_definition(
         &hash(definition)?,
         &self::objects(&objects)?,
-        &self::release(release, commit),
+        &self::release(release, commit, format),
         &hash(language)?,
     )
     .map(composed)
@@ -504,7 +524,12 @@ fn library(value: &JsValue) -> Result<programs::Library> {
         .and_then(|l| l.as_string())
         .ok_or_else(|| type_error("a library without its language"))?;
     let refs = fixed_refs(&js_sys::Reflect::get(value, &"refs".into()).unwrap_or_default())?;
-    programs::Library::new(hash(&language)?, |n| refs.get(&name(n)).copied()).map_err(rejection)
+    let format = js_sys::Reflect::get(value, &"format".into())
+        .ok()
+        .and_then(|f| f.as_string());
+    let family = family_of(format.as_deref())?;
+    programs::Library::new(family, hash(&language)?, |n| refs.get(&name(n)).copied())
+        .map_err(rejection)
 }
 
 /// A `lean4/expr` in the form that a goal's `spec` and a construction's `term` have.

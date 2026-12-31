@@ -1,3 +1,6 @@
+#[path = "lean4_facts.rs"]
+mod facts;
+
 use super::{cite, hex, is_cited, Json};
 use cronch_protocol::cbor::Value;
 use cronch_protocol::lean4::kernel::{self, Expr, Hints, Item, Kernel, Level, Ref, TableBuilder};
@@ -18,18 +21,30 @@ pub const RELEASE: &str = "4.35.0";
 const RELEASE_1: (&str, &str) = ("4.35.0", "eb6cafb7290e8bd5f2937522d8d804f58f02bafc");
 const RELEASE_2: (&str, &str) = ("4.37.0-rc1", "0b77e12952ad39077d80d8bd6b66d601f225c321");
 
+const RELEASE_3: (&str, &str) = ("4.38.0-rc2", "f0762daa887268d43a6198ba4c4eed7f8e3ad59b");
+/// The format version of RELEASE_3's exports; the others' is 3.1.0.
+const FORMAT_3: &str = "3.2.0";
+
 /// The exports of each release's built-ins: each one's language is computed from them.
 const BUILTINS_1: &str = "lean4/builtins.ndjson";
 const BUILTINS_2: &str = "lean4/builtins-2.ndjson";
+const BUILTINS_3: &str = "lean4/builtins-3.ndjson";
+const FACTS: &str = "lean4/facts.ndjson";
 
-/// The exports from 4.37.0-rc1; every other is from 4.35.0.
+/// The exports from 4.37.0-rc1, and those from 4.38.0-rc2; every other is from 4.35.0.
 const RELEASE_2_EXPORTS: [&str; 2] = [BUILTINS_2, "lean4/eta-partial.ndjson"];
+const RELEASE_3_EXPORTS: [&str; 2] = [BUILTINS_3, FACTS];
 
 /// The translation of a release's built-ins, and its language.
 fn built(file: &'static str) -> &'static (Hash, Translation) {
     static ONE: OnceLock<(Hash, Translation)> = OnceLock::new();
     static TWO: OnceLock<(Hash, Translation)> = OnceLock::new();
-    let cell = if file == BUILTINS_1 { &ONE } else { &TWO };
+    static THREE: OnceLock<(Hash, Translation)> = OnceLock::new();
+    let cell = match file {
+        BUILTINS_1 => &ONE,
+        BUILTINS_2 => &TWO,
+        _ => &THREE,
+    };
     cell.get_or_init(|| {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vectors");
         let text = std::fs::read_to_string(dir.join(file)).unwrap();
@@ -64,20 +79,26 @@ pub fn lean_2() -> Hash {
     built(BUILTINS_2).0
 }
 
+/// The language of 4.38.0-rc2's built-ins.
+fn lean_3() -> Hash {
+    built(BUILTINS_3).0
+}
+
 /// The export of the built-ins whose summary `file` is translated with, if it isn't one.
 fn with_of(file: &str) -> Option<&'static str> {
     match file {
-        BUILTINS_1 | BUILTINS_2 => None,
+        BUILTINS_1 | BUILTINS_2 | BUILTINS_3 => None,
         f if RELEASE_2_EXPORTS.contains(&f) => Some(BUILTINS_2),
+        f if RELEASE_3_EXPORTS.contains(&f) => Some(BUILTINS_3),
         _ => Some(BUILTINS_1),
     }
 }
 
 fn builtins_of(file: &str) -> &'static str {
-    with_of(file).unwrap_or(if file == BUILTINS_2 {
-        BUILTINS_2
-    } else {
-        BUILTINS_1
+    with_of(file).unwrap_or(match file {
+        BUILTINS_2 => BUILTINS_2,
+        BUILTINS_3 => BUILTINS_3,
+        _ => BUILTINS_1,
     })
 }
 
@@ -96,13 +117,17 @@ fn with_builtins<'a>(translations: &[&'a str]) -> Vec<&'a str> {
 
 /// The release that checks an object of `language`, and the checker's language.
 fn checker(language: &Hash) -> (lean4::Release, Hash) {
-    let ((name, commit), l) = if *language == lean_2() {
-        (RELEASE_2, lean_2())
+    let facts_base = Object::Language(lean4::base(lean4::Family::Facts)).content_hash();
+    let ((name, commit), l, format) = if *language == lean_2() {
+        (RELEASE_2, lean_2(), "3.1.0")
+    } else if *language == lean_3() || *language == facts_base {
+        (RELEASE_3, lean_3(), FORMAT_3)
     } else {
-        (RELEASE_1, lean())
+        (RELEASE_1, lean(), "3.1.0")
     };
     (
         lean4::Release {
+            format: format.into(),
             name: name.into(),
             commit: commit.into(),
         },
@@ -254,6 +279,9 @@ fn composition_vector(
         let export = export.ok();
         v["release"] = json!(release.name);
         v["commit"] = json!(release.commit);
+        if release.format != "3.1.0" {
+            v["format"] = json!(release.format);
+        }
         v["language"] = json!(language.to_string());
         v["export_sha256"] = json!(export.as_ref().map(|e| export_sha256(&e.formed)));
         if let Some(e) = export {
@@ -332,7 +360,10 @@ fn term(b: &mut TableBuilder, t: &T) -> usize {
             Expr::Forall(ty, body)
         }
         T::Nat(n) => Expr::Nat((*n).into(), builtin("Nat")),
-        T::Str(s) => Expr::Str((*s).into(), builtin("String.ofList"), builtin("Char.ofNat")),
+        T::Str(s) => Expr::Str(
+            (*s).into(),
+            vec![builtin("String.ofList"), builtin("Char.ofNat")],
+        ),
     };
     b.expr(e)
 }
@@ -341,6 +372,7 @@ fn expr(t: &T, uparams: u64) -> Kernel {
     let mut b = TableBuilder::default();
     term(&mut b, t);
     Kernel {
+        facts: None,
         table: b.finish(uparams),
         item: Item::Expr,
     }
@@ -571,7 +603,9 @@ fn export_sha256(export: &str) -> String {
 }
 
 /// The exports that Lean accepted, by vector name, as `tools/lean4/Check.lean` reports.
-const REJECTED_BY_LEAN: [&str; 3] = [
+const REJECTED_BY_LEAN: [&str; 5] = [
+    "facts: a type that Lean's kernel finds has no eta, with the fact that it has",
+    "facts: a recursive type with the fact that it isn't",
     "a construction whose term doesn't have its goal's type",
     "a construction that cites a goal, filled by a construction that doesn't satisfy it",
     "a definition whose value doesn't have its type",
@@ -595,7 +629,11 @@ fn definition_vector_of(
     let Some(Object::Definition(def)) = all.get(&d) else {
         panic!("{name}")
     };
-    let (release, language) = checker(&def.language);
+    let (release, mut language) = checker(&def.language);
+    // The checker's language, if the vector has one of its own.
+    if let Some(l) = objects.iter().find(|o| matches!(o, Object::Language(_))) {
+        language = l.content_hash();
+    }
     let export = lean4::export_definition(&d, &all, &release, &language).ok();
     let mut v = json!({
         "name": name,
@@ -607,6 +645,9 @@ fn definition_vector_of(
         "language": language.to_string(),
         "export_sha256": export.as_ref().map(|e| export_sha256(&e.formed)),
     });
+    if release.format != "3.1.0" {
+        v["format"] = json!(release.format);
+    }
     if let Some(e) = export {
         let axioms = lean4::definition_axioms(&d, &all, &language).unwrap();
         assert_eq!(axioms.open, e.open, "{name}");
@@ -641,7 +682,7 @@ pub fn vectors(dir: &Path) -> Json {
         translation(dir, "lean4/annotations.ndjson"),
     );
     pool.insert("lean4/names.ndjson", translation(dir, "lean4/names.ndjson"));
-    for file in RELEASE_2_EXPORTS {
+    for file in RELEASE_2_EXPORTS.into_iter().chain(RELEASE_3_EXPORTS) {
         pool.insert(file, translation(dir, file));
     }
     let builtins = &pool["lean4/builtins.ndjson"];
@@ -1145,6 +1186,7 @@ pub fn vectors(dir: &Path) -> Json {
     out.push(definition_vector(
         "a definition that cites a goal",
         &kdefinition(&Kernel {
+            facts: None,
             table: {
                 let mut b = TableBuilder::default();
                 term(&mut b, &c("Nat"));
@@ -1173,6 +1215,7 @@ pub fn vectors(dir: &Path) -> Json {
         },
     ));
     let self_def = Kernel {
+        facts: None,
         table: {
             let mut b = TableBuilder::default();
             term(&mut b, &c("Nat"));
@@ -1335,6 +1378,7 @@ pub fn vectors(dir: &Path) -> Json {
         ),
     );
     let double = Kernel {
+        facts: None,
         table: {
             let mut b = TableBuilder::default();
             let ty = T::Forall(Box::new(c("Nat")), Box::new(c("Nat")));
@@ -1366,6 +1410,7 @@ pub fn vectors(dir: &Path) -> Json {
             .position(|e| matches!(e, Expr::Lam(..)))
             .unwrap();
         Kernel {
+            facts: None,
             item: Item::Def {
                 ty,
                 value,
@@ -1397,6 +1442,7 @@ pub fn vectors(dir: &Path) -> Json {
         ),
     );
     let cheat = Kernel {
+        facts: None,
         table: expr(&eq_nat(nat("2"), nat("3")), 0).table,
         item: Item::Axiom {
             name: dotted_name("cheat"),
@@ -1406,6 +1452,7 @@ pub fn vectors(dir: &Path) -> Json {
     let cheat = {
         let ty = cheat.table.exprs.len() - 1;
         Kernel {
+            facts: None,
             item: Item::Axiom {
                 name: dotted_name("cheat"),
                 ty,
@@ -1439,6 +1486,7 @@ pub fn vectors(dir: &Path) -> Json {
     ));
     let ill_typed = {
         let k = Kernel {
+            facts: None,
             table: {
                 let mut b = TableBuilder::default();
                 term(&mut b, &T::Forall(Box::new(c("Nat")), Box::new(c("Nat"))));
@@ -1463,6 +1511,7 @@ pub fn vectors(dir: &Path) -> Json {
             .position(|e| matches!(e, Expr::Const(..)))
             .unwrap();
         let k = Kernel {
+            facts: None,
             item: Item::Def {
                 ty,
                 value,
@@ -1775,31 +1824,42 @@ pub fn vectors(dir: &Path) -> Json {
         })
         .collect();
     // Each release's language is the table of its built-ins' references.
-    for file in [BUILTINS_1, BUILTINS_2] {
+    for (file, format) in [
+        (BUILTINS_1, "3.1.0"),
+        (BUILTINS_2, "3.1.0"),
+        (BUILTINS_3, FORMAT_3),
+    ] {
         let (l, t) = built(file);
         let table = lean4::table_in(&t.objects, l).unwrap();
-        assert_eq!(table.len(), lean4::builtins::NAMES.len());
+        assert_eq!(table.len(), lean4::builtins::names(format).len());
         for b in &table {
             assert_eq!(named(t, &b.name), b.reference, "{}", b.name);
         }
     }
 
+    facts::vectors(&pool, &mut out, &mut compositions, &mut definitions);
+
     json!({
-        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language`, an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `exports`, translating the export `export` (its text), with the references of the translation of `with`, MUST be refused exactly if `refused` is true. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows. For each of `machines`, the machine that a runner reads from the construction `program` (Section 10.4) MUST be the `term` of the construction `machine`, or the construction MUST be refused if `machine` is null. For each of `splits` (Section 10.5), the obligation of the machine `m`, the `term` of the construction `machine`, against the goal `goal` MUST be the goal `obligation`, whose content hash is `obligation_hash`, and its sketch MUST be the construction `sketch`, whose content hash is `sketch_hash`; both MUST be refused if they are null, since `goal` is then no program goal.",
-        "family": encoded(&Object::LanguageFamily(lean4::family())),
-        "family_hash": Object::LanguageFamily(lean4::family()).content_hash().to_string(),
-        "base": encoded(&Object::Language(lean4::base())),
-        "base_hash": Object::Language(lean4::base()).content_hash().to_string(),
+        "description": "The Lean 4 language family (spec/languages/lean4.md). `family` and `base` are the hex of the family and of the base language, with their content hashes, `facts_family` and `facts_base` those of the family with facts (spec/languages/lean4-facts.md), and `languages` gives the content hash of the language of each release whose built-ins the vectors translate (Section 2). In `vectors`, each vector has a `goal`, a `construction` or a `definition`, each the hex of an object that is valid under spec/core.md. A vector is `valid` if its goal, its construction as a construction for its goal, or its definition is well-formed; an implementation MUST reject every other. In `compositions`, composition is given `construction`, checked against `goal`, the objects in `objects` and those that translating each export in `translations` makes, and `filling`, which maps the content hash of each cited goal it assigns to the content hash of a construction. Source composition (Section 6.1) MUST form exactly `module`, and kernel composition (Section 6.2), for the release `release` built from the commit `commit`, whose language is `language` and whose exports have the format version `format` (3.1.0 if there is none), an export whose SHA-256 is `export_sha256` (hex), or fail if it is null; `open` lists the content hashes of the cited goals that `filling` leaves open. `axioms` are the axioms involved beyond the built-in table's, other than those of the open cited goals, and `accepted` is whether Lean's kernel accepts the export, as tools/lean4/Check.lean reports. The exports themselves are not given: tools/lean4/exports.py writes them out. In `definitions`, kernel composition of the definition whose content hash is `definition`, given the objects in `objects` and those that translating each export in `translations` makes, MUST form an export whose SHA-256 is `export_sha256` for the release `release`, `commit` and `language` as in `compositions`, or fail if it is null; `axioms` and `accepted` are as in `compositions`, with the definition itself among the axioms if it is one, and `open` lists the content hashes of the cited goals that the constructions it cites by value leave open, each an axiom of its type. In `translations`, translating the export in the file `export` (relative to this directory), with the references of the translation of `with` if it is not null, MUST give the language whose content hash is `language` and make exactly the objects whose content hashes are `objects`, with the reference `refs` for each constant, and no translation for those in `untranslated`. In `exports`, translating the export `export` (its text), with the references of the translation of `with`, MUST be refused exactly if `refused` is true; where there are `refs` and `untranslated`, it MUST give those, as in `translations`. `fields` says what a number holds in fields that no release has, as if Appendix A of spec/languages/lean4-facts.md had them. `accepted` is null for an export with a field that no release reads. In `programs` (Section 10), `library` gives the reference of each constant of the library in the language of 4.35.0. For each of `goals`, the uses that a runner reads from the goal `goal` (Section 10.2) MUST be `uses`, each a signature's content hash with the names of its operations, or the goal MUST be refused as no program goal if `uses` is null. For each of `steps`, the goal that the machine `m`, the `term` of the construction `machine`, started with the datum `input` and resumed with each datum of `responses` (each the hex of its encoding), takes the action `action` next (`request`: the signature's content hash, the operation and the hex of the arguments; `halt`: the hex of the result) MUST be `goal`, and `accepted` is whether Lean's kernel accepts `@Eq.refl.{1} Action ⌜a⌝` against it, as the composition of the same name shows. For each of `machines`, the machine that a runner reads from the construction `program` (Section 10.4) MUST be the `term` of the construction `machine`, or the construction MUST be refused if `machine` is null. For each of `splits` (Section 10.5), the obligation of the machine `m`, the `term` of the construction `machine`, against the goal `goal` MUST be the goal `obligation`, whose content hash is `obligation_hash`, and its sketch MUST be the construction `sketch`, whose content hash is `sketch_hash`; both MUST be refused if they are null, since `goal` is then no program goal.",
+        "family": encoded(&Object::LanguageFamily(lean4::Family::Fixed.object())),
+        "family_hash": Object::LanguageFamily(lean4::Family::Fixed.object()).content_hash().to_string(),
+        "base": encoded(&Object::Language(lean4::base(lean4::Family::Fixed))),
+        "base_hash": Object::Language(lean4::base(lean4::Family::Fixed)).content_hash().to_string(),
+        "facts_family": encoded(&Object::LanguageFamily(lean4::Family::Facts.object())),
+        "facts_family_hash": Object::LanguageFamily(lean4::Family::Facts.object()).content_hash().to_string(),
+        "facts_base": encoded(&Object::Language(lean4::base(lean4::Family::Facts))),
+        "facts_base_hash": Object::Language(lean4::base(lean4::Family::Facts)).content_hash().to_string(),
         "languages": {
             RELEASE_1.0: lean().to_string(),
             RELEASE_2.0: lean_2().to_string(),
+            RELEASE_3.0: lean_3().to_string(),
         },
         "vectors": out,
         "compositions": compositions,
         "definitions": definitions,
         "programs": programs,
         "translations": translations,
-        "exports": exports(),
+        "exports": exports().into_iter().chain(facts::exports()).collect::<Vec<_>>(),
     })
 }
 
@@ -1835,6 +1895,7 @@ fn subexpr(table: &kernel::Table, e: usize, f: impl Fn(Ref) -> Ref) -> Kernel {
     let n = t.exprs.len() - 1;
     let (levels, exprs) = kernel::canonical(&t, &[n]);
     Kernel {
+        facts: None,
         table: kernel::Table {
             uparams: t.uparams,
             levels,
@@ -1847,7 +1908,7 @@ fn subexpr(table: &kernel::Table, e: usize, f: impl Fn(Ref) -> Ref) -> Kernel {
 fn programs_vectors(pool: &BTreeMap<&str, Translation>, compositions: &mut Vec<Json>) -> Json {
     use cronch_protocol::lean4::programs::{self, Action, Library};
     let t = &pool["lean4/programs.ndjson"];
-    let library = Library::new(lean(), |n| programs_ref(t, n)).unwrap();
+    let library = Library::new(lean4::Family::Fixed, lean(), |n| programs_ref(t, n)).unwrap();
     let def_ref = |n: &str| programs_ref(t, n).unwrap();
     // The constructions of the translated theorems, by goal.
     let mut objects: BTreeMap<Hash, Object> = pool["lean4/builtins.ndjson"].objects.clone();
@@ -2213,6 +2274,7 @@ fn kernel_app(f: Ref, levels: Vec<u64>, args: Vec<Ref>, last: &Kernel) -> Kernel
     let t = b.finish(0);
     let (levels, exprs) = kernel::canonical(&t, &[root]);
     Kernel {
+        facts: None,
         table: kernel::Table {
             uparams: 0,
             levels,

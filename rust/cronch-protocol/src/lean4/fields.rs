@@ -1,0 +1,75 @@
+//! What each field of an export's declarations holds, as the structures of Lean's kernel type it
+//! (spec/languages/lean4-facts.md, Appendix A). `tools/lean4/Fields.lean` prints it for a release.
+
+/// What a number in a field is, or `Other` for a field that holds no numbers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Holds {
+    /// A count.
+    Nat,
+    /// The number of a name, that of a constant.
+    Name,
+    /// The number of a level.
+    Level,
+    /// The number of an expression.
+    Expr,
+    Other,
+}
+
+pub const FIELDS: &[(&str, Holds)] = &[
+    ("axiom.isUnsafe", Holds::Other),
+    ("axiom.levelParams", Holds::Name),
+    ("axiom.name", Holds::Name),
+    ("axiom.type", Holds::Expr),
+    ("ctors.cidx", Holds::Nat),
+    ("ctors.induct", Holds::Name),
+    ("ctors.isUnsafe", Holds::Other),
+    ("ctors.levelParams", Holds::Name),
+    ("ctors.name", Holds::Name),
+    ("ctors.numFields", Holds::Nat),
+    ("ctors.numParams", Holds::Nat),
+    ("ctors.type", Holds::Expr),
+    ("def.all", Holds::Name),
+    ("def.hints", Holds::Other),
+    ("def.levelParams", Holds::Name),
+    ("def.name", Holds::Name),
+    ("def.safety", Holds::Other),
+    ("def.type", Holds::Expr),
+    ("def.value", Holds::Expr),
+    ("opaque.all", Holds::Name),
+    ("opaque.isUnsafe", Holds::Other),
+    ("opaque.levelParams", Holds::Name),
+    ("opaque.name", Holds::Name),
+    ("opaque.type", Holds::Expr),
+    ("opaque.value", Holds::Expr),
+    ("quot.kind", Holds::Other),
+    ("quot.levelParams", Holds::Name),
+    ("quot.name", Holds::Name),
+    ("quot.type", Holds::Expr),
+    ("recs.all", Holds::Name),
+    ("recs.isUnsafe", Holds::Other),
+    ("recs.k", Holds::Other),
+    ("recs.levelParams", Holds::Name),
+    ("recs.name", Holds::Name),
+    ("recs.numIndices", Holds::Nat),
+    ("recs.numMinors", Holds::Nat),
+    ("recs.numMotives", Holds::Nat),
+    ("recs.numParams", Holds::Nat),
+    ("recs.rules", Holds::Other),
+    ("recs.type", Holds::Expr),
+    ("types.all", Holds::Name),
+    ("types.ctors", Holds::Name),
+    ("types.hasEta", Holds::Other),
+    ("types.hasLargeElim", Holds::Other),
+    ("types.hasProjections", Holds::Other),
+    ("types.isImpredicative", Holds::Other),
+    ("types.isK", Holds::Other),
+    ("types.isRec", Holds::Other),
+    ("types.isReflexive", Holds::Other),
+    ("types.isUnsafe", Holds::Other),
+    ("types.levelParams", Holds::Name),
+    ("types.name", Holds::Name),
+    ("types.numIndices", Holds::Nat),
+    ("types.numNested", Holds::Nat),
+    ("types.numParams", Holds::Nat),
+    ("types.type", Holds::Expr),
+];

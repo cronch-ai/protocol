@@ -5,7 +5,9 @@ their parts put back together. The lean4 format has a fixed place for two of the
 dropped one of the two and added five, so its types can't be written. This doc proposes that an
 object carry every such fact by name, so that the next one needs no new format.
 
-**Status: proposed, for Nolan to review. Nothing is built but the model.**
+**Status: built, as the family of `spec/languages/lean4-facts.md`.** Building it showed two more things
+that 4.38 needs, which are in that family too: its kernel finds more constants by name (`ByteArray`,
+`UInt8.ofNat`), and it has byte array literals. The model below runs on the tree before that, `c72ef05`.
 
 ## The rule
 

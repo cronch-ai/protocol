@@ -1,10 +1,12 @@
 /-
 Adapted from Lean 4.35.0 `Lean/Replay.lean` and `LeanChecker.lean`.
 Copyright (c) 2023 Kim Morrison. Released under Apache 2.0.
-The change: literal built-ins are replayed first.
+The changes: literal built-ins are replayed first, and the kernel is told each fact of a type that
+its release asks for, whichever they are.
 -/
 import Lean.CoreM
 import Lean.AddDecl
+import Lean.Elab.Term
 import Lean.Util.FoldConsts
 import LeanExport.Parse
 import Lean.Data.Json
@@ -43,6 +45,24 @@ def addDecl (d : Declaration) : M Unit := do
   match (← get).env.addDeclCore 0 0 d (cancelTk? := none) with
   | .ok env => modify fun s => { s with env := env }
   | .error ex => throwKernelException ex
+
+/-- The fields of `InductiveType` in this release besides a type's name, type and constructors:
+the facts that its kernel is told of a type. None before 4.38. -/
+def toldFacts (env : Lean.Environment) : Array Name :=
+  (getStructureFields env ``InductiveType).filter (· ∉ [`name, `type, `ctors])
+
+/-- `inductiveType% val ctors`: what the kernel is told of the type `val`, with each told fact from
+the field of `InductiveVal` of the same name. A fact without one doesn't compile. -/
+elab "inductiveType% " val:term:max ctors:term:max : term => do
+  let facts ← (toldFacts (← getEnv)).mapM fun f =>
+    `(Parser.Term.structInstField| $(mkIdent f):ident := $(mkIdent (``InductiveVal ++ f)) $val)
+  let fields := #[← `(Parser.Term.structInstField| name := ($val).name),
+    ← `(Parser.Term.structInstField| type := ($val).type),
+    ← `(Parser.Term.structInstField| ctors := $ctors)] ++ facts
+  Elab.Term.elabTerm (← `({ $fields,* : InductiveType })) none
+
+/-- Whether this release's kernel is told facts of a type. -/
+elab "tellsFacts%" : term => return toExpr !(toldFacts (← getEnv)).isEmpty
 
 mutual
 /--
@@ -97,10 +117,15 @@ partial def replayConstant (name : Name) : M Unit := do
             for ctor in ctors do
               replayConstants ctor.getUsedConstantsAsSet
           let types : List InductiveType := ctorInfo.map fun ⟨ci, ctors⟩ =>
-            { name := ci.name
-              type := ci.type
-              ctors := ctors.map fun ci => { name := ci.name, type := ci.type } }
+            let val := ci.inductiveVal!
+            let ctors : List Constructor := ctors.map fun ci => { name := ci.name, type := ci.type }
+            inductiveType% val ctors
           addDecl (Declaration.inductDecl lparams nparams types false)
+          -- As that release's own checker does: the rest, which the kernel finds, must be the same.
+          if tellsFacts% then
+            for ci in all do
+              unless (← get).env.find? ci.name == some ci do
+                throw <| .userError s!"Invalid inductive type {ci.name}"
         -- We postpone checking constructors,
         -- and at the end make sure they are identical
         -- to the constructors generated when we replay the inductives.
@@ -168,7 +193,8 @@ def replay (newConstants : Std.HashMap Name ConstantInfo) (env : Kernel.Environm
   let (_, s) ← StateRefT'.run (s := { env, remaining }) do
     ReaderT.run (r := { newConstants }) do
       -- Literals unfold to these built-ins, which `getUsedConstants` does not see.
-      for n in [`Nat, `Char.ofNat, `String.ofList] do
+      -- The last three are those of a string's bytes, since 4.38.
+      for n in [`Nat, `Char.ofNat, `String.ofList, `String, `ByteArray, `UInt8.ofNat] do
         replayConstant n
       for n in remaining do
         replayConstant n

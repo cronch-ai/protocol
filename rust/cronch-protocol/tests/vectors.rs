@@ -998,6 +998,50 @@ fn export_sha256(export: &str) -> String {
         .collect()
 }
 
+/// The tables of spec/languages/lean4-facts.md's appendices are those of the crate.
+#[cfg(feature = "lean4")]
+#[test]
+fn lean4_facts_tables() {
+    use cronch_protocol::lean4::{builtins::LATER, fields::Holds, fields::FIELDS};
+    let spec = std::fs::read_to_string(root().join("spec/languages/lean4-facts.md")).unwrap();
+    let (_, spec) = spec.split_once("## Appendix A.").unwrap();
+    let (fields, built_ins) = spec.split_once("## Appendix B.").unwrap();
+    let rows = |text: &str| -> Vec<Vec<String>> {
+        text.lines()
+            .filter(|l| l.starts_with("| `"))
+            .map(|l| {
+                l.trim_matches('|')
+                    .split('|')
+                    .map(|c| c.trim().replace('`', ""))
+                    .collect()
+            })
+            .collect()
+    };
+    let holds = |h: &Holds| match h {
+        Holds::Other => None,
+        h => Some(format!("{h:?}")),
+    };
+    let known: Vec<_> = FIELDS
+        .iter()
+        .map(|(f, h)| (f.to_string(), holds(h)))
+        .collect();
+    let stated: Vec<_> = rows(fields)
+        .into_iter()
+        .map(|r| {
+            (
+                r[0].clone(),
+                Some(r[1].clone()).filter(|k| k != "Bool" && k != "Other"),
+            )
+        })
+        .collect();
+    assert_eq!(known, stated);
+    let known: Vec<_> = LATER
+        .iter()
+        .map(|(since, n, role)| vec![n.to_string(), role.as_str().into(), format!("3.{since}.0")])
+        .collect();
+    assert_eq!(known, rows(built_ins));
+}
+
 #[cfg(feature = "lean4")]
 #[test]
 fn lean4() {
@@ -1020,6 +1064,10 @@ fn lean4() {
         export: String,
         with: String,
         refused: bool,
+        #[serde(default)]
+        fields: BTreeMap<String, String>,
+        refs: Option<BTreeMap<String, serde_json::Value>>,
+        untranslated: Option<Vec<String>>,
     }
 
     #[derive(Deserialize)]
@@ -1030,6 +1078,7 @@ fn lean4() {
         translations: Vec<String>,
         release: String,
         commit: String,
+        format: Option<String>,
         language: String,
         export_sha256: Option<String>,
         axioms: Option<Vec<String>>,
@@ -1057,6 +1106,7 @@ fn lean4() {
         open: Option<Vec<String>>,
         release: Option<String>,
         commit: Option<String>,
+        format: Option<String>,
         language: Option<String>,
         export_sha256: Option<String>,
         axioms: Option<Vec<String>>,
@@ -1128,15 +1178,42 @@ fn lean4() {
         pool.insert(t.export.clone(), made);
     }
     for e in &file.exports {
-        let made = lean4::translate::Export::parse(&e.export)
+        let fields = e.fields.iter().map(|(f, holds)| {
+            let holds = match holds.as_str() {
+                "Nat" => lean4::fields::Holds::Nat,
+                "Name" => lean4::fields::Holds::Name,
+                "Level" => lean4::fields::Holds::Level,
+                _ => lean4::fields::Holds::Expr,
+            };
+            (f.clone(), holds)
+        });
+        let made = lean4::translate::Export::parse_with(&e.export, fields.collect())
             .and_then(|x| lean4::translate::translate_language(&x, &pool[&e.with].refs));
         assert_eq!(made.is_err(), e.refused, "export: {}", e.name);
+        if let (Some(refs), Ok((_, made))) = (&e.refs, made) {
+            let found: BTreeMap<String, serde_json::Value> = made
+                .refs
+                .iter()
+                .map(|(n, r)| (lean4_dotted(n), lean4_ref(r)))
+                .collect();
+            assert_eq!(&found, refs, "refs: {}", e.name);
+            let found: Vec<String> = made.untranslated.iter().map(lean4_dotted).collect();
+            assert_eq!(Some(found), e.untranslated, "untranslated: {}", e.name);
+        }
     }
     // Each release's language has the table of its built-ins' references.
     for t in file.translations.iter().filter(|t| t.with.is_none()) {
         let made = &pool[&t.export];
         let table = lean4::table_in(&made.objects, &t.language.parse().unwrap()).unwrap();
-        assert_eq!(table.len(), lean4::builtins::NAMES.len());
+        let first = made.objects.get(&t.language.parse().unwrap());
+        let Some(Object::Language(l)) = first else {
+            panic!("no language: {}", t.export)
+        };
+        let format = match lean4::Family::of(l).unwrap() {
+            lean4::Family::Fixed => "3.1.0",
+            lean4::Family::Facts => "3.2.0",
+        };
+        assert_eq!(table.len(), lean4::builtins::names(format).len());
         for b in &table {
             let name: lean4::Name = b
                 .name
@@ -1192,6 +1269,7 @@ fn lean4() {
             continue;
         };
         let release = lean4::Release {
+            format: v.format.clone().unwrap_or("3.1.0".into()),
             name: release,
             commit: v.commit.clone().unwrap(),
         };
@@ -1241,6 +1319,7 @@ fn lean4() {
             objects.insert(o.content_hash(), o);
         }
         let release = lean4::Release {
+            format: v.format.clone().unwrap_or("3.1.0".into()),
             name: v.release.clone(),
             commit: v.commit.clone(),
         };
@@ -1810,7 +1889,12 @@ fn lean4_programs(file: &serde_json::Value) {
             _ => panic!("{n}"),
         })
     };
-    let library = Library::new(hash(&file["languages"]["4.35.0"]), reference).unwrap();
+    let library = Library::new(
+        cronch_protocol::lean4::Family::Fixed,
+        hash(&file["languages"]["4.35.0"]),
+        reference,
+    )
+    .unwrap();
     let data = |v: &serde_json::Value| cbor::decode(&unhex(v.as_str().unwrap())).unwrap();
     let goal = |v: &serde_json::Value| match Object::decode(&unhex(v.as_str().unwrap())).unwrap() {
         Object::Goal(g) => g,

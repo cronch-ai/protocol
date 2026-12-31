@@ -62,7 +62,7 @@ fn main() {
     let (l, made) =
         translate::translate_language(&export, &fixed).unwrap_or_else(|e| fail(&format!("{e:?}")));
     let language = Object::Language(l).content_hash();
-    let base = Object::Language(lean4::base()).content_hash();
+    let base = Object::Language(lean4::base(export.family())).content_hash();
     if linked.iter().any(|h| *h != language.to_string()) {
         fail::<()>("a summary in another language than the built-ins make");
     }
