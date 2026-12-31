@@ -68,8 +68,8 @@ fn main() {
     }
     let out = std::path::Path::new(&args[1]);
     std::fs::create_dir_all(out).unwrap_or_else(|_| fail(&args[1]));
-    let mut objects = Map::new();
-    for (h, o) in &made.objects {
+    // Writes an object, and says what it links to.
+    let write = |(h, o): &(&Hash, &Object)| -> (String, Value) {
         let file = out.join(h.to_string());
         std::fs::write(&file, o.encode()).unwrap_or_else(|_| fail(&file.display().to_string()));
         let links: Vec<Value> = o
@@ -78,8 +78,23 @@ fn main() {
             .filter(|l| **l != language && **l != base)
             .map(|l| Value::from(l.to_string()))
             .collect();
-        objects.insert(h.to_string(), links.into());
-    }
+        (h.to_string(), links.into())
+    };
+    let all: Vec<(&Hash, &Object)> = made.objects.iter().collect();
+    let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(8));
+    let objects: Map<String, Value> = std::thread::scope(|s| {
+        let parts: Vec<_> = all
+            .chunks(all.len().div_ceil(threads).max(1))
+            .map(|part| s.spawn(move || part.iter().map(write).collect::<Vec<_>>()))
+            .collect();
+        parts
+            .into_iter()
+            .flat_map(|p| {
+                p.join()
+                    .unwrap_or_else(|_| fail("a thread that writes objects"))
+            })
+            .collect()
+    });
     let refs: Map<String, Value> = made
         .refs
         .iter()
@@ -94,6 +109,8 @@ fn main() {
         "untranslated": untranslated,
     });
     println!("{summary}");
+    // Freeing every object one by one would take longer than writing the summary.
+    exit(0);
 }
 
 fn fail<T>(what: &str) -> T {
