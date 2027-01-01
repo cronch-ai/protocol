@@ -1,11 +1,17 @@
 # Checkers made of checkers
 
-A Lean answer is accepted only if two things hold: Lean's kernel takes the proof term at the goal's
-type, and the term rests on no axiom beyond the three of the built-in table (`propext`,
-`Quot.sound`, `Classical.choice`), so not on `sorry` (`spec/languages/lean4.md`, Section 7.2,
-conditions 1 and 2; Section 7.1, condition 4, for source form). A node may run these as two
-programs, a kernel K and an axioms check A, and needs to say "both must pass". A caller may ask
-for another set for its own solve. This doc settles how a set of checkers is named.
+Take one node's choice as the example: cronch.org accepts a Lean answer only if two things hold.
+Lean's kernel takes the proof term at the goal's type, and the term rests on no axiom beyond the
+three of the built-in table (`propext`, `Quot.sound`, `Classical.choice`), so not on `sorry`
+(`spec/languages/lean4.md`, Section 7.2, conditions 1 and 2; Section 7.1, condition 4, for source
+form). It runs these as two programs, a kernel K and an axioms check A, and needs to say "both must
+pass". Another node may trust another set, and a caller may ask for another set for its own solve.
+This doc settles how a set of checkers is named.
+
+**No default per language.** The protocol names no checker, or set of checkers, as a language's
+default, and this doc adds none. Which rule a node trusts for a language is that node's choice
+(core Section 4.5), the same as which signers it trusts. "Default" below always means one node's
+own setting.
 
 ## What it decides
 
