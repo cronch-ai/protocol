@@ -38,7 +38,7 @@ pub const HEAD_PREFIX: &[u8; 24] = b"cronch/exchange/v1/head\0";
 pub const KEY_LEN: usize = 32;
 pub const TAG_LEN: usize = 16;
 
-/// The checkers whose verdicts a bounty accepts for one language, each named by the content hash
+/// The checkers whose results a bounty accepts for one language, each named by the content hash
 /// of its program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Rule {
@@ -120,30 +120,45 @@ impl Posting {
         self.checkers.get(language)
     }
 
-    /// Whether the answer `construction` to `goal` is accepted by the check runs among `runs`
-    /// that a key in `holder` signed: the keys of the offer's holder.
+    /// Whether the answer `construction` to `goal` is accepted by the check receipts among
+    /// `objects` that a key in `holder` signed: the keys of the offer's holder. A check run is read
+    /// as the check receipt it stands for.
     #[cfg(feature = "crypto")]
     pub fn accepts(
         &self,
         goal: &crate::object::Goal,
         construction: &Hash,
-        runs: &[crate::object::CheckRun],
+        objects: &[crate::object::Object],
         holder: &[Key],
     ) -> bool {
-        use crate::object::Verdict;
+        use crate::object::{CheckResult, Object};
         let Some(rule) = self.rule(&goal.language) else {
             return false;
         };
         let goal = goal.content_hash();
         let (mut passed, mut failed) = (BTreeSet::new(), BTreeSet::new());
-        for run in runs {
-            let counted = run.construction == *construction
-                && run.goal == goal
-                && signed::verify_check_run(run).is_ok_and(|key| holder.contains(&key));
-            if counted {
-                match run.verdict {
-                    Verdict::Passed => passed.insert(run.checker),
-                    Verdict::Failed => failed.insert(run.checker),
+        for object in objects {
+            let (about, checker, result, signer) = match object {
+                Object::CheckReceipt(r) => (
+                    (r.construction, r.goal),
+                    r.checker,
+                    r.result,
+                    signed::verify_check_receipt(r),
+                ),
+                Object::CheckRun(r) => (
+                    (r.construction, r.goal),
+                    r.checker,
+                    r.verdict,
+                    signed::verify_check_run(r),
+                ),
+                _ => continue,
+            };
+            let trusted =
+                about == (*construction, goal) && signer.is_ok_and(|key| holder.contains(&key));
+            if trusted {
+                match result {
+                    CheckResult::Passed => passed.insert(checker),
+                    CheckResult::Failed => failed.insert(checker),
                 };
             }
         }

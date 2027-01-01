@@ -184,6 +184,18 @@ fn migrate_0157(bytes: &[u8], mappings: &Migrations) -> Result<Vec<u8>> {
             remap_value(&mut definition.body, &mappings.objects);
             Ok(Object::Definition(definition).encode())
         }
+        Object::CheckReceipt(mut receipt) => {
+            let changed = remap_hash(&mut receipt.construction, &mappings.objects)
+                | remap_hash(&mut receipt.goal, &mappings.objects)
+                | remap_hash(&mut receipt.checker, &mappings.objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed check receipt cannot be re-encoded; retain it as historical evidence and re-run the checker",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
+        }
         Object::CheckRun(mut run) => {
             let changed = remap_hash(&mut run.construction, &mappings.objects)
                 | remap_hash(&mut run.goal, &mappings.objects)
@@ -263,6 +275,18 @@ fn migrate_0164(bytes: &[u8], mappings: &Migrations) -> Result<Vec<u8>> {
             remap_hash(&mut definition.language, &objects);
             remap_value(&mut definition.body, &objects);
             Ok(Object::Definition(definition).encode())
+        }
+        Object::CheckReceipt(mut receipt) => {
+            let changed = remap_hash(&mut receipt.construction, &objects)
+                | remap_hash(&mut receipt.goal, &objects)
+                | remap_hash(&mut receipt.checker, &objects);
+            if changed {
+                return Err(js_sys::Error::new(
+                    "a signed check receipt cannot be re-encoded; retain it as historical evidence and re-run the checker",
+                )
+                .into());
+            }
+            Ok(bytes.to_vec())
         }
         Object::CheckRun(mut run) => {
             let changed = remap_hash(&mut run.construction, &objects)

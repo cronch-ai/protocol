@@ -36,12 +36,12 @@ under the core, and tests only the extension. An implementation of the extension
 - reject each invalid vector, with `error`: `invalid` if the data violates the encoding profile
   or the extension's CDDL, `signature` if a signature does not verify, and `audience` if the
   data names an audience that is not a key of the receiver;
-- for each valid vector in `signed-v1-check-runs.json`, a check run, compute the signed bytes
-  given in `signed_bytes`, verify every signature under the key given in `key`, and compute the
-  content hash given in `hash`. An implementation that signs MUST also produce the signatures in
-  the vector, as for `signed-v1.json`;
-- find that the signatures of each invalid vector in `signed-v1-check-runs.json` do not verify,
-  with `error`: `invalid` if the content of `signed` violates the encoding profile or the
+- for each valid vector in `signed-v1-check-receipts.json`, a check receipt or a check run,
+  compute the signed bytes given in `signed_bytes`, verify every signature under the key given in
+  `key`, and compute the content hash given in `hash`. An implementation that signs MUST also
+  produce the signatures in the vector, as for `signed-v1.json`;
+- find that the signatures of each invalid vector in `signed-v1-check-receipts.json` do not
+  verify, with `error`: `invalid` if the content of `signed` violates the encoding profile or the
   extension's CDDL, and `signature` if a signature does not verify.
 
 An implementation of a language definition in `spec/languages/` MUST process each vector in the

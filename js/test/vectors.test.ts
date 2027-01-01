@@ -31,6 +31,18 @@ test("cbor.json", () => {
   }
 });
 
+test("signed-v1-check-receipts.json: a check run is read as a check receipt", () => {
+  for (const v of load("signed-v1-check-receipts.json")) {
+    const object = cronch.decodeObject(unhex(v.hex));
+    if (v.valid) {
+      assert.equal(cronch.verifyCheckReceipt(object), v.key, `key: ${v.name}`);
+      assert.equal(cronch.contentHash(object), v.hash, `hash: ${v.name}`);
+    } else {
+      rejection(() => cronch.verifyCheckReceipt(object));
+    }
+  }
+});
+
 test("objects.json", () => {
   for (const v of load("objects.json")) {
     const bytes = unhex(v.hex);

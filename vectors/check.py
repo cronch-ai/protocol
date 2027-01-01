@@ -266,13 +266,23 @@ def check_definition(m):
     check_form(m["body"])
 
 
-def check_check_run(m):
-    fields(m, "check_run", ("construction", "goal", "checker", "verdict", "signed"))
+# The field that holds a check receipt's result, in each of its forms (core, Section 4.5): a check
+# run is the form that earlier versions of the protocol wrote.
+RESULT_FIELD = {"check_receipt": "result", "check_run": "verdict"}
+
+
+def check_check_receipt(m, kind="check_receipt"):
+    result = RESULT_FIELD[kind]
+    fields(m, kind, ("construction", "goal", "checker", result, "signed"))
     for key in ("construction", "goal", "checker"):
         check_link(m[key], key)
-    if m["verdict"] not in ("passed", "failed"):
-        raise Invalid("a verdict is passed or failed")
+    if m[result] not in ("passed", "failed"):
+        raise Invalid(f"a {result} is passed or failed")
     check_bytes(m["signed"])
+
+
+def check_check_run(m):
+    check_check_receipt(m, "check_run")
 
 
 def check_tool(m):
@@ -287,7 +297,7 @@ def check_tool(m):
 OBJECTS = {
     "language_family": check_language_family, "language": check_language, "tool": check_tool,
     "goal": check_goal, "construction": check_construction, "definition": check_definition,
-    "check_run": check_check_run}
+    "check_receipt": check_check_receipt, "check_run": check_check_run}
 
 
 def check_object(m):
@@ -582,13 +592,13 @@ def check_reuse_message(envelope):
     elif part["type"] == "reuse/v1:matches":
         fields(part, "reuse/v1:matches", ("constructions",))
         check_hash_set(part["constructions"])
-    elif part["type"] == "reuse/v1:runs":
-        fields(part, "reuse/v1:runs", ("construction", "goal", "checker"))
+    elif part["type"] == "reuse/v1:receipts":
+        fields(part, "reuse/v1:receipts", ("construction", "goal", "checker"))
         for key in ("construction", "goal", "checker"):
             check_hash(part[key])
     elif part["type"] == "reuse/v1:found":
-        fields(part, "reuse/v1:found", ("runs",))
-        check_hash_set(part["runs"])
+        fields(part, "reuse/v1:found", ("receipts",))
+        check_hash_set(part["receipts"])
     else:
         raise Invalid("a reuse/v1 call or result that reuse-v1.md does not define")
 
@@ -598,14 +608,14 @@ def reuse_accepts(request, response):
     if payload["type"] != "response" or payload["request"] != multihash(encode(request)):
         return False
     asked = request["payload"].get("type")
-    ours = asked in ("reuse/v1:lookup", "reuse/v1:runs")
+    ours = asked in ("reuse/v1:lookup", "reuse/v1:receipts")
     kind = payload["result"]["type"]
     if kind == "failure":
         return True
     if kind == "reuse/v1:matches":
         return asked == "reuse/v1:lookup"
     if kind == "reuse/v1:found":
-        return asked == "reuse/v1:runs"
+        return asked == "reuse/v1:receipts"
     if ours:
         return False  # An extension call permits no other core result.
     return kind in OBJECTS or kind == "not_found"
@@ -652,8 +662,8 @@ def run_reuse(directory):
         for key in ("construction", "goal", "checker"):
             if key in v and text_form(part[key]) != v[key]:
                 failures.append(f"{name}: {key} differs")
-        if "runs" in v and [text_form(h) for h in part["runs"]] != v["runs"]:
-            failures.append(f"{name}: runs differ")
+        if "receipts" in v and [text_form(h) for h in part["receipts"]] != v["receipts"]:
+            failures.append(f"{name}: receipts differ")
     return len(vectors), failures
 
 
@@ -1185,10 +1195,12 @@ def mldsa_verify(public, message, signature, context=b""):
 # --- signed/v1
 
 SIGNED_PREFIX = b"cronch/signed/v1\x00"
+CHECK_RECEIPT_PREFIX = b"cronch/check-receipt/v1\x00"
 CHECK_RUN_PREFIX = b"cronch/check-run/v1\x00"
 TOOL_PREFIX = b"cronch/tool/v1\x00"
-# What the signatures of each signed object begin with (signed-v1, Sections 10 and 11).
-OBJECT_PREFIX = {"check_run": CHECK_RUN_PREFIX, "tool": TOOL_PREFIX}
+# What the signatures of each signed object begin with (signed-v1, Sections 10, 10.4 and 11).
+OBJECT_PREFIX = {
+    "check_receipt": CHECK_RECEIPT_PREFIX, "check_run": CHECK_RUN_PREFIX, "tool": TOOL_PREFIX}
 
 # Each algorithm's sizes of public key and signature, under its JOSE name.
 SIGNED_ALGORITHMS = {"Ed25519": (32, 64), "ML-DSA-65": (1952, 3309)}
@@ -1284,9 +1296,9 @@ def check_signed(envelope, receiver):
     return m["key"]
 
 
-def check_run_signed(run):
-    """The key and signatures in a check run's `signed`."""
-    m = decode(run["signed"])
+def object_signed(obj):
+    """The key and signatures in a check receipt's, a check run's or a tool's `signed`."""
+    m = decode(obj["signed"])
     if not isinstance(m, dict) or set(m) != {"key", "signature"}:
         raise Invalid("not a map of key and signature")
     check_signer_key(m["key"])
@@ -1294,29 +1306,31 @@ def check_run_signed(run):
     return m
 
 
-def check_run_signed_bytes(run):
-    """The prefix of its kind, then the check run or tool with signature removed from its `signed`."""
-    unsigned = {"key": check_run_signed(run)["key"]}
-    return OBJECT_PREFIX[run["type"]] + encode({**run, "signed": encode(unsigned)})
+def object_signed_bytes(obj):
+    """The prefix of its kind, then the object with signature removed from its `signed`."""
+    unsigned = {"key": object_signed(obj)["key"]}
+    return OBJECT_PREFIX[obj["type"]] + encode({**obj, "signed": encode(unsigned)})
 
 
-def check_run_signer(run):
-    """The signer's key, if the check run's signatures verify."""
-    m = check_run_signed(run)
-    if not verify_signatures(m["key"], check_run_signed_bytes(run), m["signature"]):
+def object_signer(obj):
+    """The signer's key, if the object's signatures verify."""
+    m = object_signed(obj)
+    if not verify_signatures(m["key"], object_signed_bytes(obj), m["signature"]):
         raise BadSignature()
     return m["key"]
 
 
-def check_run_outcome(b, kind="check_run"):
-    """None if the signatures of the check run (or tool) `b` verify, else why not."""
+def signed_object_outcome(b, kinds):
+    """None if `b` is an object of one of `kinds` whose signatures verify, else why not."""
     try:
-        run = decode(b)
-        OBJECTS[kind](run)
+        obj = decode(b)
+        if not isinstance(obj, dict) or obj.get("type") not in kinds:
+            raise Invalid("not an object of the file's kinds")
+        OBJECTS[obj["type"]](obj)
     except Invalid:
-        return f"not a valid {kind}"
+        return f"not a valid {' or '.join(kinds)}"
     try:
-        check_run_signer(run)
+        object_signer(obj)
     except BadSignature:
         return "signature"
     except Invalid:
@@ -1324,7 +1338,7 @@ def check_run_outcome(b, kind="check_run"):
     return None
 
 
-def run_check_runs(directory, file="signed-v1-check-runs.json", kind="check_run"):
+def run_signed_objects(directory, file, kinds):
     failures, total = [], 0
 
     def expect(condition, name, what):
@@ -1334,17 +1348,17 @@ def run_check_runs(directory, file="signed-v1-check-runs.json", kind="check_run"
     for v in json.loads((directory / file).read_text())["vectors"]:
         total += 1
         name, b = f"{file}: {v['name']}", bytes.fromhex(v["hex"])
-        result = check_run_outcome(b, kind)
+        result = signed_object_outcome(b, kinds)
         if not v["valid"]:
             expect(result == v["error"], name, f"outcome {result}, not {v['error']}")
             continue
         expect(result is None, name, f"rejected a valid vector ({result})")
         if result is not None:
             continue
-        run = decode(b)
-        m = check_run_signed(run)
-        message = check_run_signed_bytes(run)
-        expect(encode(m) == run["signed"], name, "signed re-encodes to different bytes")
+        obj = decode(b)
+        m = object_signed(obj)
+        message = object_signed_bytes(obj)
+        expect(encode(m) == obj["signed"], name, "signed re-encodes to different bytes")
         expect(message.hex() == v["signed_bytes"], name, "signed bytes differ")
         expect(key_text(m["key"]) == v["key"], name, "key differs")
         secret = secret_key(v["secret_key"])
@@ -1354,8 +1368,13 @@ def run_check_runs(directory, file="signed-v1-check-runs.json", kind="check_run"
     return total, failures
 
 
+def run_check_receipts(directory):
+    return run_signed_objects(
+        directory, "signed-v1-check-receipts.json", ("check_receipt", "check_run"))
+
+
 def run_tools(directory):
-    return run_check_runs(directory, "signed-v1-tools.json", "tool")
+    return run_signed_objects(directory, "signed-v1-tools.json", ("tool",))
 
 
 def extension_outcome(namespace, check, b):
@@ -1500,20 +1519,21 @@ def rule_met(offer, language, passed):
     return all(link.hash in passed for link in rule["all"])
 
 
-def accepts(offer, goal, construction, runs, holder):
-    """Whether the answer `construction` to `goal` is accepted by those of the check runs `runs`
-    whose signatures verify under a key in `holder` (exchange/v1, Acceptance)."""
-    goal_hash, verdicts = content_hash(goal), {"passed": set(), "failed": set()}
-    for run in runs:
-        if run["construction"].hash != construction or run["goal"].hash != goal_hash:
+def accepts(offer, goal, construction, receipts, holder):
+    """Whether the answer `construction` to `goal` is accepted by those of the check receipts
+    `receipts`, each a check receipt or a check run, whose signatures verify under a key in
+    `holder` (exchange/v1, Acceptance)."""
+    goal_hash, results = content_hash(goal), {"passed": set(), "failed": set()}
+    for receipt in receipts:
+        if receipt["construction"].hash != construction or receipt["goal"].hash != goal_hash:
             continue
         try:
-            signer = check_run_signer(run)
+            signer = object_signer(receipt)
         except (Invalid, BadSignature):
             continue
         if signer in holder:
-            verdicts[run["verdict"]].add(run["checker"].hash)
-    return rule_met(offer, goal["language"].hash, verdicts["passed"] - verdicts["failed"])
+            results[receipt[RESULT_FIELD[receipt["type"]]]].add(receipt["checker"].hash)
+    return rule_met(offer, goal["language"].hash, results["passed"] - results["failed"])
 
 
 def check_offer(data):
@@ -2044,11 +2064,13 @@ def run_exchange(directory):
             offer = check_offer(extension_data(envelope, "exchange/v1"))
             goal = decode(bytes.fromhex(v["goal"]))
             check_goal(goal)
-            runs = [decode(bytes.fromhex(r)) for r in v["runs"]]
-            for run in runs:
-                check_check_run(run)
+            receipts = [decode(bytes.fromhex(r)) for r in v["receipts"]]
+            for receipt in receipts:
+                if receipt.get("type") not in RESULT_FIELD:
+                    raise Invalid("neither a check receipt nor a check run")
+                OBJECTS[receipt["type"]](receipt)
             holder = [key_of_text(k) for k in v["holder"]]
-            if accepts(offer, goal, from_text(v["construction"]), runs, holder) != v["accepted"]:
+            if accepts(offer, goal, from_text(v["construction"]), receipts, holder) != v["accepted"]:
                 failures.append(f"{name}: accepted is not {v['accepted']}")
         elif kind == "open":
             sealed = envelope["payload"]["result"]
@@ -6191,7 +6213,7 @@ def main():
     for run_extension in (
         run_budget,
         run_bend2,
-        run_check_runs,
+        run_check_receipts,
         run_tools,
         run_dafny,
         run_effects,

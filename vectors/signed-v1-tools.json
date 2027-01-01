@@ -1,5 +1,5 @@
 {
-  "description": "The signatures of tools (spec/signed-v1.md, Section 11). Every vector is a valid tool under the core. As for signed-v1-check-runs.json, with the prefix cronch/tool/v1: for a valid vector, `signed_bytes` are the bytes signed, every signature verifies under its public key of `key`, and `hash` is the tool's content hash. For an invalid vector, a signature does not verify, and a node MUST NOT take the tool as its signer's.",
+  "description": "The signatures of tools (spec/signed-v1.md, Section 11). Every vector is a valid tool under the core. As for signed-v1-check-receipts.json, with the prefix cronch/tool/v1: for a valid vector, `signed_bytes` are the bytes signed, every signature verifies under its public key of `key`, and `hash` is the tool's content hash. For an invalid vector, a signature does not verify, and a node MUST NOT take the tool as its signer's.",
   "vectors": [
     {
       "hash": "bafyreicbmgojuw5s7nw3k6kx6y7ezdybyc6lrmtfrr4o656farxrivlej4",

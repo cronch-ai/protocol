@@ -122,7 +122,7 @@ test("a signed envelope verifies, for its audience only", () => {
   assert.deepEqual(message.slice(0, 17), utf8("cronch/signed/v1\0"));
 });
 
-test("a signed check run verifies, and a changed one does not", () => {
+test("a signed check receipt verifies, and a changed one does not", () => {
   const secret = { "Ed25519": bytes(32, 1), "ML-DSA-65": bytes(32, 3) };
   const construction = cronch.contentHash({
     type: "construction",
@@ -132,15 +132,15 @@ test("a signed check run verifies, and a changed one does not", () => {
     type: "construction",
     term: { type: "example/text", text: "accept t for g when t proves g" },
   });
-  const run = cronch.signCheckRun(construction, cronch.contentHash(goal), checker, "passed", secret);
-  assert.equal(run.type, "check_run");
-  assert.equal(run.verdict, "passed");
-  assert.deepEqual(cronch.decodeObject(cronch.encodeObject(run)), run);
-  assert.equal(cronch.verifyCheckRun(run), cronch.publicKey(secret));
+  const receipt = cronch.signCheckReceipt(construction, cronch.contentHash(goal), checker, "passed", secret);
+  assert.equal(receipt.type, "check_receipt");
+  assert.equal(receipt.result, "passed");
+  assert.deepEqual(cronch.decodeObject(cronch.encodeObject(receipt)), receipt);
+  assert.equal(cronch.verifyCheckReceipt(receipt), cronch.publicKey(secret));
 
-  const flipped: CronchObject = { ...run, verdict: "failed" };
-  assert.equal(thrown(() => cronch.verifyCheckRun(flipped)).name, "CronchError");
-  assert.equal(thrown(() => cronch.verifyCheckRun(goal)).name, "CronchError");
+  const flipped: CronchObject = { ...receipt, result: "failed" };
+  assert.equal(thrown(() => cronch.verifyCheckReceipt(flipped)).name, "CronchError");
+  assert.equal(thrown(() => cronch.verifyCheckReceipt(goal)).name, "CronchError");
 });
 
 test("an inclusion proof is built from a chain and checked by the requester", () => {

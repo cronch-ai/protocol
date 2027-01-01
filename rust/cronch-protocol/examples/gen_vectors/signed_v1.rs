@@ -1,11 +1,12 @@
 //! The `signed/v1` vectors.
 
 use super::{b, carrying, complete, example_goal, hex, item, m, nonce, respond, secret_json};
-use super::{checker, example_check_run, secret_key, t, Json};
+use super::{checker, example_check_receipt, secret_key, t, Json};
 use cronch_protocol::cbor::{self, Value};
 use cronch_protocol::signed::{ED25519, ML_DSA_65};
 use cronch_protocol::{
-    role, Call, CheckRun, Envelope, Hash, Object, Outcome, Payload, Solve, Tool, Verdict,
+    role, Call, CheckReceipt, CheckResult, CheckRun, Envelope, Hash, Object, Outcome, Payload,
+    Solve, Tool,
 };
 use cronch_protocol::{signed, Deadline, Key, SecretKey, Signatures, Signed};
 use curve25519_dalek::constants::{ED25519_BASEPOINT_POINT, EIGHT_TORSION};
@@ -464,39 +465,106 @@ pub fn vectors() -> Json {
     })
 }
 
-pub fn check_run_vectors() -> Json {
-    let sign = |verdict, secret: &SecretKey| {
-        signed::sign_check_run(
+/// A check run, the form of a check receipt that earlier versions of the protocol wrote, signed
+/// by `secret` as they signed one. A node reads a check run and never signs one, so only these
+/// vectors make one.
+pub fn sign_check_run(
+    construction: Hash,
+    goal: Hash,
+    checker: Hash,
+    verdict: CheckResult,
+    secret: &SecretKey,
+) -> CheckRun {
+    let key = signed::public_key(secret);
+    let mut run = CheckRun {
+        construction,
+        goal,
+        checker,
+        verdict,
+        signed: Vec::new(),
+    };
+    let signature =
+        signed::sign_bytes(secret, &signed::check_run_signed_bytes(&run, &key)).unwrap();
+    run.signed = Signed::new(key, None, signature).unwrap().encode();
+    run
+}
+
+fn check_run(verdict: CheckResult, secret: &SecretKey) -> CheckRun {
+    sign_check_run(
+        complete().content_hash(),
+        example_goal().content_hash(),
+        checker().content_hash(),
+        verdict,
+        secret,
+    )
+}
+
+/// The check run of the vectors: the checker passed the complete construction against the goal.
+pub fn example_check_run() -> CheckRun {
+    check_run(CheckResult::Passed, &ed25519_1())
+}
+
+/// The key that signed a check receipt or a check run.
+fn verify_receipt(object: &Object) -> Result<Key, signed::Discard> {
+    match object {
+        Object::CheckReceipt(r) => signed::verify_check_receipt(r),
+        Object::CheckRun(r) => signed::verify_check_run(r),
+        _ => panic!("neither a check receipt nor a check run"),
+    }
+}
+
+/// The bytes that the signatures of a check receipt or a check run by `key` cover.
+fn receipt_signed_bytes(object: &Object, key: &Key) -> Vec<u8> {
+    match object {
+        Object::CheckReceipt(r) => signed::check_receipt_signed_bytes(r, key),
+        Object::CheckRun(r) => signed::check_run_signed_bytes(r, key),
+        _ => panic!("neither a check receipt nor a check run"),
+    }
+}
+
+pub fn check_receipt_vectors() -> Json {
+    let sign = |result, secret: &SecretKey| {
+        signed::sign_check_receipt(
             complete().content_hash(),
             example_goal().content_hash(),
             checker().content_hash(),
-            verdict,
+            result,
             secret,
         )
         .unwrap()
     };
-    let by_ed25519 = example_check_run();
-    let by_hybrid = sign(Verdict::Passed, &hybrid_1());
+    let by_ed25519 = example_check_receipt();
+    let by_hybrid = sign(CheckResult::Passed, &hybrid_1());
     let valid = vec![
         (
-            "a check run signed by an Ed25519 key alone",
+            "a check receipt signed by an Ed25519 key alone",
             ed25519_1(),
-            by_ed25519.clone(),
+            Object::CheckReceipt(by_ed25519.clone()),
         ),
         (
-            "a failed check run signed by an Ed25519 key alone",
+            "a failed check receipt signed by an Ed25519 key alone",
             ed25519_1(),
-            sign(Verdict::Failed, &ed25519_1()),
+            Object::CheckReceipt(sign(CheckResult::Failed, &ed25519_1())),
         ),
         (
-            "a check run signed by a key of both algorithms",
+            "a check receipt signed by a key of both algorithms",
             hybrid_1(),
-            by_hybrid.clone(),
+            Object::CheckReceipt(by_hybrid.clone()),
         ),
         (
-            "a check run signed by an ML-DSA-65 key alone",
+            "a check receipt signed by an ML-DSA-65 key alone",
             ml_dsa_1(),
-            sign(Verdict::Passed, &ml_dsa_1()),
+            Object::CheckReceipt(sign(CheckResult::Passed, &ml_dsa_1())),
+        ),
+        (
+            "a check run, read as a check receipt, signed by an Ed25519 key alone under cronch/check-run/v1",
+            ed25519_1(),
+            Object::CheckRun(example_check_run()),
+        ),
+        (
+            "a failed check run, read as a check receipt, signed by a key of both algorithms",
+            hybrid_1(),
+            Object::CheckRun(check_run(CheckResult::Failed, &hybrid_1())),
         ),
     ];
 
@@ -531,11 +599,11 @@ pub fn check_run_vectors() -> Json {
         .map(|(name, data)| (name, cbor::encode(&data)))
         .chain([("signed that is not in the encoding profile", vec![0xff])])
         .map(|(name, signed)| {
-            let run = CheckRun {
+            let receipt = CheckReceipt {
                 signed,
                 ..by_hybrid.clone()
             };
-            (name, "invalid", run)
+            (name, "invalid", Object::CheckReceipt(receipt))
         });
 
     let flipped = |ed: bool| {
@@ -546,97 +614,125 @@ pub fn check_run_vectors() -> Json {
             ml_sig[0] ^= 1;
         }
         let signature = Signatures::new(Some(ed_sig), Some(ml_sig)).unwrap();
-        CheckRun {
+        CheckReceipt {
             signed: Signed::new(*data.key(), None, signature).unwrap().encode(),
             ..by_hybrid.clone()
         }
     };
-    let as_envelope = {
+    let signed_under = |prefix: &[u8]| {
         let secret = ed25519_1();
         let key = signed::public_key(&secret);
-        let mut message = signed::PREFIX.to_vec();
-        let bytes = signed::check_run_signed_bytes(&by_ed25519, &key);
-        message.extend_from_slice(&bytes[signed::CHECK_RUN_PREFIX.len()..]);
+        let mut message = prefix.to_vec();
+        let bytes = signed::check_receipt_signed_bytes(&by_ed25519, &key);
+        message.extend_from_slice(&bytes[signed::CHECK_RECEIPT_PREFIX.len()..]);
         let signature = signed::sign_bytes(&secret, &message).unwrap();
-        CheckRun {
+        CheckReceipt {
             signed: Signed::new(key, None, signature).unwrap().encode(),
             ..by_ed25519.clone()
         }
     };
+    let run_under_receipt_prefix = {
+        let secret = ed25519_1();
+        let key = signed::public_key(&secret);
+        let run = example_check_run();
+        let mut message = signed::CHECK_RECEIPT_PREFIX.to_vec();
+        let bytes = signed::check_run_signed_bytes(&run, &key);
+        message.extend_from_slice(&bytes[signed::CHECK_RUN_PREFIX.len()..]);
+        let signature = signed::sign_bytes(&secret, &message).unwrap();
+        CheckRun {
+            signed: Signed::new(key, None, signature).unwrap().encode(),
+            ..run
+        }
+    };
     let bad = vec![
         (
-            "the verdict changed after signing",
-            CheckRun {
-                verdict: Verdict::Failed,
+            "the result changed after signing",
+            Object::CheckReceipt(CheckReceipt {
+                result: CheckResult::Failed,
                 ..by_ed25519.clone()
-            },
+            }),
         ),
         (
             "the goal changed after signing",
-            CheckRun {
+            Object::CheckReceipt(CheckReceipt {
                 goal: checker().content_hash(),
                 ..by_ed25519.clone()
-            },
+            }),
         ),
         (
             "the checker changed after signing",
-            CheckRun {
+            Object::CheckReceipt(CheckReceipt {
                 checker: complete().content_hash(),
                 ..by_ed25519.clone()
-            },
+            }),
         ),
         (
             "the construction changed after signing",
-            CheckRun {
+            Object::CheckReceipt(CheckReceipt {
                 construction: checker().content_hash(),
                 ..by_ed25519.clone()
-            },
+            }),
         ),
         (
             "the signatures of another key",
-            CheckRun {
+            Object::CheckReceipt(CheckReceipt {
                 signed: Signed::new(signed::public_key(&hybrid_2()), None, *data.signature())
                     .unwrap()
                     .encode(),
                 ..by_hybrid.clone()
-            },
+            }),
         ),
         (
             "a valid ML-DSA-65 signature and an Ed25519 signature with a bit flipped",
-            flipped(true),
+            Object::CheckReceipt(flipped(true)),
         ),
         (
             "a valid Ed25519 signature and an ML-DSA-65 signature with a bit flipped",
-            flipped(false),
+            Object::CheckReceipt(flipped(false)),
         ),
         (
             "signed under the prefix of an envelope, cronch/signed/v1",
-            as_envelope,
+            Object::CheckReceipt(signed_under(signed::PREFIX)),
+        ),
+        (
+            "a check receipt signed under the prefix of a check run, cronch/check-run/v1",
+            Object::CheckReceipt(signed_under(signed::CHECK_RUN_PREFIX)),
+        ),
+        (
+            "a check run signed under the prefix of a check receipt, cronch/check-receipt/v1",
+            Object::CheckRun(run_under_receipt_prefix),
+        ),
+        (
+            "a check run whose verdict changed after signing",
+            Object::CheckRun(CheckRun {
+                verdict: CheckResult::Failed,
+                ..example_check_run()
+            }),
         ),
     ]
     .into_iter()
-    .map(|(name, run)| (name, "signature", run));
+    .map(|(name, object)| (name, "signature", object));
 
     let mut out = Vec::new();
-    for (name, secret, run) in valid {
-        let bytes = run.encode();
-        let decoded = CheckRun::decode(&bytes).unwrap();
+    for (name, secret, object) in valid {
+        let bytes = object.encode();
+        let decoded = Object::decode(&bytes).unwrap();
         let key = signed::public_key(&secret);
-        assert_eq!(signed::verify_check_run(&decoded), Ok(key), "{name}");
+        assert_eq!(verify_receipt(&decoded), Ok(key), "{name}");
         out.push(json!({
             "name": name,
             "hex": hex(&bytes),
             "valid": true,
             "secret_key": secret_json(&secret),
             "key": key.to_string(),
-            "signed_bytes": hex(&signed::check_run_signed_bytes(&decoded, &key)),
+            "signed_bytes": hex(&receipt_signed_bytes(&decoded, &key)),
             "hash": decoded.content_hash().to_string(),
         }));
     }
-    for (name, error, run) in malformed.chain(bad) {
-        let bytes = run.encode();
-        let decoded = CheckRun::decode(&bytes).expect(name);
-        let kind = match signed::verify_check_run(&decoded) {
+    for (name, error, object) in malformed.chain(bad) {
+        let bytes = object.encode();
+        let decoded = Object::decode(&bytes).expect(name);
+        let kind = match verify_receipt(&decoded) {
             Err(signed::Discard::BadSignature) => "signature",
             Err(signed::Discard::Invalid(_)) => "invalid",
             Err(signed::Discard::WrongAudience) | Ok(_) => panic!("accepted: {name}"),
@@ -650,7 +746,7 @@ pub fn check_run_vectors() -> Json {
         }));
     }
     json!({
-        "description": "The signatures of check runs (spec/signed-v1.md, Section 10). Every vector is a valid check run under the core. A key's text form, in `key`, is the hex of its encoding. For a valid vector, the content of `signed` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, as for the vectors of signed-v1.json; and `hash` is the check run's content hash. For an invalid vector, the signatures do not verify, and a node MUST NOT count the check run; `error` is `invalid` if the content of `signed` violates the encoding profile, does not match the rule `check-run-signed` of spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify.",
+        "description": "The signatures of check receipts (spec/signed-v1.md, Section 10). Every vector is a valid check receipt, or a valid check run, under the core. A check run is the form of a check receipt that earlier versions of the protocol wrote, and a node reads it as a check receipt, with the signed bytes of Section 10.4, under the prefix cronch/check-run/v1. A key's text form, in `key`, is the hex of its encoding. For a valid vector, the content of `signed` decodes and re-encodes to the same bytes; `signed_bytes` are the bytes signed; every signature verifies under its public key of `key`; signing `signed_bytes` with each seed of `secret_key` gives the same signature, as for the vectors of signed-v1.json; and `hash` is the object's content hash. For an invalid vector, the signatures do not verify, and a node MUST NOT trust the check receipt; `error` is `invalid` if the content of `signed` violates the encoding profile, does not match the rule `check-receipt-signed` of spec/signed-v1.cddl, or has signatures for other algorithms than its key, and `signature` if a signature does not verify.",
         "vectors": out,
     })
 }
@@ -789,7 +885,7 @@ pub fn tool_vectors() -> Json {
         }));
     }
     json!({
-        "description": "The signatures of tools (spec/signed-v1.md, Section 11). Every vector is a valid tool under the core. As for signed-v1-check-runs.json, with the prefix cronch/tool/v1: for a valid vector, `signed_bytes` are the bytes signed, every signature verifies under its public key of `key`, and `hash` is the tool's content hash. For an invalid vector, a signature does not verify, and a node MUST NOT take the tool as its signer's.",
+        "description": "The signatures of tools (spec/signed-v1.md, Section 11). Every vector is a valid tool under the core. As for signed-v1-check-receipts.json, with the prefix cronch/tool/v1: for a valid vector, `signed_bytes` are the bytes signed, every signature verifies under its public key of `key`, and `hash` is the tool's content hash. For an invalid vector, a signature does not verify, and a node MUST NOT take the tool as its signer's.",
         "vectors": out,
     })
 }

@@ -204,37 +204,51 @@ fn signed() {
 
 #[cfg(feature = "crypto")]
 #[test]
-fn signed_check_runs() {
-    use cronch_protocol::{signed, CheckRun, Signed};
-    for v in load("signed-v1-check-runs.json") {
+fn signed_check_receipts() {
+    use cronch_protocol::{signed, Key, Object, Signed};
+    for v in load("signed-v1-check-receipts.json") {
         let bytes = unhex(&v.hex);
-        let run = CheckRun::decode(&bytes).unwrap();
-        assert!(conforms("check-run", &bytes), "core CDDL: {}", v.name);
-        match signed::verify_check_run(&run) {
+        let object = Object::decode(&bytes).unwrap();
+        let (verified, signed, rule) = match &object {
+            Object::CheckReceipt(r) => (
+                signed::verify_check_receipt(r),
+                r.signed.clone(),
+                "check-receipt",
+            ),
+            Object::CheckRun(r) => (signed::verify_check_run(r), r.signed.clone(), "check-run"),
+            _ => panic!("neither a check receipt nor a check run: {}", v.name),
+        };
+        let signed_bytes_of = |key: &Key| match &object {
+            Object::CheckReceipt(r) => signed::check_receipt_signed_bytes(r, key),
+            Object::CheckRun(r) => signed::check_run_signed_bytes(r, key),
+            _ => unreachable!(),
+        };
+        assert!(conforms(rule, &bytes), "core CDDL: {}", v.name);
+        match verified {
             Ok(key) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
-                let decoded = Signed::decode(&run.signed).unwrap();
+                let decoded = Signed::decode(&signed).unwrap();
                 assert_eq!(
                     decoded.encode(),
-                    run.signed,
+                    signed,
                     "re-encoded differently: {}",
                     v.name
                 );
                 assert_eq!(Some(key.to_string()), v.key, "key: {}", v.name);
                 assert_eq!(
-                    Some(hex(&signed::check_run_signed_bytes(&run, &key))),
+                    Some(hex(&signed_bytes_of(&key))),
                     v.signed_bytes,
                     "signed bytes: {}",
                     v.name
                 );
                 assert_eq!(
-                    Some(run.content_hash().to_string()),
+                    Some(object.content_hash().to_string()),
                     v.hash,
                     "hash: {}",
                     v.name
                 );
                 assert!(
-                    extension_conforms("signed-v1.cddl", "check-run-signed", &run.signed),
+                    extension_conforms("signed-v1.cddl", "check-receipt-signed", &signed),
                     "doesn't match the CDDL: {}",
                     v.name
                 );
@@ -250,7 +264,7 @@ fn signed_check_runs() {
                 // That `signature` has the same algorithms as `key` is beyond the CDDL.
                 let beyond_cddl = "a key of both algorithms with only an Ed25519 signature";
                 assert_eq!(
-                    extension_conforms("signed-v1.cddl", "check-run-signed", &run.signed),
+                    extension_conforms("signed-v1.cddl", "check-receipt-signed", &signed),
                     kind != "invalid" || v.name == beyond_cddl,
                     "CDDL: {}",
                     v.name
@@ -609,7 +623,7 @@ struct MessageVector {
     #[cfg_attr(not(feature = "reuse"), allow(dead_code))]
     checker: Option<String>,
     #[cfg_attr(not(feature = "reuse"), allow(dead_code))]
-    runs: Option<Vec<String>>,
+    receipts: Option<Vec<String>>,
     error: Option<String>,
     #[cfg_attr(not(all(feature = "execution", feature = "crypto")), allow(dead_code))]
     receiver: Option<String>,
@@ -665,7 +679,7 @@ fn conforms_with_core(file: &str, rule: &str, bytes: &[u8]) -> bool {
 #[cfg(feature = "reuse")]
 #[test]
 fn reuse() {
-    use cronch_protocol::reuse::{self, Found, Lookup, Matches, Runs};
+    use cronch_protocol::reuse::{self, Found, Lookup, Matches, Receipts};
     use cronch_protocol::Payload;
 
     let text = std::fs::read_to_string(root().join("vectors/reuse-v1.json")).unwrap();
@@ -680,12 +694,12 @@ fn reuse() {
                 let Payload::Response(r) = &envelope.payload else {
                     panic!("not a response: {}", v.name)
                 };
-                let runs = match &request.payload {
-                    Payload::Call(c) => Runs::of(c).unwrap().is_some(),
+                let receipts = match &request.payload {
+                    Payload::Call(c) => Receipts::of(c).unwrap().is_some(),
                     _ => false,
                 };
-                let got = if runs {
-                    reuse::accept_runs(&request, r).map(|_| ())
+                let got = if receipts {
+                    reuse::accept_receipts(&request, r).map(|_| ())
                 } else {
                     reuse::accept(&request, r).map(|_| ())
                 };
@@ -694,7 +708,11 @@ fn reuse() {
             kind => panic!("unknown kind {kind}: {}", v.name),
         };
         let part = extension_part(&bytes);
-        let matches = conforms_with_core("reuse-v1.cddl", "lookup / matches / runs / found", &part);
+        let matches = conforms_with_core(
+            "reuse-v1.cddl",
+            "lookup / matches / receipts / found",
+            &part,
+        );
         match got {
             Ok(()) => {
                 assert!(v.valid, "accepted an invalid vector: {}", v.name);
@@ -718,12 +736,12 @@ fn reuse() {
                     Some(set.iter().map(|h| h.to_string()).collect::<Vec<_>>())
                 };
                 match &envelope.payload {
-                    Payload::Call(c) => match Runs::of(c).unwrap() {
+                    Payload::Call(c) => match Receipts::of(c).unwrap() {
                         Some(r) => {
                             let got =
                                 [r.construction, r.goal, r.checker].map(|h| Some(h.to_string()));
                             let want = [v.construction.clone(), v.goal.clone(), v.checker.clone()];
-                            assert_eq!(got, want, "runs: {}", v.name);
+                            assert_eq!(got, want, "receipts: {}", v.name);
                         }
                         None => assert_eq!(
                             Some(Lookup::of(c).unwrap().unwrap().identity.to_string()),
@@ -733,7 +751,9 @@ fn reuse() {
                         ),
                     },
                     Payload::Response(r) => match Found::of(&r.result).unwrap() {
-                        Some(f) => assert_eq!(texts(&f.runs), v.runs, "runs: {}", v.name),
+                        Some(f) => {
+                            assert_eq!(texts(&f.receipts), v.receipts, "receipts: {}", v.name)
+                        }
                         None => {
                             let list = Matches::of(&r.result).unwrap().unwrap().constructions;
                             assert_eq!(texts(&list), v.constructions, "{}", v.name);
@@ -746,7 +766,7 @@ fn reuse() {
                 assert!(!v.valid, "rejected a valid vector: {}: {e}", v.name);
                 assert_eq!(v.error.as_deref(), Some(e), "error: {}", v.name);
                 if v.kind == "message" {
-                    // The order of `constructions` and `runs`, and a hash's code, are beyond the
+                    // The order of `constructions` and `receipts`, and a hash's code, are beyond the
                     // CDDL.
                     let beyond_cddl = [
                         "matches out of order",
@@ -2084,7 +2104,7 @@ struct ExchangeVector {
     opening: Option<String>,
     error: Option<String>,
     goal: Option<String>,
-    runs: Option<Vec<String>>,
+    receipts: Option<Vec<String>>,
     holder: Option<Vec<String>>,
     accepted: Option<bool>,
 }
@@ -2292,13 +2312,13 @@ fn exchange() {
                 let Object::Goal(goal) = Object::decode(&unhex(&v.goal.unwrap())).unwrap() else {
                     panic!("not a goal: {}", v.name)
                 };
-                let runs: Vec<_> = v
-                    .runs
+                let receipts: Vec<_> = v
+                    .receipts
                     .unwrap()
                     .iter()
                     .map(|r| match Object::decode(&unhex(r)).unwrap() {
-                        Object::CheckRun(run) => run,
-                        _ => panic!("not a check run: {}", v.name),
+                        o @ (Object::CheckReceipt(_) | Object::CheckRun(_)) => o,
+                        _ => panic!("neither a check receipt nor a check run: {}", v.name),
                     })
                     .collect();
                 let holder: Vec<Key> = v
@@ -2309,7 +2329,7 @@ fn exchange() {
                     .collect();
                 let construction = v.construction.as_ref().unwrap().parse().unwrap();
                 let posting = offer.posting().unwrap();
-                let accepted = posting.accepts(&goal, &construction, &runs, &holder);
+                let accepted = posting.accepts(&goal, &construction, &receipts, &holder);
                 assert_eq!(Some(accepted), v.accepted, "{}", v.name);
             }
             kind => panic!("unknown kind {kind}: {}", v.name),
