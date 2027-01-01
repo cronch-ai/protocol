@@ -11,8 +11,8 @@ language may define an **identity hash** that equivalent goals share: the conten
 goal to which its normalization procedure maps them, or the hash of a key that its identity
 function computes from each. A requester
 asks another node, by identity hash, for the constructions it knows, and checks any that it uses
-against its own goal. A node also asks another for the check runs it knows of one checker on one
-construction against one goal, so that it can count them in place of running the checker.
+against its own goal. A node also asks another for the check receipts it knows of one checker on
+one construction against one goal, so that it can trust them in place of running the checker.
 
 ## Status of This Document
 
@@ -30,10 +30,11 @@ found by a node that asks about the other. This extension provides a second iden
 the identity hash, under which such goals coincide, and a call by which a node asks another for the
 constructions it knows under that identifier.
 
-A check run ([CORE], Section 4.5) is an object, and is named by a content hash that covers its
-signatures. A node that knows a construction, a goal and a checker therefore cannot compute the
-content hash of a check run of them, and cannot `fetch` it. This extension provides a second
-call, by which a node asks another for the content hashes of the check runs it knows of them.
+A check receipt ([CORE], Section 4.5) is an object, and is named by a content hash that covers
+its signatures. A node that knows a construction, a goal and a checker therefore cannot compute
+the content hash of a check receipt of them, and cannot `fetch` it. This extension provides a
+second call, by which a node asks another for the content hashes of the check receipts it knows
+of them.
 
 The normalization procedure or identity function of each language is defined by that language
 ([CORE], Section 7), and is outside the scope of this document.
@@ -154,7 +155,7 @@ result `reuse/v1:matches`, and a failure.
 
 Both maps are closed: neither may contain any key that this section does not define. A receiver
 that implements this extension MUST discard, without responding, a message whose payload or
-result has a `type` qualified by `reuse/v1` and does not match `lookup`, `matches`, `runs` or
+result has a `type` qualified by `reuse/v1` and does not match `lookup`, `matches`, `receipts` or
 `found` (Section 4), or whose `constructions` is not in strictly ascending order. A requester
 MUST discard a response whose result is `matches` and that does not answer a `lookup` ([CORE],
 Section 6.3).
@@ -162,11 +163,11 @@ Section 6.3).
 This extension defines no data for `ext`. A message MUST NOT carry `reuse/v1` in `ext`, and a
 receiver that implements this extension MUST ignore it there.
 
-## 4. Check Runs
+## 4. Check Receipts
 
 ```cddl
-runs = {
-  "type": "reuse/v1:runs",
+receipts = {
+  "type": "reuse/v1:receipts",
   "construction": hash,
   "goal": hash,
   "checker": hash,
@@ -174,31 +175,32 @@ runs = {
 
 found = {
   "type": "reuse/v1:found",
-  "runs": [* hash],
+  "receipts": [* hash],
 }
 ```
 
-`reuse/v1:runs` is a call ([CORE], Section 6.5). It requests the content hashes of the check runs
-that the responder knows whose `construction`, `goal` and `checker` link to the objects with the
-content hashes `construction`, `goal` and `checker`. It permits the result `reuse/v1:found`, and a
-failure.
+`reuse/v1:receipts` is a call ([CORE], Section 6.5). It requests the content hashes of the
+check receipts that the responder knows whose `construction`, `goal` and `checker` link to the
+objects with the content hashes `construction`, `goal` and `checker`. It permits the result
+`reuse/v1:found`, and a failure.
 
-`runs`
-: The content hashes of check runs. The hashes MUST appear in strictly ascending bytewise order,
-  and therefore without repetition. The list MAY be empty.
+`receipts`
+: The content hashes of check receipts. The hashes MUST appear in strictly ascending bytewise
+  order, and therefore without repetition. The list MAY be empty. A check run ([CORE],
+  Section 4.5) is listed as the check receipt it is read as, by its own content hash.
 
 Both maps are closed. A receiver that implements this extension MUST discard, without responding,
-a message whose `runs` is not in strictly ascending order. A requester MUST discard a response
-whose result is `found` and that does not answer a `runs` call.
+a message whose `receipts` is not in strictly ascending order. A requester MUST discard a response
+whose result is `found` and that does not answer a `receipts` call.
 
-A responder SHOULD list only check runs that it can supply in answer to `fetch`, and SHOULD
-respond with an empty `runs`, rather than a failure, if it knows none. A requester obtains each
-listed check run with `fetch`, and counts it only as [CORE], Section 4.5 permits: if its
-signatures verify, and if it has chosen to count its signer's check runs for its checker.
+A responder SHOULD list only check receipts that it can supply in answer to `fetch`, and SHOULD
+respond with an empty `receipts`, rather than a failure, if it knows none. A requester obtains
+each listed check receipt with `fetch`, and trusts it only as [CORE], Section 4.5 permits: if its
+signatures verify, and if it has chosen to trust its signer's check receipts for its checker.
 
-Note: A check run listed in answer to `runs` names the construction, goal and checker that were
-asked for, or it is a check run of something else. A requester that fetches it reads all three
-before it counts it.
+Note: A check receipt listed in answer to `receipts` names the construction, goal and checker
+that were asked for, or it is a check receipt of something else. A requester that fetches it
+reads all three before it trusts it.
 
 ## 5. Processing by the Responder
 
@@ -246,9 +248,9 @@ SHOULD accompany it with test vectors of goals and their identity hashes.
 **Resource exhaustion.** A responder may list many constructions, each of which a requester may
 fetch and check. A requester may fetch as few as it chooses.
 
-**Check runs.** A responder may omit check runs that it knows, for example a check run whose
-verdict a requester would rather not see. A requester that needs every verdict of a checker on a
-construction asks more than one node, or runs the checker itself.
+**Check receipts.** A responder may omit check receipts that it knows, for example a check
+receipt whose result a requester would rather not see. A requester that needs every result of a
+checker on a construction asks more than one node, or runs the checker itself.
 
 **Disclosure.** An identity hash reveals as much about a goal as its content hash, and also
 reveals which goals the requester considers equivalent to it: any node that holds a goal can

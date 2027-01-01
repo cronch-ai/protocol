@@ -80,8 +80,8 @@ hashes of the family and of the language of release `9.3.0`, whose trees are
 
 A release of Rocq, as it names itself, for example `9.3.0`, is a checker of its language ([CORE],
 Section 7). A release is named wherever acceptance (Section 5) runs it, never in an object. Each
-reader chooses which releases it trusts, and a disagreement between two shows as two check runs
-with different results.
+reader chooses which releases it trusts, and a disagreement between two shows as two check
+receipts with different results.
 
 Note: The standard library, `Stdlib`, is not part of a release since Rocq 9.0. It is a library like
 any other here (Section 3.5).

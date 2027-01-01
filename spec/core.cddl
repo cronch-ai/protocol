@@ -26,7 +26,8 @@ requirement = namespace / extension-name
 
 ; --- Objects (core.md, Section 4).
 
-object = language-family / language / goal / construction / definition / check-run / tool
+object = language-family / language / goal / construction / definition / check-receipt / check-run /
+  tool
 
 ; `forms` is the CDDL of the family's forms (core.md, Section 4.1).
 language-family = {
@@ -59,6 +60,17 @@ definition = {
 }
 
 ; The content of `signed` is specified in signed-v1.md, Section 10.
+check-receipt = {
+  "type": "check_receipt",
+  "construction": link,
+  "goal": link,
+  "checker": link,
+  "result": "passed" / "failed",
+  "signed": bstr,
+}
+
+; The form of a check receipt before this version (core.md, Section 4.5), read and never signed.
+; The content of `signed` is specified in signed-v1.md, Section 10.4.
 check-run = {
   "type": "check_run",
   "construction": link,

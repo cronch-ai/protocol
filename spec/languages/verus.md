@@ -88,8 +88,8 @@ family and of the language of release `0.2026.11.02.8bf68ee`, whose `vstd` is th
 A release of Verus, as it names itself, for example `0.2026.11.02.8bf68ee`, is a checker of its
 language ([CORE], Section 7): it fixes the Rust toolchain it runs on and the SMT solver Z3 it uses.
 A release is named wherever acceptance (Section 5) runs it, never in an object. Each reader
-chooses which releases it trusts, and a disagreement between two shows as two check runs with
-different results.
+chooses which releases it trusts, and a disagreement between two shows as two check receipts
+with different results.
 
 ## 3. Encoding
 

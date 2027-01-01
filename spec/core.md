@@ -24,7 +24,7 @@ incompatible revisions before version 1 is finalized.
 The protocol allows any **node** (for example, a language model, a theorem prover, a constraint
 solver, a person, or a platform that aggregates such parties) to request work toward a goal from
 another node. Results are never accepted on the authority of their sender: each receiver checks
-them with a checker of its own choosing, or counts the check runs of signers it has chosen
+them with a checker of its own choosing, or trusts the check receipts of signers it has chosen
 (Section 4.5).
 
 This document specifies only the core: the objects, the messages and calls that all nodes are
@@ -60,7 +60,7 @@ Requester, Responder
 : The node that sends a call, and the node that answers it.
 
 Object
-: A language family, a language, a goal, a construction, a definition, a check run or a tool
+: A language family, a language, a goal, a construction, a definition, a check receipt or a tool
   (Section 4).
 
 Language family
@@ -83,21 +83,21 @@ Hole
 Definition
 : An object that a goal may refer to without requesting its construction (Section 4.4).
 
-Check run
-: An object stating the verdict that one checker gave on one construction against one goal,
-  signed by the node that ran the checker (Section 4.5).
+Check receipt
+: An object recording the result that one checker returned, run on one construction against one
+  goal, signed by the node that ran the checker (Section 4.5).
 
 Signer
-: The node that signed a check run or a tool, identified by its key (Sections 4.5 and 4.6).
+: The node that signed a check receipt or a tool, identified by its key (Sections 4.5 and 4.6).
 
-Count
-: A node counts a check run when it relies on the check run's verdict in place of running the
-  checker (Section 4.5).
+Trust
+: A node trusts a check receipt when it relies on the check receipt's result in place of running
+  the checker (Section 4.5).
 
 Solves
-: A construction solves a goal, for a node, when the node counts a check run of that construction
-  against that goal whose verdict is `passed` (Section 4.5). Whether a construction solves a goal
-  depends on the node asking: each node chooses the check runs it counts.
+: A construction solves a goal, for a node, when the node trusts a check receipt of that
+  construction against that goal whose result is `passed` (Section 4.5). Whether a construction
+  solves a goal depends on the node asking: each node chooses the check receipts it trusts.
 
 Tool
 : An object stating that a program has a role, such as checker, for a language,
@@ -139,7 +139,7 @@ Combinator
 Note: The following goals informed this design and are not themselves requirements.
 
 1. **Verification by the receiver.** No message is correct on its sender's authority. A receiver
-   establishes correctness by checking, or from the check runs of signers it has chosen.
+   establishes correctness by checking, or from the check receipts of signers it has chosen.
 2. **No authority to act.** No core message causes a node to perform an effect. A construction
    is only a proposal.
 3. **Content-addressed identity.** An object is identified by the hash of its unique encoding.
@@ -153,7 +153,7 @@ Note: The following goals informed this design and are not themselves requiremen
 7. **Everything that acts is a node.** A solver, a checker, a store, an executor, a runner and a
    hosted agent are all nodes, addressed by key and reached by the same calls. No message depends
    on where its peer runs, or on whether it runs inside another node. Being a node says how a
-   party is reached, not whether it is trusted: a node that relies on another node's verdict,
+   party is reached, not whether it is trusted: a node that relies on another node's result,
    rather than checking for itself, trusts that node, as with a translation (Section 7).
 
 ## 2. Encoding
@@ -280,7 +280,7 @@ coexist during a transition.
 
 ## 4. Objects
 
-Language families, languages, goals, constructions, definitions, check runs and tools are
+Language families, languages, goals, constructions, definitions, check receipts and tools are
 **objects**. An object is fully
 determined by its content hash. Any node MAY therefore store an object and supply it in response to
 `fetch`, regardless of which node originally sent it.
@@ -431,7 +431,67 @@ definition before it stores it, or computes from it anything that a goal or a co
 on, such as an identity hash, and MUST NOT treat a goal or a construction that relies on a
 definition its checker refuses as well-formed.
 
-### 4.5. Check Run
+### 4.5. Check Receipt
+
+```cddl
+check-receipt = {
+  "type": "check_receipt",
+  "construction": link,
+  "goal": link,
+  "checker": link,
+  "result": "passed" / "failed",
+  "signed": bstr,
+}
+```
+
+A check receipt is a signed statement that one checker, run on one construction against one goal,
+returned `passed` or `failed`. It records what the run returned, not that it is true: whoever
+reads it decides whether to trust it. The node that ran the checker signs it, and is its
+**signer**.
+
+`construction`
+: A link to the construction that was checked.
+
+`goal`
+: A link to the goal that it was checked against.
+
+`checker`
+: A link to the object that is the program of the checker that ran. A checker is identified by
+  this content hash alone: a changed program is another checker.
+
+`result`
+: `passed` if the checker accepted the construction against the goal, and `failed` if it rejected
+  it. For a partial construction, the result is that of acceptance relative to its holes
+  (Section 7).
+
+`signed`
+: The signer's key, and its signatures of the check receipt, as [SIGNED], Section 10, specifies.
+
+A signer MUST NOT sign a check receipt whose `result` the checker did not return. A run of a
+checker that ends without a result, for example because it was stopped, has no check receipt.
+
+A node **trusts** a check receipt when it relies on the check receipt's result in place of running
+the checker. A node MUST NOT trust a check receipt unless its signatures verify ([SIGNED],
+Section 10.3). Each node chooses the signers whose check receipts it trusts, and for which
+checkers.
+
+Note: For example, the node with key N runs the checkers K and A on the construction C against
+the goal G, and signs a check receipt for each run. A node that trusts N's check receipts for K
+and for A relies on C without running either. A node that trusts no check receipts but its own
+runs K and A itself, and signs a check receipt for each.
+
+Note: Two check receipts with the same `construction`, `goal` and `checker` and different results
+show that one of their signers is wrong. Any node finds out which by running the checker.
+
+Note: A signer is a key. A node that knows a signer by a name for a set of keys, such as a DID,
+trusts the check receipts of the keys the name stands for when it trusts them. How a name is
+resolved to keys is outside the scope of this document.
+
+Note: The content hash of a check receipt covers its signatures, so the same result signed by two
+signers is two check receipts.
+
+A node also reads the check receipts that earlier versions of the protocol wrote, as **check
+runs**:
 
 ```cddl
 check-run = {
@@ -444,48 +504,17 @@ check-run = {
 }
 ```
 
-A check run states the verdict that one checker gave on one construction against one goal. The
-node that ran the checker signs it, and is its **signer**.
+A check run is the form a check receipt had before this version of the protocol, and a later
+version removes it. A node MUST read a check run as the check receipt with the same
+`construction`, `goal`, `checker` and `signed`, whose `result` is the check run's `verdict`,
+except that it verifies the check run's signatures as [SIGNED], Section 10.4, specifies. A node
+MUST NOT sign a check run.
 
-`construction`
-: A link to the construction that was checked.
+A check run is an object of its own: its content hash is that of its own encoding, not that of the
+check receipt it is read as.
 
-`goal`
-: A link to the goal that it was checked against.
-
-`checker`
-: A link to the object that is the program of the checker that ran. A checker is identified by
-  this content hash alone: a changed program is another checker.
-
-`verdict`
-: `passed` if the checker accepted the construction against the goal, and `failed` if it rejected
-  it. For a partial construction, the verdict is that of acceptance relative to its holes
-  (Section 7).
-
-`signed`
-: The signer's key, and its signatures of the check run, as [SIGNED], Section 10, specifies.
-
-A signer MUST NOT sign a check run whose `verdict` the checker did not give. A run of a checker
-that ends without a verdict, for example because it was stopped, has no check run.
-
-A node **counts** a check run when it relies on the check run's verdict in place of running the
-checker. A node MUST NOT count a check run unless its signatures verify ([SIGNED],
-Section 10.3). Each node chooses the signers whose check runs it counts, and for which checkers.
-
-Note: For example, the node with key N runs the checkers K and A on the construction C against
-the goal G, and signs a check run for each run. A node that counts N's check runs for K and for
-A relies on C without running either. A node that counts no check runs but its own runs K and A
-itself, and signs a check run for each.
-
-Note: Two check runs with the same `construction`, `goal` and `checker` and different verdicts
-show that one of their signers is wrong. Any node finds out which by running the checker.
-
-Note: A signer is a key. A node that knows a signer by a name for a set of keys, such as a DID,
-counts the check runs of the keys the name stands for when it counts them. How a name is resolved
-to keys is outside the scope of this document.
-
-Note: The content hash of a check run covers its signatures, so the same verdict signed by two
-signers is two check runs.
+Note: A node that holds check runs it signed signs each again as a check receipt, with the same
+result, and does not run the checker again.
 
 ### 4.6. Tool
 
@@ -505,10 +534,10 @@ and is its signer.
 
 `role`
 : What the program does for the language. This document defines three roles, the steps from
-  source text to a verdict:
+  source text to a result:
 
   ```
-  source --elaborator--> tool output --translator--> objects in the language --checker--> check run
+  source --elaborator--> tool output --translator--> objects in the language --checker--> check receipt
   ```
 
   `checker` if the program decides whether a construction satisfies a goal in the language
@@ -521,7 +550,7 @@ and is its signer.
 : A link to the language.
 
 `program`
-: A link to the object that is the program. As for a check run, a changed program is another
+: A link to the object that is the program. As for a check receipt, a changed program is another
   tool.
 
 `built_from`
@@ -535,8 +564,8 @@ Links run from a tool to its language, never back: a language is fixed when it i
 tools for it keep arriving. A program with a role for several languages has a tool for each.
 
 A tool is not trust. A node chooses the checkers it trusts for each language (Section 7); a tool
-lets it find them, and a false tool yields check runs that fail or objects in another language,
-which any node sees. A node MUST NOT take a tool as its signer's unless its signatures verify
+lets it find them, and a false tool yields check receipts that fail or objects in another
+language, which any node sees. A node MUST NOT take a tool as its signer's unless its signatures verify
 ([SIGNED], Section 11.3).
 
 Note: For example, the node that builds Lean's kernel at 4.37.0 from its kept sources signs the
@@ -558,7 +587,8 @@ envelope = {
 }
 
 payload = object / call / response
-object = language-family / language / goal / construction / definition / check-run / tool
+object = language-family / language / goal / construction / definition / check-receipt / check-run /
+  tool
 extensions = { * namespace => bstr }
 requirement = namespace / extension-name
 ```
@@ -757,7 +787,7 @@ A requester MUST discard a response if:
   conform to Section 5.3.
 
 Before relying on a construction it accepts, a requester MUST check it against the goal of its
-`solve`, or count a check run of it against that goal (Section 4.5).
+`solve`, or trust a check receipt of it against that goal (Section 4.5).
 
 ### 6.4. Time
 
@@ -800,7 +830,7 @@ them, such as the documents in `spec/languages/`. That documentation is not part
 A language adds its prelude (Section 4.1).
 
 Whether a construction satisfies a goal is what a **checker** decides: a program that, given a
-construction and a goal in a language, and the objects they link to, gives the verdict `passed` or
+construction and a goal in a language, and the objects they link to, returns the result `passed` or
 `failed`. A checker checks a construction on its own: each goal its term links to, other than the
 goal it is checked against, is taken as an assumption. A construction that satisfies its goal so
 satisfies it **relative to its holes**, and does not satisfy it until every hole has a
@@ -944,12 +974,12 @@ vector's file specifies. The test vectors are independent of any programming lan
 ## 11. Security Considerations
 
 **Unauthenticated messages.** Without `signed/v1`, any party can send any message. This does not
-affect correctness, since every result is checked locally or counted from a signed check run, but
-nodes that bill, rate-limit or track reputation should require authentication.
+affect correctness, since every result is checked locally or trusted from a signed check receipt,
+but nodes that bill, rate-limit or track reputation should require authentication.
 
-**Check runs.** A check run shows that the holder of a key stated a verdict, and not that the
-verdict is true. A node that counts a signer's check runs for a checker trusts that signer to
-have run that checker and reported what it said. A false `passed` is exposed by any node that
+**Check receipts.** A check receipt shows that the holder of a key stated a result, and not that
+the result is true. A node that trusts a signer's check receipts for a checker trusts that signer
+to have run that checker and reported what it returned. A false `passed` is exposed by any node that
 runs the checker and signs `failed`.
 
 **Resource exhaustion.** A node may refuse any call and discard any large message. `deadline/v1`
@@ -959,8 +989,8 @@ and `budget/v1` bound the work that a call may request.
 determine which nodes receive which goals.
 
 **Checker defects.** A defective checker may accept invalid constructions. Checkers should be kept
-small, and independently implemented checkers are preferable. A check run names the checker that
-gave its verdict, so that the results of a defective checker can be identified and checked again.
+small, and independently implemented checkers are preferable. A check receipt names the checker
+that returned its result, so that the results of a defective checker can be identified and checked again.
 
 **Hash mismatches.** An object whose content hash does not match its reference is rejected, and
 its sender may be treated as faulty.

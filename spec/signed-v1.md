@@ -13,7 +13,7 @@ the message was sent, unaltered, by a holder of the private keys corresponding t
 message carries. A key of both algorithms remains unforgeable while either algorithm is, so that a
 message signed with it remains attributable after a quantum computer breaks Ed25519. A signer may
 also name the key of the receiver it intends, so that the message cannot be replayed to any
-other. The same keys sign check runs and tools, which stay signed in whatever message carries
+other. The same keys sign check receipts and tools, which stay signed in whatever message carries
 them.
 
 ## Status of This Document
@@ -30,7 +30,7 @@ the identity of a sender, but nodes that bill, rate-limit, or track reputation n
 messages to their senders. This extension provides that attribution, in the form of a signature
 over the envelope by the sender's key.
 
-A check run ([CORE], Section 4.5) is an object, and outlives the message that carries it.
+A check receipt ([CORE], Section 4.5) is an object, and outlives the message that carries it.
 Section 10 specifies its signatures, which are by the same keys and algorithms, and are
 independent of any signature of an envelope.
 
@@ -56,7 +56,7 @@ Sections and paragraphs marked "Note" are informative.
 This document uses the terms defined in [CORE], Section 1.3, and the following:
 
 Signer
-: The sender of a signed message, or the node that signed a check run (Section 10).
+: The sender of a signed message, or the node that signed a check receipt (Section 10).
 
 Algorithm
 : A signature algorithm of the table of Section 2: Ed25519 [RFC8032] or ML-DSA-65 [FIPS204].
@@ -321,67 +321,81 @@ computer threatens Ed25519, a node that accepts the key `{"Ed25519": A, "ML-DSA-
 to accept it, since forging it requires forging M as well, and stops accepting the key
 `{"Ed25519": A}`.
 
-## 10. Check Runs
+## 10. Check Receipts
 
 ```cddl
-check-run-signed = {
+check-receipt-signed = {
   "key": key,
   "signature": signatures,
 }
 ```
 
-The `signed` of a check run ([CORE], Section 4.5) MUST be a single data item encoded in the
-profile of [CORE], Section 2, and MUST match the rule `check-run-signed` of `signed-v1.cddl`. In
-addition, `signature` MUST have the same map keys as `key`.
+The `signed` of a check receipt ([CORE], Section 4.5) MUST be a single data item encoded in the
+profile of [CORE], Section 2, and MUST match the rule `check-receipt-signed` of `signed-v1.cddl`.
+In addition, `signature` MUST have the same map keys as `key`.
 
 `key`
 : The signer's key (Section 2).
 
 `signature`
-: The signatures of the check run's signed bytes (Section 10.1), one by each public key of `key`,
+: The signatures of the check receipt's signed bytes (Section 10.1), one by each public key of
+  `key`,
   under the same algorithm name.
 
-Note: This is the extension data of Section 2 without `audience`. A check run is for every node.
+Note: This is the extension data of Section 2 without `audience`. A check receipt is for every
+node.
 
 ### 10.1. Signed Bytes
 
-Let D be the map with the one entry `key`. Let R be the check run to be signed, except that its
-`signed` is the encoding of D in the profile of [CORE], Section 2.
+Let D be the map with the one entry `key`. Let R be the check receipt to be signed, except that
+its `signed` is the encoding of D in the profile of [CORE], Section 2.
 
-The **signed bytes** of the check run are the concatenation of:
+The **signed bytes** of the check receipt are the concatenation of:
 
-1. the 20-byte domain-separation prefix consisting of the ASCII [RFC20] characters
-   `cronch/check-run/v1` followed by one byte of value zero (in hexadecimal,
-   `63 72 6f 6e 63 68 2f 63 68 65 63 6b 2d 72 75 6e 2f 76 31 00`); and
+1. the 24-byte domain-separation prefix consisting of the ASCII [RFC20] characters
+   `cronch/check-receipt/v1` followed by one byte of value zero (in hexadecimal,
+   `63 72 6f 6e 63 68 2f 63 68 65 63 6b 2d 72 65 63 65 69 70 74 2f 76 31 00`); and
 2. the encoding of R in the profile of [CORE], Section 2.
 
-Equivalently, given a check run, a node obtains R by removing the entry `signature` from the map
-that `signed` holds, and changing nothing else. Each signature covers the whole key, and the
-check run's `construction`, `goal`, `checker` and `verdict`.
+Equivalently, given a check receipt, a node obtains R by removing the entry `signature` from the
+map that `signed` holds, and changing nothing else. Each signature covers the whole key, and the
+check receipt's `construction`, `goal`, `checker` and `result`.
 
 ### 10.2. Signing
 
-A signer computes the signed bytes of the check run (Section 10.1), and, for each public key of
+A signer computes the signed bytes of the check receipt (Section 10.1), and, for each public key of
 its key, the signature of the signed bytes with the corresponding private key, by the algorithms
 and variants that Section 4 requires for an envelope.
 
 ### 10.3. Verification
 
-The signatures of a check run **verify** if, and only if:
+The signatures of a check receipt **verify** if, and only if:
 
 1. its `signed` conforms to this section; and
 2. every signature verifies under its public key, by Section 5.1 for Ed25519 and Section 5.2 for
    ML-DSA-65, with the signed bytes of Section 10.1.
 
 Signatures that verify only in part do not verify. If they verify, a node may attribute the check
-run to the holder of the private keys corresponding to `key`, and may count it ([CORE],
+receipt to the holder of the private keys corresponding to `key`, and may trust it ([CORE],
 Section 4.5).
+
+### 10.4. Check Runs
+
+A check run ([CORE], Section 4.5) is read, not signed. Its `signed` is as a check receipt's
+(Section 10). Its signed bytes are as a check receipt's (Section 10.1), with R the check run
+rather than a check receipt, and with the 20-byte domain-separation prefix consisting of the ASCII
+[RFC20] characters `cronch/check-run/v1` followed by one byte of value zero (in hexadecimal,
+`63 72 6f 6e 63 68 2f 63 68 65 63 6b 2d 72 75 6e 2f 76 31 00`). Its signatures verify if, and
+only if, they verify as Section 10.3 says for a check receipt, with these signed bytes.
+
+A signer MUST NOT sign a check run. A node MUST NOT verify a check receipt with these signed
+bytes, nor a check run with those of Section 10.1.
 
 ## 11. Tools
 
-The `signed` of a tool ([CORE], Section 4.6) is as the `signed` of a check run (Section 10): it
-MUST match the rule `check-run-signed` of `signed-v1.cddl`, and `signature` MUST have the same map
-keys as `key`.
+The `signed` of a tool ([CORE], Section 4.6) is as the `signed` of a check receipt (Section 10):
+it MUST match the rule `check-receipt-signed` of `signed-v1.cddl`, and `signature` MUST have the
+same map keys as `key`.
 
 ### 11.1. Signed Bytes
 
@@ -396,18 +410,18 @@ The **signed bytes** of the tool are the concatenation of:
 2. the encoding of R in the profile of [CORE], Section 2.
 
 Each signature covers the whole key, and the tool's `role`, `language`, `program` and
-`built_from`. The prefix differs from a check run's, so a signature of one is never a signature
+`built_from`. The prefix differs from a check receipt's, so a signature of one is never a signature
 of the other.
 
 ### 11.2. Signing
 
-A signer signs the signed bytes of the tool (Section 11.1) as it signs those of a check run
+A signer signs the signed bytes of the tool (Section 11.1) as it signs those of a check receipt
 (Section 10.2).
 
 ### 11.3. Verification
 
 The signatures of a tool **verify** if, and only if its `signed` conforms to this section and
-every signature verifies under its public key, as Section 10.3 says for a check run, with the
+every signature verifies under its public key, as Section 10.3 says for a check receipt, with the
 signed bytes of Section 11.1. If they verify, a node may attribute the tool to the holder of the
 private keys corresponding to `key`.
 
@@ -455,11 +469,11 @@ protocol only if that protocol does not sign messages beginning with the same by
 **Disclosure.** The key in a signed message identifies its signer to every party that
 observes the message, and allows the messages of one signer to be linked.
 
-**Check runs.** The signatures of a check run show that a holder of the private keys stated its
-verdict. They do not show that the checker gave that verdict. A check run carries no time and
-cannot be withdrawn: a node stops counting the check runs of a key by no longer choosing that key.
-Its prefix (Section 10.1) differs from that of an envelope (Section 3), so that a signature of one
-is never valid for the other.
+**Check receipts.** The signatures of a check receipt show that a holder of the private keys
+stated its result. They do not show that the checker returned that result. A check receipt
+carries no time and cannot be withdrawn: a node stops trusting the check receipts of a key by no
+longer choosing that key. Its prefix (Section 10.1) differs from that of an envelope (Section 3)
+and from a check run's (Section 10.4), so that a signature of one is never valid for another.
 
 ## 13. References
 

@@ -68,7 +68,7 @@ construction:
   one before it by hash, so the hash of an entry fixes every entry before it. **Witnesses** sign
   the hashes that they have seen, so that a host cannot show different logs to different parties.
 - The offer lists the requester's checkers, each as a link to its program (Section 3). The
-  division of the price is a function of the log and of those checkers' verdicts (Section 11).
+  division of the price is a function of the log and of those checkers' results (Section 11).
   Any party that holds both computes the same payments.
 
 The following are outside the scope of this document: the means of payment, the holding of a
@@ -286,7 +286,7 @@ the rule `bounty`. The two have no key but `price` in common, so an offer is of 
   answers, a rule. Each key MUST be the text representation of the content hash of a language
   ([CORE], Section 3.2), which is how a map names a language, since a key is a text string
   ([CORE], Section 2.1). A rule is `any` or `all` of a list of checkers, and each is named as a
-  check run names its `checker`: by a link to the object that is its program ([CORE],
+  check receipt names its `checker`: by a link to the object that is its program ([CORE],
   Section 4.5). The links of a rule MUST appear in strictly ascending bytewise order, and
   therefore without repetition. Section 11.1 defines what a rule accepts.
 
@@ -849,7 +849,7 @@ earlier.
 ## 11. Payout
 
 The payout of a bounty is a function of three things: the offer's entry on a log, the entries of
-that log up to some entry, and, for each answer among them, the verdicts of the offer's checkers
+that log up to some entry, and, for each answer among them, the results of the offer's checkers
 on it. This section defines it. The holder pays by it.
 
 ### 11.1. Acceptance
@@ -857,13 +857,14 @@ on it. This section defines it. The holder pays by it.
 The **holes** of an answer are the holes of its construction: the goals that it links to ([CORE],
 Section 4.3).
 
-A checker of the offer **passes** an answer if the holder has signed a check run ([CORE],
+A checker of the offer **passes** an answer if the holder has signed a check receipt ([CORE],
 Section 4.5) of that checker on the answer's construction against the answer's goal whose
-`verdict` is `passed`, and none whose `verdict` is `failed`. A `passed` verdict states that the
+`result` is `passed`, and none whose `result` is `failed`. A `passed` result states that the
 construction satisfies the goal, if it is complete, and satisfies it relative to its holes
-([CORE], Section 7), otherwise. Only check runs whose signatures verify ([SIGNED], Section 10.3)
-and whose signer is a key of the holder count, and no other signer's check runs count, whoever
-signed them.
+([CORE], Section 7), otherwise. Only check receipts whose signatures verify ([SIGNED],
+Section 10.3) and whose signer is a key of the holder are trusted here, and no other signer's
+check receipts are, whoever signed them. A check run is read as a check receipt ([CORE],
+Section 4.5), with its signatures verified as [SIGNED], Section 10.4, specifies.
 
 An answer is **accepted** if the offer's `checkers` has a rule for the language of the answer's
 goal, and:
@@ -874,15 +875,15 @@ goal, and:
 An answer that is not accepted has no part in what follows. An answer to a goal in a language
 that the offer has no rule for is therefore never accepted.
 
-The holder MUST sign a check run for each verdict from which it computes a payout, whose
+The holder MUST sign a check receipt for each result from which it computes a payout, whose
 `construction`, `goal` and `checker` link to the answer's construction, the answer's goal and the
-checker's program. A check run is an object, and is not an entry of the log. The holder MUST
-supply each such check run in answer to `fetch` ([CORE], Section 6.2), and MUST list it in answer
-to a `reuse/v1:runs` call for its construction, goal and checker ([REUSE], Section 4), from each
-node by which it answers calls.
+checker's program. A check receipt is an object, and is not an entry of the log. The holder MUST
+supply each such check receipt in answer to `fetch` ([CORE], Section 6.2), and MUST list it in
+answer to a `reuse/v1:receipts` call for its construction, goal and checker ([REUSE], Section 4),
+from each node by which it answers calls.
 
-Note: A party finds the holder's verdicts on an answer by sending `reuse/v1:runs` for the answer's
-construction and goal and each checker of the offer's rule. How a party learns the keys and the
+Note: A party finds the holder's results on an answer by sending `reuse/v1:receipts` for the
+answer's construction and goal and each checker of the offer's rule. How a party learns the keys and the
 nodes of the holder, a decentralized identifier, is outside the scope of this document
 (Section 1.1).
 
@@ -1080,13 +1081,14 @@ one else is answering gains by committing later, at the expense of the other ans
 bounty. Only a rival's earlier commit prevents it. A requester that posts a bounty relies on
 every open goal's being public, so that a rival can exist.
 
-**Holders are trusted.** The holder holds the price, and signs the verdicts that the payout is
+**Holders are trusted.** The holder holds the price, and signs the results that the payout is
 computed from. It does not choose the checkers: the offer lists their programs (Section 3). A
-payout is a function of the log and those verdicts (Section 11), so a party that holds both can
-show that a holder paid otherwise. A holder that signs a verdict that a checker did not give is
+payout is a function of the log and those results (Section 11), so a party that holds both can
+show that a holder paid otherwise. A holder that signs a result that a checker did not return is
 contradicted by anyone that runs that program on the same construction and goal, which are
-public, and a payout that disagrees with the holder's own check runs is shown wrong by the bytes
-of those check runs alone. This document gives no party the means to recover what it is owed.
+public, and a payout that disagrees with the holder's own check receipts is shown wrong by the
+bytes of those check receipts alone. This document gives no party the means to recover what it
+is owed.
 
 **Signatures of heads.** The domain-separation prefix of a head (Section 9.3) prevents its
 signature from being valid as that of a ruling, a `signed/v1` signature or an `execution/v1`
