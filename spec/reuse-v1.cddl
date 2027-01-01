@@ -13,8 +13,8 @@ matches = {
   "constructions": [* hash],
 }
 
-runs = {
-  "type": "reuse/v1:runs",
+receipts = {
+  "type": "reuse/v1:receipts",
   "construction": hash,
   "goal": hash,
   "checker": hash,
@@ -22,5 +22,5 @@ runs = {
 
 found = {
   "type": "reuse/v1:found",
-  "runs": [* hash],
+  "receipts": [* hash],
 }

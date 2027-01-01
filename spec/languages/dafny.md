@@ -86,7 +86,7 @@ A release of Dafny [DAFNY] is a checker of this language ([CORE], Section 7): it
 verifier, Boogie, and the version of the SMT solver Z3 that it uses by default. A release is named
 wherever acceptance (Section 5) runs it, never in an object. Two releases may disagree on a
 construction, since Dafny has no definition apart from its tools. Each reader chooses which
-releases it trusts, and a disagreement shows as two check runs with different results.
+releases it trusts, and a disagreement shows as two check receipts with different results.
 
 Note: Dafny 4.11.0 ships Z3 4.12.1 as its default solver ([DAFNY-Z3]).
 

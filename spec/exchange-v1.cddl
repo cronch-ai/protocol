@@ -29,7 +29,7 @@ duration = uint .ge 1
 ; The text representation of the content hash of a language (core.md, Section 3.2).
 hash-text = tstr .regexp "bafyrei[a-z2-7]{52}"
 
-; The checkers whose verdicts are accepted for one language, each a link to its program.
+; The checkers whose results are accepted for one language, each a link to its program.
 rule = { "any": [+ link] } / { "all": [+ link] }
 
 sealed = {

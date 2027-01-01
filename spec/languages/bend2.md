@@ -97,7 +97,7 @@ A release of Bend [BEND] whose `base.bend` has the language's `base` is a checke
 language ([CORE], Section 7). A release is named wherever acceptance (Section 5) runs it, never
 in an object. Two releases may disagree on a construction, since Bend's checker is a program with
 no specification apart from it. Each reader chooses which releases it trusts, and a disagreement
-shows as two check runs with different results.
+shows as two check receipts with different results.
 
 Note: Bend's prelude is `import Base`, which every module begins with (Section 4).
 
@@ -387,7 +387,7 @@ terminate ([BEND-GUIDE], "Under the Hood"). Its kernel, `bendtt.lean`, has Lean 
 it accepts has the type `Empty` and that live code halts, but the translation from Bend into the
 kernel has none. Condition 1 runs both, so satisfaction rests on the kernel and the translation;
 acceptance relative to holes on the everyday checker alone. A node should record which checker
-accepted each construction ([CORE], Section 11), and should count a check run of a partial
+accepted each construction ([CORE], Section 11), and should trust a check receipt of a partial
 construction only as a step towards one of the closed module.
 
 **The kernel's fuel.** The kernel does not yet share comparisons of one value, and can run out of
