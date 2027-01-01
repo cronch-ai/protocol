@@ -460,7 +460,7 @@ function permitted(request: Envelope, result: Outcome): boolean {
  * `fetch`, is the object with the hash asked for. Throws if any check fails, or for no response.
  *
  * A construction that `solve` returns is not checked against its goal: before relying on it, the
- * requester checks it, or counts a check run of it (core.md, Section 6.3).
+ * requester checks it, or trusts a check receipt of it (core.md, Section 6.3).
  */
 export async function call(key: Key, peer: Peer, payload: Call): Promise<Outcome> {
   const request = cronch.signEnvelope(

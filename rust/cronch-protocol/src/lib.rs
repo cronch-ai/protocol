@@ -86,7 +86,8 @@ pub use message::{
 ))]
 pub use names::Composed;
 pub use object::{
-    role, CheckRun, Construction, Definition, Goal, Language, LanguageFamily, Object, Tool, Verdict,
+    role, CheckReceipt, CheckResult, CheckRun, Construction, Definition, Goal, Language,
+    LanguageFamily, Object, Tool,
 };
 #[cfg(feature = "signed")]
 pub use signed::{Key, SecretKey, Signatures, Signed};

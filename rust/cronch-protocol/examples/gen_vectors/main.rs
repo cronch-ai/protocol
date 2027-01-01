@@ -29,7 +29,7 @@ use cronch_protocol::{
     Call, Construction, Definition, Envelope, Extension, Failure, Goal, Hash, Solve,
 };
 use cronch_protocol::{
-    CheckRun, Language, LanguageFamily, Object, Outcome, Payload, Reason, Response, Verdict,
+    CheckReceipt, CheckResult, Language, LanguageFamily, Object, Outcome, Payload, Reason, Response,
 };
 use serde_json::{json, Value as Json};
 use std::collections::BTreeMap;
@@ -349,22 +349,23 @@ pub fn checker() -> Construction {
     }
 }
 
-/// The check run that says the checker gave `verdict` on `construction` against `goal`, signed
-/// with the first Ed25519 key of the `signed/v1` vectors.
-fn check_run(construction: &Construction, goal: &Goal, verdict: Verdict) -> CheckRun {
-    cronch_protocol::signed::sign_check_run(
+/// The check receipt that says the checker returned `result` on `construction` against `goal`,
+/// signed with the first Ed25519 key of the `signed/v1` vectors.
+fn check_receipt(construction: &Construction, goal: &Goal, result: CheckResult) -> CheckReceipt {
+    cronch_protocol::signed::sign_check_receipt(
         construction.content_hash(),
         goal.content_hash(),
         checker().content_hash(),
-        verdict,
+        result,
         &signed_v1::ed25519_1(),
     )
     .unwrap()
 }
 
-/// The check run of most vectors: the checker passed the complete construction against the goal.
-pub fn example_check_run() -> CheckRun {
-    check_run(&complete(), &example_goal(), Verdict::Passed)
+/// The check receipt of most vectors: the checker passed the complete construction against the
+/// goal.
+pub fn example_check_receipt() -> CheckReceipt {
+    check_receipt(&complete(), &example_goal(), CheckResult::Passed)
 }
 
 fn pure_program_goal() -> Goal {
@@ -501,32 +502,40 @@ fn objects() -> Vec<(&'static str, Object)> {
             Object::Construction(checker()),
         ),
         (
-            "check run of a proof: K passed the complete construction against the goal",
-            Object::CheckRun(example_check_run()),
+            "check receipt of a proof: K passed the complete construction against the goal",
+            Object::CheckReceipt(example_check_receipt()),
         ),
         (
-            "check run: K failed the complete construction against goal H",
-            Object::CheckRun(check_run(&complete(), &figure().2, Verdict::Failed)),
+            "check receipt: K failed the complete construction against goal H",
+            Object::CheckReceipt(check_receipt(&complete(), &figure().2, CheckResult::Failed)),
         ),
         (
-            "check run of a partial construction: K passed C against G, relative to its hole H",
-            Object::CheckRun(check_run(&figure().3, &figure().1, Verdict::Passed)),
+            "check receipt of a partial construction: K passed C against G, relative to its hole H",
+            Object::CheckReceipt(check_receipt(
+                &figure().3,
+                &figure().1,
+                CheckResult::Passed,
+            )),
         ),
         (
-            "check run of a pure program: K passed it against its goal",
-            Object::CheckRun(check_run(
+            "check receipt of a pure program: K passed it against its goal",
+            Object::CheckReceipt(check_receipt(
                 &program("fun n => halt (2 * n)"),
                 &pure_program_goal(),
-                Verdict::Passed,
+                CheckResult::Passed,
             )),
         ),
         (
-            "check run of an effectful program: K passed it against its goal",
-            Object::CheckRun(check_run(
+            "check receipt of an effectful program: K passed it against its goal",
+            Object::CheckReceipt(check_receipt(
                 &program("fun url => get url >>= halt"),
                 &effectful_program_goal(),
-                Verdict::Passed,
+                CheckResult::Passed,
             )),
+        ),
+        (
+            "check run, read as a check receipt: K passed the complete construction against the goal",
+            Object::CheckRun(signed_v1::example_check_run()),
         ),
         (
             "goal whose spec holds every kind of item",
@@ -555,8 +564,20 @@ fn goal_fields() -> Vec<(&'static str, Value)> {
     ]
 }
 
+fn check_receipt_fields() -> Vec<(&'static str, Value)> {
+    let receipt = example_check_receipt();
+    vec![
+        ("type", t("check_receipt")),
+        ("construction", receipt.construction.to_link()),
+        ("goal", receipt.goal.to_link()),
+        ("checker", receipt.checker.to_link()),
+        ("result", t("passed")),
+        ("signed", b(&receipt.signed)),
+    ]
+}
+
 fn check_run_fields() -> Vec<(&'static str, Value)> {
-    let run = example_check_run();
+    let run = signed_v1::example_check_run();
     vec![
         ("type", t("check_run")),
         ("construction", run.construction.to_link()),
@@ -706,12 +727,32 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
             construction(vec![("holes", arr(vec![]))]),
         ),
         (
-            "check run whose verdict is neither passed nor failed",
-            m(with(check_run_fields(), "verdict", t("valid"))),
+            "check receipt whose result is neither passed nor failed",
+            m(with(check_receipt_fields(), "result", t("valid"))),
         ),
         (
-            "check run whose checker is a hash, not a link",
-            m(with(check_run_fields(), "checker", mh(&lo))),
+            "check receipt whose checker is a hash, not a link",
+            m(with(check_receipt_fields(), "checker", mh(&lo))),
+        ),
+        (
+            "check receipt with a verdict, a check run's field, in place of its result",
+            m(with(
+                without(check_receipt_fields(), "result"),
+                "verdict",
+                t("passed"),
+            )),
+        ),
+        (
+            "check run with a result, a check receipt's field, in place of its verdict",
+            m(with(
+                without(check_run_fields(), "verdict"),
+                "result",
+                t("passed"),
+            )),
+        ),
+        (
+            "check run whose verdict is neither passed nor failed",
+            m(with(check_run_fields(), "verdict", t("valid"))),
         ),
         (
             "tool with an empty role",
@@ -723,28 +764,32 @@ fn invalid_objects() -> Vec<(&'static str, Value)> {
         ),
         ("tool without its role", m(without(tool_fields(), "role"))),
         (
-            "check run whose checker is a name",
-            m(with(check_run_fields(), "checker", t("kernel"))),
+            "check receipt whose checker is a name",
+            m(with(check_receipt_fields(), "checker", t("kernel"))),
         ),
         (
-            "check run without its signed",
-            m(without(check_run_fields(), "signed")),
+            "check receipt without its signed",
+            m(without(check_receipt_fields(), "signed")),
         ),
         (
-            "check run whose signed is a map, not a byte string",
+            "check receipt whose signed is a map, not a byte string",
             m(with(
-                check_run_fields(),
+                check_receipt_fields(),
                 "signed",
-                item(&example_check_run().signed),
+                item(&example_check_receipt().signed),
             )),
         ),
         (
-            "check run without its goal",
-            m(without(check_run_fields(), "goal")),
+            "check receipt without its goal",
+            m(without(check_receipt_fields(), "goal")),
         ),
         (
-            "check run with an undefined key",
-            m(with(check_run_fields(), "signer", t("did:web:example.org"))),
+            "check receipt with an undefined key",
+            m(with(
+                check_receipt_fields(),
+                "signer",
+                t("did:web:example.org"),
+            )),
         ),
         (
             "definition without its language",
@@ -1557,8 +1602,8 @@ fn main() {
     write(&dir, "signed-v1.json", signed_v1::vectors());
     write(
         &dir,
-        "signed-v1-check-runs.json",
-        signed_v1::check_run_vectors(),
+        "signed-v1-check-receipts.json",
+        signed_v1::check_receipt_vectors(),
     );
     write(&dir, "signed-v1-tools.json", signed_v1::tool_vectors());
     write(&dir, "inclusion-v1.json", inclusion_v1::vectors());

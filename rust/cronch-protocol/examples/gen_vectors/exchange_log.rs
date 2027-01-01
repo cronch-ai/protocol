@@ -9,7 +9,7 @@ use cronch_protocol::exchange::{
 };
 use cronch_protocol::Response;
 use cronch_protocol::{signed, Call, Construction, Envelope, Goal, Hash, Key, Object, Payload};
-use cronch_protocol::{CheckRun, SecretKey, Verdict};
+use cronch_protocol::{CheckReceipt, CheckResult, SecretKey};
 use serde_json::json;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -262,14 +262,14 @@ pub struct Messages {
     pub acceptances: Vec<Acceptance>,
 }
 
-/// An offer, an answer's goal and construction, the check runs a party has of it, the keys of the
-/// offer's holder, and whether the answer is accepted.
+/// An offer, an answer's goal and construction, the check receipts a party has of it, the keys of
+/// the offer's holder, and whether the answer is accepted.
 pub struct Acceptance {
     pub name: &'static str,
     pub offer: Envelope,
     pub goal: Goal,
     pub construction: Hash,
-    pub runs: Vec<CheckRun>,
+    pub receipts: Vec<Object>,
     pub holder: Vec<Key>,
     pub accepted: bool,
 }
@@ -344,23 +344,29 @@ pub fn messages() -> Messages {
     let program = super::dafny::goal("method(n: nat) returns (m: nat) ensures m == 2 * n");
     let holder_key = signed_v1::ed25519_1();
     let eve = secret(WITNESS);
-    let run = |by: &SecretKey, goal: &Goal, checker: Hash, verdict: Verdict| {
-        signed::sign_check_run(answer, goal.content_hash(), checker, verdict, by).unwrap()
+    let receipt = |by: &SecretKey, goal: &Goal, checker: Hash, result: CheckResult| {
+        signed::sign_check_receipt(answer, goal.content_hash(), checker, result, by).unwrap()
     };
-    let passes = |goal: &Goal, checkers: &[Hash]| -> Vec<CheckRun> {
+    let old_run = |goal: &Goal, result: CheckResult| {
+        signed_v1::sign_check_run(answer, goal.content_hash(), kernel(), result, &holder_key)
+    };
+    let run = |by: &SecretKey, goal: &Goal, checker: Hash, result: CheckResult| {
+        Object::CheckReceipt(receipt(by, goal, checker, result))
+    };
+    let passes = |goal: &Goal, checkers: &[Hash]| -> Vec<Object> {
         checkers
             .iter()
-            .map(|c| run(&holder_key, goal, *c, Verdict::Passed))
+            .map(|c| run(&holder_key, goal, *c, CheckResult::Passed))
             .collect()
     };
     let g = example_goal();
     let acceptance =
-        |name, offer: &Envelope, goal: &Goal, runs: Vec<CheckRun>, accepted| Acceptance {
+        |name, offer: &Envelope, goal: &Goal, receipts: Vec<Object>, accepted| Acceptance {
             name,
             offer: offer.clone(),
             goal: goal.clone(),
             construction: answer,
-            runs,
+            receipts,
             holder: vec![signed::public_key(&holder_key)],
             accepted,
         };
@@ -765,25 +771,25 @@ pub fn messages() -> Messages {
                 &any_offer,
                 &g,
                 vec![
-                    run(&holder_key, &g, kernel(), Verdict::Failed),
-                    run(&holder_key, &g, axioms(), Verdict::Failed),
+                    run(&holder_key, &g, kernel(), CheckResult::Failed),
+                    run(&holder_key, &g, axioms(), CheckResult::Failed),
                 ],
                 false,
             ),
             acceptance(
-                "any of two checkers, and the holder has no check run",
+                "any of two checkers, and the holder has no check receipt",
                 &any_offer,
                 &g,
                 vec![],
                 false,
             ),
             acceptance(
-                "only the holder's check runs count",
+                "only the holder's check receipts are trusted",
                 &any_offer,
                 &g,
                 vec![
-                    run(&eve, &g, kernel(), Verdict::Passed),
-                    run(&eve, &g, axioms(), Verdict::Passed),
+                    run(&eve, &g, kernel(), CheckResult::Passed),
+                    run(&eve, &g, axioms(), CheckResult::Passed),
                 ],
                 false,
             ),
@@ -792,33 +798,52 @@ pub fn messages() -> Messages {
                 &any_offer,
                 &g,
                 vec![
-                    run(&holder_key, &g, kernel(), Verdict::Passed),
-                    run(&holder_key, &g, kernel(), Verdict::Failed),
+                    run(&holder_key, &g, kernel(), CheckResult::Passed),
+                    run(&holder_key, &g, kernel(), CheckResult::Failed),
                 ],
                 false,
             ),
             acceptance(
-                "a check run of another construction",
+                "a check receipt of another construction",
                 &any_offer,
                 &g,
-                vec![signed::sign_check_run(
-                    other_answer,
-                    g.content_hash(),
-                    kernel(),
-                    Verdict::Passed,
-                    &holder_key,
-                )
-                .unwrap()],
+                vec![Object::CheckReceipt(
+                    signed::sign_check_receipt(
+                        other_answer,
+                        g.content_hash(),
+                        kernel(),
+                        CheckResult::Passed,
+                        &holder_key,
+                    )
+                    .unwrap(),
+                )],
                 false,
+            ),
+            acceptance(
+                "a check receipt of the holder's whose result was altered after signing",
+                &any_offer,
+                &g,
+                vec![Object::CheckReceipt(CheckReceipt {
+                    result: CheckResult::Passed,
+                    ..receipt(&holder_key, &g, kernel(), CheckResult::Failed)
+                })],
+                false,
+            ),
+            acceptance(
+                "any of two checkers, and the holder passes one by a check run, read as a check receipt",
+                &any_offer,
+                &g,
+                vec![Object::CheckRun(old_run(&g, CheckResult::Passed))],
+                true,
             ),
             acceptance(
                 "a check run of the holder's whose verdict was altered after signing",
                 &any_offer,
                 &g,
-                vec![CheckRun {
-                    verdict: Verdict::Passed,
-                    ..run(&holder_key, &g, kernel(), Verdict::Failed)
-                }],
+                vec![Object::CheckRun(cronch_protocol::CheckRun {
+                    verdict: CheckResult::Passed,
+                    ..old_run(&g, CheckResult::Failed)
+                })],
                 false,
             ),
             acceptance(
@@ -1339,7 +1364,7 @@ pub fn vectors() -> Json {
     ));
 
     json!({
-        "description": "The logs and payouts of the exchange/v1 extension. In every vector, `hex` is the encoding of an array of byte strings: the encodings of a log's entries, in order. The log's host signs with the private key of RFC 8032, Section 7.1, test 1024, its witness with that of test SHA(abc), and the requester with that of test 1. A vector of kind `log` is a log that a party reads: for a valid vector, it accepts the log, whose name is `log`, whose reveal deadline is `reveal` and whose clock is `clock`; for an invalid vector, it MUST reject the log, and `error` is `entry` if an entry does not match the rule `entry`, `terms` if the first entry has a `prev` or a body that is not terms, `chain` if a `prev` is not the hash of the entry before, `time` if a time is less than that of the entry before, and `body` if the body of a later entry is not one that the host could append. A vector of kind `payout` is a log, the position `bounty` of an offer's entry in it, and `accepted`: for each answer that is accepted, the position of its reveal, in decimal, and the content hashes of its holes. As of the log's last entry, the bounty's state is `state`: `open`, `expired`, or `settled`. A settled bounty closed at `closed`, and `payments` lists its paid answers in ascending order of `commit`, the position of each one's commit, with its `party`, its `effort`, and the `amount` it is paid in the price's unit; what the amounts leave of the price goes back to the requester. A payout vector that has `passed` also states the verdicts: every goal in it is in the language whose content hash has the text representation `language`, and `passed` lists, for each reveal, by its position, the checkers that pass its answer by the holder's check runs; `accepted` then has exactly the reveals whose answers the offer's rule for that language accepts.",
+        "description": "The logs and payouts of the exchange/v1 extension. In every vector, `hex` is the encoding of an array of byte strings: the encodings of a log's entries, in order. The log's host signs with the private key of RFC 8032, Section 7.1, test 1024, its witness with that of test SHA(abc), and the requester with that of test 1. A vector of kind `log` is a log that a party reads: for a valid vector, it accepts the log, whose name is `log`, whose reveal deadline is `reveal` and whose clock is `clock`; for an invalid vector, it MUST reject the log, and `error` is `entry` if an entry does not match the rule `entry`, `terms` if the first entry has a `prev` or a body that is not terms, `chain` if a `prev` is not the hash of the entry before, `time` if a time is less than that of the entry before, and `body` if the body of a later entry is not one that the host could append. A vector of kind `payout` is a log, the position `bounty` of an offer's entry in it, and `accepted`: for each answer that is accepted, the position of its reveal, in decimal, and the content hashes of its holes. As of the log's last entry, the bounty's state is `state`: `open`, `expired`, or `settled`. A settled bounty closed at `closed`, and `payments` lists its paid answers in ascending order of `commit`, the position of each one's commit, with its `party`, its `effort`, and the `amount` it is paid in the price's unit; what the amounts leave of the price goes back to the requester. A payout vector that has `passed` also states the results: every goal in it is in the language whose content hash has the text representation `language`, and `passed` lists, for each reveal, by its position, the checkers that pass its answer by the holder's check receipts; `accepted` then has exactly the reveals whose answers the offer's rule for that language accepts.",
         "vectors": out,
     })
 }

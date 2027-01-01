@@ -1,12 +1,13 @@
 //! The `signed/v1` extension: signatures over the envelope by its sender's key, a public key of
-//! Ed25519, of ML-DSA-65, or of both, and over a check run by the key of whoever ran the checker.
+//! Ed25519, of ML-DSA-65, or of both, and over a check receipt by the key of whoever ran the
+//! checker.
 //! Signing and verification need the `crypto` feature.
 
 use crate::cbor;
 use crate::cbor::Value;
 use crate::error::Error;
 use crate::message::{Envelope, Failure, Reason};
-use crate::object::{decode_value, CheckRun, Tool};
+use crate::object::{decode_value, CheckReceipt, CheckRun, Tool};
 use crate::wire::{self, Fields};
 use alloc::string::ToString;
 use alloc::vec;
@@ -22,7 +23,10 @@ pub const REQUIRED: &str = "signed/v1:required";
 /// The domain-separation prefix of the signed bytes.
 pub const PREFIX: &[u8; 17] = b"cronch/signed/v1\0";
 
-/// The domain-separation prefix of a check run's signed bytes.
+/// The domain-separation prefix of a check receipt's signed bytes.
+pub const CHECK_RECEIPT_PREFIX: &[u8; 24] = b"cronch/check-receipt/v1\0";
+/// The domain-separation prefix of a check run's signed bytes: a check receipt in the form that
+/// earlier versions of the protocol wrote.
 pub const CHECK_RUN_PREFIX: &[u8; 20] = b"cronch/check-run/v1\0";
 /// What the bytes a tool's signatures cover begin with.
 pub const TOOL_PREFIX: &[u8; 15] = b"cronch/tool/v1\0";
@@ -257,7 +261,8 @@ fn unsigned_entries(key: &Key, audience: Option<&Key>) -> Vec<(&'static str, Val
     entries
 }
 
-/// Why a node discards a message, or does not count a check run, because of its `signed/v1` data.
+/// Why a node discards a message, or does not trust a check receipt, because of its `signed/v1`
+/// data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Discard {
     /// The data is not `signed/v1` data.
@@ -287,6 +292,16 @@ pub fn signed_bytes(envelope: &Envelope, key: &Key, audience: Option<&Key>) -> V
     let data = cbor::encode(&wire::map(unsigned_entries(key, audience)));
     unsigned.replace_data(NAMESPACE.to_string(), data);
     let mut out = PREFIX.to_vec();
+    out.extend_from_slice(&unsigned.encode());
+    out
+}
+
+/// The bytes that the signatures of `receipt` by `key` cover. Any `signed` data that `receipt`
+/// carries is replaced.
+pub fn check_receipt_signed_bytes(receipt: &CheckReceipt, key: &Key) -> Vec<u8> {
+    let mut unsigned = receipt.clone();
+    unsigned.signed = cbor::encode(&wire::map(unsigned_entries(key, None)));
+    let mut out = CHECK_RECEIPT_PREFIX.to_vec();
     out.extend_from_slice(&unsigned.encode());
     out
 }
@@ -326,20 +341,20 @@ pub fn is_required(envelope: &Envelope) -> bool {
 
 #[cfg(feature = "crypto")]
 pub use crypto::{
-    public_key, sign, sign_bytes, sign_check_run, sign_tool, verify, verify_bytes,
-    verify_check_run, verify_tool,
+    public_key, sign, sign_bytes, sign_check_receipt, sign_tool, verify, verify_bytes,
+    verify_check_receipt, verify_check_run, verify_tool,
 };
 
 #[cfg(feature = "crypto")]
 mod crypto {
     use super::{
-        check_run_signed_bytes, signed_bytes, tool_signed_bytes, unsigned_entries, Discard, Key,
-        PerAlgorithm, SecretKey, Signatures, Signed, NAMESPACE,
+        check_receipt_signed_bytes, check_run_signed_bytes, signed_bytes, tool_signed_bytes,
+        unsigned_entries, Discard, Key, PerAlgorithm, SecretKey, Signatures, Signed, NAMESPACE,
     };
     use crate::error::Error;
     use crate::hash::Hash;
     use crate::message::Envelope;
-    use crate::object::{CheckRun, Tool, Verdict};
+    use crate::object::{CheckReceipt, CheckResult, CheckRun, Tool};
     use crate::{cbor, wire};
     use alloc::string::ToString;
     use alloc::vec::Vec;
@@ -454,43 +469,62 @@ mod crypto {
         Ok(Some(signed.key))
     }
 
-    /// The check run that says `checker` gave `verdict` on `construction` against `goal`, signed
-    /// with `secret_key`, or `None` if `sign_bytes` fails.
-    pub fn sign_check_run(
+    /// The check receipt that says `checker` returned `result` on `construction` against `goal`,
+    /// signed with `secret_key`, or `None` if `sign_bytes` fails.
+    pub fn sign_check_receipt(
         construction: Hash,
         goal: Hash,
         checker: Hash,
-        verdict: Verdict,
+        result: CheckResult,
         secret_key: &SecretKey,
-    ) -> Option<CheckRun> {
+    ) -> Option<CheckReceipt> {
         let key = public_key(secret_key);
-        let mut run = CheckRun {
+        let mut receipt = CheckReceipt {
             construction,
             goal,
             checker,
-            verdict,
+            result,
             signed: Vec::new(),
         };
-        let signature = sign_bytes(secret_key, &check_run_signed_bytes(&run, &key))?;
-        run.signed = Signed {
+        let signature = sign_bytes(secret_key, &check_receipt_signed_bytes(&receipt, &key))?;
+        receipt.signed = Signed {
             key,
             audience: None,
             signature,
         }
         .encode();
-        Some(run)
+        Some(receipt)
     }
 
-    /// The key that signed `run`.
+    /// The key that signed `receipt`.
+    pub fn verify_check_receipt(receipt: &CheckReceipt) -> Result<Key, Discard> {
+        verify_unaddressed(
+            &receipt.signed,
+            "a check receipt names no audience",
+            |key| check_receipt_signed_bytes(receipt, key),
+        )
+    }
+
+    /// The key that signed `run`, a check receipt in the form that earlier versions of the
+    /// protocol wrote.
     pub fn verify_check_run(run: &CheckRun) -> Result<Key, Discard> {
-        let signed = Signed::decode(&run.signed).map_err(Discard::Invalid)?;
+        verify_unaddressed(&run.signed, "a check run names no audience", |key| {
+            check_run_signed_bytes(run, key)
+        })
+    }
+
+    /// The key that signed an object whose `signed` is `data` and whose signed bytes by a key are
+    /// `message(key)`.
+    fn verify_unaddressed(
+        data: &[u8],
+        addressed: &'static str,
+        message: impl Fn(&Key) -> Vec<u8>,
+    ) -> Result<Key, Discard> {
+        let signed = Signed::decode(data).map_err(Discard::Invalid)?;
         if signed.audience.is_some() {
-            return Err(Discard::Invalid(Error::Invalid(
-                "a check run names no audience",
-            )));
+            return Err(Discard::Invalid(Error::Invalid(addressed)));
         }
-        let message = check_run_signed_bytes(run, &signed.key);
-        if !verify_bytes(&signed.key, &message, &signed.signature) {
+        if !verify_bytes(&signed.key, &message(&signed.key), &signed.signature) {
             return Err(Discard::BadSignature);
         }
         Ok(signed.key)

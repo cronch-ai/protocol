@@ -32,7 +32,7 @@ import check  # noqa: E402
 # (exchange, reuse, budget, deadline, jobs, execution, http, inclusion), which are sent, not kept.
 STORED = {
     "cbor.json", "objects.json", "signatures.json", "signed-v1.json",
-    "signed-v1-check-runs.json", "signed-v1-tools.json",
+    "signed-v1-check-receipts.json", "signed-v1-check-runs.json", "signed-v1-tools.json",
     "lean4.json", "lean4-identity.json", "verus.json", "rocq.json", "dafny.json", "bend2.json",
 }
 # Fields that are the composer's output, not a stored object.
@@ -43,7 +43,7 @@ PROSE = {"description", "comment"}
 # Dafny file), so a reencode of them can't be done by translating again: the step needs
 # hand-written `old bytes -> new bytes` vectors, in `migrations/<from>-<to>/`.
 UNSOURCED = {"cbor.json", "objects.json", "signatures.json", "signed-v1.json",
-             "signed-v1-check-runs.json", "signed-v1-tools.json"}
+             "signed-v1-check-receipts.json", "signed-v1-check-runs.json", "signed-v1-tools.json"}
 # How an entry is named across releases, per list; otherwise the first of KEYS it has.
 NAMED_BY = {("lean4.json", "translations"): "export"}
 KEYS = ("name", "description", "comment", "hex", "input")
@@ -170,7 +170,8 @@ def family_of(m, objects, depth=4):
     if depth == 0 or not isinstance(m, dict):
         return "*"
     up = {"language_family": None, "language": "family", "goal": "language",
-          "definition": "language", "tool": "language", "check_run": "goal"}
+          "definition": "language", "tool": "language", "check_receipt": "goal",
+          "check_run": "goal"}
     t = m.get("type")
     if t == "language_family":
         return m.get("name", "*")
